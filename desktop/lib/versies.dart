@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'echtheid_oordelen.dart' show toonBitsVoor;
 import 'kopiesoort.dart';
 import 'models.dart';
 import 'paths.dart';
@@ -259,12 +260,13 @@ class VersieInfo {
 
   String get sleutel => soort == null ? '' : versieSleutel(soort!, persing);
 
-  /// "Vinyl · LP 1996 · 24/192". Een anker zonder soort heet naar zijn kwaliteit.
+  /// "Vinyl · LP 1996 · 24/192". Een anker zonder soort heet naar zijn kwaliteit. De diepte zoals het bestand echt is
+  /// ([toonBitsVoor]): een 24-bit vinylrip in een 32-bit bestand heet "24/384".
   String get label => soort == null
       ? (track.bitsPerSample > 0 && track.sampleRate > 0
-          ? depthRateLabel(sampleRate: track.sampleRate, bitsPerSample: track.bitsPerSample)
+          ? depthRateLabel(sampleRate: track.sampleRate, bitsPerSample: toonBitsVoor(track.path, track.bitsPerSample))
           : track.ext.toUpperCase())
-      : versieLabel(soort!, persing, bits: track.bitsPerSample, hz: track.sampleRate);
+      : versieLabel(soort!, persing, bits: toonBitsVoor(track.path, track.bitsPerSample), hz: track.sampleRate);
 
   /// Waar het moment [ankerMs] van het anker in deze versie valt.
   int plekVanAnker(int ankerMs) => anker ? ankerMs : plekInVersie(ankerMs, verschuivingMs: verschuivingMs, snelheid: snelheid);

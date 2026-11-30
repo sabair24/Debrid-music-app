@@ -242,6 +242,7 @@ import 'vinyl_bestaan.dart'
         vinylNummerSleutel,
         vinylOnderregel;
 import 'twijfel.dart';
+import 'kopie_versie.dart';
 import 'kopiesoort.dart';
 import 'versies.dart';
 import 'versie_acties.dart';
@@ -848,6 +849,32 @@ Future<void> main() async {
   // Een tv die niemand bedient haalt de catalogus pas bij de eerste toets, of na tien minuten (tv.dart, 21-11-2026).
   library.onbediend = tvOnbediend;
 
+  // Van welke versie de kopie op dit toestel van [anker] is, of null zonder kopie (kopie_versie.dart). Een kopie staat
+  // onder het nummer, maar bevat wat er speelde toen ze kwam: bij Trentemøller "Moan" de LP in cd-kwaliteit, onder de
+  // naam van de cd (Saber, 30-11-2026: "telkens keert hij weer naar cd op gsm").
+  String? kopieVan(String anker) {
+    if (offline.localFor(anker) == null) return null;
+    final t = library.trackByPath(anker);
+    return versieVanKopie(
+      geluid: offline.geluidVoor(anker),
+      anker: anker,
+      gekozen: library.speelPadVoor(anker),
+      handtekeningen: {
+        if (t != null) for (final v in library.versiesVan(t)) v.track.path: geluidVan(v.track),
+        if (t != null) anker: geluidVan(t),
+      },
+    );
+  }
+
+  // De kopie die precies [pad] draagt — een nummer of een versie —, of null.
+  String? kopieVoor(String pad) {
+    final anker = library.ankerVoor(pad);
+    return kopieVan(anker) == pad ? offline.localFor(anker) : null;
+  }
+
+  // Thuis: de pc bereikbaar, en dit toestel zit niet onderweg.
+  bool pcThuis() => !netStore.onderweg && library.remote != null && library.geenVerbinding == null;
+
   // Hier al gedeclareerd, verderop pas gemaakt: de sessie hieronder wil hem kunnen vragen om een
   // verse sleutel, en dat gebeurt pas als er ooit een pc geweigerd heeft -- lang na dit punt.
   late final CloudSession cloud;
@@ -899,8 +926,9 @@ Future<void> main() async {
       // Thuis het origineel (Saber, 27-10-2026): een kopie in cd-kwaliteit speelt onderweg en zonder pc; thuis, met de pc
       // bereikbaar, stroomt wat je thuis-stand vraagt als dat méér is dan de kopie.
       bool thuisBeter(String p) {
-        final g = offline.localFor(p) != null ? offline.grensVoor(p) : vooruit.grensVoor(p);
-        if (g == null || netStore.onderweg || library.remote == null || library.geenVerbinding != null) return false;
+        // De kopie staat onder het anker, ook als ze een versie draagt ([kopieVoor]).
+        final g = kopieVoor(p) != null ? offline.grensVoor(library.ankerVoor(p)) : vooruit.grensVoor(p);
+        if (g == null || !pcThuis()) return false;
         final t = library.trackByPath(p);
         if (t == null || t.sampleRate <= 0) return false;
         final stroom = metStand(resolver(p),
@@ -913,7 +941,8 @@ Future<void> main() async {
       }
 
       player.mediaResolver = (path) {
-      final local = offline.localFor(path) ?? vooruit.localFor(path);
+      // Alleen de kopie die DIT pad draagt: de cd-kopie speelt niet voor de LP, en een LP-kopie niet voor de cd.
+      final local = kopieVoor(path) ?? vooruit.localFor(path);
       if (local != null && !thuisBeter(path)) return local;
       // **Hier en niet in `client.authorized`.** Die wordt ook gebruikt door de knop "Offline
       // bewaren", en een kopie die je op je toestel zet hoort bit-perfect te blijven — die neem je
@@ -1054,9 +1083,10 @@ Future<void> main() async {
     ..speaker = speakers
     ..coverResolver = library.coverForTrack
     ..trackResolver = library.trackByPath
-    // Welke versie er speelt (versies.dart): de gekozen versie, behalve als er een kopie op dit toestel staat — die is van
-    // de versie die speelde toen je hem bewaarde, en onderweg is er misschien geen pc.
-    ..versieVoor = ((p) => offline.localFor(p) != null ? p : library.speelPadVoor(p))
+    // Welke versie er speelt (versies.dart, kopie_versie.dart): thuis de gekozen versie van de pc; onderweg of zonder pc,
+    // met een kopie op dit toestel, de versie die ín die kopie zit. Hier stond "een kopie, dan het nummer zelf" — en thuis
+    // speelde de gsm zo de cd-kopie terwijl de LP gekozen was (Saber, 30-11-2026, Trentemøller "Moan").
+    ..versieVoor = ((p) => speelPadHier(gekozen: library.speelPadVoor(p), kopieVan: kopieVan(p), thuis: pcThuis()))
     // Tapping a track while a speaker has the music sends the queue THERE. Without this the phone
     // started playing it out loud while the KEF carried on with the old queue — which is what
     // "I pressed the next song and it came out of the phone" was.
@@ -1179,8 +1209,8 @@ Future<void> main() async {
   player.onKlaarzetten = (url) => unawaited(_zetKlaar(url));
   // Wat er in een kopie op het toestel zit. Dezelfde volgorde als de resolver hierboven. Sinds 27-10-2026 kan ook een
   // offline bewaarde kopie omgezet zijn (cd-kwaliteit, "Offline bewaren in"). Zie `OfflineTrack.grens`.
-  player.kopieGrens =
-      (path) => offline.localFor(path) != null ? offline.grensVoor(path) : vooruit.grensVoor(path);
+  player.kopieGrens = (path) =>
+      kopieVoor(path) != null ? offline.grensVoor(library.ankerVoor(path)) : vooruit.grensVoor(path);
   // Gelijk volume: de versterking per nummer (luidheid_winkel.dart `bijstellingVoorNummer`). Op het
   // Track, niet op de bron: offline, vooruit en gestreamd krijgen dezelfde dB.
   player.luidheidVoor = (Track t,
@@ -16428,7 +16458,9 @@ List<Plaatversie> plaatversies(List<Track> nummers, List<VersieInfo> Function(Tr
         kwaliteit: {
           for (final x in e.value)
             if (x.versie.track.bitsPerSample > 0 && x.versie.track.sampleRate > 0)
-              depthRateLabel(sampleRate: x.versie.track.sampleRate, bitsPerSample: x.versie.track.bitsPerSample),
+              depthRateLabel(
+                  sampleRate: x.versie.track.sampleRate,
+                  bitsPerSample: toonBitsVoor(x.versie.track.path, x.versie.track.bitsPerSample)),
         },
         leden: e.value,
       ),
@@ -16473,7 +16505,8 @@ String? enkeleVersieZin(List<Track> nummers, List<VersieInfo> Function(Track) ve
     for (final t in enkel)
       [
         t.ext.toUpperCase(),
-        if (t.bitsPerSample > 0 && t.sampleRate > 0) depthRateLabel(sampleRate: t.sampleRate, bitsPerSample: t.bitsPerSample),
+        if (t.bitsPerSample > 0 && t.sampleRate > 0)
+          depthRateLabel(sampleRate: t.sampleRate, bitsPerSample: toonBitsVoor(t.path, t.bitsPerSample)),
       ].join(' '),
   }.toList();
   final wat = soorten.length <= 3 ? ' (${soorten.join(', ')})' : '';
@@ -30664,8 +30697,10 @@ Quality _stroomKwaliteit(Speelbron p, Track t) {
   // Een zone op afstand: wat dat toestel ontvangt, weet het zelf; hier geldt het bestand.
   final g = p is PlayerStore ? p.stroomGrens : null;
   if (g == null) return _trackQuality(t);
-  // Een grens zonder diepte laat de diepte van het bestand staan; zo schrijft `metStand` hem ook.
-  final bits = g.bits > 0 ? g.bits : t.bitsPerSample;
+  // Een grens zonder diepte laat de diepte van het bestand staan; zo schrijft `metStand` hem ook. Die van het bestand
+  // zoals het echt is ([toonBitsVoor]): een 24-bit opname in een 32-bit bestand heet ook onderweg 24, niet 32.
+  final echt = toonBitsVoor(t.path, t.bitsPerSample);
+  final bits = g.bits > 0 && g.bits < echt ? g.bits : echt;
   return Quality(
     'FLAC · ${depthRateLabel(sampleRate: g.rate, bitsPerSample: bits)}',
     isHiRes(sampleRate: g.rate, bitsPerSample: bits) ? QTier.hires : QTier.lossless,
@@ -30703,9 +30738,11 @@ Quality _trackQuality(Track t) {
     final o = gemeten(t.path);
     final echtHiRes = isHiRes(sampleRate: t.sampleRate, bitsPerSample: t.bitsPerSample) &&
         !(o?.isNep ?? false);
+    // En de diepte zoals het bestand echt is ([toonBits]). Saber, 30-11-2026, bij een vinylrip "FLAC · 32/384" waarvan
+    // alleen de fades 32 bit gebruiken: "toon enkel wat het echt is" — dus "FLAC · 24/384".
     return Quality(
       '${t.isFlac ? "FLAC" : t.ext.toUpperCase()} · '
-      '${depthRateLabel(sampleRate: t.sampleRate, bitsPerSample: t.bitsPerSample)}',
+      '${depthRateLabel(sampleRate: t.sampleRate, bitsPerSample: toonBits(o, t.bitsPerSample))}',
       echtHiRes ? QTier.hires : QTier.lossless,
     );
   }

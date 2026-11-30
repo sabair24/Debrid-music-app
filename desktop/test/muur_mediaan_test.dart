@@ -174,7 +174,7 @@ void main() {
     test('de veger meet opnieuw wat de mediaan mist, en meldt een tegengesproken studio', () {
       final v = bron('lib/echtheid_veger.dart');
       expect(v, contains('    return o == null || _mistIets(o, t);'));
-      expect(v, contains('      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample);'));
+      expect(v, contains('      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample) || o.mistKern(t.bitsPerSample);'));
       expect(v, contains('        final vers = moetVersGemeten(t.path) || (oud != null && _mistIets(oud, t));\n'));
       expect(v, contains('          } else if (studioTegengesproken(o)) {\n            final weg = bijTegengesprokenStudio;\n'));
     });

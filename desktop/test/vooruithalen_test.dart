@@ -115,7 +115,7 @@ void main() {
 
     test('DE VAL: main.dart speelt een vooruitgehaald nummer van de telefoon', () {
       final main = bron('lib/main.dart');
-      staatErin(main, 'offline.localFor(path) ?? vooruit.localFor(path)',
+      staatErin(main, 'kopieVoor(path) ?? vooruit.localFor(path)',
           'anders wordt het wel gehaald, maar nooit gespeeld');
       staatErin(main, "OfflineStore(map: 'vooruit', indexNaam: 'vooruit.json')",
           'in je eigen offline-lijst hoort het niet');
@@ -133,7 +133,7 @@ void main() {
       staatErin(main, 'final nu = huidigPad;', 'en het stoppen bij een stroom ook');
       final speler = bron('lib/player.dart');
       staatErin(speler, 'String speelPadVan(String path) => _speelPad(path);', 'dezelfde keuze als bij het openen');
-      staatErin(speler, 'final url = mediaResolver(_speelPad(path));', 'het openen zoekt onder dat pad');
+      staatErin(speler, 'final speelPad = _speelPad(path);\n    final url = mediaResolver(speelPad);', 'het openen zoekt onder dat pad');
     });
   });
 }

@@ -89,6 +89,11 @@ class Echtheidsoordeel {
   /// dat meer dan cd belooft. Onwaar bij een oordeel van vóór 26-11-2026: dat meet de veger opnieuw ([mistMediaan]).
   final bool mediaan;
 
+  /// Of [gebruikteBits] de diepte is die het grootste deel van het nummer gebruikt ([kernBits]), en niet die over alle
+  /// samples samen. Onwaar bij een oordeel van vóór 30-11-2026: een bestand van meer dan 24 bits meet de veger dan
+  /// opnieuw ([mistKern]).
+  final bool kern;
+
   /// Waarmee een ANDERE kopie van dezelfde opname bewees dat deze afgekapt is ([bewezenDoor]): "je cd loopt door tot
   /// 21,3 kHz", "precies 1024 monsters achter je cd". Null als alleen deze meting sprak.
   final String? bewijs;
@@ -106,6 +111,7 @@ class Echtheidsoordeel {
     this.bewijs,
     this.spiegel,
     this.mediaan = false,
+    this.kern = false,
   });
 
   /// Dit oordeel, maar afgekapt — bewezen door een andere kopie van dezelfde opname ([bewijs]).
@@ -128,6 +134,7 @@ class Echtheidsoordeel {
         bewijs: bewijs,
         spiegel: spiegel,
         mediaan: mediaan,
+        kern: kern,
       );
 
   /// Alleen wat BEWEZEN is telt. `onbekend` is nadrukkelijk geen "nep" — zie [isOnbekend].
@@ -161,6 +168,7 @@ class Echtheidsoordeel {
         if (bewijs != null) 'bewijs': bewijs,
         if (spiegel != null) 'spiegel': spiegel,
         if (mediaan) 'med': true,
+        if (kern) 'kern': true,
       };
 
   /// Null voor rommel én voor een oordeel van een oudere meting ([echtheidsVersie]): dat wordt dan
@@ -192,6 +200,7 @@ class Echtheidsoordeel {
       bewijs: j['bewijs'] as String?,
       spiegel: (j['spiegel'] as num?)?.toDouble(),
       mediaan: j['med'] == true,
+      kern: j['kern'] == true,
     );
   }
 
@@ -202,6 +211,10 @@ class Echtheidsoordeel {
   /// 26-11-2026 — dan meet de veger opnieuw ([mediaanNodig]).
   bool mistMediaan(int kopSampleRate, int kopBits) =>
       mediaanNodig(kopSampleRate: kopSampleRate, kopBits: kopBits) && !mediaan && !isOnbekend;
+
+  /// Een bestand van meer dan 24 bits waarvan de diepte nog over alle samples samen gemeten is ([kern]): één bewerkt
+  /// sample telde dan al. Dan meet de veger opnieuw — op de 10 van "32 bit" in Sabers bibliotheek bleek de helft 24.
+  bool mistKern(int kopBits) => kopBits > 24 && (gebruikteBits ?? 0) > 24 && !kern;
 
   /// Opgeschaald vanaf 44,1 kHz volgens de spiegeltest (en niet om een andere reden nep).
   bool get gespiegeld => (spiegel ?? 0) >= kSpiegelOpgeschaald;
@@ -227,6 +240,38 @@ int gebruikteBitsVan(Int32List samples) {
     nullenAchteraan++;
   }
   return 32 - nullenAchteraan;
+}
+
+/// De diepte die het grootste deel van het nummer gebruikt: de mediaan van [dieptes] (de diepte per seconde, zoals
+/// [gebruikteBitsVan] hem over die seconde rekent; 0 is stilte en telt niet mee). Valt die niet tussen 16 en
+/// [overAlles] (de diepte over alle samples samen), dan blijft het [overAlles].
+///
+/// **Waarom (Saber, 30-11-2026, bij een vinylrip van Cutting Crew "(I Just) Died In Your Arms" die als "FLAC · 32/384"
+/// in Nu speelt stond: "toon enkel wat het echt is").** Over alle samples samen telt één bewerkt sample al. De fades
+/// en de weggepoetste tikken van die rip zijn in 32 bit gerekend, maar 226 van de 280 seconden hebben acht lege bits
+/// onderaan: de opname zelf is 24 bit. Gemeten op de tien bestanden in de bibliotheek die "32 bit" heetten:
+/// - vijf gebruiken elke seconde alle 32 bits (Tasmin Archer, Bruno Mars, Gala, Foreigner, Fleetwood Mac);
+/// - vijf zijn 24 bit met 32 alleen waar bewerkt, in 78 tot 98 % van de seconden 24 (Cutting Crew, Alannah Myles,
+///   Cock Robin, Ed Sheeran, Captain Jack).
+///
+/// **Alleen omlaag, en nooit tot 16 of minder.** Wat op 16 uitkomt, is [Bitdiepte.opgeblazen]: dat oordeel blijft
+/// bij de diepte over alle samples, zoals het op 110 nepbestanden geijkt is.
+int kernBits(List<int> dieptes, int overAlles) {
+  final s = [for (final d in dieptes) if (d > 0) d]..sort();
+  if (s.isEmpty) return overAlles;
+  // Minstens de helft van de seconden heeft niet meer nodig dan dit.
+  final kern = s[(s.length + 1) ~/ 2 - 1];
+  return kern > 16 && kern < overAlles ? kern : overAlles;
+}
+
+/// De bitdiepte om te tonen: die uit de kop, of minder als de meting zegt dat de onderste bits opvulling zijn
+/// ([kernBits]). Dus "24/384" en niet "32/384" bij een 24-bit opname in een 32-bit bestand.
+///
+/// Een opgeblazen bestand (16 bits in een jas van 24) houdt hier zijn kop. Dat het er 16 zijn, zegt het amber merk
+/// ernaast al ([echteResolutie]), en zo hoort het ook: dat is nep, dit is alleen een te grote doos.
+int toonBits(Echtheidsoordeel? o, int kopBits) {
+  final g = o?.gebruikteBits;
+  return g != null && g > 16 && g < kopBits ? g : kopBits;
 }
 
 // ── De volle meting (20-10-2026) ───────────────────────────────────────────
@@ -403,6 +448,8 @@ Echtheidsoordeel oordeelVol({
   required int nietNulSamples,
   Integriteit integriteit = Integriteit.onbekend,
   double? spiegel,
+  // [gebruikteBits] is de diepte van het grootste deel van het nummer ([kernBits]), niet die over alle samples.
+  bool kern = false,
 }) {
   final sr = s.sampleRate;
   final nyq = sr / 2;
@@ -478,6 +525,7 @@ Echtheidsoordeel oordeelVol({
     ultraDb: ultra,
     spiegel: spiegel,
     mediaan: m != null,
+    kern: kern,
   );
 }
 
@@ -575,11 +623,13 @@ String? echteResolutie(Echtheidsoordeel o, {required int kopSampleRate, required
     return 'tot ${(hz / 1000).toStringAsFixed(1).replaceAll('.', ',')} kHz';
   }
   final w = echteWaarden(o, kopSampleRate: kopSampleRate, kopBits: kopBits);
+  // Wat de badge ernaast al toont: opvulling ([toonBits]) zet hij zelf recht, dat is geen tegenspraak.
+  final badge = toonBits(o, kopBits);
   // Vermoedelijk: met een vraagteken, want het kan ook de master zijn. Pas als niets harders iets zegt.
-  if (o.band == Bandbreedte.vermoedelijk && hz != null && w.rate == kopSampleRate && w.bits == kopBits) {
+  if (o.band == Bandbreedte.vermoedelijk && hz != null && w.rate == kopSampleRate && w.bits == badge) {
     return 'tot ${(hz / 1000).toStringAsFixed(1).replaceAll('.', ',')} kHz?';
   }
-  if (w.rate == kopSampleRate && w.bits == kopBits) return null;
+  if (w.rate == kopSampleRate && w.bits == badge) return null;
   // Dezelfde notatie als de badge ernaast, uit dezelfde functie. Een eigen kopie zou hier `16/44,1`
   // kunnen gaan schrijven terwijl de badge `16/44` zegt, en dan lezen ze als twee verschillende
   // soorten getallen over hetzelfde bestand.
@@ -617,7 +667,9 @@ EchteResolutie echteWaarden(Echtheidsoordeel? o,
   final bits = kopBits > 0 ? kopBits : 16;
   final rate = kopSampleRate > 0 ? kopSampleRate : 44100;
   if (o == null) return (bits: bits, rate: rate, uitLossy: false);
-  final gemeten = o.bits == Bitdiepte.opgeblazen ? (o.gebruikteBits ?? 16) : bits;
+  // Opvulling telt niet ([toonBits]): een 24-bit opname in een 32-bit bestand weegt als 24, niet zwaarder dan een
+  // echte 24-bit kopie van dezelfde bemonstering.
+  final gemeten = o.bits == Bitdiepte.opgeblazen ? (o.gebruikteBits ?? 16) : toonBits(o, bits);
   final hz = o.afkapHz;
   if (o.band == Bandbreedte.afgekapt && hz != null) {
     return (bits: math.min(gemeten, 16), rate: (2 * hz).round(), uitLossy: true);

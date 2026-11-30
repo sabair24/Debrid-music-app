@@ -140,6 +140,8 @@ void main() {
     expect(v['p'], 'LP 1996');
     expect(v['v'], 1830);
     expect(snap.trackById[v['id']]?.path, vinyl1, reason: 'speelbaar onder een eigen id, via /stream/');
+    expect(lib.ankerVoor(vinyl1), anker1, reason: 'van een versie terug naar haar nummer (kopie_versie.dart)');
+    expect(lib.ankerVoor(anker1), anker1);
     expect(dto.versies!['s'], 'cd');
     expect(dto.versies!.containsKey('kies'), isFalse);
     final etag = snap.etag;
@@ -160,6 +162,17 @@ void main() {
     expect(gsm.trackByPath(vs.last.track.path)?.sampleRate, 96000);
     expect(soortVoor(vs.last.track.path)?.soort, Kopiesoort.vinyl, reason: 'het label naast de kwaliteit in Nu speelt');
     expect(gsm.nieuweVersies().single.label, 'vinyl LP 1996');
+    // Een kopie op de gsm staat onder het nummer, ook als ze de LP draagt (kopie_versie.dart, Trentemøller "Moan").
+    expect(gsm.ankerVoor(vs.last.track.path), t.path);
+    expect(gsm.ankerVoor(t.path), t.path);
+    expect(gsm.ankerVoor('http://pc.invalid/stream/onbekend.flac'), 'http://pc.invalid/stream/onbekend.flac');
+    // Verdwijnt de versie op de pc, dan hoort ze hier ook nergens meer bij.
+    final zonder = jsonDecode(utf8.decode(na.json)) as Map<String, dynamic>;
+    for (final d in zonder['tracks'] as List) {
+      (d as Map).remove('versies');
+    }
+    expect(gsm.adoptMirror(zonder), isTrue);
+    expect(gsm.ankerVoor(vs.last.track.path), vs.last.track.path);
   });
 
   test('het blok op de albumpagina: per soort, met hoeveel nummers', () async {

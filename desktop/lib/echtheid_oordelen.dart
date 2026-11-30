@@ -68,6 +68,10 @@ Future<void> _bewaar() async {
 /// Wat er van dit bestand gemeten is, of null als het nooit gemeten is.
 Echtheidsoordeel? gemeten(String pad) => _oordelen[_sleutel(pad)];
 
+/// De bitdiepte die je van dit bestand te zien krijgt ([toonBits]): die uit de kop, of de gemeten als de rest opvulling
+/// is — "24/384" in plaats van "32/384". Alleen voor wat je leest; spelen en omzetten gaan op de kop.
+int toonBitsVoor(String pad, int kopBits) => toonBits(gemeten(pad), kopBits);
+
 /// Alleen wat BEWEZEN is. Een ongemeten of onbeoordeelbaar bestand is nadrukkelijk niet nep — anders
 /// zou het draaien van een veegbeurt de halve bibliotheek herordenen.
 bool bewezenNep(String pad) => _oordelen[_sleutel(pad)]?.isNep ?? false;

@@ -150,7 +150,7 @@ void main() {
       final v = bron('lib/echtheid_veger.dart');
       expect(v, contains('        for (final t in library.metVersies)\n'));
       expect(v, contains('    return o == null || _mistIets(o, t);'));
-      expect(v, contains('      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample);'));
+      expect(v, contains('      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample) || o.mistKern(t.bitsPerSample);'));
       expect(v, contains('        if (!_moetMeten(t) || _isGeblokkeerd(t.path) || !File(t.path).existsSync()) continue;'));
       expect(v, contains('            if (weg != null) await weg(t, o);'));
     });
