@@ -41,7 +41,7 @@ import 'keuring.dart' show Heelheid, kwaliteitZin;
 import 'wavpack_kop.dart' show readWvKop;
 import 'tidal.dart' show TidalTrack;
 import 'tidal_beter.dart' show TidalBeterUitslag, TidalMinstens, tidalMinstens;
-import 'studio_op_tidal.dart' show StudioOpTidal, kGeenStudioOpTidal;
+import 'studio_op_tidal.dart' show GeenStudioGeheugen, StudioOpTidal, kGeenStudioOpTidal;
 import 'torrent_hires.dart';
 import 'torrent_beter.dart' show TorrentJacht;
 import 'twijfel.dart';
@@ -1365,6 +1365,16 @@ class DownloadJob {
 }
 
 /// Streams TorBox + Soulseek downloads into the music library (with progress), then rescans.
+/// Kan deze kandidaat uit een zoeklijst alleen een studio zijn (24 bit, geen vinylrip)? Zulke haalt de jacht niet voor
+/// een nummer waarvan TIDAL alleen cd heeft ([DownloadManager.geenStudioOfficieel]). Meldt de uploader de diepte niet,
+/// dan zegt pas het bestand het — en vangt de controle bij binnenkomst hem ([DownloadManager.geenStudioVolgensTidal]).
+bool alleenStudio(SoulseekFile k) =>
+    kanSoortZijn(Kopiesoort.studio, bronpad: k.filename, bits: k.bitDepth ?? 0, hz: k.sampleRate ?? 0) == true;
+
+/// Een tweede keuze voor dezelfde twijfelkopie terwijl de eerste nog bezig is (Bewaren kopieert 160 MB in vijf
+/// seconden). Op 30-11-2026 gaf een tweede tik op Bewaren twee bit-gelijke versies: "My Generation (2)".
+const kTwijfelAlBezig = 'Even geduld — de app is al bezig met deze kopie';
+
 class DownloadManager extends ChangeNotifier {
   /// Wat de luisteraars samen kosten, in haper.log als het traag is (28-10-2026). Zie haperlog.dart.
   @override
@@ -2271,6 +2281,41 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// Welke nummers volgens TIDAL geen studio hebben ([GeenStudioGeheugen]); gezet door main.dart op de pc met tidaler.
+  GeenStudioGeheugen? geenStudio;
+
+  /// Is het beste dat TIDAL van het nummer op een pad heeft cd-kwaliteit (tidal_beter.dart, de TIDAL-ronde)? Gezet door
+  /// main.dart.
+  bool Function(String pad)? tidalAlleenCd;
+
+  /// Bestaat er volgens TIDAL officieel geen studio van het nummer op [pad] (of van het nummer waar [pad] een versie
+  /// van is)? Uit de TIDAL-ronde of uit een eerder antwoord ([geenStudio]). Niets weten is geen bewijs: dan onwaar.
+  bool geenStudioOfficieel(String pad) {
+    final p = versies.ankerVan(pad) ?? pad;
+    return (tidalAlleenCd?.call(p) ?? false) || (geenStudio?.geldt(p) ?? false);
+  }
+
+  /// TIDAL zei net dat er van het nummer op [pad] geen studio bestaat: onthouden, zodat de jacht er geen meer haalt.
+  void onthoudGeenStudio(String pad) {
+    final g = geenStudio;
+    if (g == null) return;
+    g.zet(versies.ankerVan(pad) ?? pad);
+    unawaited(g.bewaar());
+  }
+
+  /// Haalt uit [beter] wat alleen een studio kan zijn ([alleenStudio]) als TIDAL van het nummer op [pad] alleen cd
+  /// heeft ([geenStudioOfficieel]): die zou de controle bij binnenkomst, Kiezen of de nakijker toch weggooien. Een
+  /// vinylrip of een cd-kopie blijft. Burning Heart: zes uploaders met dezelfde 24/48 op één ochtend (30-11-2026).
+  @visibleForTesting
+  void laatStudioWeg(String pad, String naam, List<SoulseekFile> beter) {
+    if (beter.isEmpty || !geenStudioOfficieel(pad)) return;
+    final voor = beter.length;
+    beter.removeWhere(alleenStudio);
+    if (beter.length < voor) {
+      _log.line('"$naam": ${voor - beter.length} studiokandidaten overgeslagen — $kGeenStudioOpTidal');
+    }
+  }
+
   /// De twijfelgevallen (twijfel.dart); gezet door main.dart op de pc. Null: er wordt niets bewaard, en een twijfel is
   /// "een andere opname" zoals voorheen.
   Twijfellijst? twijfel;
@@ -2344,6 +2389,25 @@ class DownloadManager extends ChangeNotifier {
       nietGevraagd?.call();
       await _discardStaged(staged.path);
       return true;
+    }
+    // Een "studio" die officieel niet bestaat (TIDAL heeft deze opname alleen in cd-kwaliteit): niet vragen. Bewaarde je
+    // hem, dan gooide de nakijker hem toch weg ([StudioNakijker]) — Bocelli "Con te partirò" vier minuten na Bewaren
+    // (Saber, 30-11-2026: "ja inderdaad doe maar"). Het geluid onthouden: een andere uploader met dezelfde rip ook niet.
+    if (plan.soort == Kopiesoort.studio) {
+      final eigen = gezag == null ? readFlacTags(File(bestaand)) : null;
+      final geen = await geenStudioVolgensTidal(staged,
+          artiest: gezag?.artist ?? eigen?.artist ?? '', titel: gezag?.title ?? eigen?.title ?? '');
+      if (geen != null) {
+        _log.line('   $bron: twijfel ($s) voor "$naam", maar $geen — niet gevraagd, weggegooid');
+        onthoudGeenStudio(bestaand);
+        if (md5 != null && gezag != null) {
+          lijst.onthoudNeeGeluid(gezag.artist, gezag.title, md5);
+          await lijst.bewaar();
+        }
+        nietGevraagd?.call();
+        await _discardStaged(staged.path);
+        return true;
+      }
     }
     final kop = readFlacTags(staged);
     final soort = soortVan(staged.path).toUpperCase();
@@ -2422,6 +2486,31 @@ class DownloadManager extends ChangeNotifier {
   /// bewaren, in een eigen versiemap; je nummer blijft. Met [standaard] speelt de nieuwe voortaan voor dit nummer — of
   /// wordt hij zelf het nummer, als hij hoger staat (een echte studiokopie voor je cd).
   Future<String> vervangDoorTwijfel(String pad,
+          {String? behalveLezer, String? behalveZone, bool alsVersie = false, bool standaard = false}) =>
+      _eenTegelijk(
+          pad,
+          () => _vervangDoorTwijfelNu(pad,
+              behalveLezer: behalveLezer, behalveZone: behalveZone, alsVersie: alsVersie, standaard: standaard));
+
+  /// De twijfelkopieën waar nu een keuze voor loopt (Bewaren, Vervangen, Weg…).
+  final Set<String> _twijfelBezig = {};
+
+  /// Eén keuze tegelijk per twijfelkopie: een tweede ([kTwijfelAlBezig]) terwijl de eerste nog kopieert, zag de kopie
+  /// nog in de lijst en op schijf staan, en bewaarde hem nog eens — van een tweede tik, of van een tweede toestel.
+  Future<String> _eenTegelijk(String pad, Future<String> Function() doe) async {
+    final k = pad.replaceAll('\\', '/').toLowerCase();
+    if (!_twijfelBezig.add(k)) {
+      _log.line('"${baseName(pad)}": nog een keuze voor deze kopie terwijl de vorige bezig is — genegeerd');
+      return kTwijfelAlBezig;
+    }
+    try {
+      return await doe();
+    } finally {
+      _twijfelBezig.remove(k);
+    }
+  }
+
+  Future<String> _vervangDoorTwijfelNu(String pad,
       {String? behalveLezer, String? behalveZone, bool alsVersie = false, bool standaard = false}) async {
     final lijst = twijfel;
     final g = lijst?.van(pad);
@@ -2432,6 +2521,10 @@ class DownloadManager extends ChangeNotifier {
       await lijst.bewaar();
       return 'De twijfelkopie staat er niet meer';
     }
+    // Een "studio" die officieel niet bestaat (TIDAL heeft deze opname alleen in cd-kwaliteit): niet bewaren — de
+    // nakijker gooide hem anders straks toch weg ([StudioNakijker]; Saber, 30-11-2026: "ja inderdaad doe maar"). Dat telt
+    // niet als keuze: een vinylrip mag daarna nog gevraagd worden.
+    if (await _geenStudioVoorTwijfel(pad, g) case final geen?) return _weigerZonderStudio(pad, g, lijst, geen);
     // Je kiest (Bewaren of Vervangen): daarna vraagt Kiezen voor dit nummer niets meer, wat er ook uitkomt (Saber,
     // 28-11-2026: "Nooit meer vragen"). Weg telt niet: dan zoekt de app juist verder.
     final gekozenTags = g.gezag == null ? readTags(File(pad)) : TrackTags.fromJson(g.gezag!);
@@ -2501,6 +2594,49 @@ class DownloadManager extends ChangeNotifier {
     return g.soort == null
         ? 'Vervangen door ${g.kwaliteit} — je vorige kopie staat in _dubbel'
         : 'Gehouden: ${g.soort!.naam} (${g.kwaliteit}) — je vorige kopie staat in _dubbel';
+  }
+
+  /// Waarom de twijfelkopie [g] volgens TIDAL geen studio kan zijn ([geenStudioVolgensTidal]), of null — ook als hij
+  /// geen studio is (cd, vinyl, een "studio" die een vinylrip blijkt) of als TIDAL het niet weet.
+  Future<String?> _geenStudioVoorTwijfel(String pad, Twijfelgeval g) async {
+    final f = File(g.kandidaat);
+    final kop = readFlacTags(f);
+    // Alleen 24 bit kan een studio zijn ([kopiesoortVan]); dan pas de nultoets en het vinylspoor, zoals bij het bewaren.
+    if (kop == null || kop.bitsPerSample < 24) return null;
+    await bereidNultoets(f.path, pad, log: (z) => _log.line('   $z'));
+    await merkVinylspoor(f.path, pad, g.bronpad ?? g.bron, log: _log.line);
+    if (versieplanVoor(f, pad, g.bronpad ?? g.bron).soort != Kopiesoort.studio) return null;
+    final gezag = g.gezag == null ? readTags(File(pad)) : TrackTags.fromJson(g.gezag!);
+    return geenStudioVolgensTidal(f, artiest: gezag?.artist ?? '', titel: gezag?.title ?? '');
+  }
+
+  /// Bewaren of Vervangen geweigerd omdat TIDAL alleen cd heeft ([geen]). Zoals Weg…: de kopie naar de prullenbak, en
+  /// hij komt niet terug (grootte en geluid) — maar het is geen keuze ([Twijfellijst.gekozen]).
+  Future<String> _weigerZonderStudio(String pad, Twijfelgeval g, Twijfellijst lijst, String geen) async {
+    final gezag = g.gezag == null ? readTags(File(pad)) : TrackTags.fromJson(g.gezag!);
+    lijst.verwijder(pad, nee: true); // onthoudt ook het geluid
+    await lijst.bewaar();
+    onthoudGeenStudio(pad);
+    await _kandidaatWeg(g.kandidaat);
+    final naam = gezag == null ? baseName(pad) : '${gezag.artist} — ${gezag.title}';
+    _log.line('"$naam": twijfelkopie niet bewaard (${g.bron}, ${g.kwaliteit}) — $geen; je eigen kopie blijft');
+    return 'Niet bewaard: TIDAL heeft deze opname alleen in cd-kwaliteit, dus een echte studio ervan bestaat niet. '
+        'Je eigen kopie blijft.';
+  }
+
+  /// Een twijfelkopie naar de prullenbak (waar die er is), anders weg.
+  Future<void> _kandidaatWeg(String kandidaat) async {
+    var weg = false;
+    if (heeftPrullenbak) {
+      try {
+        weg = (await prullenbak([kandidaat])).contains(kandidaat);
+      } catch (_) {}
+    }
+    if (!weg) {
+      try {
+        await File(kandidaat).delete();
+      } catch (_) {}
+    }
   }
 
   Future<String> _bewaarTwijfelAlsVersie(String pad, Twijfelgeval g, Twijfellijst lijst,
@@ -2607,22 +2743,14 @@ class DownloadManager extends ChangeNotifier {
 
   /// "Weggooien" uit het twijfelmenu: de twijfelkopie naar de prullenbak (waar die er is), en dezelfde kandidaat komt
   /// niet terug ([Twijfellijst.afgewezen]).
-  Future<String> gooiTwijfelWeg(String pad) async {
+  Future<String> gooiTwijfelWeg(String pad) => _eenTegelijk(pad, () => _gooiTwijfelWegNu(pad));
+
+  Future<String> _gooiTwijfelWegNu(String pad) async {
     final lijst = twijfel;
     final g = lijst?.verwijder(pad, nee: true);
     if (lijst == null || g == null) return 'Er wacht geen twijfelkopie meer voor dit nummer';
     await lijst.bewaar();
-    var weg = false;
-    if (heeftPrullenbak) {
-      try {
-        weg = (await prullenbak([g.kandidaat])).contains(g.kandidaat);
-      } catch (_) {}
-    }
-    if (!weg) {
-      try {
-        await File(g.kandidaat).delete();
-      } catch (_) {}
-    }
+    await _kandidaatWeg(g.kandidaat);
     _log.line('"${baseName(pad)}": ${g.soort == null ? 'twijfelkopie' : '${g.soort!.naam}-kopie'} weggegooid (${g.bron}) — je eigen kopie blijft');
     // Gevraagd: de vraag blijft staan en zoekt meteen de volgende (Saber, 25-10-2026: "weg → volgende zoeken").
     final v = g.soort == null ? null : soortvragen?.van(pad);
@@ -4770,6 +4898,7 @@ class DownloadManager extends ChangeNotifier {
           artiest: gezag?.artist ?? eigen?.artist ?? '', titel: gezag?.title ?? eigen?.title ?? '');
       if (geen != null) {
         _log.line('   $bron: "$naam" — $geen — weggegooid');
+        onthoudGeenStudio(plan.anker);
         if (inJacht) {
           jacht.value = jacht.value.met(weggegooid: jacht.value.weggegooid + 1, regel: 'Bij $bron: $geen — weggegooid.');
         }
@@ -6256,6 +6385,7 @@ class DownloadManager extends ChangeNotifier {
               !(jachten?.isAfgewezen(t.path, k.username, k.size) ?? false))
             k
       ];
+      laatStudioWeg(t.path, naam, beter);
       if (beter.isEmpty) {
         _log.line('"$naam": geen betere kopie dan wat je hebt');
         continue;
@@ -6363,6 +6493,7 @@ class DownloadManager extends ChangeNotifier {
               !jachten.isAfgewezen(t.path, k.username, k.size))
             k
       ];
+      laatStudioWeg(t.path, '${t.artist} — ${t.title}', beter);
       if (beter.isEmpty) continue;
       final job = DownloadJob('${t.artist} — ${t.title}')
         ..authority = gezagVoor?.call(t) ??
@@ -7174,7 +7305,10 @@ class DownloadManager extends ChangeNotifier {
     final soort = versieplanVoor(staged, v.pad, bronpad).soort;
     if (soort != v.soort) return weg(nepStudioZin(staged) ?? 'geen ${v.soort.voluit} maar ${soort?.voluit ?? kwaliteitZin(kwaliteitVan(staged))}');
     if (soort == Kopiesoort.studio) {
-      if (await geenStudioVolgensTidal(staged, artiest: v.artiest, titel: v.titel) case final geen?) return weg(geen);
+      if (await geenStudioVolgensTidal(staged, artiest: v.artiest, titel: v.titel) case final geen?) {
+        onthoudGeenStudio(v.pad);
+        return weg(geen);
+      }
     }
     // Bit voor bit wat je al hebt, van een andere uploader en onder een andere naam: die voegt niets toe (Saber,
     // 26-10-2026, bij All Saints: "Ik heb 2 cd kwaliteit").

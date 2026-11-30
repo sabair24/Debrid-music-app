@@ -178,7 +178,8 @@ void main() {
       final o = bron('lib/online.dart');
       expect(o, contains('      return await vraag(artiest, titel, sec) == StudioOpTidal.alleenCd ? kGeenStudioOpTidal : null;\n'));
       expect(o, contains('    if (plan.soort == Kopiesoort.studio) {\n      final eigen = gezag == null ? readFlacTags(File(plan.anker)) : null;\n'));
-      expect(o, contains('      if (await geenStudioVolgensTidal(staged, artiest: v.artiest, titel: v.titel) case final geen?) return weg(geen);\n'));
+      expect(o, contains('      if (await geenStudioVolgensTidal(staged, artiest: v.artiest, titel: v.titel) case final geen?) {\n'
+          '        onthoudGeenStudio(v.pad);\n        return weg(geen);\n'));
     });
 
     test('de pc zet de vraag en de nakijker, en gooit alleen een studioversie weg naast een nummer dat er nog is', () {

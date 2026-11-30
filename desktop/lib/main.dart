@@ -3453,6 +3453,13 @@ Future<void> main() async {
       // de app controleren via qobuz en tidal of dit daadwerkelijk studio bestaat". Qobuz laat geen app binnen.
       final studioVraag = studioOpTidalVraag(zoek: (vraag) => tidalHulpUitvoer([vraag, '20']));
       DownloadManager.studioOpTidalVraag = studioVraag;
+      // Wat TIDAL zei, ook voor de jacht: geen "studio" meer halen van een opname die TIDAL alleen in cd-kwaliteit heeft
+      // (Saber, 30-11-2026, bij Burning Heart: "ja inderdaad doe maar") — uit de TIDAL-ronde en uit elk eerder antwoord.
+      final geenStudio = GeenStudioGeheugen('$appDir${Platform.pathSeparator}geen_studio.json');
+      unawaited(geenStudio.laad());
+      downloads.geenStudio = geenStudio;
+      final tidalBeterGeheugen = tidalGeheugen;
+      downloads.tidalAlleenCd = (pad) => tidalBeterGeheugen.hoogsteVan(pad) == TidalKwaliteit.cd;
       final studioNakijker = StudioNakijker(
         bestand: '$appDir${Platform.pathSeparator}studio_op_tidal.json',
         teKijken: () sync* {
@@ -3465,6 +3472,7 @@ Future<void> main() async {
         },
         vraag: studioVraag,
         weg: (s) async {
+          downloads.onthoudGeenStudio(s.anker);
           final anker = library.tracks.where((x) => x.path.toLowerCase() == s.anker.toLowerCase()).firstOrNull;
           if (anker == null || !File(s.versie).existsSync()) return;
           final zin = await gooiVersieWeg(library, anker, s.versie);
@@ -15891,6 +15899,11 @@ ItemMenu _ontbrekendMenu(
 ///
 /// Een kopie die je zelf vroeg (studio, cd of vinyl, [TwijfelInfo.soort]): Beluisteren is A/B op dezelfde seconde
 /// ([PlayerStore.vergelijk]), Deze houden vervangt altijd, en Weg zoekt de volgende.
+/// De nummers waar op dit toestel net een keuze voor loopt (Bewaren, Vervangen, Weg…): een tweede tik wacht niet in de
+/// rij maar krijgt [kTwijfelAlBezig]. Bewaren kopieert seconden lang (160 MB), en zo stonden "My Generation" en
+/// "Rollin'" er op 30-11-2026 twee keer, bit voor bit gelijk. De pc weigert een tweede ook (`_eenTegelijk`).
+final Set<String> _twijfelKeuzeBezig = {};
+
 List<MenuRegel> _twijfelRegels(BuildContext context, Track t, TwijfelInfo tw) {
   final lib = context.read<LibraryStore>();
   final speler = context.read<PlayerStore>();
@@ -15899,7 +15912,7 @@ List<MenuRegel> _twijfelRegels(BuildContext context, Track t, TwijfelInfo tw) {
   final nav = Navigator.of(context);
   void toon(String zin) => melder?.showSnackBar(SnackBar(content: Text(zin)));
   final adres = dm != null ? dm.twijfel?.van(t.path)?.kandidaat : 'http://$kPcHost/kandidaat/${tw.id}.${tw.ext}';
-  Future<void> kies(String actie) async {
+  Future<void> kiesNu(String actie) async {
     // Tussendoor beluisterd ([TussendoorStand]): eerst stoppen, want de kopie die klinkt moet dicht voor houden of
     // weggooien; je eigen nummer gaat daarna verder, met je wachtrij (Saber, 26-10-2026).
     final stand = TussendoorStand.nu;
@@ -15939,6 +15952,15 @@ List<MenuRegel> _twijfelRegels(BuildContext context, Track t, TwijfelInfo tw) {
       if (los != null) await speler.heropenNaLoslaten(los);
       if (losStandaard != null) await speler.heropenNaLoslaten(losStandaard);
       if (laterVerder) speler.speelAf();
+    }
+  }
+
+  Future<void> kies(String actie) async {
+    if (!_twijfelKeuzeBezig.add(t.path)) return toon(kTwijfelAlBezig);
+    try {
+      await kiesNu(actie);
+    } finally {
+      _twijfelKeuzeBezig.remove(t.path);
     }
   }
 
