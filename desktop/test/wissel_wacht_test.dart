@@ -210,8 +210,13 @@ void main() {
       v.opAnker(anker('b', 300));
       fa.elapse(const Duration(milliseconds: 600));
       // 0,8 × (17 + 278 − de spoelmarge van 20) = 220.
-      expect(v.wisselWachtVoor('spk:kef'), closeTo(220, 2));
-      expect(log.where((r) => r.contains('wachten bij een wissel')).last, contains('waarvan 258 gesprongen'));
+      expect(v.wisselWachtVoor('spk:kef'), closeTo(220, 4));
+      // 278 − 20 = 258, op een milliseconde na: de klok van de volger loopt ook binnen fakeAsync echt door (CI 30-11-2026:
+      // "waarvan 257 gesprongen", lokaal onder last net zo).
+      final regel = log.where((r) => r.contains('wachten bij een wissel')).last;
+      final gesprongen = RegExp(r'waarvan (\d+) gesprongen').firstMatch(regel);
+      expect(gesprongen, isNotNull, reason: regel);
+      expect(int.parse(gesprongen!.group(1)!), closeTo(258, 3));
       // De volgende wissel begint weer bij nul: zonder sprong leert hij alleen wat hij dan meet.
       s
         ..t = _nr('c')
@@ -219,7 +224,7 @@ void main() {
       v.wisselWacht();
       v.opAnker(anker('c', 300));
       fa.elapse(const Duration(milliseconds: 600));
-      expect(v.wisselWachtVoor('spk:kef'), closeTo(228, 2), reason: '220 + 0,8 × 10, niet nog eens de sprong van b');
+      expect(v.wisselWachtVoor('spk:kef'), closeTo(228, 4), reason: '220 + 0,8 × 10, niet nog eens de sprong van b');
       expect(log.where((r) => r.contains('wachten bij een wissel')).last, isNot(contains('gesprongen')));
       v.stop(pauzeer: false);
       fa.flushTimers(flushPeriodicTimers: false);
@@ -247,7 +252,7 @@ void main() {
       v.opAnker(anker('b', 300));
       fa.elapse(const Duration(milliseconds: 600));
       // 0,8 × (10 + (500 − 20) + (200 − 20)) = 536.
-      expect(v.wisselWachtVoor('spk:kef'), closeTo(536, 2));
+      expect(v.wisselWachtVoor('spk:kef'), closeTo(536, 4));
       v.stop(pauzeer: false);
       fa.flushTimers(flushPeriodicTimers: false);
     });
