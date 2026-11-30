@@ -796,6 +796,24 @@ class Radiofoutpoort {
   }
 }
 
+/// Hoe lang een reden ([PlayerStore.verderOmdat]) bij de eerstvolgende wissel hoort: openen (ook een stroom over een
+/// traag netwerk) zit ruim daarbinnen; een reden die blijft hangen, mag geen latere tik van jou een naam geven.
+const kVerderGeldig = Duration(seconds: 15);
+
+/// De reden ([PlayerStore.verderOmdat]) die bij een wissel op [nu] hoort: alleen als hij er hoogstens [kVerderGeldig] eerder
+/// kwam.
+String? redenBijWissel(({String reden, DateTime op})? w, DateTime nu) =>
+    w != null && !nu.isBefore(w.op) && nu.difference(w.op) <= kVerderGeldig ? w.reden : null;
+
+/// De reden in schud.log als het volgende nummer van buiten de app kwam: de mediasessie van het toestel — een
+/// koptelefoon, de auto, het vergrendelscherm of de knoppen in de melding (`now_playing.dart`, `skipToNext`).
+const kVerderMediaknop = 'knop buiten de app (koptelefoon, auto, vergrendelscherm of melding)';
+
+/// De reden in schud.log als de pc niet te bereiken was en de speler doorging naar wat al op het toestel staat.
+const kVerderGeenPc = 'geen pc — door naar wat al op dit toestel staat';
+
+String _mmss(Duration d) => '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
 /// Wat er moet gebeuren als de speler zegt dat een nummer afgelopen is.
 enum NaHetEinde {
   /// Gewoon door naar het volgende.
@@ -1334,6 +1352,9 @@ class PlayerStore extends ChangeNotifier
   /// ([bijNummerVoorbij]), met waar het stond toen het begon.
   void _nieuwVoorDeTelling(Track? t) {
     final vorig = _telNummer;
+    final w = _waaromVerder;
+    _waaromVerder = null;
+    final waarom = redenBijWissel(w, DateTime.now());
     if (vorig != null) {
       bijNummerVoorbij?.call(vorig,
           plek: _telPlek,
@@ -1341,7 +1362,8 @@ class PlayerStore extends ChangeNotifier
           shuffle: _telInSchud,
           generatie: _telGeneratie,
           geluisterd: _geluisterd,
-          duur: _telDuur);
+          duur: _telDuur,
+          waarom: waarom);
     }
     _telNummer = t;
     _telPlek = _index;
@@ -1443,6 +1465,15 @@ class PlayerStore extends ChangeNotifier
   /// niets meer in schud.log). Een eigen trekking, want wat hiervoor in dit proces speelde hoort er niet bij.
   void Function(List<Track> volgorde, {required String hoe, int vanaf, required int generatie})? bijHervatten;
 
+  /// Waarom het huidige nummer verlaten wordt, als dat niet je eigen tik in de app is ([verderOmdat]): voor het
+  /// schudlogboek ([bijNummerVoorbij]). Saber, 30-11-2026: *"Daarnet skipte men song le Lien zomaar"* — op de pc stond
+  /// alleen "overgeslagen na 0:58", de reden alleen in speler.log op de telefoon, en die was onderweg niet te lezen.
+  /// Met de tijd erbij: een reden die niet binnen [kVerderGeldig] bij een wissel hoort, hoort er niet bij.
+  ({String reden, DateTime op})? _waaromVerder;
+
+  /// Het volgende nummer komt er niet door een tik in de app maar om [reden] ([kVerderMediaknop] …).
+  void verderOmdat(String reden) => _waaromVerder = (reden: reden, op: DateTime.now());
+
   /// Een nummer is voorbij (het volgende begint): hoe lang je luisterde, en waar het stond toen het begon.
   void Function(Track t,
       {required int plek,
@@ -1450,7 +1481,8 @@ class PlayerStore extends ChangeNotifier
       required bool shuffle,
       required int generatie,
       required Duration geluisterd,
-      Duration? duur})? bijNummerVoorbij;
+      Duration? duur,
+      String? waarom})? bijNummerVoorbij;
 
   /// Welke trekking het is: elke shuffle één verder. Een nummer draagt de trekking van toen het begon.
   int _schudGeneratie = 0;
@@ -2076,6 +2108,7 @@ class PlayerStore extends ChangeNotifier
     )) {
       case NaOpenfout.naarVolgende:
         _log?.line('NAAR HET VOLGENDE — dat staat al op de telefoon — ${t.title} sla ik over');
+        verderOmdat(kVerderGeenPc);
         _stopPcWacht();
         unawaited(next());
       case NaOpenfout.opgeven when radioMode:
@@ -2088,6 +2121,7 @@ class PlayerStore extends ChangeNotifier
           if (current?.path != t.path || position > Duration.zero) return;
           if (_volgendeStaatHier()) {
             _log?.line('NAAR HET VOLGENDE — dat staat al op de telefoon — ${t.title} sla ik over');
+            verderOmdat(kVerderGeenPc);
             _stopPcWacht();
             unawaited(next());
             return;
@@ -2107,6 +2141,7 @@ class PlayerStore extends ChangeNotifier
           // Kwam het volgende nummer intussen binnen, dan daarheen in plaats van weer te kloppen.
           if (_volgendeStaatHier()) {
             _log?.line('NAAR HET VOLGENDE — dat staat al op de telefoon — ${t.title} sla ik over');
+            verderOmdat(kVerderGeenPc);
             _stopPcWacht();
             unawaited(next());
             return;
@@ -2378,7 +2413,7 @@ class PlayerStore extends ChangeNotifier
         unawaited(_hervatGroei(current!, position));
         return;
       }
-      _log?.line('GROEISTROOM komt niet verder dan ${position.inSeconds} s — door naar het volgende');
+      _opgegeven(groei: true);
     }
     switch (watNaHetEinde(
       positie: position,
@@ -2399,9 +2434,7 @@ class PlayerStore extends ChangeNotifier
       case NaHetEinde.volgende:
         // Alleen melden als we het écht opgeven. Een nummer dat na één hik gewoon uitspeelt komt
         // hier ook langs, en dat is geen nieuws.
-        if (_hervatpogingen >= _maxHervatpogingen) {
-          _log?.line('OPGEGEVEN na $_hervatpogingen pogingen — door naar het volgende');
-        }
+        if (_hervatpogingen >= _maxHervatpogingen) _opgegeven();
         _hervatpogingen = 0;
         // Het laatste radionummer liep af: droog, zodat wat er straks landt meteen speelt. Zie
         // [naRadioEinde]. `next()` deed hier niets, en daarmee bleef de radio voorgoed stil.
@@ -2413,6 +2446,18 @@ class PlayerStore extends ChangeNotifier
         // Een gewone wissel: in een groep wacht het volgende nummer misschien op de leider ([wisselWacht]).
         if (!radioMode) _natuurlijkeWissel = true;
         next();
+    }
+  }
+
+  /// Opgeven en doorgaan, en zeggen waarom: in speler.log, en via [verderOmdat] in schud.log op de pc — een download die
+  /// niet verder kwam ([groei]), of een nummer dat na de pogingen nog altijd ophield.
+  void _opgegeven({bool groei = false}) {
+    if (groei) {
+      _log?.line('GROEISTROOM komt niet verder dan ${position.inSeconds} s — door naar het volgende');
+      verderOmdat('de download kwam niet verder dan ${_mmss(position)}');
+    } else {
+      _log?.line('OPGEGEVEN na $_hervatpogingen pogingen — door naar het volgende');
+      verderOmdat('het nummer hield op bij ${_mmss(position)} van ${_mmss(duration)} — na $_hervatpogingen pogingen opgegeven');
     }
   }
 
