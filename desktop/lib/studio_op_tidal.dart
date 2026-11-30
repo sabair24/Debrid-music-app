@@ -242,3 +242,64 @@ class StudioNakijker {
     }
   }
 }
+
+/// Welke nummers volgens TIDAL geen studio hebben ([StudioOpTidal.alleenCd]), per pad van je nummer: zo haalt de jacht
+/// voor die nummers geen "studio" meer op die toch weg moet (online.dart, [alleenStudio]).
+///
+/// **Waarom (Saber, 30-11-2026, bij Survivor "Burning Heart", 24/48 "Studio").** *"Is dit echt ?"* — een eerlijke 24/48
+/// van een andere master, maar boven 21,5 kHz leeg, en TIDAL heeft hem alleen in cd-kwaliteit. Op 27-11 gooide de
+/// nakijker zo'n studioversie weg; de jacht haalde dezelfde overzetting op 30-11 opnieuw (zes uploaders), Kiezen bood
+/// hem aan, Saber bewaarde hem, en de nakijker zou hem op 27-12 weer weggooien. Bocelli "Con te partirò" lag vier
+/// minuten na Bewaren al in de prullenbak. Saber: *"ja inderdaad doe maar"* — de TIDAL-regel volgen, ook bij Kiezen.
+///
+/// Een maand geldig ([geldig]), zoals de nakijker: TIDAL kan een hi-res toevoegen.
+class GeenStudioGeheugen {
+  GeenStudioGeheugen(this.bestand, {DateTime Function()? klok}) : _klok = klok ?? DateTime.now;
+
+  /// Null: alleen in het geheugen (een toets).
+  final String? bestand;
+  final DateTime Function() _klok;
+
+  static const Duration geldig = Duration(days: 30);
+
+  final Map<String, int> _ms = {};
+
+  static String _sleutel(String pad) => pad.replaceAll('\\', '/').toLowerCase();
+
+  int get aantal => _ms.length;
+
+  /// TIDAL zei net: van het nummer op [pad] bestaat officieel geen studio.
+  void zet(String pad) => _ms[_sleutel(pad)] = _klok().millisecondsSinceEpoch;
+
+  /// Zei TIDAL de laatste maand dat er van het nummer op [pad] geen studio bestaat?
+  bool geldt(String pad) {
+    final ms = _ms[_sleutel(pad)];
+    return ms != null && _klok().millisecondsSinceEpoch - ms < geldig.inMilliseconds;
+  }
+
+  Future<void> laad() async {
+    final b = bestand;
+    if (b == null) return;
+    try {
+      final f = File(b);
+      if (!f.existsSync()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map) return;
+      for (final e in j.entries) {
+        if (e.value is num) _ms['${e.key}'] = (e.value as num).toInt();
+      }
+    } catch (_) {/* een kapot geheugen begint gewoon opnieuw: dan haalt de jacht er hoogstens één te veel */}
+  }
+
+  Future<void> bewaar() async {
+    final b = bestand;
+    if (b == null) return;
+    try {
+      final nu = _klok().millisecondsSinceEpoch;
+      _ms.removeWhere((_, ms) => nu - ms >= geldig.inMilliseconds);
+      final tmp = File('$b.tmp');
+      await tmp.writeAsString(jsonEncode(_ms));
+      await tmp.rename(b);
+    } catch (_) {/* bewaren is mooi meegenomen */}
+  }
+}
