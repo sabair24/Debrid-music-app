@@ -155,7 +155,8 @@ class SchudLogboek {
       required bool shuffle,
       required int generatie,
       required Duration geluisterd,
-      Duration? duur}) {
+      Duration? duur,
+      String? waarom}) {
     final h = _hervat;
     if (h != null && shuffle && generatie == h.generatie) {
       _kop(h.volgorde, hoe: h.hoe, vanaf: h.vanaf, generatie: h.generatie, nu: h.op, verder: true);
@@ -170,7 +171,10 @@ class SchudLogboek {
     _luistertijd += geluisterd;
     final van = duur != null && duur > Duration.zero ? ' van ${_mmss(duur)}' : '';
     schrijf([
-      '  #$_id ${plek + 1}/$lengte ${_naam(t)}: ${gehoord ? 'gehoord ${_mmss(geluisterd)}$van' : 'overgeslagen na ${_mmss(geluisterd)}$van'}',
+      // Waarom, als het niet je eigen tik in de app was (PlayerStore.verderOmdat): een knop buiten de app, een nummer dat
+      // ophield, geen pc. Saber, 30-11-2026: "Daarnet skipte men song le Lien zomaar".
+      '  #$_id ${plek + 1}/$lengte ${_naam(t)}: ${gehoord ? 'gehoord ${_mmss(geluisterd)}$van' : 'overgeslagen na ${_mmss(geluisterd)}$van'}'
+          '${waarom == null ? '' : ' — $waarom'}',
     ]);
   }
 

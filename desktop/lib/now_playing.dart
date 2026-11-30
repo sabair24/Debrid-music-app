@@ -890,8 +890,13 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
     return super.click(button);
   }
 
+  /// Van buiten de app (koptelefoon, auto, vergrendelscherm, melding): zo staat het in schud.log ([kVerderMediaknop]).
   @override
-  Future<void> skipToNext() => player.next();
+  Future<void> skipToNext() {
+    // Alleen de speler van dit toestel: volgt het een ander toestel (Volgbron), dan gaat de knop daarheen.
+    if (player case final PlayerStore p) p.verderOmdat(kVerderMediaknop);
+    return player.next();
+  }
 
   @override
   Future<void> skipToPrevious() => player.prev();
