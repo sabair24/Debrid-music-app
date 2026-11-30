@@ -114,13 +114,13 @@ void main() {
       final speler = _bron('lib/player.dart');
       final bron = speler.substring(speler.indexOf('String _bron(String path) {'));
       final lijf = bron.substring(0, bron.indexOf('\n  }'));
-      expect(lijf, contains("stroomGrens = opDeLijn ?? (url.startsWith('http') ? null : kopieGrens?.call(path));"));
+      expect(lijf, contains("stroomGrens = opDeLijn ?? (url.startsWith('http') ? null : kopieGrens?.call(speelPad));"));
       expect(lijf, contains('_omzetten = opDeLijn != null;'),
           reason: 'een kopie op het toestel hoeft niet omgezet te worden; 25 s geduld is dan te veel');
 
       final main = _bron('lib/main.dart');
       expect(main,
-          contains('(path) => offline.localFor(path) != null ? offline.grensVoor(path) : vooruit.grensVoor(path);'),
+          contains('kopieVoor(path) != null ? offline.grensVoor(library.ankerVoor(path)) : vooruit.grensVoor(path);'),
           reason: 'een zelf bewaarde offline kopie gaat vóór de vooruit gehaalde — en kan sinds 27-10-2026 zelf in '
               'cd-kwaliteit zijn ("Offline bewaren in")');
     });

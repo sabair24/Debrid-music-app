@@ -184,6 +184,14 @@ void main() {
       );
 
   group('a copy on this device', () {
+    test('de handtekening van de kopie zegt van welke versie ze is (kopie_versie.dart)', () async {
+      expect(await download(), isTrue);
+      expect(store.geluidVoor(path), isNull, reason: 'nog geen handtekening');
+      await store.zetGeluid({path: '96000/24/353460/flac'});
+      expect(store.geluidVoor(path), '96000/24/353460/flac');
+      expect(store.geluidVoor('ander'), isNull);
+    });
+
     test('de sleutel gaat in de kop, niet in het adres; de rest van het adres blijft', () async {
       // Het adres komt van de speler, die de sleutel voor mpv in het adres zet. Dit verzoek kan een kop
       // zetten (stap 5 van "verbinden zoals Roon ARC"): een adres met een sleutel erin belandt in logboeken.
@@ -684,7 +692,7 @@ void main() {
     expect(main, contains('            stand: Stroomstand.cd,'));
     expect(main, contains('  offline.magOphalen = () => true;'));
     expect(main, contains('      if (local != null && !thuisBeter(path)) return local;'));
-    expect(main, contains('      (path) => offline.localFor(path) != null ? offline.grensVoor(path) : vooruit.grensVoor(path);'));
+    expect(main, contains('      kopieVoor(path) != null ? offline.grensVoor(library.ankerVoor(path)) : vooruit.grensVoor(path);'));
     expect(bron('lib/settings.dart'), contains("        offlineKwaliteit = (m['offline_kwaliteit'] ?? 'cd') as String;"));
   });
 }

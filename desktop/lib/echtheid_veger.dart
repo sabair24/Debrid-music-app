@@ -113,14 +113,15 @@ class EchtheidVeger {
   }
 
   /// Nog te meten: nooit gemeten, een 48 kHz-bestand zonder spiegeltest ([Echtheidsoordeel.mistSpiegel]), of een bestand
-  /// dat meer dan cd belooft zonder de muurproef op de mediaan ([Echtheidsoordeel.mistMediaan]).
+  /// dat meer dan cd belooft zonder de muurproef op de mediaan ([Echtheidsoordeel.mistMediaan]), of een bestand van meer
+  /// dan 24 bits dat zijn diepte nog niet per seconde mat ([Echtheidsoordeel.mistKern]).
   bool _moetMeten(Track t) {
     final o = gemeten(t.path);
     return o == null || _mistIets(o, t);
   }
 
   bool _mistIets(Echtheidsoordeel o, Track t) =>
-      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample);
+      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample) || o.mistKern(t.bitsPerSample);
 
   /// Een studioversie die de spiegeltest als opgeschaald betrapte: de pc gooit hem weg (prullenbak), het nummer blijft.
   /// Saber, 25-11-2026, na Chris Isaak "Blue Hotel": "Weggooien + app leert het" — en 28-10-2026: "Ik wil geen fake enkel

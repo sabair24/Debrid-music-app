@@ -33,6 +33,7 @@ import 'dart:io';
 
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
 import 'echtheid.dart';
+import 'echtheid_oordelen.dart' show toonBitsVoor;
 import 'models.dart';
 import 'tidal.dart' show TidalKwaliteit;
 
@@ -427,7 +428,7 @@ String jachtZin(Track t, Jachtstand? s, Jachtbewijs b, {required DateTime nu}) {
   switch (b) {
     case Jachtbewijs.top:
       final khz = (t.sampleRate / 1000).toStringAsFixed(1).replaceAll('.0', '').replaceAll('.', ',');
-      return 'Bewezen het beste: echt ${t.bitsPerSample}/$khz, met echte klank boven 24,5 kHz. '
+      return 'Bewezen het beste: echt ${toonBitsVoor(t.path, t.bitsPerSample)}/$khz, met echte klank boven 24,5 kHz. '
           'De app kijkt nog één keer per maand.';
     case Jachtbewijs.officieel:
       return 'Het beste dat officieel bestaat: TIDAL heeft deze opname alleen in cd-kwaliteit, en de jouwe is een echte. '

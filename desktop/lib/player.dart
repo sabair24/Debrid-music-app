@@ -1593,11 +1593,14 @@ class PlayerStore extends ChangeNotifier
   /// twintig seconden — en dat is precies het beeld waar de wacht na tien seconden "Er komt geen
   /// geluid" over zou roepen. Vandaar vijfentwintig zodra er een plafond in de URL staat.
   String _bron(String path) {
-    final url = mediaResolver(_speelPad(path));
+    final speelPad = _speelPad(path);
+    final url = mediaResolver(speelPad);
     final opDeLijn = grensUitUrl(url);
     // Het geduld hoort alleen bij de lijn: een kopie op het toestel hoeft niemand meer om te zetten.
     _omzetten = opDeLijn != null;
-    stroomGrens = opDeLijn ?? (url.startsWith('http') ? null : kopieGrens?.call(path));
+    // De kopie van wat er SPEELT (een versie, kopie_versie.dart), niet van het nummer: een LP-kopie in cd-kwaliteit
+    // heet anders "24/96".
+    stroomGrens = opDeLijn ?? (url.startsWith('http') ? null : kopieGrens?.call(speelPad));
     herkomst = herkomstVan?.call(url);
     _wacht = Stilstandwacht(
         geduld: Duration(seconds: _omzetten ? 25 : 10));

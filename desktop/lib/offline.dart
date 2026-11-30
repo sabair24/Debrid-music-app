@@ -418,6 +418,10 @@ class OfflineStore extends ChangeNotifier {
   /// staat of er geen kopie is. Zie [OfflineTrack.grens].
   ({int rate, int bits})? grensVoor(String libraryPath) => _tracks[libraryPath]?.grens;
 
+  /// De handtekening van het bestand op de pc waaruit de kopie van [libraryPath] kwam ([OfflineTrack.geluid]), of null.
+  /// Zegt van welke versie de kopie is (kopie_versie.dart).
+  String? geluidVoor(String libraryPath) => _tracks[libraryPath]?.geluid;
+
   Directory get _dir => appSubdir(map);
 
   /// De openbare map voor de kopieën, of null: dan in de eigen map van de app, zoals eerst.

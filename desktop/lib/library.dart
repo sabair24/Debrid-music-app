@@ -1235,6 +1235,16 @@ class LibraryStore extends ChangeNotifier {
     return opVolgorde(uit);
   }
 
+  /// Het nummer (het anker) waar versie [pad] bij hoort, of [pad] zelf als het geen versie is. Een kopie op dit toestel
+  /// staat onder het anker (kopie_versie.dart).
+  String ankerVoor(String pad) {
+    if (isRemote) return _ankerVanPc[pad] ?? _ankerVanPc[normaliseerPcPad(pad)] ?? pad;
+    return versies.ankerVan(pad) ?? pad;
+  }
+
+  /// Op een toestel: stroompad van een versie → het pad van haar anker ([ankerVoor]).
+  final Map<String, String> _ankerVanPc = {};
+
   /// Wat er voor [pad] speelt als je niets kiest: de gekozen versie, of [pad] zelf.
   String speelPadVoor(String pad) {
     if (isRemote) {
@@ -4003,6 +4013,7 @@ class LibraryStore extends ChangeNotifier {
     tracks.clear();
     _versiesVanPc.clear();
     _versieTracksVanPc.clear();
+    _ankerVanPc.clear();
     traagMeten('catalogus: nummers', () {
       for (final dto in catalog.tracks) {
         final t = _trackFromDto(dto, client);
@@ -4327,6 +4338,7 @@ class LibraryStore extends ChangeNotifier {
             sizeBytes: vt.sizeBytes, addedMs: vt.addedMs, luid: Map<String, dynamic>.from(v['luid'] as Map));
       }
       _versieTracksVanPc[vt.path] = vt;
+      _ankerVanPc[vt.path] = t.path;
       // Haar meting, onder de naam die ze hier heeft (zoals bij elk nummer, [_trackFromDto]).
       if (v['echt'] is Map) {
         final o = Echtheidsoordeel.fromJson(Map<String, dynamic>.from(v['echt'] as Map));

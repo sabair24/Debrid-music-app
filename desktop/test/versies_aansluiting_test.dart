@@ -10,7 +10,7 @@ String _bron(String pad) => File(pad).readAsStringSync().replaceAll('\r\n', '\n'
 void main() {
   test('de speler opent wat er voor een nummer speelt, en een wissel geldt alleen voor dat nummer', () {
     final speler = _bron('lib/player.dart');
-    expect(speler, contains('    final url = mediaResolver(_speelPad(path));'));
+    expect(speler, contains('    final speelPad = _speelPad(path);\n    final url = mediaResolver(speelPad);'));
     expect(speler, contains('    final speel = _speelPad(t.path);\n    final vers = trackResolver?.call(speel)'),
         reason: 'gelijk volume met de meting van de versie');
     expect(speler, contains('    if (_versieGekozen?.anker != t.path) _versieGekozen = null;'));
@@ -23,7 +23,7 @@ void main() {
 
   test('main: de keuze, offline bewaren, de zones, uitlijnen en _dubbel', () {
     final main = _bron('lib/main.dart');
-    expect(main, contains('    ..versieVoor = ((p) => offline.localFor(p) != null ? p : library.speelPadVoor(p))'),
+    expect(main, contains('    ..versieVoor = ((p) => speelPadHier(gekozen: library.speelPadVoor(p), kopieVan: kopieVan(p), thuis: pcThuis()))'),
         reason: 'onderweg zonder pc speelt de offline kopie');
     // Offline bewaren neemt de versie die speelt — sinds 27-10-2026 in cd-kwaliteit als je dat koos.
     expect(main, contains('        final pad = library.speelPadVoor(p);\n        final url = resolver(pad);'));

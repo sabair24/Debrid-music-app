@@ -13,6 +13,7 @@ import '../beeldvorm.dart' show KopInstelling, KopScherm, kopSoort;
 import '../album_facts.dart';
 import '../cloud/device_identity.dart';
 import '../downloadbron.dart';
+import '../echtheid_oordelen.dart' show toonBitsVoor;
 import '../quality.dart' show depthRateLabel;
 import '../album_facts_resolver.dart';
 import '../enrichment.dart';
@@ -236,7 +237,8 @@ class LanServer {
       // De kwaliteit op de zonekaart (zones, stap 3).
       bestandVan: (id) {
         final t = catalog.track(id);
-        return t == null ? null : (ext: t.ext, rate: t.sampleRate, bits: t.bitsPerSample);
+        // De diepte zoals het bestand echt is ([toonBitsVoor]): "FLAC 24/384", niet "32/384" bij een 24-bit opname.
+        return t == null ? null : (ext: t.ext, rate: t.sampleRate, bits: toonBitsVoor(t.path, t.bitsPerSample));
       },
     );
     // Een klaargezette kopie als nummer (`kandidaat-<id>`): zo speelt een speaker hem tussendoor

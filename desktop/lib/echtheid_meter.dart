@@ -292,6 +292,11 @@ Future<Echtheidsoordeel?> meetHeelBestand({
   var np = 0;
 
   var masker = 0, nietNul = 0, frames = 0;
+  // De diepte ook per seconde ([kernBits]): de fades en weggepoetste tikken van een 24-bit opname, in 32 bit gerekend,
+  // maken het masker over het hele bestand al 32.
+  final blokSamples = sr * kanalen;
+  final dieptes = <int>[];
+  var blokMasker = 0, inBlok = 0;
   final stride = math.max(_vensterN, verwachtFrames ~/ _maxVensters);
   var volgendeStart = math.max(0, stride ~/ 2 - _vensterN ~/ 2);
   var inVenster = -1;
@@ -346,6 +351,12 @@ Future<Echtheidsoordeel?> meetHeelBestand({
       final v = bd.getInt32(i * 4, Endian.little);
       masker |= v;
       if (v != 0) nietNul++;
+      blokMasker |= v;
+      if (++inBlok == blokSamples) {
+        dieptes.add(_diepteVan(blokMasker));
+        blokMasker = 0;
+        inBlok = 0;
+      }
       if (metMd5) {
         final w = v >> schuif;
         for (var b = 0; b < bytesPer; b++) {
@@ -398,15 +409,8 @@ Future<Echtheidsoordeel?> meetHeelBestand({
   }
 
   // ── Het spectrum over de luide vensters (boven de mediaan, niet stil) ──
-  var gebruikt = 0;
-  if (masker != 0) {
-    var m = masker, nul = 0;
-    while (m & 1 == 0) {
-      m >>= 1;
-      nul++;
-    }
-    gebruikt = 32 - nul;
-  }
+  // Wat na de laatste volle seconde komt, telt niet mee: op honderden seconden verandert dat de meerderheid niet.
+  final gebruikt = kernBits(dieptes, _diepteVan(masker));
   final gesorteerd = [...vensterRms]..sort();
   final mediaan = gesorteerd.isEmpty ? -300.0 : gesorteerd[gesorteerd.length ~/ 2];
   final luid = [
@@ -446,7 +450,19 @@ Future<Echtheidsoordeel?> meetHeelBestand({
     nietNulSamples: nietNul,
     integriteit: integriteit,
     spiegel: spiegel?.uitslag,
+    kern: true,
   );
+}
+
+/// Hoeveel bits een masker (de OR van links uitgelijnde samples) gebruikt: 32 min de nullen onderaan, 0 bij stilte.
+int _diepteVan(int masker) {
+  if (masker == 0) return 0;
+  var m = masker, nul = 0;
+  while (m & 1 == 0) {
+    m >>= 1;
+    nul++;
+  }
+  return 32 - nul;
 }
 
 /// Vangt de ene [Digest] die `md5.startChunkedConversion` aan het eind aflevert.
