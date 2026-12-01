@@ -30,8 +30,9 @@ import 'kopiesoort.dart';
 import 'nultoets.dart';
 import 'nultoets_meter.dart';
 import 'organize.dart';
+import 'soort_rechtzetting.dart' show Rechtzetting, rechtzetSleutel;
 import 'versies.dart';
-import 'vinyl.dart' show isVinylRip, vinylUitTags;
+import 'vinyl.dart' show isVinylRip, tidalDownloadUitTags, vinylUitTags;
 import 'vinylspoor.dart';
 
 enum Versiebesluit {
@@ -139,8 +140,12 @@ Kopiesoort? soortVanBestand(String pad, String bronpad, {bool metMeter = true}) 
         bits: kop?.bitsPerSample ?? 0,
         hz: kop?.sampleRate ?? 0,
         verliesvrij: isVerliesvrij(soortVan(pad)));
-    // Een vinylrip zonder teken in zijn pad: vaak staat het in zijn tags (MEDIA=Vinyl, het element in COMMENT).
-    if (soort != null && soort != Kopiesoort.vinyl && kop != null && vinylUitTags(readFlacRawFields(f))) {
+    final velden = kop == null ? const <String, String>{} : readFlacRawFields(f);
+    if (tidalDownloadUitTags(velden)) {
+      // Van TIDAL gedownload: nooit vinyl, ook niet als zijn map of MEDIA dat zegt ([tidalDownloadUitTags]).
+      if (soort == Kopiesoort.vinyl) soort = digitaleSoort(pad);
+    } else if (soort != null && soort != Kopiesoort.vinyl && vinylUitTags(velden)) {
+      // Een vinylrip zonder teken in zijn pad: vaak staat het in zijn tags (MEDIA=Vinyl, het element in COMMENT).
       soort = Kopiesoort.vinyl;
     }
     return metMeter ? echteSoort(soort, gemeten(pad)) : soort;
@@ -289,6 +294,24 @@ String? digitaleReferentie(String anker) {
   return null;
 }
 
+/// De kopieën van [anker] die digitaal heten: eerst de cd ([digitaleReferentie]), dan de studio — het nummer zelf of een
+/// versie. Voor de terugregel ([isDigitaleVinyl]): een "vinyl" die net als een van hen digitaal stil wordt en precies
+/// even snel draait, is een digitale kopie. Of zo'n kopie echt digitaal is, zegt haar eigen stilte (de terugregel eist
+/// dat ze onder [kDigitaalStil] zakt): een plaat die als studio binnenkwam, houdt groefruis.
+///
+/// Saber, 01-12-2026 (c): tot dan alleen tegen de cd — maar een "vinyl" kan ook je studio zijn (Janet Jackson — "What
+/// Have You Done for Me Lately": 0 ppm tegen de studio, en de cd was een andere master).
+List<({String pad, Kopiesoort soort})> digitaleReferenties(String anker) {
+  final cd = digitaleReferentie(anker);
+  final ankerSoort = soortVoor(anker)?.soort ?? versies.groep(anker)?.soort ?? soortVanBestand(anker, anker);
+  return [
+    if (cd != null) (pad: cd, soort: Kopiesoort.cd),
+    if (ankerSoort == Kopiesoort.studio) (pad: anker, soort: Kopiesoort.studio),
+    for (final v in versies.versiesVan(anker))
+      if (v.soort == Kopiesoort.studio && File(v.pad).existsSync()) (pad: v.pad, soort: Kopiesoort.studio),
+  ];
+}
+
 /// Het vinylspoor bij binnenkomst ([klinktAlsVinyl]): is [kandidaat] studio volgens pad ([bronpad]) en tags, maar houdt
 /// hij groefruis waar je cd van [anker] stil wordt, dan wordt hij als vinyl genoteerd — [versieplanVoor] neemt dat over.
 /// En andersom ([isDigitaleVinyl]): noemt hij zich vinyl maar is hij digitaal, dan wordt hij als cd genoteerd. Waar als
@@ -299,22 +322,34 @@ Future<bool> merkVinylspoor(String kandidaat, String anker, String bronpad, {voi
   final soort = soortVoor(kandidaat)?.soort ?? soortVanBestand(kandidaat, bronpad, metMeter: false);
   final lijn = uitlijningVan;
   if (soort != Kopiesoort.studio && (soort != Kopiesoort.vinyl || lijn == null)) return false;
+  if (soort == Kopiesoort.vinyl) {
+    // Tegen elke digitale kopie van het nummer: je cd, en sinds 01-12-2026 ook je studio ([digitaleReferenties]).
+    final refs = [
+      for (final r in digitaleReferenties(anker))
+        if (r.pad.toLowerCase() != kandidaat.toLowerCase()) r,
+    ];
+    if (refs.isEmpty) return false;
+    final k = await meet(kandidaat);
+    if (k == null || k.stilste >= kDigitaalStil) return false;
+    for (final r in refs) {
+      final ref = await meet(r.pad);
+      if (ref == null || ref.stilste >= kDigitaalStil) continue;
+      final u = await lijn!(r.pad, kandidaat);
+      if (u == null || !isDigitaleVinyl(k, ref, u)) continue;
+      final s = digitaleSoort(kandidaat);
+      zetSoort(kandidaat, s);
+      log?.call('   noemt zich vinyl, maar is digitaal: precies even snel als je ${r.soort.naam} en stil op '
+          '${k.stilste.toStringAsFixed(0)} dB — telt als ${s.naam}');
+      return true;
+    }
+    return false;
+  }
   final cd = digitaleReferentie(anker);
   if (cd == null) return false;
   final ref = await meet(cd);
   if (ref == null || ref.stilste >= kDigitaalStil) return false;
   final k = await meet(kandidaat);
   if (k == null) return false;
-  if (soort == Kopiesoort.vinyl) {
-    if (k.stilste >= kDigitaalStil) return false;
-    final u = await lijn!(cd, kandidaat);
-    if (u == null || !isDigitaleVinyl(k, ref, u)) return false;
-    final s = digitaleSoort(kandidaat);
-    zetSoort(kandidaat, s);
-    log?.call('   noemt zich vinyl, maar is digitaal: precies even snel als je cd en stil op '
-        '${k.stilste.toStringAsFixed(0)} dB — telt als ${s.naam}');
-    return true;
-  }
   if (!klinktAlsVinyl(k, ref)) return false;
   zetSoort(kandidaat, Kopiesoort.vinyl);
   log?.call('   klinkt als vinyl: groefruis op ${k.stilste.toStringAsFixed(0)} dB waar je cd stil wordt '
@@ -617,6 +652,8 @@ typedef Soortopruiming = ({
   int nep,
   int nepVinyl,
   int bronVinyl,
+  int tidalVinyl,
+  int rechtgezet,
 });
 
 /// Per nummer hoogstens één kopie van elke soort: studio, cd en vinyl (Saber, 27-10-2026, bij Discovery met negen
@@ -636,6 +673,11 @@ typedef Soortopruiming = ({
 /// * **Een versie in een map met een persing** ("Discovery (vinyl LP 2001)"): naar de map van haar soort
 ///   ("Discovery (vinyl)"), met die albumnaam; "andere kopie" valt weg uit het label.
 ///
+/// * **Een rechtzetting van buitenaf** ([rechtzettingen], soort_rechtzetting.dart): dat bestand heeft die soort, als door
+///   jou gekozen; met `voorrang` zit het binnen zijn soort als eerste. [rechtgezet] hoort elk pad dat toegepast is of niet
+///   meer klopt (een ander bestand op dat pad), zodat het uit de lijst kan.
+/// * **Een "vinyl" van TIDAL** ([tidalDownloadUitTags]; 01-12-2026): telt als studio of cd.
+///
 /// [dubbel]: de map `_dubbel`. [inGebruik]: speelt of leest iets dit bestand — dan blijft dat nummer tot de volgende
 /// start. [log]: één regel per ingreep.
 Future<Soortopruiming> eenPerSoort(
@@ -643,9 +685,11 @@ Future<Soortopruiming> eenPerSoort(
     bool Function(String pad)? inGebruik,
     void Function(String regel)? log,
     Future<Stilte?> Function(String pad)? stilte,
-    Future<Uitlijning?> Function(String digitaal, String kandidaat)? uitlijning}) async {
+    Future<Uitlijning?> Function(String digitaal, String kandidaat)? uitlijning,
+    Map<String, Rechtzetting> rechtzettingen = const {},
+    void Function(String pad)? rechtgezet}) async {
   var naarDubbel = 0, tweelingen = 0, vinylspoor = 0, verhuisd = 0, albumnaam = 0, overgeslagen = 0, nultoets = 0;
-  var kopiebewijzen = 0, nep = 0, nepVinyl = 0, bronVinyl = 0;
+  var kopiebewijzen = 0, nep = 0, nepVinyl = 0, bronVinyl = 0, tidalVinyl = 0, rechtgezetTeller = 0;
   final meet = stilte ?? stilteVan;
   final lijn = uitlijning ?? uitlijningVan;
   final sep = Platform.pathSeparator;
@@ -663,21 +707,73 @@ Future<Soortopruiming> eenPerSoort(
     // Wat elke versie werkelijk is: twee versies die tweelingen zijn, zijn één soort — vinyl als een van beide vinyl is
     // (dat is wat [isTweeling] dan vroeg), anders die van de oudste.
     final soortVan = <String, Kopiesoort>{for (final v in lijst) v.pad: v.soort};
+    // Wat hieronder vaststaat — een rechtzetting, of een "vinyl" die van TIDAL kwam — zetten de regels daarna niet terug.
+    final vast = <String>{};
+    final voorrang = <String>{};
+    String wie(String p) => p == anker
+        ? 'het nummer'
+        : 'je ${lijst.where((v) => v.pad == p).map((v) => versieLabel(v.soort, v.persing)).firstOrNull ?? 'versie'}';
+    // Een rechtzetting van buitenaf (soort_rechtzetting.dart): alleen voor hetzelfde bestand (de MD5 uit zijn STREAMINFO).
+    if (rechtzettingen.isNotEmpty) {
+      for (final p in [anker, for (final v in lijst) v.pad]) {
+        final r = rechtzettingen[rechtzetSleutel(p)];
+        if (r == null) continue;
+        rechtgezet?.call(p);
+        if (r.md5.isNotEmpty && leesStreaminfo(p)?.md5.toLowerCase() != r.md5) {
+          log?.call('"$naam": rechtzetting naar ${r.soort.naam} overgeslagen — er staat een ander bestand');
+          continue;
+        }
+        log?.call('"$naam": ${wie(p)} is ${r.soort.naam}${r.waarom.isEmpty ? '' : ' — ${r.waarom}'}');
+        if (p == anker) {
+          ankerSoort = r.soort;
+        } else {
+          soortVan[p] = r.soort;
+        }
+        zetSoort(p, r.soort, gekozen: true);
+        vast.add(p);
+        if (r.voorrang) voorrang.add(p);
+        rechtgezetTeller++;
+      }
+    }
     // Een studio-versie waarvan de bron een vinylrip noemt ([isVinylRip]), is vinyl — zoals een binnenkomer met dat pad
     // nu zou heten. Wat de app bij het binnenkomen nog niet herkende ("[LP TR24]", 13-11-2026), telt zo alsnog. Niet als
-    // je de soort zelf koos.
+    // je de soort zelf koos, en niet als hij van TIDAL kwam ([tidalDownloadUitTags]).
     for (final v in lijst) {
       if (v.soort != Kopiesoort.studio || v.bron.isEmpty || !isVinylRip(v.bron)) continue;
-      if (soortVoor(v.pad)?.gekozen == true) continue;
+      if (vast.contains(v.pad) || soortVoor(v.pad)?.gekozen == true) continue;
+      if (tidalDownloadUitTags(readFlacRawFields(File(v.pad)))) continue;
       soortVan[v.pad] = Kopiesoort.vinyl;
       bronVinyl++;
       final delen = v.bron.split(RegExp(r'[\\/]'));
       log?.call('"$naam": je studio-versie komt uit een vinylrip ("${delen.length > 1 ? delen[delen.length - 2] : delen.last}") '
           '— nu vinyl');
     }
+    // Een "vinyl" die van TIDAL kwam, is geen plaat ([tidalDownloadUitTags]; Saber, 01-12-2026: Janet Jackson — "What Have
+    // You Done for Me Lately", door Picard op de 12"-plaat getagd). Niet als je de soort zelf koos.
+    for (final p in [
+      if (ankerSoort == Kopiesoort.vinyl) anker,
+      for (final v in lijst)
+        if (soortVan[v.pad] == Kopiesoort.vinyl) v.pad,
+    ]) {
+      if (soortVoor(p)?.gekozen == true) continue;
+      if (!tidalDownloadUitTags(readFlacRawFields(File(p)))) continue;
+      final s = digitaleSoort(p);
+      log?.call('"$naam": ${wie(p)} is van TIDAL gedownload (de downloader staat nog in de tags) — geen plaat: '
+          'telt als ${s.naam}');
+      if (p == anker) {
+        ankerSoort = s;
+      } else {
+        soortVan[p] = s;
+      }
+      // Ook in het register: wat verliest, gaat met zijn echte soort naar _dubbel, en de terugzetter ziet dat.
+      zetSoort(p, s);
+      vast.add(p);
+      tidalVinyl++;
+    }
     for (var i = 0; i < lijst.length; i++) {
       for (var j = i + 1; j < lijst.length; j++) {
         final a = lijst[i], b = lijst[j];
+        if (vast.contains(a.pad) || vast.contains(b.pad)) continue;
         if (soortVan[a.pad] == soortVan[b.pad] || !isTweeling(a.pad, a.soort, b.pad, b.soort)) continue;
         final s = a.soort == Kopiesoort.vinyl || b.soort == Kopiesoort.vinyl
             ? Kopiesoort.vinyl
@@ -698,6 +794,7 @@ Future<Soortopruiming> eenPerSoort(
           if (soortVan[v.pad] == Kopiesoort.studio) v.pad,
       ];
       for (final p in studio) {
+        if (vast.contains(p)) continue;
         final k = await meet(p);
         if (k == null || !klinktAlsVinyl(k, ref)) continue;
         if (p == anker) {
@@ -710,31 +807,56 @@ Future<Soortopruiming> eenPerSoort(
             '${k.stilste.toStringAsFixed(0)} dB waar je cd stil wordt (${ref.stilste.toStringAsFixed(0)} dB): nu vinyl');
       }
     }
-    // Andersom: een "vinyl" die digitaal stil wordt en precies even snel draait als je cd, is een digitale kopie
-    // ([isDigitaleVinyl]; Trip on This, 01-11-2026). Dan telt hij als cd, en beslist de keuring tegen je cd (één per soort).
-    if (cd != null && meet != null && lijn != null && ref != null && ref.stilste < kDigitaalStil) {
+    // Andersom: een "vinyl" die digitaal stil wordt en precies even snel draait als een digitale kopie van hetzelfde nummer
+    // die ook stil wordt, is een digitale kopie ([isDigitaleVinyl]; Trip on This, 01-11-2026). Dan telt hij als cd of
+    // studio, en beslist de keuring binnen die soort. Tegen je cd, en sinds 01-12-2026 ook tegen je studio (Saber: c).
+    if (meet != null && lijn != null) {
       final vinyls = [
         if (ankerSoort == Kopiesoort.vinyl) anker,
         for (final v in lijst)
           if (soortVan[v.pad] == Kopiesoort.vinyl) v.pad,
       ];
+      // De digitale kopieën die zelf stil worden — pas gemeten als er een stille "vinyl" is (meestal houdt een plaat
+      // groefruis, en dan hoeft er niets naast).
+      List<({String pad, Kopiesoort soort, Stilte stilte})>? refs;
+      Future<List<({String pad, Kopiesoort soort, Stilte stilte})>> stilleDigitale() async {
+        final uit = <({String pad, Kopiesoort soort, Stilte stilte})>[];
+        for (final (p, s) in [
+          if (cd != null) (cd, Kopiesoort.cd),
+          if (ankerSoort == Kopiesoort.studio) (anker, Kopiesoort.studio),
+          for (final v in lijst)
+            if (soortVan[v.pad] == Kopiesoort.studio) (v.pad, Kopiesoort.studio),
+        ]) {
+          final st = p == cd ? ref : await meet(p);
+          if (st != null && st.stilste < kDigitaalStil) uit.add((pad: p, soort: s, stilte: st));
+        }
+        return uit;
+      }
+
       for (final p in vinyls) {
+        if (vast.contains(p) || soortVoor(p)?.gekozen == true) continue;
         // Wat de uitlijner al mat (versies.json) en niet 1 is, is een plaat: niet elke start opnieuw meten.
         final al = lijst.where((v) => v.pad == p).firstOrNull?.snelheid;
         if (al != null && (al - 1).abs() > kSnelheidGelijk) continue;
         final k = await meet(p);
         if (k == null || k.stilste >= kDigitaalStil) continue;
-        final u = await lijn(cd, p);
-        if (u == null || !isDigitaleVinyl(k, ref, u)) continue;
-        final digitaal = digitaleSoort(p);
-        if (p == anker) {
-          ankerSoort = digitaal;
-        } else {
-          soortVan[p] = digitaal;
+        for (final r in refs ??= await stilleDigitale()) {
+          final u = await lijn(r.pad, p);
+          if (u == null || !isDigitaleVinyl(k, r.stilte, u)) continue;
+          final digitaal = digitaleSoort(p);
+          if (p == anker) {
+            ankerSoort = digitaal;
+          } else {
+            soortVan[p] = digitaal;
+          }
+          // Ook in het register: wat verliest, gaat met zijn echte soort naar _dubbel.
+          zetSoort(p, digitaal);
+          nepVinyl++;
+          log?.call('"$naam": ${p == anker ? 'het nummer' : 'je vinyl-versie'} noemt zich vinyl, maar is digitaal — '
+              'precies even snel als je ${r.soort.naam} en stil op ${k.stilste.toStringAsFixed(0)} dB: '
+              'telt als ${digitaal.naam}');
+          break;
         }
-        nepVinyl++;
-        log?.call('"$naam": ${p == anker ? 'het nummer' : 'je vinyl-versie'} noemt zich vinyl, maar is digitaal — '
-            'precies even snel als je cd en stil op ${k.stilste.toStringAsFixed(0)} dB: telt als ${digitaal.naam}');
       }
     }
     // De nultoets (nultoets.dart): waar de diepte tussen het nummer en een versie, of tussen twee versies, zou beslissen.
@@ -789,7 +911,9 @@ Future<Soortopruiming> eenPerSoort(
       if (nepVersies.contains(v)) continue;
       perSoort.putIfAbsent(soortVan[v.pad]!, () => []).add((pad: v.pad, v: v));
     }
-    int zittend(({String pad, Versie? v}) x) => x.v == null ? 0 : (identical(x.v, keuze) ? 1 : 2);
+    // Een rechtzetting met voorrang zit als eerste, zoals het nummer ([rechtzettingen]).
+    int zittend(({String pad, Versie? v}) x) =>
+        voorrang.contains(x.pad) ? -1 : (x.v == null ? 0 : (identical(x.v, keuze) ? 1 : 2));
     var ankerWeg = tweelingVan != null;
     Versie? opvolger;
     final blijven = <Versie>[], verliezers = <Versie>[];
@@ -948,5 +1072,7 @@ Future<Soortopruiming> eenPerSoort(
     nep: nep,
     nepVinyl: nepVinyl,
     bronVinyl: bronVinyl,
+    tidalVinyl: tidalVinyl,
+    rechtgezet: rechtgezetTeller,
   );
 }
