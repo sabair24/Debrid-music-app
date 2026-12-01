@@ -371,6 +371,11 @@ class DiscoRelease {
         RecordKind.other => 'album',
       },
       origin: r,
+      // Wie de plaat verder nog kent, in dezelfde volgorde als [openRef]: geeft de eerste niets, dan de volgende.
+      reserve: [
+        for (final s in DiscoSource.values)
+          if (refs[s] != null && !identical(refs[s], r)) refs[s]!,
+      ],
     );
   }
 
