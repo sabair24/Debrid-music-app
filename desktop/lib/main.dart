@@ -249,6 +249,7 @@ import 'versie_acties.dart';
 import 'versie_uitlijner.dart' show VersieUitlijnRonde, meetUitlijning;
 import 'nultoets_meter.dart' show Nultoetser, laadNultoetsen, meetNultoets;
 import 'versie_opbergen.dart' show eenPerSoort, heeftSchoneCd, zetScheveAnkersRecht;
+import 'soort_rechtzetting.dart' show leesRechtzettingen, wisRechtzettingen;
 import 'vinylspoor.dart' show Stiltemeter, stilteVan, uitlijningVan;
 import 'versie_terugzetter.dart';
 import 'soortjacht.dart' show CdjachtStand, Soortvragen, gezochtVoor, soortvraagUitgave;
@@ -3395,15 +3396,21 @@ Future<void> main() async {
             downloads.logRegel('scheve nummers rechtzetten: MISLUKT: $e');
           }
           try {
+            // Rechtzettingen van buitenaf (soort_rechtzetting.dart): wat toegepast is, of niet meer klopt, gaat eruit.
+            final rechtBestand = '$appDir${Platform.pathSeparator}soort_rechtzetting.json';
+            final rechtgezet = <String>[];
             final r = await eenPerSoort(
                 dubbel: '${downloads.downloadsRoot}${Platform.pathSeparator}$parkeerMap',
                 inGebruik: (p) => downloads.speeltNu?.call(p) ?? false,
-                log: downloads.logRegel);
+                log: downloads.logRegel,
+                rechtzettingen: leesRechtzettingen(rechtBestand),
+                rechtgezet: rechtgezet.add);
+            await wisRechtzettingen(rechtBestand, rechtgezet);
             downloads.logRegel('één per soort: ${r.naarDubbel} kopieën naar _dubbel (${r.tweelingen} tweelingen, '
                 '${r.nultoets} door de nultoets als je cd herkend, ${r.nep} nep naast een echte kopie; '
                 '${r.kopiebewijs} muren door een andere kopie bewezen), '
                 '${r.vinylspoor} klonken als vinyl, ${r.bronVinyl} studio-versies kwamen uit een vinylrip, '
-                '${r.nepVinyl} "vinyl" bleek digitaal, '
+                '${r.nepVinyl} "vinyl" bleek digitaal, ${r.tidalVinyl} "vinyl" kwam van TIDAL, ${r.rechtgezet} rechtgezet, '
                 '${r.verhuisd} naar de map van hun soort, ${r.albumnaam} albumnamen rechtgezet${r.overgeslagen > 0 ? ', ${r.overgeslagen} nummers wachten (ze speelden)' : ''}');
             if (r.naarDubbel + r.verhuisd + r.albumnaam > 0) await library.scan();
           } catch (e) {

@@ -53,6 +53,22 @@ bool vinylUitTags(Map<String, String> velden) {
   return false;
 }
 
+/// Zeggen de tags van een bestand ([velden], kleine sleutels) dat het van TIDAL gedownload is? Dan is het nooit een
+/// vinylrip, wat zijn map of MEDIA ook beweren (Saber, 01-12-2026: *"B, c en d"*).
+///
+/// Janet Jackson — "What Have You Done for Me Lately" stond als vinyl LP 24/96 in de bibliotheek: Picard had hem op de
+/// 12"-plaat van 1986 getagd (`MEDIA=12" Vinyl`), maar het blok `TIDAL_DATA` van de downloader en `TIDAL_TRACK_ID`
+/// stonden er nog in, en tegen de studio liep hij op 0 ppm. De sporen: dat blok, een TIDAL-tracknummer, of de link
+/// naar het nummer bij TIDAL (zo schrijft tidaler het, ook voor de app zelf).
+///
+/// Niet Amazon of Deezer: bij Lionel Richie — "Stuck On You" stond `AMAZON.COM` als link van de tagger SongKong in een
+/// echte plaat (`COMMENT=LP rip PCM 24/96`), en Deezer-nummers zaten bij vijf 24/192-kopieën — Deezer levert geen 24/192,
+/// dus dat waren taggers.
+bool tidalDownloadUitTags(Map<String, String> velden) =>
+    velden.containsKey('tidal_data') ||
+    (velden['tidal_track_id']?.trim().isNotEmpty ?? false) ||
+    RegExp(r'tidal\.com/(?:browse/)?track/\d', caseSensitive: false).hasMatch(velden['url'] ?? '');
+
 /// [kandidaten] met de vinyl-rips achteraan, verder in dezelfde volgorde ([padVan]: het pad van een kandidaat). Voor wat
 /// de app zelf kiest (▶, de radio): een vinyl-rip alleen als er niets anders is — anders bleef ▶ stil terwijl er wel
 /// een kopie van het nummer was.
