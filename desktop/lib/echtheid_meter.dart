@@ -130,8 +130,9 @@ class Echtheidsmeter {
       final st = await f.stat();
       // De versie in de sleutel: een uitslag van de oude meting wordt niet meer gelezen. Bij 48 kHz een eigen merk sinds
       // de spiegeltest (25-11-2026): alleen die bestanden worden opnieuw gemeten, niet de hele bibliotheek.
-      // En een merk "m" sinds de muurproef op de mediaan (26-11-2026), alleen voor wat meer dan cd belooft.
-      final merk = '${kopSampleRate == 48000 ? 's' : ''}${mediaanNodig(kopSampleRate: kopSampleRate, kopBits: kopBits) ? 'm' : ''}';
+      // En een merk "st" sinds de strenge meting (01-12-2026: de klif, de bovenband op de mediaan, de mediaan ook bij een
+      // cd) — voor elk bestand, dus de hele bibliotheek wordt één keer opnieuw gemeten ([Echtheidsoordeel.mistStreng]).
+      final merk = '${kopSampleRate == 48000 ? 's' : ''}st';
       final sleutel = sha1
           .convert(utf8.encode('$pad|${st.size}|${st.modified.millisecondsSinceEpoch}|v$echtheidsVersie$merk'))
           .toString();

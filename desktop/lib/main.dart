@@ -3326,20 +3326,23 @@ Future<void> main() async {
     // Een studioversie die de meter anders tegenspreekt — nep, of een muur rond 20 kHz — met dezelfde maat als bij
     // binnenkomst (nepStudioVersieWeg). Saber, 26-11-2026, na Ricky Martin "Maria" ("24/48 · studio", een Opus-muur op
     // 20,0 kHz die het gemiddelde door afgekapte pieken niet zag): "ik wil geen nep in de app". Nooit het nummer zelf,
-    // nooit een cd- of vinylversie, en niet als je nummer dezelfde twijfel heeft.
+    // nooit een cd-versie, en niet als je nummer dezelfde twijfel heeft. Een vinylversie alleen als ze geen plaat is: een
+    // mp3-klif met digitale stilte erboven (vinylTegengesproken; strenge scan 30-11, Saber 01-12: "doen").
     echtVeger.bijTegengesprokenStudio = (versie, o) async {
       final ankerPad = versies.ankerVan(versie.path);
       final v = versies.versie(versie.path);
-      if (ankerPad == null || v == null || v.soort != Kopiesoort.studio || !File(ankerPad).existsSync()) return;
+      if (ankerPad == null || v == null || !File(ankerPad).existsSync()) return;
+      final nepVinyl = v.soort == Kopiesoort.vinyl && vinylTegengesproken(o);
+      if (v.soort != Kopiesoort.studio && !nepVinyl) return;
       final anker = library.tracks.where((x) => x.path.toLowerCase() == ankerPad.toLowerCase()).firstOrNull;
       if (anker == null) return;
       final log = WarmLog('${library.configDir}${Platform.pathSeparator}versies.log');
-      if (!nepStudioVersieWeg(o, gemeten(ankerPad))) {
+      if (!nepVinyl && !nepStudioVersieWeg(o, gemeten(ankerPad))) {
         log.line('studio tegengesproken (${waarom(o)}), maar je nummer niet schoon gemeten — blijft: ${versie.path}');
         return;
       }
       final zin = await gooiVersieWeg(library, anker, versie.path);
-      log.line('nep-studio (${waarom(o)}): $zin — ${versie.path}');
+      log.line(nepVinyl ? 'nep-vinyl (${vinylKlifZin(o)}): $zin — ${versie.path}' : 'nep-studio (${waarom(o)}): $zin — ${versie.path}');
     };
     // De gekozen voorkant ook IN de bestanden (Saber, 21-10-2026: "doe dit altijd bij allemaal") — zie
     // hoes_in_bestand.dart. Na de twee meters, zodat de harde schijf niet drie kanten op moet.
@@ -3489,7 +3492,6 @@ Future<void> main() async {
       unawaited(geenStudio.laad());
       downloads.geenStudio = geenStudio;
       final tidalBeterGeheugen = tidalGeheugen;
-      downloads.tidalAlleenCd = (pad) => tidalBeterGeheugen.hoogsteVan(pad) == TidalKwaliteit.cd;
       final studioNakijker = StudioNakijker(
         bestand: '$appDir${Platform.pathSeparator}studio_op_tidal.json',
         teKijken: () sync* {
@@ -3502,14 +3504,31 @@ Future<void> main() async {
         },
         vraag: studioVraag,
         weg: (s) async {
+          final o = gemeten(s.versie);
+          final versie = library.metVersies.where((x) => x.path.toLowerCase() == s.versie.toLowerCase()).firstOrNull;
+          // Een hi-res versie die nog niet streng gemeten is: eerst meten, morgen opnieuw kijken (studio_op_tidal.dart).
+          if ((versie?.sampleRate ?? 0) > 48000 && !(o?.streng ?? false)) return false;
           downloads.onthoudGeenStudio(s.anker);
+          final log = WarmLog('${library.configDir}${Platform.pathSeparator}versies.log');
+          // "Als het echt is, is het echt" (Saber, 01-12-2026, na de strenge scan: "de 8 houden"): gladde inhoud boven
+          // 24,5 kHz en geen cd-rand weegt zwaarder dan TIDAL — een vinyl- of bandoverzetting, of een uitgave buiten TIDAL.
+          if (o != null && o.echteHiresInhoud) {
+            log.line('$kGeenStudioOpTidal, maar de meting zegt echte hi-res (boven 24,5 kHz '
+                '${o.ultraMed?.toStringAsFixed(0)} dB, geen cd-rand) — blijft: ${s.versie}');
+            return true;
+          }
           final anker = library.tracks.where((x) => x.path.toLowerCase() == s.anker.toLowerCase()).firstOrNull;
-          if (anker == null || !File(s.versie).existsSync()) return;
+          if (anker == null || !File(s.versie).existsSync()) return true;
           final zin = await gooiVersieWeg(library, anker, s.versie);
-          WarmLog('${library.configDir}${Platform.pathSeparator}versies.log').line('$kGeenStudioOpTidal: $zin — ${s.versie}');
+          log.line('$kGeenStudioOpTidal: $zin — ${s.versie}');
+          return true;
         },
         log: downloads.logRegel,
       );
+      // De jacht haalt geen "studio" van een opname die TIDAL alleen in cd-kwaliteit heeft: uit de TIDAL-ronde, en uit elk
+      // eerder oordeel van de nakijker ([StudioNakijker.alleenCdVoor]) — ook die van vóór 3.9.772 (strenge scan, 30-11).
+      downloads.tidalAlleenCd =
+          (pad) => tidalBeterGeheugen.hoogsteVan(pad) == TidalKwaliteit.cd || studioNakijker.alleenCdVoor(pad);
       unawaited(studioNakijker.start().then(
           (_) => startLog.line('studio op TIDAL: nakijker gestart (eerste na 8 min, dan één per 6 min)'),
           onError: (Object e) => startLog.line('studio op TIDAL: MISLUKT: $e')));

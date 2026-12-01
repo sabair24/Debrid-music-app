@@ -309,8 +309,11 @@ void main() {
               '    try {\n      await kiesNu(actie);\n    } finally {\n      _twijfelKeuzeBezig.remove(t.path);\n    }\n  }\n'));
       expect(m, contains("GeenStudioGeheugen('\$appDir\${Platform.pathSeparator}geen_studio.json')"));
       expect(m, contains('      downloads.geenStudio = geenStudio;\n'));
-      expect(m, contains('      downloads.tidalAlleenCd = (pad) => tidalBeterGeheugen.hoogsteVan(pad) == TidalKwaliteit.cd;\n'));
-      expect(m, contains('        weg: (s) async {\n          downloads.onthoudGeenStudio(s.anker);\n'));
+      // Ook de oordelen van de nakijker (sinds 01-12-2026, strenge scan: de jacht haalde weggegooide studio's terug).
+      expect(m, contains('      downloads.tidalAlleenCd =\n'
+          '          (pad) => tidalBeterGeheugen.hoogsteVan(pad) == TidalKwaliteit.cd || studioNakijker.alleenCdVoor(pad);\n'));
+      expect(m, contains('          if ((versie?.sampleRate ?? 0) > 48000 && !(o?.streng ?? false)) return false;\n'
+          '          downloads.onthoudGeenStudio(s.anker);\n'));
     });
   });
 }

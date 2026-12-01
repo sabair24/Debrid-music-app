@@ -116,6 +116,27 @@ Kopiesoort? ankerSoortGemeten(Kopiesoort? soort, Echtheidsoordeel? o) {
 /// Saber wil alleen echt.
 bool studioTegengesproken(Echtheidsoordeel o) => o.isNep || o.isVermoedelijk;
 
+/// Spreekt de meter een VINYLkopie tegen? Een loodrechte klif ([Echtheidsoordeel.klif], [lossyKlif]) met daarboven
+/// digitale stilte (90 dB of meer onder de muziek): een plaat ruist daar altijd — groef, naald, voorversterker.
+///
+/// **Waarom (strenge scan, 30-11-2026; Saber 01-12: "doen").** Captain Jack "Soldier Soldier" en Blue "Guilty", beide
+/// "vinyl" in 24/48: een klif van 58 dB binnen 1 kHz op 20 kHz, erboven -117 en -109 dB. Zo snijdt een mp3 van
+/// 320 kbit/s. De app noemde het "vermoedelijk" — een muur rond 20 kHz kan in een master zitten — maar een plaat is
+/// geen master: hij ruist erboven (Cutting Crew, een echte Japanse persing in 32/384: -42 dB op 22-24 kHz).
+bool vinylTegengesproken(Echtheidsoordeel o) => (o.klif?.na ?? 0) <= vinylKlifLeeg;
+
+/// Zo stil boven de klif ([vinylTegengesproken]): digitale stilte.
+const double vinylKlifLeeg = -90;
+
+/// Waarom een "vinylrip" geen plaat is ([vinylTegengesproken]), voor het logboek: "geen plaat: een klif van 58 dB op
+/// 20,0 kHz, erboven digitale stilte (-117 dB) — zo snijdt een mp3".
+String vinylKlifZin(Echtheidsoordeel o) {
+  final k = o.klif;
+  if (k == null) return 'geen plaat';
+  return 'geen plaat: een klif van ${k.db.round()} dB op ${(k.hz / 1000).toStringAsFixed(1).replaceAll('.', ',')} kHz, '
+      'erboven digitale stilte (${k.na.round()} dB) — zo snijdt een mp3';
+}
+
 /// Mag een studioVERSIE weg die de meter tegenspreekt ([studioTegengesproken])? [nummer]: het oordeel over het nummer
 /// ernaast (de cd of de vinylrip), of null als dat niet gemeten is.
 ///

@@ -166,7 +166,7 @@ void main() {
 
     test('de veger meet zo een bestand opnieuw, en de meter zet kern', () {
       final veger = File('lib/echtheid_veger.dart').readAsStringSync();
-      expect(veger, contains('|| o.mistKern(t.bitsPerSample);'));
+      expect(veger, contains('|| o.mistKern(t.bitsPerSample) || o.mistStreng;'));
       final meter = File('lib/echtheid_meter.dart').readAsStringSync();
       expect(meter, contains('  final gebruikt = kernBits(dieptes, _diepteVan(masker));\n'));
       expect(meter, contains('    spiegel: spiegel?.uitslag,\n    kern: true,\n  );'));
