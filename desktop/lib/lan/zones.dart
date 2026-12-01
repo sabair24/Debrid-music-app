@@ -1219,6 +1219,20 @@ Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required
   };
 }
 
+/// Een plek uit een opdracht: een getal, anders null — nooit een cast die knapt op tekst.
+int? plekGetal(Object? v) => v is num ? v.toInt() : null;
+
+/// De opdracht met wie hem stuurde in `van` ([afzender]), zoals de pc hem aan een zone doorgeeft.
+///
+/// Een verschuiving draagt in `van` zijn plek ("van 4 naar 2"); die gaat eerst naar `vanPlek`, anders schreef de afzender
+/// eroverheen en kreeg de zone "gsm-…" waar een getal hoorde (Saber, 01-12-2026, "Speelt op: Pc": "type 'String' is not
+/// a subtype of type 'num?' in type cast"). Een nieuwe gsm stuurt `vanPlek` zelf; een oude alleen `van`.
+Map<String, dynamic> opdrachtMetAfzender(Map<String, dynamic> op, String afzender) => {
+      ...op,
+      if (op['vanPlek'] == null && op['van'] is num) 'vanPlek': op['van'],
+      'van': afzender,
+    };
+
 /// Waar [trackId] nu staat, met [plek] als voorkeur: daar als het er nog staat, anders het dichtstbij
 /// gelegen exemplaar (de rij kan intussen verschoven zijn: een nummer begon, iemand anders voegde iets
 /// toe). -1 als het er niet meer in staat.

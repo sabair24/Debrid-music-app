@@ -514,11 +514,11 @@ class LanServer {
   /// Een opdracht naar een toestel zelf (de pc of over zijn lijn), zonder antwoord af te wachten.
   Future<void> _naarToestel(String toestel, Map<String, dynamic> op) async {
     if (toestel == zones.pcId) {
-      await bijZoneOpdracht?.call({...op, 'van': 'samen'});
+      await bijZoneOpdracht?.call(opdrachtMetAfzender(op, 'samen'));
       return;
     }
     for (final l in [...?_zoneLijnen[toestel]]) {
-      l('cmd', {...op, 'van': 'samen'});
+      l('cmd', opdrachtMetAfzender(op, 'samen'));
     }
   }
 
@@ -598,7 +598,7 @@ class LanServer {
     final zone = '${op['zone'] ?? ''}';
     final cmd = '${op['cmd'] ?? ''}';
     if (zone.isEmpty || cmd.isEmpty) return (status: 400, antwoord: {'error': 'Geen zone of geen opdracht.'});
-    final metVan = {...op, 'van': van};
+    final metVan = opdrachtMetAfzender(op, van);
     String naam() => zones.lijst().where((z) => z.id == zone).map((z) => z.naam).firstOrNull ?? 'Die zone';
     _zoneLog.line('opdracht $cmd → $zone  (van $van)');
     final groepSpeakers = [
@@ -795,7 +795,8 @@ class LanServer {
           case 'remove':
             await cast.haalUit(speaker, (op['plek'] as num?)?.toInt() ?? -1, trackId: '${op['trackId'] ?? ''}');
           case 'move':
-            await cast.verplaats(speaker, (op['van'] as num?)?.toInt() ?? -1, (op['naar'] as num?)?.toInt() ?? -1,
+            await cast.verplaats(
+                speaker, plekGetal(op['vanPlek']) ?? plekGetal(op['van']) ?? -1, plekGetal(op['naar']) ?? -1,
                 trackId: '${op['trackId'] ?? ''}');
           default:
             return (status: 409, antwoord: {'error': 'Dat kan nog niet op een speaker.'});

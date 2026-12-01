@@ -523,8 +523,51 @@ void main() {
       expect(gestuurd.last, {'cmd': 'remove', 'plek': 4, 'trackId': 'c'});
       expect(z.verplaatsInWachtrij(2, 0), isTrue);
       await Future<void>.delayed(Duration.zero);
-      expect(gestuurd.last, {'cmd': 'move', 'van': 4, 'naar': 2, 'trackId': 'd'});
+      expect(gestuurd.last, {'cmd': 'move', 'van': 4, 'vanPlek': 4, 'naar': 2, 'trackId': 'd'});
       z.dispose();
+    });
+
+    // Saber, 01-12-2026, op de gsm met "Speelt op: Pc": een nummer in de wachtrij verschuiven gaf "Mislukt: type 'String'
+    // is not a subtype of type 'num?' in type cast". De pc schreef wie de opdracht stuurde in `van`, over de plek heen.
+    test('verschuiven op de pc zelf: de afzender in `van` overschrijft de plek niet meer', () async {
+      final s = _NepSpeler()..rij = [_t('x'), _t('a'), _t('b'), _t('c')];
+      final u = ZoneUitvoerder(speler: s, rij: s, nummer: _t, idVan: (t) => t.title.replaceFirst('Nummer ', ''));
+      // Een gsm van vóór 3.9.776 stuurt alleen `van`; de pc bewaart het getal eerst in vanPlek.
+      final oud = opdrachtMetAfzender({'id': '1', 'cmd': 'move', 'van': 1, 'naar': 3, 'trackId': 'a'}, 'gsm-saber');
+      expect(oud['van'], 'gsm-saber');
+      expect(oud['vanPlek'], 1);
+      expect(await u.voerUit(oud), isNull);
+      expect(s.log, ['verplaats 1→3']);
+    });
+
+    test('verschuiven: een nieuwe gsm stuurt vanPlek zelf, en tekst in `van` laat de zone nooit knappen', () async {
+      final s = _NepSpeler()..rij = [_t('x'), _t('a'), _t('b'), _t('c')];
+      final u = ZoneUitvoerder(speler: s, rij: s, nummer: _t, idVan: (t) => t.title.replaceFirst('Nummer ', ''));
+      final nieuw = opdrachtMetAfzender({'id': '1', 'cmd': 'move', 'van': 1, 'vanPlek': 1, 'naar': 3, 'trackId': 'a'}, 'gsm');
+      expect(nieuw['vanPlek'], 1);
+      expect(await u.voerUit(nieuw), isNull);
+      // Alleen tekst in `van` en geen vanPlek (zoals 3.9.775 het de pc liet zien): het nummer op zijn id.
+      expect(await u.voerUit({'id': '2', 'cmd': 'move', 'van': 'gsm-saber', 'naar': 0, 'trackId': 'a'}), isNull);
+      expect(s.log, ['verplaats 1→3', 'verplaats 1→0'], reason: 'de nep-speler verschuift niet echt; "a" staat nog op 1');
+    });
+
+    test('plekGetal en opdrachtMetAfzender', () {
+      expect(plekGetal(3), 3);
+      expect(plekGetal(3.0), 3);
+      expect(plekGetal('3'), isNull);
+      expect(plekGetal(null), isNull);
+      // Een gewone opdracht krijgt alleen de afzender; een `van` die tekst is, wordt geen vanPlek.
+      expect(opdrachtMetAfzender({'cmd': 'jump', 'plek': 2}, 'gsm'), {'cmd': 'jump', 'plek': 2, 'van': 'gsm'});
+      expect(opdrachtMetAfzender({'cmd': 'stop', 'van': 'overdracht'}, 'gsm'), {'cmd': 'stop', 'van': 'gsm'});
+      expect(opdrachtMetAfzender({'cmd': 'move', 'van': 5, 'vanPlek': 2}, 'gsm')['vanPlek'], 2,
+          reason: 'een vanPlek die er al is, blijft');
+    });
+
+    test('de pc geeft opdrachten met opdrachtMetAfzender door, en een speaker leest vanPlek eerst', () {
+      final bron = File('lib/lan/server.dart').readAsStringSync();
+      expect(bron, contains('final metVan = opdrachtMetAfzender(op, van);'));
+      expect(bron, isNot(contains("{...op, 'van':")), reason: 'nergens meer de afzender over de opdracht heen');
+      expect(bron, contains("plekGetal(op['vanPlek']) ?? plekGetal(op['van']) ?? -1"));
     });
 
     test('de zone zoekt het nummer zelf op als haar rij intussen verschoof', () async {
