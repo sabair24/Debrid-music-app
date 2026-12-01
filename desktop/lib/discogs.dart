@@ -104,6 +104,32 @@ class DiscogsImage {
   );
 }
 
+/// De plaats van een medley ("index" bij Discogs): die van zijn eerste deel, want de medley zelf heeft er geen.
+///
+/// Saber, 01-12-2026, Drake — Take Care op LP (3294598): "Marvins Room / Buried Alive (Interlude)" en "Cameras / Good
+/// Ones Go (Interlude)" staan daar als index met twee delen, B2a/B2b en C3a/C3b. Ze vielen weg, en de plaat telde vijftien
+/// nummers in plaats van zeventien — op de cd staan ze als gewone nummers.
+String _indexPlaats(Map<String, dynamic> t) {
+  for (final d in (t['sub_tracks'] as List<dynamic>? ?? const [])) {
+    final p = d is Map<String, dynamic> ? (d['position'] as String? ?? '').trim() : '';
+    if (p.isNotEmpty) return p.replaceAll(RegExp(r'[a-z.]+$'), '');
+  }
+  return '';
+}
+
+/// De lengte van een medley: zijn delen samen, maar alleen als elk deel er een heeft — anders geen.
+String _indexDuur(Map<String, dynamic> t) {
+  final delen = [for (final d in (t['sub_tracks'] as List<dynamic>? ?? const [])) if (d is Map<String, dynamic>) d];
+  if (delen.isEmpty) return '';
+  var som = 0;
+  for (final d in delen) {
+    final s = DiscogsTrack('', '', d['duration'] as String? ?? '', const []).seconds;
+    if (s == null) return '';
+    som += s;
+  }
+  return '${som ~/ 60}:${(som % 60).toString().padLeft(2, '0')}';
+}
+
 class DiscogsTrack {
   final String position, title, duration;
   final List<String> artists; // per-track credits, for compilations and features
@@ -1117,11 +1143,11 @@ class DiscogsService {
       styles: [for (final s in (b['styles'] as List<dynamic>? ?? const [])) s.toString()],
       tracklist: [
         for (final t in (b['tracklist'] as List<dynamic>? ?? const []))
-          if (t is Map<String, dynamic> && (t['type_'] == 'track' || t['type_'] == null))
+          if (t is Map<String, dynamic> && (t['type_'] == 'track' || t['type_'] == null || t['type_'] == 'index'))
             DiscogsTrack(
-              t['position'] as String? ?? '',
+              (t['position'] as String? ?? '').trim().isNotEmpty ? t['position'] as String : _indexPlaats(t),
               t['title'] as String? ?? '',
-              t['duration'] as String? ?? '',
+              (t['duration'] as String? ?? '').trim().isNotEmpty ? t['duration'] as String : _indexDuur(t),
               [
                 for (final a in (t['artists'] as List<dynamic>? ?? const []))
                   if (a is Map<String, dynamic>) zonderDiscogsNummer(a['name'] as String? ?? ''),
@@ -1150,6 +1176,18 @@ class DiscogsService {
     final m = await _get('https://api.discogs.com/masters/$master');
     if (m == null) return null;
     return (master: master, jaar: discogsJaar(m['year']) ?? discogsJaar(b['year']));
+  }
+
+  /// De persing die Discogs zelf de hoofdpersing van dit master noemt (`main_release`); 0 als het master niet te lezen is.
+  ///
+  /// Voor de albumpagina van een master (Saber, 01-12-2026, Drake — Take Care: *"allemaal nullen"*). Zonder dit koos
+  /// [orderByPreference] tussen acht cd's uit 2011 op lijstvolgorde, en dat werd een Indonesische zonder één lengte,
+  /// terwijl de hoofdpersing (Canada, 3637391) alle zeventien tijden heeft. [edition] weegt hem al zo; hetzelfde adres,
+  /// dus meestal al in de buffer.
+  Future<int> hoofdPersing(int master) async {
+    if (master <= 0) return 0;
+    final m = await _get('https://api.discogs.com/masters/$master');
+    return (m?['main_release'] as num?)?.toInt() ?? 0;
   }
 
   /// Every cover Discogs holds for an album — across all its pressings, not just the one we chose.

@@ -10,7 +10,7 @@ library;
 import 'dart:async';
 
 import 'models.dart';
-import 'lan/zones.dart' show plekVoorNummer;
+import 'lan/zones.dart' show plekGetal, plekVoorNummer;
 import 'player.dart' show PlayerStore, Rijbediening, Speelbron, radioMelding, radioPlekUitMelding;
 import 'wekker.dart' show wektToestel;
 import 'zone_speler.dart' show herhaalUit;
@@ -191,7 +191,11 @@ class ZoneUitvoerder {
           final i = _plek((op['plek'] as num?)?.toInt() ?? -1, '${op['trackId'] ?? ''}');
           if (i < 0 || !speler.haalUitWachtrij(i)) fout = 'Dat nummer staat niet (meer) in de wachtrij';
         case 'move':
-          final i = _plek((op['van'] as num?)?.toInt() ?? -1, '${op['trackId'] ?? ''}');
+          // "Van welke plek" staat in vanPlek: `van` is ook wie de opdracht stuurde, en de pc vult dat in voor hij hem
+          // doorgeeft — dan stond er "gsm-…" waar een getal hoorde (Saber, 01-12-2026, "Speelt op: Pc": "type 'String'
+          // is not a subtype of type 'num?'"). Een oude gsm stuurt alleen `van`; is dat geen getal, dan zoekt de zone het
+          // nummer op zijn id ([_plek]).
+          final i = _plek(plekGetal(op['vanPlek']) ?? plekGetal(op['van']) ?? -1, '${op['trackId'] ?? ''}');
           final naar = (op['naar'] as num?)?.toInt() ?? -1;
           if (i < 0 || !speler.verplaatsInWachtrij(i, naar)) fout = 'Dat nummer staat niet (meer) in de wachtrij';
         case 'speel':

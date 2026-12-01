@@ -734,7 +734,8 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
     _rij = [..._rij]..removeAt(van);
     _rij.insert(naar, t);
     notifyListeners();
-    unawaited(_stuur('move', {'van': van + _rijVan, 'naar': naar + _rijVan, 'trackId': id})
+    // `vanPlek`: `van` is op de pc ook wie de opdracht stuurde ([opdrachtMetAfzender]); `van` blijft voor een oude pc.
+    unawaited(_stuur('move', {'van': van + _rijVan, 'vanPlek': van + _rijVan, 'naar': naar + _rijVan, 'trackId': id})
         .then((_) => _rijStraksOpnieuw()));
     return true;
   }

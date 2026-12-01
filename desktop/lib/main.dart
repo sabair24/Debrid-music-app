@@ -112,6 +112,7 @@ import 'credits.dart';
 import 'deezerbaan.dart';
 import 'itunes.dart';
 import 'lastfm.dart';
+import 'lengtes_aanvullen.dart' show eersteTracklijst, lengteTekst, lengtesAanvullen, lengtesOntbreken, schattingen;
 import 'lastfm_geschiedenis.dart';
 import 'artiest_tags.dart';
 import 'radiosfeer.dart';
@@ -37916,7 +37917,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     final opVinyl = eigen.contains(discoKey(p.titel)) ||
         (p.vorm == VinylVorm.single && p.titel.split(' / ').any((t) => eigen.contains(vinylNummerSleutel(t))));
     final al = CatalogAlbum(0, p.titel, p.hoes, p.jaarVan?.toString(), 0, p.vorm == VinylVorm.lp ? 'album' : 'single',
-        origin: p.master != null ? CatalogRef.discogsMaster(p.master!) : CatalogRef.discogsRelease(p.release!));
+        origin: p.master != null ? CatalogRef.discogsMaster(p.master!) : CatalogRef.discogsRelease(p.release!),
+        vinyl: true);
     return _albumCard(al, opVinyl, vinylOnderregel(p));
   }
 
@@ -38145,47 +38147,91 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
     // it had run out of values — it also meant two different things at once, since a negative id
     // was a Discogs RELEASE from search but a Discogs MASTER from a style page. Feeding a master
     // to the release endpoint is why an album opened from a style page had no tracklist at all.
-    final ref = widget.album.ref;
-    switch (ref.source) {
-      case CatalogSource.musicbrainz:
-        if (!await _loadMusicBrainzRelease(ref.id)) _geenTracklijst();
-        return;
-      case CatalogSource.musicbrainzGroup:
-        await _loadMusicBrainzGroup(ref.id);
-        return;
-      case CatalogSource.discogsRelease:
-        if (!await _loadDiscogsRelease(ref.intId)) _geenTracklijst();
-        return;
-      case CatalogSource.discogsMaster:
-        await _loadDiscogsMaster(ref.intId);
-        return;
-      case CatalogSource.deezer:
-        break;
+    //
+    // En daarna de andere catalogi die dezelfde tegel kennen ([CatalogAlbum.reserve]), tot er één nummers geeft — zie
+    // [eersteTracklijst] (Saber, 01-12-2026, Drake — Take Care: "geen tracklijst, kan toch niet?").
+    final bronnen = [widget.album.ref, ...widget.album.reserve];
+    final fouten = MusicBrainzService.transportErrors + DiscogsService.transportErrors;
+    final r = await eersteTracklijst<CatalogRef>(bronnen, _tracklijstVan, nogNodig: () => mounted);
+    // Een plaat uit Deezer: Soulseek zoekt pas nu, op de naam die Deezer gaf (zie [initState]) — ook als Deezer niets gaf.
+    if (mounted && widget.album.ref.source == CatalogSource.deezer) unawaited(_preloadSoulseek());
+    if (!mounted) return;
+    if (r == null) {
+      // Geen antwoord is iets anders dan geen tracklijst: zeg welk van de twee.
+      final stil = MusicBrainzService.transportErrors + DiscogsService.transportErrors > fouten;
+      setState(() {
+        _busy = false;
+        _geenAntwoord = stil;
+      });
+      return;
     }
-    try {
-      final (album, tracks) = await _catalog.albumTracks(widget.album.id);
-      // Het jaar van Deezer zelf. Een treffer uit "Online zoeken" draagt geen datum, en zonder jaar
-      // kon de torrentlijst een verzameling van 1990–2003 niet uitsluiten onder een remix van 2026
-      // (gezien op de pc, 15-10-2026). Zie [torrentVoorNummer].
-      _deezerJaar = int.tryParse(album?.year ?? '');
-      final eigen = albumArtiestVoorPagina(widget.artistName, album?.artiest);
-      if (mounted) {
-        setState(() {
-          _tracks = tracks;
-          _busy = false;
-          _albumArtiest = eigen;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _busy = false);
+    final (plaats, lijst) = r;
+    setState(() {
+      _tracks = lijst;
+      _busy = false;
+    });
+    if (bronnen[plaats].source == CatalogSource.deezer) {
+      await _preferOfficialTracklist();
+    } else if (widget.album.vinyl) {
+      // Deezer heeft geen vinyl: op een vinylpagina nooit zijn lengtes, alleen ≈ die van de cd bij Discogs.
+      await _schatLengtesUitCd();
+    } else {
+      await _vulLengtesAan();
     }
-    unawaited(_preloadSoulseek());
-    await _preferOfficialTracklist();
   }
 
-  /// De pagina is uitgeladen en heeft geen nummers gevonden.
-  void _geenTracklijst() {
-    if (mounted) setState(() => _busy = false);
+  /// Een bron vroeg om nummers, maar MusicBrainz of Discogs gaf geen antwoord (een time-out, een 503, een
+  /// TLS-handdruk die mislukte): dan staat er niet "geen tracklijst gevonden", want dat weet de pagina niet.
+  bool _geenAntwoord = false;
+
+  /// De nummers volgens één bron; null of leeg = "niets hier, vraag de volgende".
+  Future<List<CatalogTrack>?> _tracklijstVan(CatalogRef ref) => switch (ref.source) {
+        CatalogSource.musicbrainz => _loadMusicBrainzRelease(ref.id),
+        CatalogSource.musicbrainzGroup => _loadMusicBrainzGroup(ref.id),
+        CatalogSource.discogsRelease => _loadDiscogsRelease(ref.intId).then((l) {
+            if (l != null && l.isNotEmpty) _persing = ref.intId;
+            return l;
+          }),
+        CatalogSource.discogsMaster => _loadDiscogsMaster(ref.intId),
+        CatalogSource.deezer => _loadDeezer(ref.intId),
+      };
+
+  Future<List<CatalogTrack>?> _loadDeezer(int albumId) async {
+    final (album, tracks) = await _catalog.albumTracks(albumId);
+    // Het jaar van Deezer zelf. Een treffer uit "Online zoeken" draagt geen datum, en zonder jaar
+    // kon de torrentlijst een verzameling van 1990–2003 niet uitsluiten onder een remix van 2026
+    // (gezien op de pc, 15-10-2026). Zie [torrentVoorNummer].
+    _deezerJaar = int.tryParse(album?.year ?? '');
+    final eigen = albumArtiestVoorPagina(widget.artistName, album?.artiest);
+    if (mounted) {
+      setState(() {
+        _albumArtiest = eigen;
+      });
+    }
+    return tracks;
+  }
+
+  /// Lengtes die de persing niet noemt, uit Deezer — op titel, zie [lengtesAanvullen].
+  ///
+  /// Saber, 01-12-2026, bij de LP-tegel van Drake — Take Care: *"bij lp geen minuten allemaal nullen"*. Ook met de
+  /// hoofdpersing ([DiscogsService.hoofdPersing]) blijft er een plaat of single over waar Discogs geen tijden van heeft.
+  Future<void> _vulLengtesAan() async {
+    if (!mounted || !lengtesOntbreken(_tracks)) return;
+    final lijst = _tracks;
+    try {
+      final hit = await _catalog.zoekAlbum(_artiest, widget.album.title);
+      if (hit == null || !mounted) return;
+      // Dezelfde opname, in beide richtingen: een live-plaat neemt de tijden van de studioplaat niet over, en
+      // omgekeerd ook niet ([DiscogsService.zelfdeOpname] kijkt alleen naar het merk van de eerste titel).
+      if (!DiscogsService.zelfdeOpname(widget.album.title, hit.album.title) ||
+          !DiscogsService.zelfdeOpname(hit.album.title, widget.album.title)) {
+        return;
+      }
+      final (_, bron) = await _catalog.albumTracks(hit.album.id);
+      if (!mounted || !identical(lijst, _tracks)) return;
+      final aangevuld = lengtesAanvullen(lijst, bron);
+      if (!identical(aangevuld, lijst)) setState(() => _tracks = aangevuld);
+    } catch (_) {/* zonder lengtes staat de lijst er ook */}
   }
 
   /// A record, not a pressing — so resolve its best pressing first. Only a pressing has a
@@ -38195,88 +38241,127 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
   /// stoppen. GEMETEN op Sia / "Titans": de releasegroep heeft drie persingen, de best gerangschikte
   /// levert helemaal niets op en de twee erachter allebei het ene nummer dat erop staat. Stoppen bij
   /// de eerste gaf dus een lege pagina voor een plaat waarvan MusicBrainz de tracklijst gewoon heeft.
-  Future<void> _loadMusicBrainzGroup(String groupMbid) async {
-    try {
-      final mb = context.read<MusicBrainzService>();
-      final editions = MusicBrainzService.orderByPreference(await mb.editionsOf(groupMbid));
-      // Hooguit een handvol: elke persing is een eigen verzoek op een baan van 1100 ms, en een
-      // releasegroep als Thriller heeft er vijfentachtig.
-      for (final e in editions.take(4)) {
-        if (await _loadMusicBrainzRelease(e.mbid)) return;
-      }
-    } catch (_) {/* valt door naar de lege pagina */}
-    _geenTracklijst();
+  Future<List<CatalogTrack>?> _loadMusicBrainzGroup(String groupMbid) async {
+    final mb = context.read<MusicBrainzService>();
+    final editions = MusicBrainzService.orderByPreference(await mb.editionsOf(groupMbid));
+    // Hooguit een handvol: elke persing is een eigen verzoek op een baan van 1100 ms, en een
+    // releasegroep als Thriller heeft er vijfentachtig.
+    for (final e in editions.take(4)) {
+      if (!mounted) return null;
+      final lijst = await _loadMusicBrainzRelease(e.mbid);
+      if (lijst != null && lijst.isNotEmpty) return lijst;
+    }
+    return null;
   }
 
-  /// True zodra deze persing nummers opleverde. False betekent "vraag de volgende" — en dus
-  /// nadrukkelijk NIET dat de pagina klaar is met laden.
-  Future<bool> _loadMusicBrainzRelease(String mbid) async {
-    if (!mounted) return false;
-    try {
-      final e = await context.read<MusicBrainzService>().release(mbid);
-      if (!mounted || e == null || e.tracks.isEmpty) return false;
-      setState(() {
-        _tracks = [
-          for (var i = 0; i < e.tracks.length; i++)
-            CatalogTrack(
-              // No Deezer id exists for these; the index keys the row and Soulseek is searched by
-              // name anyway, which is all this page does with it.
-              -(i + 1),
-              e.tracks[i].title,
-              _artiest,
-              e.tracks[i].seconds ?? 0,
-              i + 1,
-            )
-        ];
-        _busy = false;
-      });
-      return true;
-    } catch (_) {
-      return false;
-    }
+  /// De nummers van deze persing. Null of leeg betekent "vraag de volgende" — en dus nadrukkelijk
+  /// NIET dat de pagina klaar is met laden.
+  Future<List<CatalogTrack>?> _loadMusicBrainzRelease(String mbid) async {
+    if (!mounted) return null;
+    final e = await context.read<MusicBrainzService>().release(mbid);
+    if (e == null || e.tracks.isEmpty) return null;
+    return [
+      for (var i = 0; i < e.tracks.length; i++)
+        CatalogTrack(
+          // No Deezer id exists for these; the index keys the row and Soulseek is searched by
+          // name anyway, which is all this page does with it.
+          -(i + 1),
+          e.tracks[i].title,
+          _artiest,
+          e.tracks[i].seconds ?? 0,
+          i + 1,
+        )
+    ];
   }
 
   /// A Discogs MASTER groups every pressing of a record and has no tracklist of its own; the style
   /// page hands these out, and they were being read as releases.
-  Future<void> _loadDiscogsMaster(int masterId) async {
-    try {
-      final dg = DiscogsService(context.read<AppSettings>());
-      final versions = DiscogsService.orderByPreference(await dg.versionsOf(masterId));
-      // Zelfde reden als bij MusicBrainz: de best gerangschikte persing is niet gegarandeerd de
-      // persing die nummers oplevert, en dan is de pagina leeg terwijl de plaat wél beschreven is.
-      // Drie, want elke persing kost een verzoek uit zestig per minuut.
-      for (final v in versions.take(3)) {
-        if (await _loadDiscogsRelease(v.id)) return;
+  Future<List<CatalogTrack>?> _loadDiscogsMaster(int masterId) async {
+    final dg = DiscogsService(context.read<AppSettings>());
+    final vinyl = widget.album.vinyl;
+    // De hoofdpersing vooraan, zoals [DiscogsService.edition] ook doet — zie [DiscogsService.hoofdPersing]. Op een
+    // vinylpagina alleen platen: daar is de hoofdpersing vaak een cd, en die valt dan vanzelf weg.
+    final hoofd = await dg.hoofdPersing(masterId);
+    final versions =
+        DiscogsService.orderByPreference(await dg.versionsOf(masterId, format: vinyl ? 'Vinyl' : null), main: hoofd);
+    // Zelfde reden als bij MusicBrainz: de best gerangschikte persing is niet gegarandeerd de
+    // persing die nummers oplevert, en dan is de pagina leeg terwijl de plaat wél beschreven is.
+    // Drie, want elke persing kost een verzoek uit zestig per minuut.
+    List<CatalogTrack>? lijst;
+    for (final v in versions.take(3)) {
+      if (!mounted) return null;
+      final l = await _loadDiscogsRelease(v.id);
+      if (l == null || l.isEmpty) continue;
+      if (lijst == null) {
+        lijst = l;
+        _persing = v.id;
+        if (!vinyl || !lengtesOntbreken(l)) break;
+        continue;
       }
-    } catch (_) {/* valt door naar de lege pagina */}
-    _geenTracklijst();
+      // Op een vinylpagina: de lengtes die deze plaat mist, van een andere plaat die ze wel heeft — dat zijn echte
+      // plaattijden. Pas wat daarna nog ontbreekt, wordt een ≈ cd-lengte ([_schatLengtesUitCd]).
+      lijst = lengtesAanvullen(lijst, l);
+      if (!lengtesOntbreken(lijst)) break;
+    }
+    return lijst;
   }
 
-  /// True zodra deze persing nummers opleverde — zie [_loadMusicBrainzRelease].
-  Future<bool> _loadDiscogsRelease(int releaseId) async {
-    if (!mounted) return false;
+  /// De Discogs-persing waar de nummers van komen. Op een vinylpagina toont het infoblok die ([AlbumInfoPanel.pinned]),
+  /// en niet de cd die de tekstzoektocht vindt ("Uitgave: cd · B001613502 · Canada" boven een LP).
+  int? _persing;
+
+  /// Op een vinylpagina: plaats in [_tracks] → de lengte van hetzelfde nummer op de cd, voor wat de plaat zelf niet
+  /// noemt. Alleen om te tonen, grijs met ≈ (Saber, 01-12-2026: "≈ cd-lengte, grijs"). Het nummer zelf houdt lengte 0,
+  /// zodat de downloadzeef er niets mee doet — een vinylrip duurt vaak wat langer dan de cd.
+  Map<int, int> _geschat = const {};
+
+  /// De ≈-lengtes van een vinylpagina, van een cd-persing van dezelfde plaat bij Discogs (de hoofdpersing eerst).
+  Future<void> _schatLengtesUitCd() async {
+    if (!mounted || !lengtesOntbreken(_tracks)) return;
+    final lijst = _tracks;
+    final dg = DiscogsService(context.read<AppSettings>());
     try {
-      final e = await DiscogsService(context.read<AppSettings>()).release(releaseId);
-      if (!mounted || e == null || e.tracklist.isEmpty) return false;
-      setState(() {
-        _tracks = [
-          for (var i = 0; i < e.tracklist.length; i++)
-            CatalogTrack(
-              // No Deezer id exists for these; the index is enough to key a row and to search
-              // Soulseek with, which is all this page does with it.
-              -(i + 1),
-              e.tracklist[i].title,
-              _artiest,
-              e.tracklist[i].seconds ?? 0,
-              i + 1,
-            )
+      final ref = widget.album.ref;
+      final master = ref.source == CatalogSource.discogsMaster
+          ? ref.intId
+          : (_persing == null ? null : (await dg.plaatVan(_persing!))?.master);
+      if (master == null || master <= 0 || !mounted) return;
+      final hoofd = await dg.hoofdPersing(master);
+      final cds = DiscogsService.orderByPreference(await dg.versionsOf(master, format: 'CD'), main: hoofd);
+      var werk = lijst;
+      for (final v in cds.take(2)) {
+        if (!mounted) return;
+        final e = await dg.release(v.id);
+        final cd = [
+          for (var i = 0; i < (e?.tracklist.length ?? 0); i++)
+            CatalogTrack(-(i + 1), e!.tracklist[i].title, _artiest, e.tracklist[i].seconds ?? 0, i + 1),
         ];
-        _busy = false;
-      });
-      return true;
-    } catch (_) {
-      return false;
-    }
+        werk = lengtesAanvullen(werk, cd);
+        if (!lengtesOntbreken(werk)) break;
+      }
+      if (!mounted || !identical(lijst, _tracks)) return;
+      final geschat = schattingen(lijst, werk);
+      if (geschat.isNotEmpty) setState(() => _geschat = geschat);
+    } catch (_) {/* zonder ≈ staat er een streepje */}
+  }
+
+  /// De nummers van deze persing — zie [_loadMusicBrainzRelease].
+  Future<List<CatalogTrack>?> _loadDiscogsRelease(int releaseId) async {
+    if (!mounted) return null;
+    final e = await DiscogsService(context.read<AppSettings>()).release(releaseId);
+    if (e == null || e.tracklist.isEmpty) return null;
+    return [
+      for (var i = 0; i < e.tracklist.length; i++)
+        CatalogTrack(
+          // No Deezer id exists for these; the index is enough to key a row and to search
+          // Soulseek with, which is all this page does with it.
+          -(i + 1),
+          e.tracklist[i].title,
+          _artiest,
+          e.tracklist[i].seconds ?? 0,
+          i + 1,
+        )
+    ];
   }
 
   /// Replace Deezer's tracklist with the one from the pressing itself.
@@ -38817,6 +38902,8 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
                 // En dit aantal is de HELE plaat — het is de tracklijst die hieronder staat, niet
                 // wat er van op schijf staat. Alleen daarom mag een te lange uitgave hier afvallen.
                 completeTracklist: true,
+                // Op een vinylpagina de plaat waar de nummers van komen, niet de cd die de tekstzoektocht vindt.
+                pinned: widget.album.vinyl ? _persing : null,
                 // Voorgedecodeerd, zodat twee tikken meteen draaien.
                 onAchterkant: (b) {
                   if (!mounted || identical(b, _achter)) return;
@@ -38831,7 +38918,10 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
           else if (_tracks.isEmpty)
             Padding(
                 padding: EdgeInsets.all(24),
-                child: Text('Geen tracklijst gevonden voor deze uitgave.',
+                child: Text(
+                    _geenAntwoord
+                        ? 'Geen tracklijst: MusicBrainz of Discogs gaf geen antwoord. Probeer het straks opnieuw.'
+                        : 'Geen tracklijst gevonden voor deze uitgave.',
                     style: TextStyle(color: _muted)))
           else
             ..._tracks.asMap().entries.map((e) => _trackRow(e.key, e.value)),
@@ -38917,7 +39007,11 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
                     padding: EdgeInsets.only(right: 8),
                     child: SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 1.6, color: _muted)),
                   ),
-                Text(t.durationLabel, style: TextStyle(color: _muted, fontSize: 12)),
+                // "≈ 3:56" lichter: de cd-lengte op een vinylpagina ([_geschat]); "–" als niemand hem weet.
+                Text(lengteTekst(t.durationSec, _geschat[i]),
+                    style: TextStyle(
+                        color: t.durationSec <= 0 && _geschat.containsKey(i) ? _muted.withValues(alpha: .6) : _muted,
+                        fontSize: 12)),
                 if (_owned(t) != null)
                   Padding(
                     padding: EdgeInsets.all(9),

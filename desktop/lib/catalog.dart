@@ -104,8 +104,17 @@ class CatalogAlbum {
   /// Van wie de PLAAT is volgens de catalogus, als die het zei (Deezer `/album/{id}`). Null waar het niet gevraagd is.
   final String? artiest;
 
+  /// De andere catalogi die deze plaat ook kennen, in volgorde: waar de albumpagina naartoe gaat als [ref] geen nummers
+  /// geeft (Saber, 01-12-2026, Drake — Take Care: MusicBrainz gaf geen antwoord, en de Discogs-verwijzing van dezelfde
+  /// tegel werd nooit gevraagd). Zie `eersteTracklijst`.
+  final List<CatalogRef> reserve;
+
+  /// Een tegel uit "Vinyl & LP": de pagina toont een vinylpersing, en lengtes alleen van een plaat — wat daar ontbreekt,
+  /// staat er als ≈ cd-lengte bij, en nooit uit Deezer (Saber, 01-12-2026: *"maar deezer heeft toch geen LP en vinyl ??"*).
+  final bool vinyl;
+
   const CatalogAlbum(this.id, this.title, this.cover, this.releaseDate, this.trackCount,
-      this.recordType, {this.origin, this.artiest});
+      this.recordType, {this.origin, this.artiest, this.reserve = const [], this.vinyl = false});
 
   CatalogRef get ref => origin ?? (id < 0 ? CatalogRef.discogsRelease(-id) : CatalogRef.deezer(id));
 

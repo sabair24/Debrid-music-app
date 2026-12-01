@@ -157,11 +157,15 @@ void main() {
 
     test('bij een plaat uit Deezer zoekt Soulseek pas als de artiest bekend is', () {
       expect(pagina, contains('if (widget.album.ref.source != CatalogSource.deezer) {'));
-      final laad = pagina.substring(pagina.indexOf('Future<void> _load() async {'));
-      final na = laad.indexOf('_albumArtiest = eigen;');
+      // Sinds 01-12-2026 haalt [_load] de nummers via eersteTracklijst (de bron en zijn reserves); Deezer zet de artiest
+      // in _loadDeezer, en pas als die lus klaar is, zoekt Soulseek.
+      final laad = pagina.substring(pagina.indexOf('Future<void> _load() async {'), pagina.indexOf('bool _geenAntwoord'));
+      final na = laad.indexOf('await eersteTracklijst<CatalogRef>(bronnen, _tracklijstVan');
       final zoek = laad.indexOf('unawaited(_preloadSoulseek());');
       expect(na, greaterThan(0));
       expect(zoek, greaterThan(na));
+      final deezer = pagina.substring(pagina.indexOf('Future<List<CatalogTrack>?> _loadDeezer('));
+      expect(deezer.indexOf('_albumArtiest = eigen;'), lessThan(deezer.indexOf('return tracks;')));
     });
   });
 
