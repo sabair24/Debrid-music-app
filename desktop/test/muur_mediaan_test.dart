@@ -55,18 +55,12 @@ void main() {
       expect(studioTegengesproken(met), isTrue, reason: 'dan mag hij geen studio heten');
     });
 
-    test('bij een cd verandert er niets: daar beslist de muur geen soort', () {
+    test('sinds 01-12-2026 ook bij een cd: de mediaan telt (Beyoncé "Hold Up", Lemonade-cd)', () {
       final cd = oordeel(
           gemiddeld: banden(sr: 44100, tot: 20000, erboven: -50), mediaan: banden(sr: 44100, tot: 20000), sr: 44100, bits: 16);
-      expect(cd.band, Bandbreedte.doorlopend);
-      expect(cd.mediaan, isFalse);
-    });
-
-    test('wie meer dan cd belooft: meer dan 16 bit, of meer dan 44,1 kHz', () {
-      expect(mediaanNodig(kopSampleRate: 44100, kopBits: 16), isFalse);
-      expect(mediaanNodig(kopSampleRate: 44100, kopBits: 24), isTrue);
-      expect(mediaanNodig(kopSampleRate: 48000, kopBits: 16), isTrue);
-      expect(mediaanNodig(kopSampleRate: 96000, kopBits: 24), isTrue);
+      expect(cd.band, Bandbreedte.vermoedelijk, reason: 'op het gemiddelde doorlopend, op de mediaan een muur op 20 kHz');
+      expect(cd.isNep, isFalse, reason: 'de mediaan alleen bewijst niets');
+      expect(cd.mediaan, isTrue);
     });
 
     test('de mediaan maakt een oordeel nooit milder', () {
@@ -95,7 +89,7 @@ void main() {
       final o = oordeel(gemiddeld: gespetterd, mediaan: gewoon, luid: 10);
       expect(o.band, Bandbreedte.onbekend);
       expect(o.mediaan, isTrue);
-      expect(o.mistMediaan(48000, 24), isFalse);
+      expect(o.mistStreng, isFalse);
     });
 
     test('een mediaan van een andere lengte telt niet', () {
@@ -107,21 +101,20 @@ void main() {
     });
   });
 
-  group('bewaard, en opnieuw gemeten wat de mediaan nog mist', () {
-    test('heen en terug; een oud oordeel van een hi-res bestand meet de veger opnieuw, een cd niet', () {
+  group('bewaard, en opnieuw gemeten wat de strenge meting nog mist', () {
+    test('heen en terug; een oud oordeel — ook van een cd — meet de veger opnieuw (01-12-2026)', () {
       final o = oordeel(gemiddeld: banden(tot: 24000), mediaan: banden(tot: 24000));
       final terug = Echtheidsoordeel.fromJson(o.toJson())!;
       expect(terug.mediaan, isTrue);
-      expect(terug.mistMediaan(48000, 24), isFalse);
-      final oud = Echtheidsoordeel.fromJson({...o.toJson()..remove('med')})!;
+      expect(terug.streng, isTrue);
+      expect(terug.mistStreng, isFalse);
+      final oud = Echtheidsoordeel.fromJson({...o.toJson()..remove('med')..remove('st')})!;
       expect(oud.mediaan, isFalse);
-      expect(oud.mistMediaan(48000, 24), isTrue);
-      expect(oud.mistMediaan(44100, 24), isTrue);
-      expect(oud.mistMediaan(96000, 24), isTrue);
-      expect(oud.mistMediaan(44100, 16), isFalse);
+      expect(oud.mistStreng, isTrue);
       expect(o.bewezenDoor('x').mediaan, isTrue);
+      expect(o.bewezenDoor('x').streng, isTrue);
       const niets = Echtheidsoordeel(bits: Bitdiepte.onbekend, boven: Bovenband.onbekend, band: Bandbreedte.onbekend);
-      expect(niets.mistMediaan(48000, 24), isFalse, reason: 'niets te meten blijft niets te meten');
+      expect(niets.mistStreng, isFalse, reason: 'niets te meten blijft niets te meten');
     });
   });
 
@@ -160,32 +153,35 @@ void main() {
       expect(m, contains('      mediaanBand[k] = kolom[(kolom.length * 0.5).floor().clamp(0, kolom.length - 1)];\n'));
       expect(m, contains('        mediaan: luid.isEmpty ? null : mediaanBand),\n'));
       expect(m, contains('      final cache = await _cacheBestand(pad, kopSampleRate, kopBits);\n'));
-      // Een eigen merk in de cachesleutel: een oude uitslag zonder mediaan wordt niet meer gelezen.
-      expect(m, contains(r"mediaanNodig(kopSampleRate: kopSampleRate, kopBits: kopBits) ? 'm' : ''}';"));
+      // Een eigen merk in de cachesleutel: een oude uitslag van vóór de strenge meting wordt niet meer gelezen.
+      expect(m, contains(r"final merk = '${kopSampleRate == 48000 ? 's' : ''}st';"));
     });
 
     test('het oordeel neemt de zwaarste van de twee, en onthoudt dat de mediaan liep', () {
       final e = bron('lib/echtheid.dart');
-      expect(e, contains('      final mb = c.band == Bandbreedte.afgekapt ? Bandbreedte.vermoedelijk : c.band;\n'));
-      expect(e, contains('      if (_gewicht(mb) > _gewicht(band)) {\n'));
-      expect(e, contains('    mediaan: m != null,\n'));
+      expect(e, contains('    final mb = c.band == Bandbreedte.afgekapt ? Bandbreedte.vermoedelijk : c.band;\n'));
+      expect(e, contains('    if (_gewicht(mb) > _gewicht(band)) {\n'));
+      expect(e, contains('    mediaan: mediaanS != null,\n'));
     });
 
-    test('de veger meet opnieuw wat de mediaan mist, en meldt een tegengesproken studio', () {
+    test('de veger meet opnieuw wat de strenge meting mist, en meldt een tegengesproken studio of plaat', () {
       final v = bron('lib/echtheid_veger.dart');
       expect(v, contains('    return o == null || _mistIets(o, t);'));
-      expect(v, contains('      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample) || o.mistKern(t.bitsPerSample);'));
+      expect(v, contains('      o.mistSpiegel(t.sampleRate) || o.mistKern(t.bitsPerSample) || o.mistStreng;'));
       expect(v, contains('        final vers = moetVersGemeten(t.path) || (oud != null && _mistIets(oud, t));\n'));
-      expect(v, contains('          } else if (studioTegengesproken(o)) {\n            final weg = bijTegengesprokenStudio;\n'));
+      expect(v, contains('          } else if (studioTegengesproken(o) || vinylTegengesproken(o)) {\n'
+          '            final weg = bijTegengesprokenStudio;\n'));
     });
 
-    test('de pc gooit alleen een STUDIOversie weg, naast een nummer dat er nog is, als nepStudioVersieWeg ja zegt', () {
+    test('de pc gooit alleen een studioversie (of een nep-vinylversie) weg, naast een nummer dat er nog is', () {
       final m = bron('lib/main.dart');
       final i = m.indexOf('    echtVeger.bijTegengesprokenStudio = (versie, o) async {\n');
       expect(i, greaterThan(0));
       final stuk = m.substring(i, m.indexOf('    };\n', i));
-      expect(stuk, contains('v.soort != Kopiesoort.studio || !File(ankerPad).existsSync()) return;'));
-      expect(stuk, contains('      if (!nepStudioVersieWeg(o, gemeten(ankerPad))) {\n'));
+      expect(stuk, contains('      if (ankerPad == null || v == null || !File(ankerPad).existsSync()) return;\n'));
+      expect(stuk, contains('      final nepVinyl = v.soort == Kopiesoort.vinyl && vinylTegengesproken(o);\n'
+          '      if (v.soort != Kopiesoort.studio && !nepVinyl) return;\n'));
+      expect(stuk, contains('      if (!nepVinyl && !nepStudioVersieWeg(o, gemeten(ankerPad))) {\n'));
       expect(stuk, contains('      final zin = await gooiVersieWeg(library, anker, versie.path);\n'));
     });
   });
@@ -235,9 +231,12 @@ void main() {
       expect(o.band, Bandbreedte.doorlopend, reason: 'muur ${o.afkapHz} Hz, ${o.wandDb} dB');
     }, skip: ffmpeg == null ? 'geen ffmpeg' : false);
 
-    test('een cd (16/44,1) met dezelfde muur: de mediaan meet niet mee', () async {
+    test('een cd (16/44,1) met dezelfde muur: sinds 01-12-2026 meet de mediaan ook mee — vermoedelijk, geen nep', () async {
       final o = (await meet(await maak('cd_klip', muur: true, sr: 44100, bits: 16), sr: 44100, bits: 16))!;
-      expect(o.mediaan, isFalse);
+      expect(o.mediaan, isTrue);
+      expect(o.streng, isTrue);
+      expect(o.band, Bandbreedte.vermoedelijk, reason: 'muur ${o.afkapHz} Hz, ${o.wandDb} dB');
+      expect(o.isNep, isFalse);
     }, skip: ffmpeg == null ? 'geen ffmpeg' : false);
   });
 }

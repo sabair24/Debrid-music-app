@@ -13,6 +13,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'organize.dart' show normKey, zonderFeat, zonderNeutraalMerk;
 import 'tidal.dart' show TidalKwaliteit, TidalTrack;
@@ -129,14 +130,33 @@ class StudioNakijker {
     required this.weg,
     this.log,
     DateTime Function()? klok,
-  }) : _klok = klok ?? DateTime.now;
+    int? Function(String pad)? bestandTijd,
+  })  : _klok = klok ?? DateTime.now,
+        _bestandTijd = bestandTijd ?? _tijdOpSchijf;
 
   final String bestand;
   final Iterable<StudioTeKijken> Function() teKijken;
   final Future<StudioOpTidal> Function(String artiest, String titel, int seconden) vraag;
-  final Future<void> Function(StudioTeKijken s) weg;
+
+  /// Wat er met een studioversie gebeurt die TIDAL alleen in cd-kwaliteit heeft (main.dart: naar de prullenbak, of
+  /// blijven als de meting echte hi-res zegt). Onwaar: nog niet te beslissen — dan morgen opnieuw, niet over een maand.
+  final Future<bool> Function(StudioTeKijken s) weg;
   final void Function(String regel)? log;
   final DateTime Function() _klok;
+
+  /// Wanneer het bestand op [pad] er zo kwam te staan (ms), of null: de laatste wijziging of het aanmaken, wat later is.
+  final int? Function(String pad) _bestandTijd;
+
+  static int? _tijdOpSchijf(String pad) {
+    try {
+      final st = File(pad).statSync();
+      if (st.type == FileSystemEntityType.notFound) return null;
+      // Op Windows is `changed` het moment van aanmaken: een teruggehaald bestand houdt soms de tijd van de bron.
+      return math.max(st.modified.millisecondsSinceEpoch, st.changed.millisecondsSinceEpoch);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Eén per zes minuten: naast de TIDAL-ronde (één per drie) samen dertig vragen per uur.
   static const Duration tussen = Duration(minutes: 6);
@@ -158,6 +178,35 @@ class StudioNakijker {
   static String _sleutel(String pad) => pad.replaceAll('\\', '/').toLowerCase();
 
   ({int ms, StudioOpTidal k})? van(String pad) => _gezien[_sleutel(pad)];
+
+  /// Het nummer bij een studioversie op [versie]: dezelfde bestandsnaam, in de map zonder " (studio …)" — zo bergt
+  /// versies.dart ze op ("Hotel California (studio)\01 - Hotel California.flac"). Null als het geen studiomap is.
+  static String? ankerVanStudiopad(String versie) {
+    final p = versie.replaceAll('\\', '/');
+    final i = p.lastIndexOf('/');
+    if (i <= 0) return null;
+    final map = p.substring(0, i);
+    final m = RegExp(r' \(studio[^)]*\)$', caseSensitive: false).firstMatch(map);
+    return m == null ? null : '${map.substring(0, m.start)}${p.substring(i)}';
+  }
+
+  /// Zei TIDAL ooit "alleen cd" over een studioversie van het nummer op [anker] ([ankerVanStudiopad])? Voor de jacht
+  /// (online.dart, `geenStudioOfficieel`): die haalde zulke studio's na het weggooien gewoon opnieuw — Hotel California
+  /// op 30-11 om 22:02, Bonnie And Clyde op 29-11 (strenge scan). De 94 oordelen van vóór 3.9.772 kende ze niet.
+  bool alleenCdVoor(String anker) {
+    final k = _sleutel(anker);
+    for (final e in _gezien.entries) {
+      if (e.value.k == StudioOpTidal.alleenCd && ankerVanStudiopad(e.key) == k) return true;
+    }
+    return false;
+  }
+
+  /// Kwam het bestand op [pad] er pas ná het oordeel van [ms] te staan? Dan is het een ander bestand — de jacht haalde
+  /// het opnieuw — en geldt dat oordeel er niet voor.
+  bool _nieuwerDan(String pad, int ms) {
+    final t = _bestandTijd(pad);
+    return t != null && t > ms;
+  }
 
   Future<void> laad() async {
     try {
@@ -209,7 +258,7 @@ class StudioNakijker {
     for (final s in teKijken()) {
       if (s.seconden <= 0) continue;
       final g = van(s.versie);
-      if (g != null && nuMs - g.ms < wachtNa(g.k).inMilliseconds) continue;
+      if (g != null && nuMs - g.ms < wachtNa(g.k).inMilliseconds && !_nieuwerDan(s.versie, g.ms)) continue;
       final ms = g?.ms ?? -1;
       if (ms < besteMs) {
         beste = s;
@@ -231,7 +280,11 @@ class StudioNakijker {
       await _bewaar();
       if (k == StudioOpTidal.alleenCd) {
         log?.call('studio op TIDAL: "${s.artiest} — ${s.titel}" (${s.seconden} s) alleen in cd-kwaliteit — ${s.versie}');
-        await weg(s);
+        if (!await weg(s)) {
+          // Nog niet te beslissen (de meting loopt nog): morgen opnieuw, niet over een maand.
+          _gezien[_sleutel(s.versie)] = (ms: _klok().millisecondsSinceEpoch, k: StudioOpTidal.geenAntwoord);
+          await _bewaar();
+        }
       }
       return k;
     } catch (e) {

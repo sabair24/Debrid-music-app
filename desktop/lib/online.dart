@@ -2409,6 +2409,20 @@ class DownloadManager extends ChangeNotifier {
         return true;
       }
     }
+    // Een "vinylrip" die geen plaat is — een mp3-klif met digitale stilte erboven ([vinylTegengesproken], 01-12-2026):
+    // evenmin vragen, en het geluid onthouden.
+    if (plan.soort == Kopiesoort.vinyl) {
+      if (gemeten(staged.path) case final o? when vinylTegengesproken(o)) {
+        _log.line('   $bron: twijfel ($s) voor "$naam", maar ${vinylKlifZin(o)} — niet gevraagd, weggegooid');
+        if (md5 != null && gezag != null) {
+          lijst.onthoudNeeGeluid(gezag.artist, gezag.title, md5);
+          await lijst.bewaar();
+        }
+        nietGevraagd?.call();
+        await _discardStaged(staged.path);
+        return true;
+      }
+    }
     final kop = readFlacTags(staged);
     final soort = soortVan(staged.path).toUpperCase();
     final kwaliteit = kop == null || kop.bitsPerSample <= 0
@@ -4891,6 +4905,12 @@ class DownloadManager extends ChangeNotifier {
       await _discardStaged(staged.path);
       return _Wenskeuring.afgewezen;
     }
+    // Een "vinylrip" die geen plaat is: een mp3-klif met digitale stilte erboven ([vinylTegengesproken], 01-12-2026).
+    if (plan.soort == Kopiesoort.vinyl && oordeel != null && vinylTegengesproken(oordeel)) {
+      _log.line('   $bron: "$naam" — ${vinylKlifZin(oordeel)} — geen versie, weggegooid');
+      await _discardStaged(staged.path);
+      return _Wenskeuring.afgewezen;
+    }
     // Een studio die officieel niet bestaat: TIDAL heeft deze opname alleen in cd-kwaliteit (geenStudioVolgensTidal).
     if (plan.soort == Kopiesoort.studio) {
       final eigen = gezag == null ? readFlacTags(File(plan.anker)) : null;
@@ -7304,6 +7324,7 @@ class DownloadManager extends ChangeNotifier {
     await merkVinylspoor(staged.path, v.pad, bronpad, log: _log.line);
     final soort = versieplanVoor(staged, v.pad, bronpad).soort;
     if (soort != v.soort) return weg(nepStudioZin(staged) ?? 'geen ${v.soort.voluit} maar ${soort?.voluit ?? kwaliteitZin(kwaliteitVan(staged))}');
+    if (soort == Kopiesoort.vinyl && oordeel != null && vinylTegengesproken(oordeel)) return weg(vinylKlifZin(oordeel));
     if (soort == Kopiesoort.studio) {
       if (await geenStudioVolgensTidal(staged, artiest: v.artiest, titel: v.titel) case final geen?) {
         onthoudGeenStudio(v.pad);

@@ -85,14 +85,29 @@ class Echtheidsoordeel {
   /// (geen 48 kHz, of een meting van vóór 25-11-2026 — die meet de veger opnieuw).
   final double? spiegel;
 
-  /// Of de muurproef ook op de mediaan per band liep ([oordeelVol], [Spectrumstaat.mediaan]) — alleen bij een bestand
-  /// dat meer dan cd belooft. Onwaar bij een oordeel van vóór 26-11-2026: dat meet de veger opnieuw ([mistMediaan]).
+  /// Of de muurproef ook op de mediaan per band liep ([oordeelVol], [Spectrumstaat.mediaan]). Sinds 01-12-2026 bij elk
+  /// bestand; daarvoor alleen bij een bestand dat meer dan cd belooft ([mistStreng] meet de rest opnieuw).
   final bool mediaan;
 
   /// Of [gebruikteBits] de diepte is die het grootste deel van het nummer gebruikt ([kernBits]), en niet die over alle
   /// samples samen. Onwaar bij een oordeel van vóór 30-11-2026: een bestand van meer dan 24 bits meet de veger dan
   /// opnieuw ([mistKern]).
   final bool kern;
+
+  /// 24,5-40 kHz ten opzichte van de muziek op de MEDIAAN (dB), alleen boven 48 kHz ([ultraDb] is het gemiddelde).
+  /// Afgekapte pieken spetteren in het gemiddelde boven de muur; de mediaan kijkt naar het gewone venster.
+  final double? ultraMed;
+
+  /// De steilste val tussen 19 en 25 kHz op de mediaan (dB), alleen boven 48 kHz: een cd-rand in een hi-res bestand.
+  final double? randDb;
+
+  /// De loodrechte klif van een lossy encoder ([lossyKlif]): waar (Hz), hoe diep binnen 1 kHz (dB), en hoe stil het
+  /// erboven is t.o.v. de muziek (dB). Null als er geen is.
+  final ({double hz, double db, double na})? klif;
+
+  /// Gemeten met de strenge meting van 01-12-2026: de klif, de bovenband op de mediaan, en de mediaan ook bij een cd.
+  /// Onwaar bij een ouder oordeel: dat meet de veger opnieuw ([mistStreng]).
+  final bool streng;
 
   /// Waarmee een ANDERE kopie van dezelfde opname bewees dat deze afgekapt is ([bewezenDoor]): "je cd loopt door tot
   /// 21,3 kHz", "precies 1024 monsters achter je cd". Null als alleen deze meting sprak.
@@ -112,6 +127,10 @@ class Echtheidsoordeel {
     this.spiegel,
     this.mediaan = false,
     this.kern = false,
+    this.ultraMed,
+    this.randDb,
+    this.klif,
+    this.streng = false,
   });
 
   /// Dit oordeel, maar afgekapt — bewezen door een andere kopie van dezelfde opname ([bewijs]).
@@ -135,6 +154,10 @@ class Echtheidsoordeel {
         spiegel: spiegel,
         mediaan: mediaan,
         kern: kern,
+        ultraMed: ultraMed,
+        randDb: randDb,
+        klif: klif,
+        streng: streng,
       );
 
   /// Alleen wat BEWEZEN is telt. `onbekend` is nadrukkelijk geen "nep" — zie [isOnbekend].
@@ -169,6 +192,10 @@ class Echtheidsoordeel {
         if (spiegel != null) 'spiegel': spiegel,
         if (mediaan) 'med': true,
         if (kern) 'kern': true,
+        if (ultraMed != null) 'um': ultraMed,
+        if (randDb != null) 'rd': randDb,
+        if (klif case final k?) 'kl': [k.hz, k.db, k.na],
+        if (streng) 'st': true,
       };
 
   /// Null voor rommel én voor een oordeel van een oudere meting ([echtheidsVersie]): dat wordt dan
@@ -201,16 +228,38 @@ class Echtheidsoordeel {
       spiegel: (j['spiegel'] as num?)?.toDouble(),
       mediaan: j['med'] == true,
       kern: j['kern'] == true,
+      ultraMed: (j['um'] as num?)?.toDouble(),
+      randDb: (j['rd'] as num?)?.toDouble(),
+      klif: switch (j['kl']) {
+        [final num hz, final num db, final num na] => (hz: hz.toDouble(), db: db.toDouble(), na: na.toDouble()),
+        _ => null,
+      },
+      streng: j['st'] == true,
     );
   }
 
   /// Bij 48 kHz is de spiegeltest nog niet gemeten: een oordeel van vóór 25-11-2026. Dan meet de veger opnieuw.
   bool mistSpiegel(int kopSampleRate) => kopSampleRate == 48000 && spiegel == null && !isOnbekend;
 
-  /// Belooft dit bestand meer dan cd, maar is de muurproef nog niet op de mediaan gelopen? Een oordeel van vóór
-  /// 26-11-2026 — dan meet de veger opnieuw ([mediaanNodig]).
-  bool mistMediaan(int kopSampleRate, int kopBits) =>
-      mediaanNodig(kopSampleRate: kopSampleRate, kopBits: kopBits) && !mediaan && !isOnbekend;
+  /// Nog niet met de strenge meting van 01-12-2026 gemeten ([streng]): dan meet de veger opnieuw. Dat is eenmalig de hele
+  /// bibliotheek — de mediaan geldt nu ook voor een cd, en elk hi-res bestand krijgt zijn bovenband op de mediaan.
+  bool get mistStreng => !streng && !isOnbekend;
+
+  /// Echte hi-res volgens de meting: boven 24,5 kHz op de mediaan hooguit 70 dB onder de muziek (echte 96 kHz-opnames:
+  /// -40 tot -70), geen cd-rand tussen 19 en 25 kHz, geen klif, en verder niets dat het tegenspreekt.
+  ///
+  /// **Waarom (Saber, 01-12-2026, na de strenge scan).** Acht studioversies — Limp Bizkit, Eva Cassidy, Beastie Boys,
+  /// Katy Perry … — heeft TIDAL alleen in cd-kwaliteit, maar ze hebben gladde inhoud tot 40 kHz en verder. "De 8
+  /// houden": als het echt is, is het echt. De nakijker gooit zo'n bestand niet weg ([StudioNakijker], main.dart).
+  ///
+  /// (Een klif maakt een hi-res bestand al afgekapt, en dus niet doorlopend; een lege bovenband maakt het nep.)
+  bool get echteHiresInhoud =>
+      streng &&
+      !isNep &&
+      !isKapot &&
+      band == Bandbreedte.doorlopend &&
+      (ultraMed ?? -999) > echteHiresUltra &&
+      (randDb ?? 999) < volOpgeschaaldWand;
 
   /// Een bestand van meer dan 24 bits waarvan de diepte nog over alle samples samen gemeten is ([kern]): één bewerkt
   /// sample telde dan al. Dan meet de veger opnieuw — op de 10 van "32 bit" in Sabers bibliotheek bleek de helft 24.
@@ -406,9 +455,49 @@ const int volMinLuid = 50;
   return beste;
 }
 
-/// Belooft een bestand meer dan cd (meer dan 16 bit, of meer dan 44,1 kHz)? Dan beslist de meter of het "studio" mag
-/// heten ([studioTegengesproken]), en dan loopt de muurproef ook op de mediaan ([Spectrumstaat.mediaan]).
-bool mediaanNodig({required int kopSampleRate, required int kopBits}) => kopBits > 16 || kopSampleRate > 44100;
+/// Boven 24,5 kHz op de mediaan hoger dan dit (t.o.v. de muziek): echte inhoud. Echte 96 kHz-opnames in de bibliotheek
+/// -40 tot -70 ([volOpgeschaaldStil]); de acht die TIDAL alleen als cd kent, -42 tot -70 in de meter van de app (Katy
+/// Perry "Firework" -69,6) — vandaar 5 dB marge. Opgeschaalde bestanden: -85 en lager.
+const double echteHiresUltra = -75;
+
+/// Een klif van een lossy encoder: zoveel dB weg binnen 1 kHz ([lossyKlif]). Een opnamefilter valt geleidelijker af:
+/// Dire Straits "Your Latest Trick" (44,1 kHz digitaal opgenomen in 1985) ruim 20 dB per kHz; The Weeknd, Rihanna ×2 en
+/// Gigi Perez (mp3/aac in een 24/192-jas) 42 tot 54 in de scan, Rude Boy in de meter van de app net onder 40. Op de 823
+/// hi-res bestanden van de scan trof een drempel van 30 dB met -75 erboven nog altijd precies die vier.
+const double klifDb = 33;
+
+/// En erboven minstens zo stil t.o.v. de muziek: er zit daar niets meer (de vier hierboven -81 tot -129).
+const double klifLeeg = -75;
+
+/// Het nieuwe oordeel [nieuw], met het bewijs van een andere kopie uit het vorige oordeel [oud] ([Echtheidsoordeel.bewijs],
+/// `muurBewezenDoor`) als het om dezelfde muur gaat (binnen 500 Hz). Opnieuw meten zou dat bewijs anders wissen: 41
+/// oordelen droegen er een toen de strenge meting de hele bibliotheek opnieuw liet meten (01-12-2026).
+Echtheidsoordeel behoudBewijs(Echtheidsoordeel nieuw, Echtheidsoordeel? oud) {
+  final bewijs = oud?.bewijs, was = oud?.afkapHz, nu = nieuw.afkapHz;
+  if (bewijs == null || was == null || nu == null || nieuw.band == Bandbreedte.afgekapt) return nieuw;
+  return (was - nu).abs() <= 500 ? nieuw.bewezenDoor(bewijs) : nieuw;
+}
+
+/// De loodrechte klif van een lossy encoder tussen 16 en 21 kHz op spectrum [s] (de mediaan), of null. Niet hoger: de
+/// rand van een 48 kHz-master ligt rond 22 kHz (Madonna "Hung Up" 24/96: 22,7 kHz) — opgeschaald, geen encoder.
+///
+/// 300 Hz eronder tegen 700-1000 Hz erboven, en 1-3 kHz erboven t.o.v. de muziek ([muziek], 500-5000 Hz).
+///
+/// **Waarom (strenge scan van 3572 bestanden, 30-11-2026).** Vier "studio's" in 24/192 waren een mp3 of aac: een klif van
+/// 42 tot 54 dB binnen 1 kHz op 18,25-19,8 kHz. De app noemde ze "vermoedelijk" (een muur rond 20 kHz kan in de master
+/// zitten), en wie er ruis of een "upscaler" bovenop zette, maakte de bovenband ook nog vol. Zo steil snijdt geen
+/// opnamefilter. Op de 1500 hi-res bestanden van de bibliotheek trof deze maat precies die vier.
+({double hz, double db, double na})? lossyKlif(Spectrumstaat s, double muziek) {
+  final nyq = s.sampleRate / 2;
+  ({double hz, double db, double na})? beste;
+  for (var f = 16000.0; f <= math.min(21000, nyq - 3000); f += s.bandHz) {
+    final onder = s.db(f - 300, f), boven = s.db(f + 700, f + 1000), na = s.db(f + 1000, f + 3000);
+    if (onder == null || boven == null || na == null) continue;
+    // De klif ligt tussen het venster eronder (tot f) en dat erboven (vanaf f + 700): het midden daarvan.
+    if (beste == null || onder - boven > beste.db) beste = (hz: f + 350, db: onder - boven, na: na - muziek);
+  }
+  return beste != null && beste.db >= klifDb && beste.na <= klifLeeg ? beste : null;
+}
 
 /// Proef C op één spectrum: staat er een muur tussen 14 en 20,9 kHz? [muziek] is 500-5000 Hz van datzelfde spectrum.
 ({Bandbreedte band, double? hz, double? db}) _muurproef(Spectrumstaat s, double muziek) {
@@ -466,16 +555,32 @@ Echtheidsoordeel oordeelVol({
     bits = gebruikteBits <= 16 ? Bitdiepte.opgeblazen : Bitdiepte.spreektNietTegen;
   }
 
-  // ── B: is er iets boven 24,5 kHz? Alleen als het bestand meer dan 48 kHz beweert. ──
+  // De mediaan per band over de luide vensters, voor élk bestand (sinds 01-12-2026 ook een cd): afgekapte pieken
+  // strooien over het hele spectrum, en in het gemiddelde wegen juist die vensters het zwaarst ([Spectrumstaat.mediaan]).
+  final mediaanS = s.alsMediaan;
+  final muziekM = mediaanS?.db(500, 5000);
+  final med = mediaanS != null && muziekM != null && muziekM > -250 && s.luid >= volMinLuid
+      ? (s: mediaanS, muziek: muziekM)
+      : null;
+
+  // ── B: is er iets boven 24,5 kHz? Alleen als het bestand meer dan 48 kHz beweert. Op het gemiddelde én op de mediaan:
+  // Madonna "Hung Up" (24/96) mat -55 dB op het gemiddelde — 7578 afgekapte monsters spetteren erin — en -120 op de
+  // mediaan, digitale stilte na een muur op 22,7 kHz (strenge scan, 30-11-2026). ──
   var boven = Bovenband.onbekend;
-  double? ultra;
+  double? ultra, ultraMed, randDb;
   if (kopSampleRate > 48000 && sr > 48000) {
     final u = s.db(24500, math.min(nyq - 1000, 40000));
+    if (med != null) {
+      final um = med.s.db(24500, math.min(nyq - 1000, 40000));
+      if (um != null) ultraMed = um - med.muziek;
+      randDb = steilsteVal(med.s, 19000, 25000)?.db;
+    }
     if (u != null) {
       ultra = u - muziek;
       final wand = steilsteVal(s, 19000, 25000);
       final leeg = ultra <= volOpgeschaaldStil ||
-          (wand != null && wand.db >= volOpgeschaaldWand && ultra <= volOpgeschaaldLeeg);
+          (wand != null && wand.db >= volOpgeschaaldWand && ultra <= volOpgeschaaldLeeg) ||
+          (ultraMed != null && ultraMed <= volOpgeschaaldStil);
       boven = leeg ? Bovenband.leeg : Bovenband.vol;
     }
   } else if (kopSampleRate == 48000 && sr == 48000 && spiegel != null && spiegel >= kSpiegelOpgeschaald) {
@@ -493,23 +598,28 @@ Echtheidsoordeel oordeelVol({
     afkapHz = c.hz;
     wandDb = c.db;
   }
-  // ── C ook op de mediaan, bij een bestand dat meer dan cd belooft: afgekapte pieken strooien boven de muur, en in het
-  // gemiddelde wegen juist die vensters het zwaarst ([Spectrumstaat.mediaan]). De zwaarste van de twee uitslagen telt.
-  // Bij een cd verandert er niets: daar beslist de muur geen soort. ──
-  final m = mediaanNodig(kopSampleRate: kopSampleRate, kopBits: kopBits) ? s.alsMediaan : null;
-  if (m != null && s.luid >= volMinLuid) {
-    final muziekM = m.db(500, 5000);
-    if (muziekM != null && muziekM > -250) {
-      final c = _muurproef(m, muziekM);
-      // De mediaan alleen bewijst niets: hoogstens vermoedelijk, nooit afgekapt. Over 1392 hi-res bestanden gemeten maakte
-      // hij "Children (Radio Edit)" afgekapt op 16,15 kHz — en die val zit in de officiële TIDAL-master. Een studio
-      // spreekt "vermoedelijk" al tegen ([studioTegengesproken]); bewijs blijft voor het gemiddelde en een andere kopie.
-      final mb = c.band == Bandbreedte.afgekapt ? Bandbreedte.vermoedelijk : c.band;
-      if (_gewicht(mb) > _gewicht(band)) {
-        band = mb;
-        afkapHz = c.hz;
-        wandDb = c.db;
-      }
+  // ── C ook op de mediaan — sinds 01-12-2026 ook bij een cd (Beyoncé "Hold Up", Lemonade-cd: 30,9 dB op 20,8 kHz op de
+  // mediaan, 19,1 op het gemiddelde; je 24/44,1-kopie loopt door tot 22,05 kHz). De zwaarste van de twee uitslagen telt.
+  ({double hz, double db, double na})? klif;
+  if (med != null) {
+    final c = _muurproef(med.s, med.muziek);
+    // De mediaan alleen bewijst niets: hoogstens vermoedelijk, nooit afgekapt. Over 1392 hi-res bestanden gemeten maakte
+    // hij "Children (Radio Edit)" afgekapt op 16,15 kHz — en die val zit in de officiële TIDAL-master. Een studio
+    // spreekt "vermoedelijk" al tegen ([studioTegengesproken]); bewijs blijft voor het gemiddelde en een andere kopie.
+    final mb = c.band == Bandbreedte.afgekapt ? Bandbreedte.vermoedelijk : c.band;
+    if (_gewicht(mb) > _gewicht(band)) {
+      band = mb;
+      afkapHz = c.hz;
+      wandDb = c.db;
+    }
+    // ── De klif van een lossy encoder ([lossyKlif]). Bij elk bestand bewaard: een "vinylrip" met zo'n klif en digitale
+    // stilte erboven is geen plaat (kopiesoort.dart, [vinylTegengesproken]). In een hi-res bestand is hij bewijs: zo
+    // steil filtert geen master, en een muur onder 21 kHz hoort niet in een 96 of 192 kHz-opname. ──
+    klif = lossyKlif(med.s, med.muziek);
+    if (klif != null && kopSampleRate > 48000) {
+      band = Bandbreedte.afgekapt;
+      afkapHz = klif.hz;
+      wandDb = klif.db;
     }
   }
 
@@ -524,8 +634,12 @@ Echtheidsoordeel oordeelVol({
     integriteit: integriteit,
     ultraDb: ultra,
     spiegel: spiegel,
-    mediaan: m != null,
+    mediaan: mediaanS != null,
     kern: kern,
+    ultraMed: ultraMed,
+    randDb: randDb,
+    klif: klif,
+    streng: true,
   );
 }
 

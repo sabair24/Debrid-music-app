@@ -128,7 +128,10 @@ void main() {
               'Echt' => StudioOpTidal.hires,
               _ => StudioOpTidal.onbekend,
             },
-            weg: (s) async => weg.add(s.versie),
+            weg: (s) async {
+              weg.add(s.versie);
+              return true;
+            },
             klok: () => nu,
           );
       final n = maak();
@@ -153,7 +156,10 @@ void main() {
         bestand: '${map.path}${Platform.pathSeparator}s.json',
         teKijken: () => [item('Maria', 271)],
         vraag: (a, t, s) async => StudioOpTidal.geenAntwoord,
-        weg: (s) async => weg.add(s.versie),
+        weg: (s) async {
+          weg.add(s.versie);
+          return true;
+        },
         klok: () => nu,
       );
       expect(await n.stap(), StudioOpTidal.geenAntwoord);
@@ -168,8 +174,72 @@ void main() {
           bestand: '${map.path}${Platform.pathSeparator}s.json',
           teKijken: () => [item('Maria', 0)],
           vraag: (a, t, s) async => StudioOpTidal.alleenCd,
-          weg: (s) async {});
+          weg: (s) async => true);
       expect(n.volgende(), isNull);
+    });
+
+    test('een bestand dat ná het oordeel opnieuw binnenkwam, wordt opnieuw nagekeken (Hotel California, 30-11 22:02)', () async {
+      var nu = DateTime(2026, 11, 27, 11);
+      final tijd = <String, int>{};
+      final weg = <String>[];
+      final n = StudioNakijker(
+        bestand: '${map.path}${Platform.pathSeparator}n.json',
+        teKijken: () => [item('Maria', 271)],
+        vraag: (a, t, s) async => StudioOpTidal.alleenCd,
+        weg: (s) async {
+          weg.add(s.versie);
+          return true;
+        },
+        klok: () => nu,
+        bestandTijd: (p) => tijd[p],
+      );
+      tijd['D:/m/Maria (studio)/01.flac'] = DateTime(2026, 11, 20).millisecondsSinceEpoch;
+      expect(await n.stap(), StudioOpTidal.alleenCd);
+      expect(n.volgende(), isNull, reason: 'hetzelfde bestand: een maand niet');
+      nu = DateTime(2026, 11, 30, 23);
+      tijd['D:/m/Maria (studio)/01.flac'] = DateTime(2026, 11, 30, 22, 2).millisecondsSinceEpoch;
+      expect(n.volgende()?.titel, 'Maria', reason: 'de jacht haalde hem opnieuw: een ander bestand');
+      expect(await n.stap(), StudioOpTidal.alleenCd);
+      expect(weg, hasLength(2));
+    });
+
+    test('nog niet te beslissen (weg zegt nee): morgen opnieuw, niet over een maand', () async {
+      var nu = DateTime(2026, 12, 1, 9);
+      var klaar = false;
+      final n = StudioNakijker(
+        bestand: '${map.path}${Platform.pathSeparator}m.json',
+        teKijken: () => [item('Maria', 271)],
+        vraag: (a, t, s) async => StudioOpTidal.alleenCd,
+        weg: (s) async => klaar,
+        klok: () => nu,
+      );
+      expect(await n.stap(), StudioOpTidal.alleenCd);
+      expect(n.van('D:/m/Maria (studio)/01.flac')?.k, StudioOpTidal.geenAntwoord);
+      expect(n.volgende(), isNull);
+      nu = nu.add(const Duration(hours: 25));
+      expect(n.volgende()?.titel, 'Maria');
+      klaar = true;
+      expect(await n.stap(), StudioOpTidal.alleenCd);
+      expect(n.van('D:/m/Maria (studio)/01.flac')?.k, StudioOpTidal.alleenCd);
+      nu = nu.add(const Duration(days: 2));
+      expect(n.volgende(), isNull, reason: 'nu beslist: een maand');
+    });
+
+    test('de jacht kent elk oordeel "alleen cd", ook van vóór 3.9.772 (alleenCdVoor, ankerVanStudiopad)', () async {
+      expect(StudioNakijker.ankerVanStudiopad(r'D:\Muziek\Eagles\Hotel California (studio)\01 - Hotel California.flac'),
+          'D:/Muziek/Eagles/Hotel California/01 - Hotel California.flac');
+      expect(StudioNakijker.ankerVanStudiopad('D:/m/Believe (studio Remaster)/01 - Believe.flac'), 'D:/m/Believe/01 - Believe.flac');
+      expect(StudioNakijker.ankerVanStudiopad('D:/m/Believe (vinyl)/01 - Believe.flac'), isNull);
+      expect(StudioNakijker.ankerVanStudiopad('D:/m/Believe/01 - Believe.flac'), isNull);
+      final f = File('${map.path}${Platform.pathSeparator}oud.json')
+        ..writeAsStringSync('{"d:/m/eagles/hotel california (studio)/01 - hotel california.flac":{"ms":1,"k":"alleenCd"},'
+            '"d:/m/x/echt (studio)/01.flac":{"ms":1,"k":"hires"}}');
+      final n = StudioNakijker(
+          bestand: f.path, teKijken: () => const [], vraag: (a, t, s) async => StudioOpTidal.hires, weg: (s) async => true);
+      await n.laad();
+      expect(n.alleenCdVoor(r'D:\M\Eagles\Hotel California\01 - Hotel California.flac'), isTrue);
+      expect(n.alleenCdVoor('D:/m/x/echt/01.flac'), isFalse, reason: 'TIDAL had hi-res');
+      expect(n.alleenCdVoor('D:/m/x/ander/01.flac'), isFalse);
     });
   });
 

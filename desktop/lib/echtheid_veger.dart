@@ -21,7 +21,8 @@ import 'echtheid.dart';
 import 'echtheid_meter.dart';
 import 'echtheid_oordelen.dart';
 import 'integriteit.dart';
-import 'kopiesoort.dart' show studioTegengesproken;
+import 'audioformaten.dart' show isVerliesvrij;
+import 'kopiesoort.dart' show studioTegengesproken, vinylTegengesproken;
 import 'lan/transcode.dart' show Transcoder;
 import 'library.dart';
 import 'models.dart';
@@ -112,32 +113,39 @@ class EchtheidVeger {
     return !_gestopt;
   }
 
-  /// Nog te meten: nooit gemeten, een 48 kHz-bestand zonder spiegeltest ([Echtheidsoordeel.mistSpiegel]), of een bestand
-  /// dat meer dan cd belooft zonder de muurproef op de mediaan ([Echtheidsoordeel.mistMediaan]), of een bestand van meer
-  /// dan 24 bits dat zijn diepte nog niet per seconde mat ([Echtheidsoordeel.mistKern]).
+  /// Nog te meten: nooit gemeten, een 48 kHz-bestand zonder spiegeltest ([Echtheidsoordeel.mistSpiegel]), een bestand van
+  /// meer dan 24 bits dat zijn diepte nog niet per seconde mat ([Echtheidsoordeel.mistKern]), of een oordeel van vóór de
+  /// strenge meting van 01-12-2026 ([Echtheidsoordeel.mistStreng]).
   bool _moetMeten(Track t) {
     final o = gemeten(t.path);
     return o == null || _mistIets(o, t);
   }
 
   bool _mistIets(Echtheidsoordeel o, Track t) =>
-      o.mistSpiegel(t.sampleRate) || o.mistMediaan(t.sampleRate, t.bitsPerSample) || o.mistKern(t.bitsPerSample);
+      o.mistSpiegel(t.sampleRate) || o.mistKern(t.bitsPerSample) || o.mistStreng;
+
+  /// Meet de veger dit bestand? Elke FLAC, en sinds 01-12-2026 ook de andere verliesvrije formaten — WavPack, APE, AIFF,
+  /// WAV … (Saber, na de strenge scan: "WavPack, APE, AIFF en m4a ook meten"; een opgeschaalde "Earth Song" in WavPack
+  /// was nooit gemeten). Geen DSD (1 bit: geen PCM om te meten), en geen m4a: dat kan net zo goed AAC zijn.
+  @visibleForTesting
+  static bool meetbaar(Track t) => t.isFlac || (isVerliesvrij(t.ext) && t.bitsPerSample >= 8);
 
   /// Een studioversie die de spiegeltest als opgeschaald betrapte: de pc gooit hem weg (prullenbak), het nummer blijft.
   /// Saber, 25-11-2026, na Chris Isaak "Blue Hotel": "Weggooien + app leert het" — en 28-10-2026: "Ik wil geen fake enkel
   /// echt". Gezet in main.dart; null in een toets.
   Future<void> Function(Track versie, Echtheidsoordeel o)? bijGespiegeldeVersie;
 
-  /// Een ander bestand dat de meter als studio tegenspreekt ([studioTegengesproken]): nep, of een muur rond 20 kHz. Of
-  /// het een studioversie is en weg mag, beslist main.dart (`nepStudioVersieWeg`). Saber, 26-11-2026, na Ricky Martin
-  /// "Maria": "ik wil geen nep in de app". Null in een toets.
+  /// Een ander bestand dat de meter als studio tegenspreekt ([studioTegengesproken]): nep, of een muur rond 20 kHz — of
+  /// als plaat ([vinylTegengesproken]): een mp3-klif waar een plaat ruist. Of het een versie is en weg mag, beslist
+  /// main.dart (`nepStudioVersieWeg`, `vinylTegengesproken`). Saber, 26-11-2026, na Ricky Martin "Maria": "ik wil geen nep
+  /// in de app". Null in een toets.
   Future<void> Function(Track versie, Echtheidsoordeel o)? bijTegengesprokenStudio;
 
-  /// De nog ongemeten FLAC's — ook de versies (studio, cd, vinyl naast het nummer) —, nieuwste eerst: wat er net
-  /// binnenkwam, wil je het eerst weten.
+  /// De nog ongemeten verliesvrije bestanden ([meetbaar]) — ook de versies (studio, cd, vinyl naast het nummer) —,
+  /// nieuwste eerst: wat er net binnenkwam, wil je het eerst weten.
   List<Track> _teMeten() => [
         for (final t in library.metVersies)
-          if (t.isFlac &&
+          if (meetbaar(t) &&
               t.path.isNotEmpty &&
               _moetMeten(t) &&
               !_isGeblokkeerd(t.path) &&
@@ -166,7 +174,7 @@ class EchtheidVeger {
         voortgang.value = 'echtheid ${gedaan + 1}/${gedaan + lijst.length + 1}';
         final oud = gemeten(t.path);
         final vers = moetVersGemeten(t.path) || (oud != null && _mistIets(oud, t));
-        final o = await _meter.van(t.path,
+        final gemetenNu = await _meter.van(t.path,
             gebruikCache: !vers,
             kopSampleRate: t.sampleRate,
             kopBits: t.bitsPerSample,
@@ -177,6 +185,8 @@ class EchtheidVeger {
         _pid = null;
         _pidPad = null;
         if (vers) versGemeten(t.path);
+        // Het bewijs van een andere kopie ([Echtheidsoordeel.bewijs]) gaat niet verloren door opnieuw te meten.
+        final o = gemetenNu == null ? null : behoudBewijs(gemetenNu, oud);
         gedaan++;
         if (o == null || o.isOnbekend) {
           niets++;
@@ -188,7 +198,7 @@ class EchtheidVeger {
             _log.line('OPGESCHAALD (spiegel ${o.spiegel!.toStringAsFixed(2)}): ${t.path}');
             final weg = bijGespiegeldeVersie;
             if (weg != null) await weg(t, o);
-          } else if (studioTegengesproken(o)) {
+          } else if (studioTegengesproken(o) || vinylTegengesproken(o)) {
             final weg = bijTegengesprokenStudio;
             if (weg != null) await weg(t, o);
           }
