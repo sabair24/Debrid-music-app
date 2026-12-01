@@ -551,6 +551,14 @@ void main() {
       expect(s.log, ['verplaats 1→3', 'verplaats 1→0'], reason: 'de nep-speler verschuift niet echt; "a" staat nog op 1');
     });
 
+    test('verschuiven: staat een nummer twee keer in de rij, dan het exemplaar van vanPlek', () async {
+      final s = _NepSpeler()..rij = [_t('a'), _t('x'), _t('a'), _t('b')];
+      final u = ZoneUitvoerder(speler: s, rij: s, nummer: _t, idVan: (t) => t.title.replaceFirst('Nummer ', ''));
+      final op = opdrachtMetAfzender({'id': '1', 'cmd': 'move', 'van': 2, 'naar': 3, 'trackId': 'a'}, 'gsm-saber');
+      expect(await u.voerUit(op), isNull);
+      expect(s.log, ['verplaats 2→3'], reason: 'de tweede "a", niet de eerste');
+    });
+
     test('plekGetal en opdrachtMetAfzender', () {
       expect(plekGetal(3), 3);
       expect(plekGetal(3.0), 3);
