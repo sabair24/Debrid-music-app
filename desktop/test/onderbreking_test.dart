@@ -217,7 +217,7 @@ void main() {
       expect(bron.substring(herv, bron.indexOf('player.playPause();', herv)),
           isNot(contains('zetWacht(false)')),
           reason: 'de wachtstand gaat pas uit als de speler weer speelt');
-      expect(bron, contains('if (uitWacht && player.playing) {\n        player.pauzeer();'),
+      expect(bron, contains('if (uitWacht && player.playing) {\n            player.pauzeer();'),
           reason: 'zonder focus hervat hoort er geen andere app ons meer — dan terug naar pauze');
       // En bij een TIJDELIJK verlies hetzelfde, nagemeten op 3.9.407: na TikTok was de dienst van de
       // voorgrond af en mocht hij niet terug.
