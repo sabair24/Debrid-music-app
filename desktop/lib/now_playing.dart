@@ -276,6 +276,68 @@ class StilteWacht {
   }
 }
 
+/// Hoe het vragen om focus afliep. [gestopt]: de muziek stond intussen stil, of er kwam een nieuwere
+/// aanvraag — die vraagt dan zelf.
+enum FocusUitkomst { gekregen, geweigerd, gestopt }
+
+/// De wachttijden voor een nieuwe poging na een geweigerde focusaanvraag, samen 44 seconden: lang
+/// genoeg voor een dienst die net op de voorgrond komt of een auto die net verbonden is, kort
+/// genoeg om niet de hele rit te blijven aandringen.
+const focusHerkansingen = [
+  Duration(seconds: 1),
+  Duration(seconds: 3),
+  Duration(seconds: 10),
+  Duration(seconds: 30),
+];
+
+/// Vraagt de audiofocus, en vraagt hem na een "nee" opnieuw — en dan ook ECHT opnieuw.
+///
+/// **Wat er op 02-12-2026 misging, in de auto.** Om 15:17:05 weigerde Android de focus één keer
+/// (`FOCUS GEWEIGERD bij afspelen` in speler.log; het enige "nee" in een maand logboek). Daarna
+/// speelde de app twee uur zonder focus: in Android Auto liep het nummer door zonder geluid, met
+/// de buds was het gewoon te horen. Pauzeren en weer spelen hielp niet, en `dumpsys audio` liet
+/// zien waarom: tussen 16:41 en 17:18 vroeg com.debridmusic.app de focus **geen enkele keer** aan,
+/// terwijl Android Auto (`gearhead`, req=1) en daarna de Tidal-app hem wél vroegen en kregen. Geen
+/// enkele `ONDERBREKING`-regel meer na 15:04 — je kunt niet verliezen wat je niet hebt.
+///
+/// **De oorzaak zit in audio_session 0.2.4**, `AndroidAudioManager.kt` `requestAudioFocus`: die
+/// bewaart de aanvraag in `audioFocusRequest` vóórdat Android antwoordt, en laat hem bij een "nee"
+/// staan. Elke volgende aanvraag ziet dan `audioFocusRequest != null` en antwoordt meteen `true`,
+/// zonder Android iets te vragen. Pas `abandonAudioFocus` maakt hem weer leeg; dat gebeurde die dag
+/// om 17:18:14. Daarom laat [laatLos] (`setActive(false)`) na elk "nee" die aanvraag los — een
+/// focus loslaten die je nooit kreeg doet bij Android niets.
+///
+/// **Daarna een herkansing**, behalve als [opnieuw] uit staat: een weigering komt doorgaans doordat
+/// de app op dat moment op de achtergrond stond zonder voorgronddienst (Androids `AudioHardening`,
+/// zie [_onderbroken]), en dat is een tel later voorbij. Alleen zolang [speelt] waar is: wie
+/// intussen pauzeert, vraagt bij de volgende druk op spelen gewoon zelf opnieuw.
+Future<FocusUitkomst> vraagFocusMetHerkansing({
+  required Future<bool> Function() vraag,
+  required Future<void> Function() laatLos,
+  required bool Function() speelt,
+  List<Duration> herkansingen = focusHerkansingen,
+  bool opnieuw = true,
+  String erbij = '',
+  void Function(String regel)? log,
+  Future<void> Function(Duration)? wacht,
+}) async {
+  final slaap = wacht ?? (Duration d) => Future<void>.delayed(d);
+  for (var poging = 1;; poging++) {
+    if (await vraag()) {
+      if (poging > 1) log?.call('FOCUS bij poging $poging: gekregen');
+      return FocusUitkomst.gekregen;
+    }
+    await laatLos();
+    final volgende = opnieuw && poging <= herkansingen.length ? herkansingen[poging - 1] : null;
+    log?.call('FOCUS GEWEIGERD bij afspelen$erbij (poging $poging)'
+        '${volgende == null ? '' : ' — opnieuw over ${volgende.inSeconds}s'}');
+    if (volgende == null) return FocusUitkomst.geweigerd;
+    if (!speelt()) return FocusUitkomst.gestopt;
+    await slaap(volgende);
+    if (!speelt()) return FocusUitkomst.gestopt;
+  }
+}
+
 Future<void> _claimAudioFocus(NowPlayingSource player) async {
   try {
     final session = await AudioSession.instance;
@@ -497,22 +559,45 @@ Future<void> _claimAudioFocus(NowPlayingSource player) async {
     // De uitkomst wordt gelogd en niet weggegooid: focus kán geweigerd worden, en dan wil je dat
     // ergens kunnen zien in plaats van te moeten raden.
     var speeldeAl = false;
-    Future<void> vraagFocus() async {
+    // Eén aanvraag tegelijk: een "nee" laat de aanvraag los (zie [vraagFocusMetHerkansing]), en
+    // liep er intussen een tweede, dan liet dat loslaten díe focus vallen. De ronde laat een
+    // oudere aanvraag ophouden zodra er een nieuwere wacht.
+    var focusKetting = Future<void>.value();
+    var focusRonde = 0;
+    Future<void> vraagFocus() {
       final uitWacht = hervatUitWacht;
       hervatUitWacht = false;
-      final gekregen = await session.setActive(true);
-      if (gekregen) {
-        if (uitWacht) _audioLog?.line('FOCUS na hervatten: gekregen');
-        return;
-      }
-      debugPrint('Audiofocus geweigerd; muziek speelt zonder voorrang.');
-      _audioLog?.line('FOCUS GEWEIGERD bij afspelen${uitWacht ? " na hervatten" : ""}');
-      // Wat we uit onszelf hervatten, speelt nooit zonder focus door: dan hoort geen enkele andere
-      // app ons nog, en klinkt de volgende video dwars door de muziek heen — zie [_onderbroken].
-      if (uitWacht && player.playing) {
-        player.pauzeer();
-        _audioLog?.line('HERVAT TERUGGEDRAAID — zonder focus niet doorspelen');
-      }
+      final ronde = ++focusRonde;
+      return focusKetting = focusKetting.then((_) async {
+        if (ronde != focusRonde) return; // een nieuwere aanvraag staat al klaar
+        try {
+          final uitkomst = await vraagFocusMetHerkansing(
+            vraag: () => session.setActive(true),
+            laatLos: () => session.setActive(false),
+            speelt: () => player.playing && ronde == focusRonde,
+            // Wat we uit onszelf hervatten, krijgt geen herkansing: zie hieronder.
+            opnieuw: !uitWacht,
+            erbij: uitWacht ? ' na hervatten' : '',
+            log: (regel) => _audioLog?.line(regel),
+          );
+          if (uitkomst == FocusUitkomst.gekregen) {
+            if (uitWacht) _audioLog?.line('FOCUS na hervatten: gekregen');
+            return;
+          }
+          if (uitkomst != FocusUitkomst.geweigerd) return;
+          debugPrint('Audiofocus geweigerd; muziek speelt zonder voorrang.');
+          // Wat we uit onszelf hervatten, speelt nooit zonder focus door: dan hoort geen enkele
+          // andere app ons nog, en klinkt de volgende video dwars door de muziek heen — zie
+          // [_onderbroken].
+          if (uitWacht && player.playing) {
+            player.pauzeer();
+            _audioLog?.line('HERVAT TERUGGEDRAAID — zonder focus niet doorspelen');
+          }
+        } catch (e) {
+          // Nooit een reden om niet te spelen, en de ketting mag niet blijven hangen op een fout.
+          _audioLog?.line('FOCUS-AANVRAAG FAALDE: $e');
+        }
+      });
     }
 
     player.addListener(() {
