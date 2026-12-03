@@ -232,7 +232,7 @@ void main() {
     expect(
         speler,
         contains("    if (shuffle) bijHervatten?.call(_order, hoe: 'overgenomen', vanaf: plek, generatie: ++_schudGeneratie);\n"
-            '    await _openCurrent();'));
+            '    await _openCurrent(spelen: spelen);'));
     expect(main, contains("final log = WarmLog('\$logDir\${Platform.pathSeparator}schud.log', maxBytes: kSchudLogBytes);"));
     final server = _bron('lib/lan/server.dart');
     expect(server, contains("      case '/api/diag/schud':\n        return _schud(req);"));

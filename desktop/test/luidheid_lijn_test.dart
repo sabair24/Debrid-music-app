@@ -43,7 +43,8 @@ String _lijf(String bron, String kop) {
   final begin = bron.indexOf(kop);
   expect(begin, isNonNegative, reason: '$kop niet gevonden');
   var diepte = 0;
-  for (var i = bron.indexOf('{', begin); i < bron.length; i++) {
+  // Eindigt de kop op de accolade van het lijf, dan daar beginnen: `({bool spelen = true})` heeft er zelf ook een.
+  for (var i = kop.endsWith('{') ? begin + kop.length - 1 : bron.indexOf('{', begin); i < bron.length; i++) {
     if (bron[i] == '{') diepte++;
     if (bron[i] == '}' && --diepte == 0) return bron.substring(begin, i + 1);
   }
@@ -383,7 +384,7 @@ void main() {
     final speler = File('lib/player.dart').readAsStringSync().replaceAll('\r\n', '\n');
 
     test('DE KERN: vóór elke open wordt de versterking vastgelegd onder het adres dat opent', () {
-      for (final kop in ['Future<void> _openCurrent() async {', 'Future<void> _openRadioCurrent(', 'Future<void> restore(']) {
+      for (final kop in ['Future<void> _openCurrent({bool spelen = true}) async {', 'Future<void> _openRadioCurrent(', 'Future<void> restore(']) {
         final lijf = _lijf(speler, kop);
         final zet = lijf.indexOf('_zetLuidheid(');
         final open = lijf.indexOf('_player.open(Media(bron)');

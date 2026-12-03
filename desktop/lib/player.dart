@@ -2762,8 +2762,11 @@ class PlayerStore extends ChangeNotifier
     _original = List.of(rij);
     _order = List.of(rij);
     _index = plek;
+    // Klaarzetten (`spelen: false`) opent gepauzeerd: tot 3.9.778 opende het spelend en pauzeerde het pas na het spoelen.
+    // Dat klonk even (Saber, 03-12-2026: "komt op mac"), en de melding "speelt" telde als overname — zie
+    // `VerderLuisteren._laadtGevolgd`.
     if (shuffle) bijHervatten?.call(_order, hoe: 'overgenomen', vanaf: plek, generatie: ++_schudGeneratie);
-    await _openCurrent();
+    await _openCurrent(spelen: spelen);
     if (positie > const Duration(seconds: 1)) {
       // Pas als libmpv het bestand kent (de duur is er), anders valt het zoeken stil weg — zie
       // [restore].
@@ -3717,7 +3720,8 @@ class PlayerStore extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<void> _openCurrent() async {
+  /// Open het nummer dat aan de beurt is; met [spelen] onwaar gepauzeerd ([neemOver] bij klaarzetten).
+  Future<void> _openCurrent({bool spelen = true}) async {
     final t = current;
     if (t == null) return;
     // Op mobiele data alleen wat op dit toestel staat ([alleenHier]): een stroom van de pc slaat hij over, door naar het
@@ -3733,7 +3737,7 @@ class PlayerStore extends ChangeNotifier
       }
       _log?.line('ALLEEN HIER — op mobiele data: ${t.title} staat niet op dit toestel, door naar ${_order[i].title}');
       _index = i;
-      return _openCurrent();
+      return _openCurrent(spelen: spelen);
     }
     // Een ander nummer dan wat je tussendoor beluisterde: dat stopt ([tussendoor]); jij koos iets anders.
     if (_tussendoor != null) {
@@ -3766,8 +3770,8 @@ class PlayerStore extends ChangeNotifier
     final wacht = _natuurlijkeWissel ? (wisselWacht?.call() ?? Duration.zero) : Duration.zero;
     _natuurlijkeWissel = false;
     final gen = ++_wisselGen;
-    await _player.open(Media(bron), play: wacht <= Duration.zero);
-    if (wacht > Duration.zero) {
+    await _player.open(Media(bron), play: spelen && wacht <= Duration.zero);
+    if (spelen && wacht > Duration.zero) {
       _log?.line('WISSEL IN DE GROEP — ${t.title}: ${wacht.inMilliseconds} ms wachten op de leider');
       Timer(wacht, () {
         if (gen == _wisselGen && current?.path == t.path && !playing) unawaited(_player.play());

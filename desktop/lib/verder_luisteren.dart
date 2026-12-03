@@ -278,7 +278,12 @@ class VerderLuisteren extends ChangeNotifier {
     final sleutel = _sleutelVan(stand);
     if (sleutel != _gevolgdSleutel) {
       _gevolgdSleutel = sleutel;
-      await bron.speel(a.rij, a.index, startPositie(a, nu), spelen: false, shuffle: a.shuffle, herhaal: a.herhaal);
+      _laadtGevolgd++;
+      try {
+        await bron.speel(a.rij, a.index, startPositie(a, nu), spelen: false, shuffle: a.shuffle, herhaal: a.herhaal);
+      } finally {
+        _laadtGevolgd--;
+      }
       bijGevolgd?.call();
     } else if (!a.speelde && _gevolgdePauze != a.positie) {
       zetPlek?.call(a.nummer, a.positie);
@@ -287,6 +292,15 @@ class VerderLuisteren extends ChangeNotifier {
     _gevolgdePauze = a.speelde ? null : a.positie;
     return true;
   }
+
+  /// Zet [_volgNa] nu de stand van wie gevolgd wordt klaar? Wat de speler intussen meldt, is dat klaarzetten en geen
+  /// druk op afspelen: geen overname terug ([meldNu]).
+  ///
+  /// **Waarom (Saber, 03-12-2026).** *"begonnen van ipad naar shield tv, ging niet, hapering en stopte, dan speelt hij
+  /// zogezegd op shield maar komt op mac"*. De Mac volgde de Shield nog; het klaarzetten opende het nummer even spelend
+  /// en meldde dat, en die melding telde als overname: de pc stopte de Shield, die ging de Mac volgen, en zo zes minuten
+  /// rond in een kring van drie (zones.log, om de 10,6 s "de bron stopt").
+  int _laadtGevolgd = 0;
 
   /// Het toestel waarvan zojuist overgenomen werd: gaat één keer mee in de volgende melding.
   String? _overnameVan;
@@ -406,6 +420,9 @@ class VerderLuisteren extends ChangeNotifier {
     if (a == null) return;
     _aanbod = null;
     notifyListeners();
+    // Wie zelf overneemt, volgt niemand meer: anders meldde [meldNu] de overname van wie hier gevolgd werd, en niet van
+    // [a.toestel] — dan stopte het verkeerde toestel en speelde het op twee plaatsen (03-12-2026).
+    volg(null);
     _overnameVan = a.toestel;
     await bron.speel(a.rij, a.index, startPositie(a, _nu),
         spelen: true, shuffle: a.shuffle, herhaal: a.herhaal, radioArtiest: a.radioArtiest);
@@ -427,12 +444,12 @@ class VerderLuisteren extends ChangeNotifier {
   ///
   /// Volgt dit toestel een ander ([volgt]), dan blijft een stille melding van hier alleen voor de zonelijst (de stand van
   /// wie gevolgd wordt, blijft "waar je bent"), en is de eerste spelende melding een overname: het andere toestel
-  /// pauzeert, en het volgen is voorbij.
+  /// pauzeert, en het volgen is voorbij. Niet tijdens het klaarzetten zelf ([_laadtGevolgd]).
   ({String? overname, bool alleenZone}) meldNu({bool speelt = false}) {
     if (_nu < _stilTot) return (overname: null, alleenZone: true);
     final x = _volgt;
     if (x != null) {
-      if (!speelt) return (overname: null, alleenZone: true);
+      if (!speelt || _laadtGevolgd > 0) return (overname: null, alleenZone: true);
       volg(null);
       _overnameVan = null;
       return (overname: x, alleenZone: false);
@@ -459,7 +476,7 @@ class VerderLuisteren extends ChangeNotifier {
     }
     // Hier op afspelen gedrukt na volgen: speelde het andere toestel door, dan naar waar het nu is (één keer).
     final a = _laatsteGevolgd;
-    if (a != null && bron.ikSpeel) {
+    if (a != null && bron.ikSpeel && _laadtGevolgd == 0) {
       _laatsteGevolgd = null;
       if (a.speelde) zetPlek?.call(a.nummer, startPositie(a, _nu));
     }
