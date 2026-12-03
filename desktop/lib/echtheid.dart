@@ -469,6 +469,15 @@ const double klifDb = 33;
 /// En erboven minstens zo stil t.o.v. de muziek: er zit daar niets meer (de vier hierboven -81 tot -129).
 const double klifLeeg = -75;
 
+/// Het bewijs ([Echtheidsoordeel.bewijs]) van een bestand dat zijn eigen tags als YouTube-download verraden
+/// (`youtubeDownloadUitTags`, vinyl.dart; Saber, 03-12-2026: *"YouTube = nep"*). Zo'n oordeel is afgekapt, wat de meter
+/// ook zag: de keuring zet hem onder elke cd, de jacht zoekt er een echte kopie voor, en naast een gezonde kopie maakt hij
+/// plaats (`eenPerSoort`).
+const String youtubeBewijs = 'het is een YouTube-download (de link staat nog in de tags)';
+
+/// Draagt [o] het YouTube-bewijs ([youtubeBewijs])?
+bool isYoutubeOordeel(Echtheidsoordeel? o) => o?.bewijs == youtubeBewijs;
+
 /// Het nieuwe oordeel [nieuw], met het bewijs van een andere kopie uit het vorige oordeel [oud] ([Echtheidsoordeel.bewijs],
 /// `muurBewezenDoor`) als het om dezelfde muur gaat (binnen 500 Hz). Opnieuw meten zou dat bewijs anders wissen: 41
 /// oordelen droegen er een toen de strenge meting de hele bibliotheek opnieuw liet meten (01-12-2026).

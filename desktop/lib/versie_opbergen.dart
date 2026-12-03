@@ -32,7 +32,7 @@ import 'nultoets_meter.dart';
 import 'organize.dart';
 import 'soort_rechtzetting.dart' show Rechtzetting, rechtzetSleutel;
 import 'versies.dart';
-import 'vinyl.dart' show isVinylRip, tidalDownloadUitTags, vinylUitTags;
+import 'vinyl.dart' show isVinylRip, tidalDownloadUitTags, vinylUitTags, youtubeDownloadUitTags;
 import 'vinylspoor.dart';
 
 enum Versiebesluit {
@@ -141,6 +141,9 @@ Kopiesoort? soortVanBestand(String pad, String bronpad, {bool metMeter = true}) 
         hz: kop?.sampleRate ?? 0,
         verliesvrij: isVerliesvrij(soortVan(pad)));
     final velden = kop == null ? const <String, String>{} : readFlacRawFields(f);
+    // Van YouTube gedownload: lossy in een FLAC-jas, geen soort — geen vinyl, geen studio, geen versie
+    // ([youtubeDownloadUitTags]; Saber, 03-12-2026: "YouTube = nep"). Ook zonder meter: dan beslist de keuring.
+    if (youtubeDownloadUitTags(velden)) return null;
     if (tidalDownloadUitTags(velden)) {
       // Van TIDAL gedownload: nooit vinyl, ook niet als zijn map of MEDIA dat zegt ([tidalDownloadUitTags]).
       if (soort == Kopiesoort.vinyl) soort = digitaleSoort(pad);
@@ -677,6 +680,8 @@ typedef Soortopruiming = ({
 ///   jou gekozen; met `voorrang` zit het binnen zijn soort als eerste. [rechtgezet] hoort elk pad dat toegepast is of niet
 ///   meer klopt (een ander bestand op dat pad), zodat het uit de lijst kan.
 /// * **Een "vinyl" van TIDAL** ([tidalDownloadUitTags]; 01-12-2026): telt als studio of cd.
+/// * **Een YouTube-download** ([youtubeDownloadUitTags]; 03-12-2026): afgekapt (`youtubeBewijs`), dus nep — naast een
+///   gezonde kopie naar `_dubbel`, en is het het nummer, dan komt de gezonde op zijn plek, ook zonder soort.
 ///
 /// [dubbel]: de map `_dubbel`. [inGebruik]: speelt of leest iets dit bestand — dan blijft dat nummer tot de volgende
 /// start. [log]: één regel per ingreep.
@@ -898,8 +903,11 @@ Future<Soortopruiming> eenPerSoort(
       nepAnkerOpvolger = kandidaten.firstOrNull;
       nepAnkerWaarom = waarom(gemeten(anker)!);
     }
+    // Een nep-nummer zonder soort — een YouTube-download heeft er geen ([soortVanBestand]) — maakt ook plaats voor de
+    // gezonde versie. Tot 03-12-2026 alleen met een soort: Dip It Low, SexyBack en It Ain't Me bleven zo het nummer naast
+    // hun cd.
     final tweelingVan = ankerSoort == null
-        ? null
+        ? nepAnkerOpvolger
         : lijst.where((v) => isTweeling(anker, ankerSoort, v.pad, v.soort)).firstOrNull ?? nulVan ?? nepAnkerOpvolger;
     final keuze = versies.speelVersie(anker, ankerSoort: ankerSoort);
 
