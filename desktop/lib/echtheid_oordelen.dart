@@ -12,7 +12,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'echtheid.dart';
+import 'flac_tags.dart' show readFlacRawFields;
 import 'paths.dart';
+import 'vinyl.dart' show youtubeDownloadUitTags;
 
 String _sleutel(String pad) => (Platform.isWindows || Platform.isMacOS)
     ? pad.replaceAll('/', Platform.pathSeparator).replaceAll('\\', Platform.pathSeparator).toLowerCase()
@@ -97,8 +99,51 @@ int get aantalGemeten => _oordelen.length;
 bool get isGeladen => _geladen;
 
 Future<void> onthoudOordeel(String pad, Echtheidsoordeel o) async {
-  _oordelen[_sleutel(pad)] = o;
+  _oordelen[_sleutel(pad)] = metYoutubeBewijs(pad, o);
   await _bewaar();
+}
+
+/// Is de FLAC op [pad] van YouTube gedownload ([youtubeDownloadUitTags])? Een ander formaat, of een bestand dat er niet
+/// (meer) is: nee.
+bool isYoutubeDownload(String pad) {
+  if (!pad.toLowerCase().endsWith('.flac')) return false;
+  return youtubeDownloadUitTags(readFlacRawFields(File(pad)));
+}
+
+/// [o], maar afgekapt met het YouTube-bewijs ([youtubeBewijs]) als het bestand op [pad] van YouTube komt
+/// ([isYoutubeDownload]). Wat al afgekapt is, blijft zoals het is.
+///
+/// Hier, in [onthoudOordeel], en niet bij elke meter apart: de veger, de binnenkomst en de keuring bewaren hun meting
+/// allemaal langs deze weg. Een YouTube-download die vóór de keuring gemeten wordt, verliest zo van elke verliesvrije
+/// kopie die er al ligt (Saber, 03-12-2026: *"bij binnenkomst geweigerd als er al een verliesvrije kopie is"*).
+Echtheidsoordeel metYoutubeBewijs(String pad, Echtheidsoordeel o) {
+  if (o.band == Bandbreedte.afgekapt || !isYoutubeDownload(pad)) return o;
+  return o.bewezenDoor(youtubeBewijs);
+}
+
+/// Eén keer ([merk]: het bestand dat zegt dat het al gebeurde): wat al gemeten was vóór de YouTube-regel (03-12-2026)
+/// krijgt het YouTube-bewijs ([metYoutubeBewijs]) zonder opnieuw te meten. Geeft de paden die het kregen.
+///
+/// Elke 25 bestanden even los, zodat de app blijft reageren — het zijn er een paar duizend. En alleen waar het oordeel
+/// intussen niet veranderde: een meting die tijdens het vegen binnenkwam, ging zelf al langs [onthoudOordeel].
+Future<List<String>> merkYoutubeDownloads(String merk) async {
+  final m = File(merk);
+  if (m.existsSync()) return const [];
+  final gemerkt = <String>[];
+  var gelezen = 0;
+  for (final e in _oordelen.entries.toList()) {
+    if (e.value.band == Bandbreedte.afgekapt || !e.key.toLowerCase().endsWith('.flac')) continue;
+    if (++gelezen % 25 == 0) await Future<void>.delayed(Duration.zero);
+    final nu = metYoutubeBewijs(e.key, e.value);
+    if (identical(nu, e.value) || !identical(_oordelen[e.key], e.value)) continue;
+    _oordelen[e.key] = nu;
+    gemerkt.add(e.key);
+  }
+  if (gemerkt.isNotEmpty) await _bewaar();
+  try {
+    await m.writeAsString('${DateTime.now().toIso8601String()} ${gemerkt.length}');
+  } catch (_) {/* dan de volgende start nog eens: het merken verandert niets aan wat al gemerkt is */}
+  return gemerkt;
 }
 
 /// Een oordeel dat van de PC komt, alleen voor deze sessie.

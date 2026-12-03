@@ -179,7 +179,8 @@ void main() {
       expect(i, greaterThan(0));
       final stuk = m.substring(i, m.indexOf('    };\n', i));
       expect(stuk, contains('      if (ankerPad == null || v == null || !File(ankerPad).existsSync()) return;\n'));
-      expect(stuk, contains('      final nepVinyl = v.soort == Kopiesoort.vinyl && vinylTegengesproken(o);\n'
+      // Sinds 03-12-2026 ook een YouTube-"vinyl" naast een nummer dat niet zelf nep is (youtube_nep_test.dart).
+      expect(stuk, contains('      final nepVinyl = v.soort == Kopiesoort.vinyl && (vinylTegengesproken(o) || youtubeVinyl);\n'
           '      if (v.soort != Kopiesoort.studio && !nepVinyl) return;\n'));
       expect(stuk, contains('      if (!nepVinyl && !nepStudioVersieWeg(o, gemeten(ankerPad))) {\n'));
       expect(stuk, contains('      final zin = await gooiVersieWeg(library, anker, versie.path);\n'));

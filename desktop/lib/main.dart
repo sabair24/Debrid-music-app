@@ -1066,6 +1066,18 @@ Future<void> main() async {
       WarmLog('$logDir${Platform.pathSeparator}echtheid.log').line('herkeuren: $n bestanden met een muur van 20-25 dB '
           'onder 19,4 kHz opnieuw laten meten (nu vermoedelijk)');
     }
+    // YouTube = nep (Saber, 03-12-2026): wat al gemeten was, krijgt het bewijs uit zijn tags — één keer, op de achtergrond,
+    // ruim vóór "één per soort" (na drie minuten), dat ze dan naast een gezonde kopie opruimt.
+    unawaited(merkYoutubeDownloads('$appDir${Platform.pathSeparator}echtheid_youtube_1.txt').then((paden) {
+      if (paden.isEmpty) return;
+      final log = WarmLog('$logDir${Platform.pathSeparator}echtheid.log');
+      log.line('YouTube-downloads: ${paden.length} afgekapt genoteerd (de link staat in de tags)');
+      for (final p in paden) {
+        log.line('  YouTube: $p');
+      }
+    }, onError: (Object e) {
+      WarmLog('$logDir${Platform.pathSeparator}echtheid.log').line('YouTube-downloads merken MISLUKT: $e');
+    }));
   }
   // De nultoets (nultoets.dart, 27-10-2026): "24 bit" wint alleen nog met bewijs tegen je eigen 16 bit. Wat hij zei,
   // staat in nultoets.json; meten doet alleen de pc, en alleen wie een vergelijking voorbereidt.
@@ -3334,7 +3346,9 @@ Future<void> main() async {
       final ankerPad = versies.ankerVan(versie.path);
       final v = versies.versie(versie.path);
       if (ankerPad == null || v == null || !File(ankerPad).existsSync()) return;
-      final nepVinyl = v.soort == Kopiesoort.vinyl && vinylTegengesproken(o);
+      // Een YouTube-download die zich vinyl noemt (Saber, 03-12-2026: "YouTube = nep"), naast een nummer dat niet zelf nep is.
+      final youtubeVinyl = v.soort == Kopiesoort.vinyl && isYoutubeOordeel(o) && !bewezenNep(ankerPad);
+      final nepVinyl = v.soort == Kopiesoort.vinyl && (vinylTegengesproken(o) || youtubeVinyl);
       if (v.soort != Kopiesoort.studio && !nepVinyl) return;
       final anker = library.tracks.where((x) => x.path.toLowerCase() == ankerPad.toLowerCase()).firstOrNull;
       if (anker == null) return;
@@ -3344,7 +3358,11 @@ Future<void> main() async {
         return;
       }
       final zin = await gooiVersieWeg(library, anker, versie.path);
-      log.line(nepVinyl ? 'nep-vinyl (${vinylKlifZin(o)}): $zin — ${versie.path}' : 'nep-studio (${waarom(o)}): $zin — ${versie.path}');
+      log.line(youtubeVinyl
+          ? 'nep-vinyl (${waarom(o)}): $zin — ${versie.path}'
+          : nepVinyl
+              ? 'nep-vinyl (${vinylKlifZin(o)}): $zin — ${versie.path}'
+              : 'nep-studio (${waarom(o)}): $zin — ${versie.path}');
     };
     // De gekozen voorkant ook IN de bestanden (Saber, 21-10-2026: "doe dit altijd bij allemaal") — zie
     // hoes_in_bestand.dart. Na de twee meters, zodat de harde schijf niet drie kanten op moet.

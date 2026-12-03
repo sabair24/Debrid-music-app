@@ -2899,6 +2899,14 @@ class LibraryStore extends ChangeNotifier {
           if (versies.ankerVan(p) case final anker?) p: anker,
     };
     final cdWeg = <String>[];
+    // Een nummer met versies ernaast: na het weghalen wordt een van die versies het nummer, maar pas bij een scan (de stap
+    // "omzetten", [versies.ruimOp]). Saber, 03-12-2026, na de YouTube-kopieën van Dip It Low, SexyBack en It Ain't Me:
+    // hun cd's waren weg uit de bibliotheek tot de volgende scan.
+    final metVersies = {
+      for (final p in list)
+        if (fromDisk && versies.versiesVan(p).isNotEmpty) p,
+    };
+    var versieWordtNummer = false;
     // De mappen waar iets uit weggehaald is. Een map die daardoor leegloopt hoort niet te blijven
     // staan: een radio van vijfhonderd nummers laat anders honderden lege `Singles/<Artiest>`-mappen
     // achter, en die zie je pas als je zelf in je muziekmap gaat kijken.
@@ -2916,6 +2924,7 @@ class LibraryStore extends ChangeNotifier {
             if (inPrullenbak == null) await f.delete();
             deleted++;
             if (cdVan[p] case final anker?) cdWeg.add(anker);
+            if (metVersies.contains(p)) versieWordtNummer = true;
             // Het bestand is weg, dus de meting slaat nergens meer op. Zonder dit blijft ze staan
             // en telt "701 onderzocht" spoken mee — en erger: een pad dat later opnieuw gebruikt
             // wordt zou het oordeel van een héél ander bestand erven.
@@ -2947,6 +2956,7 @@ class LibraryStore extends ChangeNotifier {
     rebuildAlbums();
     _bumpMeta();
     notifyListeners();
+    if (versieWordtNummer && rootPath.isNotEmpty) unawaited(scan());
     return deleted;
   }
 
