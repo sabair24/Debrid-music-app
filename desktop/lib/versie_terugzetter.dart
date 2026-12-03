@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'adem.dart';
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
 import 'echtheid_oordelen.dart' show gemeten;
 import 'fingerprint.dart';
@@ -144,16 +145,21 @@ class VersieTerugzetter {
       vinylUitLogboek();
       final gedaan = await _gedaan();
       final kapot = '$sep$parkeerAfgekeurd$sep'.toLowerCase();
+      final klok = Stopwatch()..start();
+      // Eerst alleen de lijst. De kop van een al nagekeken bestand ([_isCdKop]) werd hier in de lijstopbouw gelezen,
+      // synchroon en voor elk bestand in één adem; nu per bestand in de lus, met [adem] ertussen.
       final bestanden = <File>[
         await for (final e in dubbel.list(recursive: true, followLinks: false))
-          if (e is File &&
-              isVerliesvrij(soortVan(e.path)) &&
-              !e.path.toLowerCase().contains(kapot) &&
-              (!gedaan.contains(e.path) || (cdNodig != null && _isCdKop(e))))
-            e,
+          if (e is File && isVerliesvrij(soortVan(e.path)) && !e.path.toLowerCase().contains(kapot)) e,
       ];
+      // Per bestand synchroon werk (tags lezen op een draaiende schijf, het nummer zoeken in de bibliotheek), en voor een al
+      // nagekeken bestand zonder echte `await` ertussen: zonder ademen werd dit 10 minuten na elke start één blok van 7–10 s
+      // (Saber, 03-12-2026: "bevriest"). Zie adem.dart.
+      final adem = Ademhaling();
       for (final f in bestanden) {
+        await adem.adem();
         final herkans = gedaan.contains(f.path);
+        if (herkans && (cdNodig == null || !_isCdKop(f))) continue;
         final uit = await _kijk(f, herkans: herkans);
         if (uit == 'al nagekeken') continue;
         bekeken++;
@@ -182,7 +188,8 @@ class VersieTerugzetter {
       if (!droog) await _bewaar(gedaan);
       if (!droog && alsVersie + alsNummer > 0) await klaar();
       log?.line('_dubbel nagekeken: $bekeken bekeken, $alsVersie als versie terug, $alsNummer weer het nummer, '
-          '$bleven bleven staan');
+          '$bleven bleven staan — ${bestanden.length} bestanden in ${(klok.elapsedMilliseconds / 1000).toStringAsFixed(1)} s, '
+          'langste stuk zonder ademen ${adem.langsteMs} ms');
       return (bekeken: bekeken, versies: alsVersie, nummers: alsNummer, bleven: bleven);
     } finally {
       _bezig = false;

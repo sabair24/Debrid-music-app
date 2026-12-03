@@ -19,6 +19,7 @@ library;
 
 import 'dart:io';
 
+import 'adem.dart';
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
 import 'echtheid.dart' show Bandbreedte, Echtheidsoordeel, waarom;
 import 'echtheid_meter.dart' show leesStreaminfo;
@@ -444,7 +445,10 @@ Future<void> _zetVersieAlbum(String pad, String? album, Kopiesoort soort) async 
 Future<int> zetScheveAnkersRecht({bool Function(String pad)? inGebruik, void Function(String regel)? log}) async {
   var n = 0;
   final sep = Platform.pathSeparator;
+  // 3 minuten na de start, op de hoofddraad: per groep synchroon `existsSync` op een draaiende schijf (adem.dart).
+  final adem = Ademhaling();
   for (final g in versies.groepen.toList()) {
+    await adem.adem();
     final anker = g.anker;
     final map = _map(anker);
     final i = map.lastIndexOf(RegExp(r'[\\/]'));
@@ -698,7 +702,12 @@ Future<Soortopruiming> eenPerSoort(
   final meet = stilte ?? stilteVan;
   final lijn = uitlijning ?? uitlijningVan;
   final sep = Platform.pathSeparator;
+  // 3 minuten na de start, op de hoofddraad: per groep koppen en tags lezen en bestanden zoeken op een draaiende schijf, en
+  // de `await`s hieronder liggen vaak al klaar (een bewaarde stilte). Zonder ademen anderhalve minuut lang blokken tot 0,7 s
+  // (Saber, 03-12-2026: "reageert heel traag"). Zie adem.dart.
+  final adem = Ademhaling();
   for (final g in versies.groepen.toList()) {
+    await adem.adem();
     final anker = g.anker;
     final lijst = [for (final v in versies.versiesVan(anker)) if (File(v.pad).existsSync()) v];
     if (lijst.isEmpty || !File(anker).existsSync()) continue;
