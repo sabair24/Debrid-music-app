@@ -205,9 +205,11 @@ void main() {
       final o = _bron('lib/online.dart');
       expect(o, contains('      _jachten.wachtend == 0 &&\n'), reason: 'kanBlijvendJagen');
       expect(o, contains('      !zoekrem.tellingWacht;'));
-      expect(o, contains('    if (_soortBezig.isNotEmpty) return;\n'
+      expect(o, contains('    if (_soortBezig.isNotEmpty) return false;\n'
           '    // Een albumpagina wacht op haar telling: die gaat voor ([Zoekrem.tellingWacht]).\n'
-          '    if (zoekrem.tellingWacht) return;'));
+          '    if (zoekrem.tellingWacht) return false;'));
+      expect(o, contains('    if (_vinyljachtBezig || _soortBezig.isNotEmpty || zoekrem.tellingWacht) return Vinylronde.niets;'),
+          reason: 'de vinyljacht wacht ook');
       final m = _bron('lib/main.dart');
       expect(m, contains("if (_perNummerLoopt && _owned(t) == null && !_perNummerOp.containsKey('\${t.title}|\${t.durationSec}'))"));
     });

@@ -49,6 +49,10 @@ bool klinktAlsVinyl(Stilte kandidaat, Stilte digitaal) =>
 /// geen vinylspoor, zoals in een toets of op een toestel.
 Future<Stilte?> Function(String pad)? stilteVan;
 
+/// Wat de stiltemeter al weet over een pad, zonder te meten ([Stiltemeter.bekend]). Gezet in main.dart naast [stilteVan];
+/// null in een toets en op een toestel.
+Stilte? Function(String pad)? bekendeStilte;
+
 /// Zoveel mag een "vinyl" in snelheid van je cd afwijken en toch digitaal heten (als fractie: 10 ppm). De uitlijner
 /// (versie_uitlijner.dart) meet op de milliseconde op twee plekken die drie vijfde van het nummer uit elkaar liggen: over
 /// drie minuten is 1 ms ruim 5 ppm. Een draaitafel komt daar niet: gemeten tot 231 ppm (Burning Heart), en ook een
@@ -137,6 +141,22 @@ class Stiltemeter {
         /* volgende keer */
       }
     });
+  }
+
+  /// Het bestand inlezen, zodat [bekend] meteen antwoordt (anders pas na de eerste [meet]).
+  Future<void> laad() => _laad();
+
+  /// Wat al gemeten is voor [pad] (zelfde grootte en tijd), zonder te meten: voor wie niet kan wachten
+  /// (`versieplanVoor` is synchroon). Null als het nog niet gemeten is, of het bestand nog niet ingelezen.
+  Stilte? bekend(String pad) {
+    if (!_geladen) return null;
+    try {
+      final st = File(pad).statSync();
+      if (st.type != FileSystemEntityType.file) return null;
+      return _geheugen[_sleutel(pad, st)];
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Het stilste halve seconde van [pad], of null als het niet te meten is (geen ffmpeg, geen bestand).

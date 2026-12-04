@@ -138,7 +138,8 @@ void main() {
           afkapHz: 20000,
           gebruikteBits: 24);
       expect(_flac(44100, mp3Muur).diep, isFalse);
-      expect(vergelijkKwaliteit(_flac(44100, mp3Muur), _flac(44100, zestien)), 0);
+      // Tot 04-12-2026 gelijk; sinds "enkel echt" verliest een kop die meer belooft dan bewezen is van je schone cd.
+      expect(vergelijkKwaliteit(_flac(44100, mp3Muur), _flac(44100, zestien)), lessThan(0));
     });
 
     test('zonder doorlopend spectrum geen bewijs: band onbekend telt niet', () {
@@ -179,11 +180,13 @@ void main() {
       // Je 16 bit is de 24 bit, afgerond (Ellie Goulding — Close To Me, TIDAL HIRES tegen LOSSLESS: rest −97,7 dBFS).
       expect(firstIsBetter(nieuw, oud, kennis: kennis(Nuluitkomst.bron)), isTrue);
       expect(firstIsBetter(oud, nieuw, kennis: kennis(Nuluitkomst.bron)), isFalse);
-      // Niet gemeten, of een andere master: de bits bewijzen niets — beide jouw keuze, dus blijft wat er stond.
-      for (final nul in [null, Nuluitkomst.anders]) {
-        expect(firstIsBetter(nieuw, oud, kennis: kennis(nul)), isFalse, reason: '$nul');
-        expect(firstIsBetter(oud, nieuw, kennis: kennis(nul)), isFalse, reason: '$nul');
-      }
+      // Niet gemeten: de bits bewijzen niets — beide jouw keuze, dus blijft wat er stond.
+      expect(firstIsBetter(nieuw, oud, kennis: kennis(null)), isFalse);
+      expect(firstIsBetter(oud, nieuw, kennis: kennis(null)), isFalse);
+      // Een andere master in 24 bit zonder officiële bron: niet bewezen meer dan je cd, en je cd blijft (04-12-2026,
+      // "enkel echt": "CD blijft wel staan") — ook tegen je eigen keuze.
+      expect(firstIsBetter(oud, nieuw, kennis: kennis(Nuluitkomst.anders)), isTrue);
+      expect(firstIsBetter(nieuw, oud, kennis: kennis(Nuluitkomst.anders)), isFalse);
       // Je cd, verzet (D'Eux 01), of een gedecodeerde stream (Destin): de cd wint.
       for (final nul in [Nuluitkomst.bewerkt, Nuluitkomst.lossy]) {
         expect(firstIsBetter(oud, nieuw, kennis: kennis(nul)), isTrue, reason: '$nul');
@@ -195,9 +198,9 @@ void main() {
       final diep = _flac(44100, vierentwintig), plat = _flac(44100, zestien);
       expect(metNultoets(diep, plat, Nuluitkomst.bron).diep, isTrue);
       expect(vergelijkKwaliteit(metNultoets(diep, plat, Nuluitkomst.bron), plat), greaterThan(0));
-      for (final nul in [null, Nuluitkomst.anders]) {
-        expect(vergelijkKwaliteit(metNultoets(diep, plat, nul), plat), 0, reason: '$nul');
-      }
+      expect(vergelijkKwaliteit(metNultoets(diep, plat, null), plat), 0, reason: 'niet gemeten bewijst niets');
+      // Een andere master: niet bewezen meer dan je cd ([Kwaliteit.onbewezen], 04-12-2026).
+      expect(vergelijkKwaliteit(metNultoets(diep, plat, Nuluitkomst.anders), plat), lessThan(0));
       expect(vergelijkKwaliteit(metNultoets(diep, plat, Nuluitkomst.bewerkt), plat), lessThan(0));
       expect(metNultoets(diep, plat, Nuluitkomst.lossy).klasse, Klasse.uitLossy);
       // Waar de diepte niet beslist, verandert er niets — ook niet bij een "bewerkt".

@@ -162,8 +162,9 @@ void main() {
       expect(vergelijkKwaliteit(_flacK(44100, _opgeblazen), _flacK(96000, _haddawayOpgeschaald)), 0);
     });
 
-    test('Lil\' Kim: de 24-bitkopie met de muur is niet beter dan de cd', () {
-      expect(vergelijkKwaliteit(_flacK(44100, _licksKandidaat), _flacK(44100, _licksCd)), 0);
+    test('Lil\' Kim: de 24-bitkopie met de muur is niet beter dan de cd — sinds 04-12-2026 slechter', () {
+      // "Enkel echt": een kop die meer belooft dan bewezen is, verliest van je schone cd ([Kwaliteit.onbewezen]).
+      expect(vergelijkKwaliteit(_flacK(44100, _licksKandidaat), _flacK(44100, _licksCd)), lessThan(0));
     });
   });
 
@@ -237,7 +238,11 @@ void main() {
       addTearDown(() => stilteVan = null);
       const bron = r'valentinchpx\Spice [24-44]\01.flac';
       expect(await merkVinylspoor(binnen.path, cd.path, bron), isTrue);
-      expect(versieplanVoor(binnen, cd.path, bron).soort, Kopiesoort.vinyl);
+      expect(soortVoor(binnen.path)?.soort, Kopiesoort.vinyl, reason: 'het spoor noteert hem als vinyl');
+      // Maar sinds 04-12-2026 ("enkel echt") is een muur rond 20 kHz nooit bewijs: geen bewezen vinyl, en zonder
+      // bewezen studio (24 bit, tot 48 kHz, geen officiële bron) telt hij als cd. De droge telling die Saber zag, rekende
+      // vijf zulke vinyls mee: "Alles onbewezen weg".
+      expect(versieplanVoor(binnen, cd.path, bron).soort, Kopiesoort.cd);
     });
   });
 

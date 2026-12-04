@@ -331,7 +331,9 @@ void main() {
       };
       uitlijningVan = (ref, p) async => (snelheid: 1.0, hoe: 'twee metingen');
       expect(await merkVinylspoor(binnen.path, anker, r'@@x\Control (Vinyl LP)\02.flac'), isFalse);
-      expect(gemeten, isEmpty);
+      // Sinds 04-12-2026 wel zijn eigen stilte: dat is het bewijs dat hij een plaat is (soortBewijs), en versieplanVoor
+      // leest die straks zonder te meten. Niets veranderd, en geen andere kopie gemeten.
+      expect(gemeten, [binnen.path]);
     });
 
     test('bij binnenkomst: ook een studio-VERSIE telt, na je cd', () async {

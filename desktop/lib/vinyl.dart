@@ -69,6 +69,26 @@ bool tidalDownloadUitTags(Map<String, String> velden) =>
     (velden['tidal_track_id']?.trim().isNotEmpty ?? false) ||
     RegExp(r'tidal\.com/(?:browse/)?track/\d', caseSensitive: false).hasMatch(velden['url'] ?? '');
 
+/// Zeggen de tags van een bestand ([velden], kleine sleutels) dat het uit een officiële hi-res winkel komt: TIDAL
+/// ([tidalDownloadUitTags]), Qobuz of HDtracks? Dan is een 24-bitkopie tot 48 kHz een echte studio — de meter kan dat daar
+/// niet bewijzen (`soortBewijs`, kopiesoort.dart).
+///
+/// Gemeten op Sabers studio's (04-12-2026): `QOBUZTRACKID`/`QOBUZALBUMID`, `QOBUZ URL`, een `URL` of `PAGE_URL` naar
+/// qobuz.com, en `HDTRACKS=www.hdtracks.com`. Een albumtekst die Qobuz in COMMENT zette, telt niet: dat zegt niets over
+/// waar het bestand vandaan kwam.
+bool officieleBronUitTags(Map<String, String> velden) {
+  if (tidalDownloadUitTags(velden)) return true;
+  for (final MapEntry(:key, :value) in velden.entries) {
+    final k = key.toLowerCase();
+    if (k.startsWith('qobuz') || k == 'hdtracks') return true;
+    if (k == 'comment' || k == 'description') continue;
+    if (_winkelLink.hasMatch(value)) return true;
+  }
+  return false;
+}
+
+final RegExp _winkelLink = RegExp(r'(?:www\.|play\.)?qobuz\.com/|hdtracks\.com', caseSensitive: false);
+
 /// Zeggen de tags van een bestand ([velden], kleine sleutels) dat het van YouTube gedownload is? Dan is het lossy — Opus
 /// of AAC in een FLAC-jas —, nooit een plaat of een studio, wat zijn map, MEDIA of kop ook beweren (Saber, 03-12-2026:
 /// *"YouTube = nep"*).

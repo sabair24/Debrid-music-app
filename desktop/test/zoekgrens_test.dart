@@ -196,10 +196,12 @@ void main() {
     expect(o, contains('    _cdjachtKlok ??= Timer.periodic(kCdjachtTik, (_) => unawaited(_cdjachtTik()));\n'));
     expect(
       o,
-      contains('    if (!soulseek.available || soulseek.blocked || soulseek.waaromStil != null) return;\n'),
+      contains('    final kanZoeken = soulseek.available && !soulseek.blocked && soulseek.waaromStil == null;\n'
+          '    // De cd is de basis: de vinyljacht alleen als de cd-jacht niets te doen had.\n'
+          '    if (kanZoeken && await cdjachtRonde()) return;\n'),
       reason: 'tijdens een pauze geen rondes die voor niets twee dagen laten wachten',
     );
-    expect(o, contains('    if (_soortBezig.isNotEmpty) return;\n'), reason: 'niet meer wachten op de andere jachten');
+    expect(o, contains('    if (_soortBezig.isNotEmpty) return false;\n'), reason: 'niet meer wachten op de andere jachten');
     expect(o, contains('      if (_cdjachtNietVoor.containsKey(_soortSleutel(v.pad))) continue;\n'));
     expect(
       o,

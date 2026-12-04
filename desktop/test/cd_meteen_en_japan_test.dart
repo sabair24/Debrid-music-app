@@ -311,7 +311,8 @@ void main() {
         expect(d.twijfel!.van(mijn.path), isNull, reason: 'een vinylrip waarvan de kop liegt, is geen versie');
         expect(vinyl.existsSync(), isFalse);
 
-        // Maar een vinylrip met alleen de muur van zijn omzetter (rond 20 kHz) is een versie, en blijft.
+        // Een vinylrip met alleen de muur van zijn omzetter (rond 20 kHz) was een versie, en bleef. Sinds 04-12-2026
+        // ("enkel echt") is zo'n muur nooit bewijs: geen bewezen vinyl, dus een cd-kopie naast je cd — ook weg.
         final omzetter = File('${map.path}/_twijfel/omzetter.flac')
           ..createSync(recursive: true)
           ..writeAsBytesSync(_flac(rate: 44100, bits: 24, seconden: 235));
@@ -328,7 +329,8 @@ void main() {
             id: 'omzetter', pad: mijn.path, kandidaat: omzetter.path, bron: 'Soulseek y', score: .86,
             kwaliteit: 'FLAC 24/44,1', ms: 1, grootte: omzetter.lengthSync(), bronpad: r'@@y\Like A Virgin (Vinyl 24-44)\A1.flac'));
         await d.soortvragenNakijken();
-        expect(d.twijfel!.van(mijn.path)?.id, 'omzetter', reason: 'zoals bij binnenkomst: een vinylversie');
+        expect(d.twijfel!.van(mijn.path), isNull, reason: 'zoals bij binnenkomst: geen bewezen vinyl, geen versie');
+        expect(omzetter.existsSync(), isFalse);
       });
 
       test('je NUMMER is een "studio" met een muur rond 20 kHz: ook dan zoekt "studio downloaden" (28-10-2026)', () async {
@@ -390,7 +392,9 @@ void main() {
         expect(
             online,
             contains('      if (v.vanzelf || cdMeteenHouden(v.soort, score ?? 0)) {\n'
-                '        if (await _houdCdMeteen(v.pad, naam, standaard: v.vanzelf && cdWordtStandaard(v.pad)) case final zin?) {'));
+                '        if (await _houdCdMeteen(v.pad, naam,\n'
+                '                soort: v.soort, standaard: v.vanzelf && v.soort == Kopiesoort.cd && cdWordtStandaard(v.pad))\n'
+                '            case final zin?) {'));
         expect(online,
             contains('    final zin = await vervangDoorTwijfel(pad, alsVersie: isVerliesvrij(soortVan(pad)), standaard: standaard);'));
         expect(online, contains('      if (heeftSoortAl(t.path, soort)) {'));

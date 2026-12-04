@@ -176,7 +176,9 @@ void main() {
 
     test('hoofdletters en schuine strepen tellen niet, en een verplaatst bestand neemt zijn soort mee', () {
       zetSoort(r'D:\Muziek\A\x.flac', Kopiesoort.studio, gekozen: true);
-      expect(soortVoor('d:/muziek/a/X.FLAC')?.soort, Kopiesoort.studio);
+      expect(soortVoor('D:/Muziek/A/x.flac')?.soort, Kopiesoort.studio, reason: 'schuine strepen tellen nergens');
+      // Hoofdletters tellen niet op Windows en macOS; op Linux (de bouwstraat) is X.FLAC een ander bestand.
+      expect(soortVoor('d:/muziek/a/X.FLAC')?.soort, Platform.isLinux ? isNull : Kopiesoort.studio);
       herNoemSoort(r'D:\Muziek\A\x.flac', r'D:\Muziek\B\x.flac');
       expect(soortVoor(r'D:\Muziek\A\x.flac'), isNull);
       expect(soortVoor(r'D:\Muziek\B\x.flac'), (soort: Kopiesoort.studio, gekozen: true));

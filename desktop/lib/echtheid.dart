@@ -508,6 +508,54 @@ Echtheidsoordeel behoudBewijs(Echtheidsoordeel nieuw, Echtheidsoordeel? oud) {
   return beste != null && beste.db >= klifDb && beste.na <= klifLeeg ? beste : null;
 }
 
+/// De ruisklif: zoveel dB weg over 300 Hz ([ruisKlif]), in de mp3-zone van een bestand dat meer dan cd belooft.
+const double ruisKlifDb = 18;
+
+/// En erboven een vloer minstens zo stil t.o.v. de muziek: de muziek is daar op.
+const double ruisKlifVloer = -35;
+
+/// En die vloer vlak (zoveel dB of minder verschil tussen 1-2 en 2-3,5 kHz boven de klif): ruis die iemand erbovenop
+/// zette, geen afloop. Een opnamefilter zakt verder.
+const double ruisKlifVlak = 3;
+
+/// Maar niet stiller dan dit: dat is digitale stilte, geen ruis — de maat van [lossyKlif] — en daar blijft het oude woord:
+/// de mediaan alleen maakt een bestand tot 48 kHz hooguit "vermoedelijk" (in 96/192 doet [lossyKlif] het). In de ijking STIL genoemd: Rihanna,
+/// The Weeknd (−81 tot −86, die [lossyKlif] al trof); Emotion zat op −62, Toni Braxton op −40.
+const double ruisKlifStil = klifLeeg;
+
+/// De klif van een lossy encoder MET RUIS ERBOVEN, tussen 15 en 19,4 kHz op spectrum [s] (de mediaan), of null. Waar
+/// (Hz, het midden van de overgang), hoe diep over 300 Hz (dB), en de vloer erboven t.o.v. de muziek ([muziek]).
+///
+/// 300 Hz eronder tegen 300-800 Hz erboven; de vloer op 0,8-2 kHz erboven, en vlak tegen 2-3,5 kHz erboven.
+///
+/// **Waarom (Saber, 04-12-2026, Destiny's Child "Emotion" als "studio 24/96": *"Hoe komt het dat de app deze heeft
+/// doorgelaten? Dit mag absoluut niet"*).** [lossyKlif] eist stilte boven de klif, maar wie een mp3 naar 24/96 omzet,
+/// legt er vaak ruis bovenop: Emotion had een klif van 38 dB op 16,9 kHz met een vlakke vloer op -62 dB, en Toni
+/// Braxton "He Wasn't Man Enough" (24/44,1) 21 dB op 16,6 kHz met een vloer op -40. Geijkt op de 1202 bestanden van de
+/// strenge scan die meer dan cd beloven: deze maat trof precies die twee en "Children (Radio Edit)" in 24/44,1 (de val
+/// zit in de master, en de cd van dezelfde opname heeft hem net zo — die blijft). Drie 24/192 met stilte boven de klif
+/// (−81 tot −86, [ruisKlifStil]) trof [lossyKlif] al. Het eerstvolgende bestand met een vlakke vloer haalde 16 dB.
+({double hz, double db, double na})? ruisKlif(Spectrumstaat s, double muziek) {
+  final nyq = s.sampleRate / 2;
+  ({double hz, double db, double na, double helling})? beste;
+  for (var f = 15000.0; f <= math.min(zekerAfkapTot, nyq - 3600); f += s.bandHz) {
+    final onder = s.db(f - 300, f), boven = s.db(f + 300, f + 800);
+    final na1 = s.db(f + 800, f + 2000), na2 = s.db(f + 2000, f + 3500);
+    if (onder == null || boven == null || na1 == null || na2 == null) continue;
+    if (beste == null || onder - boven > beste.db) {
+      beste = (hz: f + 150, db: onder - boven, na: na1 - muziek, helling: na1 - na2);
+    }
+  }
+  if (beste == null ||
+      beste.db < ruisKlifDb ||
+      beste.na > ruisKlifVloer ||
+      beste.na < ruisKlifStil ||
+      beste.helling.abs() > ruisKlifVlak) {
+    return null;
+  }
+  return (hz: beste.hz, db: beste.db, na: beste.na);
+}
+
 /// Proef C op één spectrum: staat er een muur tussen 14 en 20,9 kHz? [muziek] is 500-5000 Hz van datzelfde spectrum.
 ({Bandbreedte band, double? hz, double? db}) _muurproef(Spectrumstaat s, double muziek) {
   final nyq = s.sampleRate / 2;
@@ -629,6 +677,16 @@ Echtheidsoordeel oordeelVol({
       band = Bandbreedte.afgekapt;
       afkapHz = klif.hz;
       wandDb = klif.db;
+    }
+    // ── De klif met ruis erboven ([ruisKlif]), alleen bij een bestand dat meer dan cd belooft (24 bit, of meer dan
+    // 48 kHz): daar hoort geen encodergrens in. Een cd blijft altijd staan (Saber, 04-12-2026), dus daar beslist hij niet. ──
+    if (band != Bandbreedte.afgekapt && (kopBits > 16 || kopSampleRate > 48000)) {
+      final r = ruisKlif(med.s, med.muziek);
+      if (r != null) {
+        band = Bandbreedte.afgekapt;
+        afkapHz = r.hz;
+        wandDb = r.db;
+      }
     }
   }
 

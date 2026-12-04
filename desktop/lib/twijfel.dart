@@ -22,6 +22,7 @@ import 'package:flutter/foundation.dart';
 
 import 'fingerprint.dart' show maybeSameRecordingScore;
 import 'kopiesoort.dart';
+import 'soortjacht.dart' show kVinylLengteSpeling;
 
 /// De map onder de downloadmap waar twijfelkopieën wachten. Geen deel van de bibliotheek.
 const String twijfelMap = '_twijfel';
@@ -85,6 +86,15 @@ bool cdAlsVersieGoed(double score, {int? lengte, int? seconden}) {
   if (!misschienAndereOpname(score)) return true;
   if (score < kCdMasteringVanaf || lengte == null || seconden == null) return false;
   return (lengte - seconden).abs() <= kCdMasteringLengte;
+}
+
+/// Mag een vinyl van de vinyljacht stil als versie blijven naast je nummer? Zoals [cdAlsVersieGoed], met de speling van
+/// een plaat: die draait vaak een paar seconden langer ([kVinylLengteSpeling]). Zeker dezelfde opname, of een andere
+/// mastering vanaf [kCdMasteringVanaf]; zonder bekende lengte alleen de zekere.
+bool vinylAlsVersieGoed(double score, {int? lengte, int? seconden}) {
+  if (!misschienAndereOpname(score)) return true;
+  if (score < kCdMasteringVanaf || lengte == null || seconden == null) return false;
+  return (lengte - seconden).abs() <= kVinylLengteSpeling;
 }
 
 /// Mag een gevraagde kopie van [soort] meteen blijven, zonder eerst te luisteren? Alleen een cd (Saber, 26-10-2026: "cd

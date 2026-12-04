@@ -380,9 +380,10 @@ void main() {
 
     test('aangesloten: geen melding, niets in Klaar om te kiezen bij twijfel, TIDAL begrensd, de teller ook op een toestel', () {
       final online = File('lib/online.dart').readAsStringSync();
-      expect(online, contains('if (v.vanzelf && !cdAlsVersieGoed(score ?? 0, lengte: lengte, seconden: v.seconden)) {'));
+      expect(online, contains('final versieGoed = v.soort == Kopiesoort.vinyl ? vinylAlsVersieGoed : cdAlsVersieGoed;\n'
+          '    if (v.vanzelf && !versieGoed(score ?? 0, lengte: lengte, seconden: v.seconden)) {'));
       expect(online, contains('      if (v.vanzelf || cdMeteenHouden(v.soort, score ?? 0)) {'));
-      expect(online, contains('if (g.soort == Kopiesoort.cd && (g.vanzelf || cdMeteenHouden(Kopiesoort.cd, g.score)) && '));
+      expect(online, contains('if ((g.soort == Kopiesoort.cd && (g.vanzelf || cdMeteenHouden(Kopiesoort.cd, g.score)) ||'));
       expect(online, contains('if (!v.vanzelf) _meldKlaar(zin);'));
       expect(online, contains('if (v.rondes == 1 && !v.vanzelf) nietGevonden.add(v.titel);'));
       expect(online, contains('max: kCdjachtTidalPerUur'));

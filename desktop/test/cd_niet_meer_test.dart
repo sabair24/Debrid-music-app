@@ -91,7 +91,7 @@ void main() {
     final o = _bron('lib/online.dart');
     expect(o, contains('    if (soort == Kopiesoort.cd) await cdNietMeer.haalWeg([for (final t in te) t.path]);'));
     expect(o, contains('      if (cdNietMeer.bevat(t.path)) {\n        if (v != null) c.verwijder(t.path);\n        continue;\n      }'));
-    expect(o, contains('    for (final v in [for (final v in open) if (v.vanzelf && cdNietMeer.bevat(v.pad)) v]) {'));
+    expect(o, contains('    for (final v in [for (final v in open) if (v.vanzelf && v.soort == Kopiesoort.cd && cdNietMeer.bevat(v.pad)) v]) {'));
     final m = _bron('lib/main.dart');
     expect(m, contains('          cdNodig: (anker) => !heeftSchoneCd(anker) && !cdNietMeer.bevat(anker),'));
     expect(m, contains('  if (mode.owner) await cdNietMeer.laad();'));
