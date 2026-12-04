@@ -11,6 +11,7 @@ import 'flac_tags.dart';
 import 'mp3_duur.dart' show readMp3Duur;
 import 'mp3_tags.dart';
 import 'verzameling.dart' show verzamelMap;
+import 'vinyl.dart' show officieleBronUitTags;
 import 'echtheid.dart';
 import 'echtheid_oordelen.dart';
 import 'integriteit.dart';
@@ -931,6 +932,9 @@ bool firstIsBetter(File a, File b, {Voorkennis? kennis}) {
   final k = _kwaliteitenVan(a, b, kennis);
   final c = vergelijkKwaliteit(k.a, k.b);
   if (c != 0) return c > 0;
+  // Bij gelijke stand wint een echte cd (16/44,1) van een kop die meer belooft dan bewezen is ([Kwaliteit.onbewezen]) —
+  // ook als die cd nog niet schoon gemeten is, en ook tegen je eigen keuze (Saber, 04-12-2026: "CD blijft wel staan").
+  if (k.a.onbewezen != k.b.onbewezen && _isCdKop(k.a.onbewezen ? b : a)) return !k.a.onbewezen;
   final va = kennis == null ? isVasteKeuze(a.path) : kennis.vast.contains(sleutelVoor(a.path));
   final vb = kennis == null ? isVasteKeuze(b.path) : kennis.vast.contains(sleutelVoor(b.path));
   if (va != vb) return va;
@@ -948,18 +952,54 @@ bool firstIsBetter(File a, File b, {Voorkennis? kennis}) {
   return false;
 }
 
+/// Een echte cd volgens de kop: 16 bit, 44,1 kHz.
+bool _isCdKop(File f) {
+  try {
+    final kop = readFlacTags(f);
+    return kop != null && kop.bitsPerSample == 16 && kop.sampleRate == 44100;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Wat de keuring van [a] en [b] tegenover elkaar weet: wat de ene kopie over de muur van de andere bewijst
 /// (21-10-2026, [metMuurBewijs]), en wat de nultoets zei als de diepte zou beslissen (27-10-2026, [metNultoets]). Op
 /// één plek, zodat [whyBetter] nooit iets anders zegt dan [firstIsBetter] kiest.
 ({Kwaliteit a, Kwaliteit b, Nuluitkomst? nul}) _kwaliteitenVan(File a, File b, Voorkennis? kennis) {
   final oa = _oordeelVan(a, kennis), ob = _oordeelVan(b, kennis);
-  final ka = metMuurBewijs(kwaliteitVan(a, kennis: kennis), oa, ob);
-  final kb = metMuurBewijs(kwaliteitVan(b, kennis: kennis), ob, oa);
+  var ka = metMuurBewijs(kwaliteitVan(a, kennis: kennis), oa, ob);
+  var kb = metMuurBewijs(kwaliteitVan(b, kennis: kennis), ob, oa);
+  // Een 24-bitkopie tot 48 kHz van een officiële winkel (TIDAL, Qobuz, HDtracks) is een bewezen studio ([soortBewijs]),
+  // ook al kan de meter dat niet zien: die is niet [Kwaliteit.onbewezen]. Maar een muur rond 20 kHz blijft onbewezen,
+  // ook van een winkel ([soortBewijs]). Alleen gelezen waar het beslist.
+  if (ka.onbewezen != kb.onbewezen) {
+    if (ka.onbewezen && ka.rate <= 48000 && !(oa?.isVermoedelijk ?? false) && _officieel(a)) ka = _bewezen(ka);
+    if (kb.onbewezen && kb.rate <= 48000 && !(ob?.isVermoedelijk ?? false) && _officieel(b)) kb = _bewezen(kb);
+  }
   if (ka.diep == kb.diep) return (a: ka, b: kb, nul: null);
   // Alleen nu: de sleutel leest de kop van beide bestanden, en de dubbelveger vraagt dit tienduizenden keren.
   final nul = ka.diep ? _nulVan(a.path, b.path, kennis) : _nulVan(b.path, a.path, kennis);
   return (a: metNultoets(ka, kb, nul), b: metNultoets(kb, ka, nul), nul: nul);
 }
+
+bool _officieel(File f) {
+  try {
+    return officieleBronUitTags(readFlacRawFields(f));
+  } catch (_) {
+    return false;
+  }
+}
+
+Kwaliteit _bewezen(Kwaliteit k) => (
+      klasse: k.klasse,
+      rate: k.rate,
+      formaat: k.formaat,
+      diep: k.diep,
+      bewerkt: k.bewerkt,
+      kopLiegt: k.kopLiegt,
+      schoon: k.schoon,
+      onbewezen: false,
+    );
 
 Nuluitkomst? _nulVan(String diep, String plat, Voorkennis? kennis) =>
     kennis == null ? nultoetsUitslag(diep, plat) : kennis.nul[nulSleutel(diep, plat)];
@@ -1032,12 +1072,18 @@ String whyBetter(File keep, File drop) {
       final od = _oordeelVan(drop, null);
       return 'een eerlijke kopie boven een kop die liegt (${od == null ? 'opgeschaald' : waarom(od)})';
     }
+    if (kk.klasse == kd.klasse && kd.onbewezen && !kk.onbewezen) {
+      return 'een eerlijke kopie boven een kop die meer belooft dan bewezen is (geen echte hi-res of studio gemeten)';
+    }
     if (k.nul == Nuluitkomst.lossy && kd.klasse == Klasse.uitLossy) {
       return '${kwaliteitZin(kk)} boven een gedecodeerde stream (nultoets: precies de voorloop van een aac-encoder '
           'achter)';
     }
     if (kk.klasse == kd.klasse) return '${ext(keep)} boven ${ext(drop)}';
     return '${kwaliteitZin(kk)} boven ${kwaliteitZin(kd)}';
+  }
+  if (kd.onbewezen && !kk.onbewezen && _isCdKop(keep)) {
+    return 'een echte cd boven een kop die meer belooft dan bewezen is (geen echte hi-res of studio gemeten)';
   }
   if (isVasteKeuze(keep.path) != isVasteKeuze(drop.path)) {
     return isVasteKeuze(keep.path) ? 'door jou zelf gekozen' : 'jouw eigen keuze blijft staan';

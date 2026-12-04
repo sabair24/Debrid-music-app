@@ -45,7 +45,7 @@ import 'vaste_keuze.dart';
 import 'twijfel.dart' show twijfelMap, twijfelsVanPcGelezen, zetTwijfelVanPc;
 import 'kopiesoort.dart' show Kopiesoort, kopiesoortUit, soortVoor, zetSoortVanPc;
 import 'versies.dart';
-import 'cd_niet_meer.dart' show cdNietMeer;
+import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
 import 'soortjacht.dart' show zetSoortvraagVanPc;
 import 'paths.dart';
 import 'artwork.dart';
@@ -2899,6 +2899,13 @@ class LibraryStore extends ChangeNotifier {
           if (versies.ankerVan(p) case final anker?) p: anker,
     };
     final cdWeg = <String>[];
+    // Net zo een vinylversie: de vinyljacht zoekt er dan geen meer voor dat nummer (Saber, 04-12-2026).
+    final vinylVan = <String, String>{
+      for (final p in list)
+        if (fromDisk && versies.versie(p)?.soort == Kopiesoort.vinyl)
+          if (versies.ankerVan(p) case final anker?) p: anker,
+    };
+    final vinylWeg = <String>[];
     // Een nummer met versies ernaast: na het weghalen wordt een van die versies het nummer, maar pas bij een scan (de stap
     // "omzetten", [versies.ruimOp]). Saber, 03-12-2026, na de YouTube-kopieën van Dip It Low, SexyBack en It Ain't Me:
     // hun cd's waren weg uit de bibliotheek tot de volgende scan.
@@ -2924,6 +2931,7 @@ class LibraryStore extends ChangeNotifier {
             if (inPrullenbak == null) await f.delete();
             deleted++;
             if (cdVan[p] case final anker?) cdWeg.add(anker);
+            if (vinylVan[p] case final anker?) vinylWeg.add(anker);
             if (metVersies.contains(p)) versieWordtNummer = true;
             // Het bestand is weg, dus de meting slaat nergens meer op. Zonder dit blijft ze staan
             // en telt "701 onderzocht" spoken mee — en erger: een pad dat later opnieuw gebruikt
@@ -2938,6 +2946,7 @@ class LibraryStore extends ChangeNotifier {
         } catch (_) {/* locked/permission — leave it, it stays visible */}
       }
       if (cdWeg.isNotEmpty) await cdNietMeer.zet(cdWeg);
+      if (vinylWeg.isNotEmpty) await vinylNietMeer.zet(vinylWeg);
       // Files are gone, so they can't come back on a rescan; no need to remember them.
       _hidden.removeAll(list);
       for (final m in mappen) {

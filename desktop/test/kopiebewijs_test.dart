@@ -227,7 +227,7 @@ void main() {
     String bron(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
     final online = bron('lib/online.dart');
     expect(online, contains(r'''      _log.line('   $bron: "$naam" is ${waarom(oordeel)} — geen versie, weggegooid');'''));
-    expect(online, contains('x.soort == soort && !bewezenNep(x.pad)'));
+    expect(online, contains('        x.soort == soort &&\n        !bewezenNep(x.pad) &&\n'));
     expect(bron('lib/versie_opbergen.dart'), contains('  await merkKopiebewijs(kandidaat, anderen, log: log);'));
   });
 }

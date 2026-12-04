@@ -8,6 +8,9 @@
 /// ([LibraryStore.removeTracks]), zoekt de jacht niet opnieuw, en de terugzetter zet hem niet terug.
 ///
 /// **Vraag je zelf om cd-kwaliteit** ("Download in cd-kwaliteit"), dan vervalt het voor die nummers.
+///
+/// Sinds 04-12-2026 hetzelfde voor vinyl ([vinylNietMeer]): de vinyljacht zoekt voor de hele bibliotheek (Saber: *"Hele
+/// bibliotheek"*), en een vinylversie die jij weggooit, zoekt hij niet opnieuw. Zelf om vinyl vragen heft het op.
 library;
 
 import 'dart:convert';
@@ -79,3 +82,11 @@ File? cdNietMeerBestand() => Platform.environment.containsKey('FLUTTER_TEST')
 
 /// Eén voor de hele app (op de pc).
 final CdNietMeer cdNietMeer = CdNietMeer(bestand: cdNietMeerBestand());
+
+/// Het bestand voor vinyl; ook hier niets naar schijf in een toets.
+File? vinylNietMeerBestand() => Platform.environment.containsKey('FLUTTER_TEST')
+    ? null
+    : File('$appDir${Platform.pathSeparator}vinyl_niet_meer.json');
+
+/// Nummers waarvoor de vinyljacht geen vinyl meer zoekt: je gooide hun vinylversie weg.
+final CdNietMeer vinylNietMeer = CdNietMeer(bestand: vinylNietMeerBestand());

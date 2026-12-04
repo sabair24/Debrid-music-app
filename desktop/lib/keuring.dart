@@ -70,8 +70,18 @@ enum Klasse { kapot, lossy, uitLossy, cd, onbewezenHires, hires }
 /// een doorlopend en niet opgeschaald spectrum — zie hierboven, "de bits als scheidsrechter". [bewerkt]: de nultoets
 /// zag dat dit een andere kopie is, verzet in volume of door iets gehaald ([Nuluitkomst.bewerkt]). [kopLiegt]: de kop
 /// belooft meer dan erin zit — opgeschaald ([Bovenband.leeg]) of opgeblazen ([Bitdiepte.opgeblazen]). [schoon]: gemeten,
-/// doorlopend, en niets van dat alles — de eerlijke kopie waarvan een [kopLiegt] verliest (28-10-2026).
-typedef Kwaliteit = ({Klasse klasse, int rate, int formaat, bool diep, bool bewerkt, bool kopLiegt, bool schoon});
+/// doorlopend, en niets van dat alles — de eerlijke kopie waarvan een [kopLiegt] verliest (28-10-2026). [onbewezen]: de
+/// kop belooft meer dan cd (24 bit, of meer dan 48 kHz) en de meting maakt dat niet waar — zie [kwaliteitUit] (04-12-2026).
+typedef Kwaliteit = ({
+  Klasse klasse,
+  int rate,
+  int formaat,
+  bool diep,
+  bool bewerkt,
+  bool kopLiegt,
+  bool schoon,
+  bool onbewezen,
+});
 
 /// De klasse van een bestand uit wat er over bekend is.
 ///
@@ -94,8 +104,13 @@ Kwaliteit kwaliteitUit(
   } else if (kopRate <= 48000) {
     // Niets te bewijzen boven de cd, en een onbekende kop (0) hoort hier ook.
     k = Klasse.cd;
-  } else if (oordeel?.boven == Bovenband.vol) {
+  } else if (oordeel?.boven == Bovenband.vol && (!oordeel!.streng || oordeel.echteHiresInhoud)) {
     k = Klasse.hires;
+  } else if (oordeel?.boven == Bovenband.vol) {
+    // Iets boven 24,5 kHz, maar geen echte hi-res volgens de strenge meting: een muur in de mp3-zone (vermoedelijk), een
+    // cd-rand rond 22 kHz, of nauwelijks iets erboven. Saber, 04-12-2026, bij Destiny's Child "Emotion" (24/96, een val
+    // van 24 dB op 16,9 kHz en -76 dB boven 24,5 kHz): die won als "hi-res" van zijn echte cd. Wat hij draagt is een cd.
+    k = Klasse.cd;
   } else if (oordeel?.boven == Bovenband.leeg) {
     k = Klasse.cd; // opgeschaald: wat het draagt is een cd
   } else {
@@ -110,7 +125,22 @@ Kwaliteit kwaliteitUit(
       oordeel.boven != Bovenband.leeg;
   final kopLiegt = oordeel != null && (oordeel.bits == Bitdiepte.opgeblazen || oordeel.boven == Bovenband.leeg);
   final schoon = oordeel != null && k.index >= Klasse.cd.index && oordeel.band == Bandbreedte.doorlopend && !oordeel.isNep;
-  return (klasse: k, rate: kopRate, formaat: formaat, diep: diep, bewerkt: false, kopLiegt: kopLiegt, schoon: schoon);
+  // Belooft de kop meer dan cd? Boven 48 kHz zegt de kop het zelf; de bits leest de meter alleen bij een kop van meer dan
+  // 16 ([Bitdiepte.onbekend] anders), dus elk ander oordeel over de bits is een kop van 24 of 32.
+  final meerDanCd = kopRate > 48000 || (oordeel != null && oordeel.bits != Bitdiepte.onbekend);
+  // Gemeten, verliesvrij, niet nep, en toch niet bewezen meer dan cd: onder 48 kHz kan de meter dat nooit bewijzen (dat
+  // doet de nultoets, via [diep]), en erboven alleen als [Klasse.hires].
+  final onbewezen = meerDanCd && oordeel != null && !oordeel.isNep && k == Klasse.cd;
+  return (
+    klasse: k,
+    rate: kopRate,
+    formaat: formaat,
+    diep: diep,
+    bewerkt: false,
+    kopLiegt: kopLiegt,
+    schoon: schoon,
+    onbewezen: onbewezen,
+  );
 }
 
 /// Hoeveel verder een andere kopie van dezelfde opname echt moet doorlopen om te bewijzen dat de muur van de
@@ -158,7 +188,8 @@ Kwaliteit metMuurBewijs(Kwaliteit a, Echtheidsoordeel? oa, Echtheidsoordeel? ob)
       diep: a.diep,
       bewerkt: a.bewerkt,
       kopLiegt: a.kopLiegt,
-      schoon: false);
+      schoon: false,
+      onbewezen: false);
 }
 
 /// [a] met wat de nultoets over hem zei ([nul]: [a] tegen [b]), als zijn diepte tegen [b] zou beslissen — [a] is
@@ -169,7 +200,8 @@ Kwaliteit metMuurBewijs(Kwaliteit a, Echtheidsoordeel? oa, Echtheidsoordeel? ob)
 /// * [Nuluitkomst.bewerkt]: je cd, verzet of door iets gehaald — geen diepte, en bij gelijke stand verliest hij van het
 ///   origineel. [Nuluitkomst.lossy]: een gedecodeerde stream — [Klasse.uitLossy].
 /// * [Nuluitkomst.anders] en niet gemeten (null): niets bewezen, dus geen diepte. Een andere master in 24 bit kan
-///   beter zijn, maar ook een opname door een geluidskaart; "24 bits in gebruik" zegt dat niet.
+///   beter zijn, maar ook een opname door een geluidskaart; "24 bits in gebruik" zegt dat niet. Sinds 04-12-2026 ("enkel
+///   echt") verliest die andere master van je schone cd ([Kwaliteit.onbewezen]); niet gemeten blijft gelijk.
 Kwaliteit metNultoets(Kwaliteit a, Kwaliteit b, Nuluitkomst? nul) {
   if (!a.diep || b.diep) return a;
   return switch (nul) {
@@ -181,7 +213,8 @@ Kwaliteit metNultoets(Kwaliteit a, Kwaliteit b, Nuluitkomst? nul) {
         diep: false,
         bewerkt: false,
         kopLiegt: a.kopLiegt,
-        schoon: false),
+        schoon: false,
+        onbewezen: false),
     Nuluitkomst.bewerkt => (
         klasse: a.klasse,
         rate: a.rate,
@@ -189,15 +222,29 @@ Kwaliteit metNultoets(Kwaliteit a, Kwaliteit b, Nuluitkomst? nul) {
         diep: false,
         bewerkt: true,
         kopLiegt: a.kopLiegt,
-        schoon: a.schoon),
-    Nuluitkomst.anders || null => (
+        schoon: a.schoon,
+        onbewezen: a.onbewezen),
+    // Een andere master in 24 bit, zonder officiële bron: niet bewezen meer dan je cd ([Kwaliteit.onbewezen]).
+    Nuluitkomst.anders => (
         klasse: a.klasse,
         rate: a.rate,
         formaat: a.formaat,
         diep: false,
         bewerkt: false,
         kopLiegt: a.kopLiegt,
-        schoon: a.schoon),
+        schoon: a.schoon,
+        onbewezen: a.onbewezen),
+    // Niet gemeten: tot 48 kHz is de nultoets het bewijs, en een meting die niet draaide bewijst niets — ook geen
+    // "onbewezen": dan blijft wat er stond. Erboven bewijst de strenge meting het ([kwaliteitUit]), niet de nultoets.
+    null => (
+        klasse: a.klasse,
+        rate: a.rate,
+        formaat: a.formaat,
+        diep: false,
+        bewerkt: false,
+        kopLiegt: a.kopLiegt,
+        schoon: a.schoon,
+        onbewezen: a.rate > 48000 && a.onbewezen),
   };
 }
 
@@ -228,6 +275,11 @@ int vergelijkKwaliteit(Kwaliteit a, Kwaliteit b) {
   // Een kop die liegt (opgeschaald, opgeblazen) verliest van een eerlijke kopie die schoon gemeten is — niet van een
   // met een muur rond 20 kHz: die kan een mp3 zijn, en wat hier ligt is in elk geval verliesvrij (28-10-2026).
   if (a.kopLiegt != b.kopLiegt && (a.kopLiegt ? b : a).schoon) return a.kopLiegt ? -1 : 1;
+  // Een kop die meer belooft dan cd zonder dat de meting het waarmaakt ([Kwaliteit.onbewezen]), verliest van een eerlijke
+  // kopie die schoon gemeten is. Saber, 04-12-2026: *"Is het fake of nep? CD bijhouden. Enkel als het echt is, studio of
+  // vinyl bijhouden … CD blijft wel staan."* Tot dan was dat gelijk, en bij gelijk won wat je zelf koos — een torrent of een
+  // TIDAL-download — of bleef de onbewezen kopie gewoon zitten.
+  if (a.onbewezen != b.onbewezen && (a.onbewezen ? b : a).schoon) return a.onbewezen ? -1 : 1;
   // Zelfde klasse: het formaat, en alleen als dat een echt verschil is (FLAC boven WAV, aac boven mp3).
   // Een WavPack is geen stap vooruit tegen een FLAC en andersom ook niet: beide [formatRank] 4.
   return a.formaat.compareTo(b.formaat);

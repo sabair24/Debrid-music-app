@@ -120,7 +120,7 @@ import 'versiecontrole.dart';
 import 'discogs.dart';
 import 'discography.dart';
 import 'discography_service.dart';
-import 'cd_niet_meer.dart' show cdNietMeer;
+import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
 import 'audiodb.dart';
 import 'editions.dart';
 import 'connectivity.dart';
@@ -249,9 +249,10 @@ import 'versies.dart';
 import 'versie_acties.dart';
 import 'versie_uitlijner.dart' show VersieUitlijnRonde, meetUitlijning;
 import 'nultoets_meter.dart' show Nultoetser, laadNultoetsen, meetNultoets;
-import 'versie_opbergen.dart' show eenPerSoort, heeftSchoneCd, zetScheveAnkersRecht;
+import 'versie_opbergen.dart'
+    show eenPerSoort, heeftSchoneCd, herkeurLosseSoorten, vinylVolgensDiscogs, zetScheveAnkersRecht;
 import 'soort_rechtzetting.dart' show leesRechtzettingen, wisRechtzettingen;
-import 'vinylspoor.dart' show Stiltemeter, stilteVan, uitlijningVan;
+import 'vinylspoor.dart' show Stiltemeter, bekendeStilte, stilteVan, uitlijningVan;
 import 'versie_terugzetter.dart';
 import 'soortjacht.dart' show CdjachtStand, Soortvragen, gezochtVoor, soortvraagUitgave;
 import 'lan/vaste_naam.dart' show kPcHost;
@@ -1031,8 +1032,9 @@ Future<void> main() async {
   if (mode.owner) await laadVasteKeuzes();
   // Studio, cd of vinyl per nummer (kopiesoort.dart): vóór de eerste scan, want de catalogus en de labels lezen het.
   if (mode.owner) await laadSoorten();
-  // Nummers waarvan je de cd-versie weggooide (cd_niet_meer.dart): daar zoekt de cd-jacht niet meer.
+  // Nummers waarvan je de cd-versie weggooide (cd_niet_meer.dart): daar zoekt de cd-jacht niet meer. Net zo de vinyl.
   if (mode.owner) await cdNietMeer.laad();
+  if (mode.owner) await vinylNietMeer.laad();
   // De versies van een nummer (versies.dart): vóór de eerste scan, want die houdt ze uit de albums.
   if (mode.owner) await versies.laad();
   // Een keuze of een nieuwe versie: de schermen opnieuw tekenen (op een toestel komt dat met de catalogus).
@@ -1045,6 +1047,9 @@ Future<void> main() async {
   // discografie, via MusicBrainz.
   await vinylBestaan.laad();
   vinylBronVoorZoeken = () => DiscographyService(CatalogService(), musicbrainz, DiscogsService(settings)).vinylBron();
+  // Enkel echt (Saber, 04-12-2026): een vinyl van een nummer dat volgens Discogs nooit op vinyl verscheen, is geen
+  // bewezen vinyl ([soortBewijs]) — ook niet met groefruis. Alleen wat al bekend is; weet Discogs het niet, dan blijft hij.
+  vinylVolgensDiscogs = vinylBestaan.bestaatOpVinyl;
   if (mode.owner) {
     soulseek.client.bijBericht = (id, op, van, tekst) => uploaderberichten
         .voegToe(Uploaderbericht(id: id, ms: op.millisecondsSinceEpoch, uploader: van, tekst: tekst));
@@ -3398,45 +3403,76 @@ Future<void> main() async {
       // Eén kopie per soort (versie_opbergen.dart; Saber, 27-10-2026: "enkel studio, cd of vinyl drie soorten"): na drie
       // minuten, vóór de terugzetter — wat hier naar _dubbel gaat, ziet die als dezelfde soort, en laat hij staan.
       // Het vinylspoor (vinylspoor.dart): wat het stilste moment van een bestand is, onthouden in vinylspoor.json.
-      stilteVan = Stiltemeter(bestand: '$appDir${Platform.pathSeparator}vinylspoor.json').meet;
+      final stiltemeter = Stiltemeter(bestand: '$appDir${Platform.pathSeparator}vinylspoor.json');
+      stilteVan = stiltemeter.meet;
+      // Wat al gemeten is, zonder te wachten: het plaatspoor als bewijs voor vinyl bij binnenkomst (`soortBewijs`).
+      bekendeStilte = stiltemeter.bekend;
+      unawaited(stiltemeter.laad());
       // En andersom: een "vinyl" die precies even snel draait als je cd, is digitaal (Trip on This, 01-11-2026).
       uitlijningVan = (digitaal, kandidaat) async {
         final u = await meetUitlijning(digitaal, kandidaat);
         return u == null ? null : (snelheid: u.snelheid, hoe: u.hoe);
       };
-      Timer(const Duration(minutes: 3), () {
-        unawaited(() async {
-          try {
-            // Een nummer dat in een versiemap belandde ("30 (cd) (cd)"), terug naar zijn album (05-11-2026).
-            final recht = await zetScheveAnkersRecht(
-                inGebruik: (p) => downloads.speeltNu?.call(p) ?? false, log: downloads.logRegel);
-            if (recht > 0) await library.scan();
-          } catch (e) {
-            downloads.logRegel('scheve nummers rechtzetten: MISLUKT: $e');
-          }
-          try {
-            // Rechtzettingen van buitenaf (soort_rechtzetting.dart): wat toegepast is, of niet meer klopt, gaat eruit.
-            final rechtBestand = '$appDir${Platform.pathSeparator}soort_rechtzetting.json';
-            final rechtgezet = <String>[];
-            final r = await eenPerSoort(
-                dubbel: '${downloads.downloadsRoot}${Platform.pathSeparator}$parkeerMap',
-                inGebruik: (p) => downloads.speeltNu?.call(p) ?? false,
-                log: downloads.logRegel,
-                rechtzettingen: leesRechtzettingen(rechtBestand),
-                rechtgezet: rechtgezet.add);
-            await wisRechtzettingen(rechtBestand, rechtgezet);
-            downloads.logRegel('één per soort: ${r.naarDubbel} kopieën naar _dubbel (${r.tweelingen} tweelingen, '
-                '${r.nultoets} door de nultoets als je cd herkend, ${r.nep} nep naast een echte kopie; '
-                '${r.kopiebewijs} muren door een andere kopie bewezen), '
-                '${r.vinylspoor} klonken als vinyl, ${r.bronVinyl} studio-versies kwamen uit een vinylrip, '
-                '${r.nepVinyl} "vinyl" bleek digitaal, ${r.tidalVinyl} "vinyl" kwam van TIDAL, ${r.rechtgezet} rechtgezet, '
-                '${r.verhuisd} naar de map van hun soort, ${r.albumnaam} albumnamen rechtgezet${r.overgeslagen > 0 ? ', ${r.overgeslagen} nummers wachten (ze speelden)' : ''}');
-            if (r.naarDubbel + r.verhuisd + r.albumnaam > 0) await library.scan();
-          } catch (e) {
-            downloads.logRegel('één per soort: MISLUKT: $e');
-          }
-        }());
-      });
+      // De opruiming: drie minuten na de start, en opnieuw zodra de vinyljacht van Discogs hoort dat een vinyl die je
+      // hebt niet bestaat ([DownloadManager.naVinylNee]; Saber, 04-12-2026: "Als de app niet zeker is, gewoon weggooien en
+      // CD bijhouden"). Nooit twee tegelijk: wie komt terwijl hij loopt, krijgt daarna meteen nog een ronde.
+      var opruimenLoopt = false, opruimenNogEens = false;
+      Future<void> eenPerSoortRonde() async {
+        try {
+          // Een nummer dat in een versiemap belandde ("30 (cd) (cd)"), terug naar zijn album (05-11-2026).
+          final recht = await zetScheveAnkersRecht(
+              inGebruik: (p) => downloads.speeltNu?.call(p) ?? false, log: downloads.logRegel);
+          if (recht > 0) await library.scan();
+        } catch (e) {
+          downloads.logRegel('scheve nummers rechtzetten: MISLUKT: $e');
+        }
+        try {
+          // Rechtzettingen van buitenaf (soort_rechtzetting.dart): wat toegepast is, of niet meer klopt, gaat eruit.
+          final rechtBestand = '$appDir${Platform.pathSeparator}soort_rechtzetting.json';
+          final rechtgezet = <String>[];
+          final r = await eenPerSoort(
+              dubbel: '${downloads.downloadsRoot}${Platform.pathSeparator}$parkeerMap',
+              inGebruik: (p) => downloads.speeltNu?.call(p) ?? false,
+              log: downloads.logRegel,
+              rechtzettingen: leesRechtzettingen(rechtBestand),
+              rechtgezet: rechtgezet.add);
+          await wisRechtzettingen(rechtBestand, rechtgezet);
+          downloads.logRegel('één per soort: ${r.naarDubbel} kopieën naar _dubbel (${r.tweelingen} tweelingen, '
+              '${r.nultoets} door de nultoets als je cd herkend, ${r.nep} nep naast een echte kopie; '
+              '${r.kopiebewijs} muren door een andere kopie bewezen), '
+              '${r.vinylspoor} klonken als vinyl, ${r.bronVinyl} studio-versies kwamen uit een vinylrip, '
+              '${r.nepVinyl} "vinyl" bleek digitaal, ${r.tidalVinyl} "vinyl" kwam van TIDAL, ${r.rechtgezet} rechtgezet, '
+              '${r.verhuisd} naar de map van hun soort, ${r.albumnaam} albumnamen rechtgezet, '
+              '${r.onbewezen} studio/vinyl zonder bewijs telden als cd (enkel echt)'
+              '${r.overgeslagen > 0 ? ', ${r.overgeslagen} nummers wachten (ze speelden)' : ''}');
+          // De losse nummers (zonder versie ernaast): een onbewezen studio of vinyl heet voortaan cd (Saber, 04-12-2026).
+          final los = await herkeurLosseSoorten(
+              inGebruik: (p) => downloads.speeltNu?.call(p) ?? false, log: downloads.logRegel);
+          downloads.logRegel('enkel echt, losse nummers: $los studio/vinyl zonder bewijs heten nu cd');
+          if (r.naarDubbel + r.verhuisd + r.albumnaam > 0) await library.scan();
+        } catch (e) {
+          downloads.logRegel('één per soort: MISLUKT: $e');
+        }
+      }
+
+      Future<void> opruimen() async {
+        if (opruimenLoopt) {
+          opruimenNogEens = true;
+          return;
+        }
+        opruimenLoopt = true;
+        try {
+          do {
+            opruimenNogEens = false;
+            await eenPerSoortRonde();
+          } while (opruimenNogEens);
+        } finally {
+          opruimenLoopt = false;
+        }
+      }
+
+      downloads.naVinylNee = opruimen;
+      Timer(const Duration(minutes: 3), () => unawaited(opruimen()));
     }
     meldAanBijHartslag(() =>
         LuidheidVeger.voortgang.value.isEmpty ? '' : 'luidheid ${LuidheidVeger.voortgang.value}');
@@ -3477,6 +3513,12 @@ Future<void> main() async {
       downloads.cdjachtNummers = () => List<Track>.of(library.tracks);
       downloads.werkCdjachtStandBij();
       startLog.line('cd-jacht: ${cdVragen.alle.length} nummers zoeken een cd, ${cdVragen.binnen} kregen er al een');
+      // De vinyljacht (Saber, 04-12-2026: "Hele bibliotheek"): stil, in een eigen lijst, alleen wat volgens Discogs op vinyl
+      // bestaat, en alleen als de cd-jacht niets te doen heeft.
+      final vinylVragen = Soortvragen('$appDir${Platform.pathSeparator}vinyljacht.json', toon: false);
+      await vinylVragen.laad();
+      downloads.vinyljacht = vinylVragen;
+      startLog.line('vinyljacht: ${vinylVragen.alle.length} nummers zoeken een vinyl, ${vinylVragen.binnen} kregen er al een');
       unawaited(Future<void>.delayed(const Duration(minutes: 2), downloads.soortvragenNakijken));
     }
     // TIDAL voor de hele bibliotheek (Saber, 24-10-2026: "als er een beter versie kwaliteit te vinden is op tidal, moet

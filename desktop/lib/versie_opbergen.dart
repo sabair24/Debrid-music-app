@@ -33,7 +33,7 @@ import 'nultoets_meter.dart';
 import 'organize.dart';
 import 'soort_rechtzetting.dart' show Rechtzetting, rechtzetSleutel;
 import 'versies.dart';
-import 'vinyl.dart' show isVinylRip, tidalDownloadUitTags, vinylUitTags, youtubeDownloadUitTags;
+import 'vinyl.dart' show isVinylRip, officieleBronUitTags, tidalDownloadUitTags, vinylUitTags, youtubeDownloadUitTags;
 import 'vinylspoor.dart';
 
 enum Versiebesluit {
@@ -260,6 +260,89 @@ Future<void> bereidNultoets(String kandidaat, String anker, {void Function(Strin
 Kopiesoort digitaleSoort(String pad) =>
     (readFlacTags(File(pad))?.bitsPerSample ?? 0) >= 24 ? Kopiesoort.studio : Kopiesoort.cd;
 
+/// Het bewijs dat [pad] [soort] is ([soortBewijs]), met wat er over het bestand bekend is: zijn oordeel, zijn kop, een
+/// officiële bron ([bron] "TIDAL …", of de tags: [officieleBronUitTags]), de nultoets tegen elk van [cds] (je cd is deze
+/// kopie, afgerond) en zijn stilte ([stilte], anders wat de stiltemeter al weet: [bekendeStilte]). Bij vinyl ook of het
+/// nummer op vinyl bestaat ([opVinyl], anders wat Discogs al zei: [vinylVolgensDiscogs]).
+Soortbewijs soortbewijsVoor(String pad, Kopiesoort soort,
+    {String bron = '', Iterable<String> cds = const [], Stilte? stilte, bool? opVinyl}) {
+  if (soort == Kopiesoort.cd) return soortBewijs(soort, null, kopHz: 0, kopBits: 0);
+  final f = File(pad);
+  if (soort == Kopiesoort.vinyl) opVinyl ??= _opVinylVolgensTags(f);
+  final kop = readFlacTags(f);
+  final o = gemeten(pad);
+  var officieel = false, nulBron = false, nulOngemeten = false;
+  // Alleen waar het iets uitmaakt: een studio tot 48 kHz, gemeten en zonder twijfel (zie [soortBewijs]).
+  if (soort == Kopiesoort.studio && (kop?.sampleRate ?? 0) <= 48000 && o != null && !o.isNep && !o.isVermoedelijk) {
+    officieel = bron.startsWith('TIDAL ') || officieleBronUitTags(readFlacRawFields(f));
+    if (!officieel) {
+      final tegen = [for (final c in cds) if (c.toLowerCase() != pad.toLowerCase()) c];
+      nulBron = tegen.any((c) => nultoetsUitslag(pad, c) == Nuluitkomst.bron);
+      // Een cd waar de nultoets op had moeten draaien ([nultoetsTussen]: de diepte beslist), zonder uitslag: geen meter,
+      // of de meting mislukte. Dat is wachten, geen nee.
+      nulOngemeten = !nulBron && tegen.any((c) => nultoetsUitslag(pad, c) == null && _nultoetsBeslist(pad, c));
+    }
+  }
+  return soortBewijs(soort, o,
+      kopHz: kop?.sampleRate ?? 0,
+      kopBits: kop?.bitsPerSample ?? 0,
+      officieel: officieel,
+      nultoetsBron: nulBron,
+      nultoetsOngemeten: nulOngemeten,
+      stilste: (stilte ?? bekendeStilte?.call(pad))?.stilste,
+      opVinyl: opVinyl);
+}
+
+/// Bestaat het nummer [titel] van [artiest] op vinyl, volgens wat Discogs al zei (vinyl_bestaan.dart)? Zonder te vragen:
+/// de opruiming bij de start wacht niet op het net. Gezet door main.dart op de pc; null (een toets, een toestel): niet te
+/// zeggen, en dan beslist het plaatspoor alleen ([soortBewijs]).
+bool? Function(String artiest, String titel)? vinylVolgensDiscogs;
+
+/// [vinylVolgensDiscogs] voor het bestand [f], met zijn eigen artiest en titel (de tags die het opbergen schreef).
+bool? _opVinylVolgensTags(File f) {
+  final vraag = vinylVolgensDiscogs;
+  if (vraag == null) return null;
+  final t = readFlacRawFields(f);
+  final artiest = t['artist']?.trim() ?? '', titel = t['title']?.trim() ?? '';
+  if (artiest.isEmpty || titel.isEmpty) return null;
+  return vraag(artiest, titel);
+}
+
+/// Zou de nultoets tussen [diep] en [plat] draaien ([nultoetsTussen])? Dezelfde klasse, en alleen [diep] met meer dan 16
+/// bits in gebruik.
+bool _nultoetsBeslist(String diep, String plat) {
+  final kd = kwaliteitVan(File(diep)), kp = kwaliteitVan(File(plat));
+  return kd.diep && !kp.diep && kd.klasse == kp.klasse;
+}
+
+/// [claim] (wat de kopie op [pad] zegt te zijn) zoals het bewijs hem laat staan ([soortbewijsVoor]): een bewezen of nog niet
+/// gemeten studio of vinyl blijft wat hij is; een onbewezen telt als cd (Saber, 04-12-2026: zonder cd *"blijft hij als
+/// cd-kopie staan, zonder het label studio/vinyl"*) — tenzij hij uit een mp3 komt ([Bandbreedte.afgekapt]): die heeft geen
+/// soort, net als bij [echteSoort]. Een "vinyl" zonder plaatspoor die digitaal een studio is (24 bit), is studio als dat
+/// bewezen is of nog niet gemeten (dan beslist de meter straks); anders cd.
+Kopiesoort? bewezenSoortVoor(String pad, Kopiesoort? claim,
+    {String bron = '', Iterable<String> cds = const [], Stilte? stilte}) {
+  if (claim != Kopiesoort.studio && claim != Kopiesoort.vinyl) return claim;
+  final b = soortbewijsVoor(pad, claim!, bron: bron, cds: cds, stilte: stilte);
+  if (b.stand != Bewijsstand.onbewezen) return claim;
+  if (gemeten(pad)?.band == Bandbreedte.afgekapt) return null;
+  if (claim == Kopiesoort.vinyl &&
+      digitaleSoort(pad) == Kopiesoort.studio &&
+      soortbewijsVoor(pad, Kopiesoort.studio, bron: bron, cds: cds).stand != Bewijsstand.onbewezen) {
+    return Kopiesoort.studio;
+  }
+  return Kopiesoort.cd;
+}
+
+/// De schone cd's ([isSchoneCd]) van het nummer [anker] (met [ankerSoort]): het nummer zelf en elke versie. [extra]: een
+/// binnenkomer die er nog niet bij hoort.
+List<String> schoneCdsVan(String anker, Kopiesoort? ankerSoort, {String? extra}) => [
+      if (isSchoneCd(anker, ankerSoort)) anker,
+      for (final v in versies.versiesVan(anker))
+        if (isSchoneCd(v.pad, v.soort)) v.pad,
+      if (extra != null && isSchoneCd(extra, digitaleSoort(extra))) extra,
+    ];
+
 /// Niet bewezen stuk: geen afgekapte band (uit een mp3), geen fout in de controlesom, en geen mislukte decodeerproef.
 /// Wat niet gemeten is, is gezond — net als bij [bewezenNep].
 bool isGezond(String pad) {
@@ -332,8 +415,10 @@ Future<bool> merkVinylspoor(String kandidaat, String anker, String bronpad, {voi
       for (final r in digitaleReferenties(anker))
         if (r.pad.toLowerCase() != kandidaat.toLowerCase()) r,
     ];
-    if (refs.isEmpty) return false;
+    // Ook zonder digitale kopie ernaast: zijn stilte is het bewijs dat hij een plaat is ([soortBewijs], 04-12-2026), en
+    // [versieplanVoor] leest die straks zonder te meten ([bekendeStilte]).
     final k = await meet(kandidaat);
+    if (refs.isEmpty) return false;
     if (k == null || k.stilste >= kDigitaalStil) return false;
     for (final r in refs) {
       final ref = await meet(r.pad);
@@ -373,23 +458,31 @@ Versieplan versieplanVoor(File nieuw, String anker, String bronpad) {
   if (soort == Kopiesoort.cd && (readFlacTags(nieuw)?.bitsPerSample ?? 0) >= 24) {
     soort = echteSoort(Kopiesoort.studio, gemeten(nieuw.path));
   }
-  var persing = soort == null ? '' : persingUit(bronpad, soort: soort);
   final g = versies.groep(anker);
   final ruw = soortVoor(anker)?.soort ?? g?.soort ?? soortVanBestand(anker, anker, metMeter: false);
-  final ankerSoort = ankerSoortGemeten(ruw, gemeten(anker));
+  // Wat hij zegt te zijn, voor [isTweeling]: een vinylrip is nooit toevallig even lang als iets anders.
+  final claim = soort;
+  // Enkel echt (Saber, 04-12-2026): studio en vinyl alleen als het BEWEZEN is ([soortBewijs]); anders telt hij als cd, en
+  // naast een cd beslist dan de keuring — die laat een onbewezen kop verliezen van je cd ([Kwaliteit.onbewezen]).
+  soort = bewezenSoortVoor(nieuw.path, soort, bron: bronpad, cds: schoneCdsVan(anker, ruw));
+  var persing = soort == null ? '' : persingUit(bronpad, soort: soort);
+  // Het nummer evengoed: een onbewezen studio of vinyl is een cd-kopie — en komt er een echte cd binnen, dan beslist de
+  // keuring tussen die twee, en wint de cd (nultoets tegen de binnenkomer: [bereidNultoets] liep al).
+  final ankerSoort = bewezenSoortVoor(anker, ankerSoortGemeten(ruw, gemeten(anker)),
+      cds: schoneCdsVan(anker, ruw, extra: nieuw.path));
   final ankerPersing = g?.persing ?? '';
   final bestaande = versies.versiesVan(anker);
   // Een tweeling van het nummer of van een versie IS die, met haar soort en persing ([isTweeling]): dan beslist de
   // keuring binnen die soort, en verliest hij — want hij is niet beter dan zichzelf. Zo ook wat de nultoets als die
   // kopie zag, bewerkt of gedecodeerd ([isNulTweeling]).
   var tweeling = false;
-  if (isTweeling(nieuw.path, soort, anker, ankerSoort) || isNulTweeling(nieuw.path, anker)) {
+  if (isTweeling(nieuw.path, claim, anker, ankerSoort) || isNulTweeling(nieuw.path, anker)) {
     soort = ankerSoort;
     persing = ankerPersing;
     tweeling = true;
   } else {
     for (final v in bestaande) {
-      if (!isTweeling(nieuw.path, soort, v.pad, v.soort) && !isNulTweeling(nieuw.path, v.pad)) continue;
+      if (!isTweeling(nieuw.path, claim, v.pad, v.soort) && !isNulTweeling(nieuw.path, v.pad)) continue;
       soort = v.soort;
       persing = v.persing;
       tweeling = true;
@@ -661,7 +754,52 @@ typedef Soortopruiming = ({
   int bronVinyl,
   int tidalVinyl,
   int rechtgezet,
+  int onbewezen,
 });
+
+/// De losse nummers: een studio of vinyl uit soorten.json zonder versie ernaast (geen cd om tegen te wegen). Onbewezen
+/// telt hij als cd-kopie, of zonder soort als hij uit een mp3 komt ([bewezenSoortVoor]; Saber, 04-12-2026: *"Enkel als
+/// het echt is, studio of vinyl bijhouden"*). Wat met versies in een groep staat, doet [eenPerSoort]. Geeft het aantal.
+///
+/// [stilte]: de stiltemeter (anders [stilteVan]) — een vinyl zonder stiltemeting wordt eerst gemeten.
+Future<int> herkeurLosseSoorten(
+    {Future<Stilte?> Function(String pad)? stilte,
+    bool Function(String pad)? inGebruik,
+    void Function(String regel)? log}) async {
+  final meet = stilte ?? stilteVan;
+  final adem = Ademhaling();
+  var n = 0;
+  for (final MapEntry(key: sleutel, value: info) in alleSoorten().entries) {
+    await adem.adem();
+    final s = info.soort;
+    if (s != Kopiesoort.studio && s != Kopiesoort.vinyl) continue;
+    if (versies.isVersie(sleutel) || versies.versiesVan(sleutel).any((v) => File(v.pad).existsSync())) continue;
+    if (!File(sleutel).existsSync()) continue;
+    final pad = _echtPad(sleutel);
+    if (inGebruik?.call(pad) ?? false) continue;
+    final st = s == Kopiesoort.vinyl && meet != null ? await meet(pad) : null;
+    final b = soortbewijsVoor(pad, s, stilte: st);
+    if (b.stand != Bewijsstand.onbewezen) continue;
+    final nieuw = bewezenSoortVoor(pad, s, stilte: st);
+    if (nieuw == s) continue;
+    zetSoort(pad, nieuw);
+    if (versies.groep(pad) != null) versies.verhuisAnker(pad, pad, soort: nieuw, persing: '');
+    n++;
+    log?.call('"${_stam(_naam(pad))}": geen bewezen ${s.naam} (${b.waarom}) — '
+        '${nieuw == null ? 'zonder soort' : 'telt als ${nieuw.naam}'} (enkel echt)');
+  }
+  return n;
+}
+
+/// [pad] zoals het op schijf staat, met zijn hoofdletters: soorten.json bewaart kleine letters, en wie vraagt of een nummer
+/// speelt, vergelijkt het pad letterlijk. Alleen als het verder hetzelfde pad is (geen koppeling naar een andere map).
+String _echtPad(String pad) {
+  try {
+    final echt = File(pad).resolveSymbolicLinksSync();
+    if (echt.toLowerCase() == pad.toLowerCase()) return echt;
+  } catch (_) {/* dan zoals het is */}
+  return pad;
+}
 
 /// Per nummer hoogstens één kopie van elke soort: studio, cd en vinyl (Saber, 27-10-2026, bij Discovery met negen
 /// versies: *"Das teveel, enkel studio, cd of vinyl drie soorten"*). Wat er nieuw binnenkomt, houdt zich daar al aan
@@ -686,6 +824,10 @@ typedef Soortopruiming = ({
 /// * **Een "vinyl" van TIDAL** ([tidalDownloadUitTags]; 01-12-2026): telt als studio of cd.
 /// * **Een YouTube-download** ([youtubeDownloadUitTags]; 03-12-2026): afgekapt (`youtubeBewijs`), dus nep — naast een
 ///   gezonde kopie naar `_dubbel`, en is het het nummer, dan komt de gezonde op zijn plek, ook zonder soort.
+/// * **Enkel echt** ([soortbewijsVoor]; Saber, 04-12-2026): een studio of vinyl zonder bewijs telt als cd. Naast een echte cd
+///   verliest hij altijd en gaat hij naar `_dubbel` — is hij het nummer, dan komt de cd op zijn plek; zonder cd blijft hij
+///   als cd-kopie. Wat nog niet gemeten is, wacht; een vinyl zonder stiltemeting wordt eerst gemeten. [Soortopruiming]
+///   telt ze als `onbewezen`.
 ///
 /// [dubbel]: de map `_dubbel`. [inGebruik]: speelt of leest iets dit bestand — dan blijft dat nummer tot de volgende
 /// start. [log]: één regel per ingreep.
@@ -698,8 +840,12 @@ Future<Soortopruiming> eenPerSoort(
     Map<String, Rechtzetting> rechtzettingen = const {},
     void Function(String pad)? rechtgezet}) async {
   var naarDubbel = 0, tweelingen = 0, vinylspoor = 0, verhuisd = 0, albumnaam = 0, overgeslagen = 0, nultoets = 0;
-  var kopiebewijzen = 0, nep = 0, nepVinyl = 0, bronVinyl = 0, tidalVinyl = 0, rechtgezetTeller = 0;
-  final meet = stilte ?? stilteVan;
+  var kopiebewijzen = 0, nep = 0, nepVinyl = 0, bronVinyl = 0, tidalVinyl = 0, rechtgezetTeller = 0, onbewezenTeller = 0;
+  // Elk pad een keer gemeten: de vinylcontrole hieronder en het bewijs (enkel echt) vragen het allebei.
+  final meetBron = stilte ?? stilteVan;
+  final stiltes = <String, Future<Stilte?>>{};
+  final Future<Stilte?> Function(String pad)? meet =
+      meetBron == null ? null : (p) => stiltes.putIfAbsent(p.toLowerCase(), () => meetBron(p));
   final lijn = uitlijning ?? uitlijningVan;
   final sep = Platform.pathSeparator;
   // 3 minuten na de start, op de hoofddraad: per groep koppen en tags lezen en bestanden zoeken op een draaiende schijf, en
@@ -896,6 +1042,35 @@ Future<Soortopruiming> eenPerSoort(
     for (var i = 0; i < alle.length; i++) {
       kopiebewijzen += await merkKopiebewijs(alle[i], alle.skip(i + 1), log: (z) => log?.call('"$naam": $z'));
     }
+    // Enkel echt (Saber, 04-12-2026): een studio of vinyl zonder bewijs ([soortbewijsVoor]) telt als cd. Naast een echte cd
+    // verliest hij die soort dan altijd (hieronder, per soort) en gaat hij naar _dubbel; is hij het nummer, dan komt de cd
+    // op zijn plek. Zonder cd blijft hij staan, als cd-kopie. Wat bewezen nep is, regelt het stuk daarna; wat van buitenaf
+    // rechtgezet is ([vast]), blijft wat het is; wat nog niet gemeten is, wacht op de meter.
+    final cds = [
+      if (isSchoneCd(anker, ankerSoort)) anker,
+      for (final v in lijst)
+        if (isSchoneCd(v.pad, soortVan[v.pad])) v.pad,
+    ];
+    final onbewezen = <String, ({Kopiesoort was, String waarom})>{};
+    for (final p in alle) {
+      final s = p == anker ? ankerSoort : soortVan[p];
+      if ((s != Kopiesoort.studio && s != Kopiesoort.vinyl) || vast.contains(p) || bewezenNep(p)) continue;
+      final st = s == Kopiesoort.vinyl && meet != null ? await meet(p) : null;
+      final bron = p == anker ? '' : lijst.firstWhere((v) => v.pad == p).bron;
+      final b = soortbewijsVoor(p, s!, bron: bron, cds: cds, stilte: st);
+      if (b.stand != Bewijsstand.onbewezen) continue;
+      final nieuw = bewezenSoortVoor(p, s, bron: bron, cds: cds, stilte: st) ?? Kopiesoort.cd;
+      if (nieuw == s) continue;
+      onbewezen[p] = (was: s, waarom: b.waarom);
+      if (p == anker) {
+        ankerSoort = nieuw;
+      } else {
+        soortVan[p] = nieuw;
+      }
+      onbewezenTeller++;
+      log?.call('"$naam": ${wie(p)} is geen bewezen ${s.naam} (${b.waarom}) — telt als ${nieuw.naam}'
+          '${nieuw == Kopiesoort.cd && cds.isNotEmpty ? '; je cd staat ernaast' : ''}');
+    }
     // Wat bewezen nep is (afgekapt — ook door een andere kopie —, opgeblazen, leeg boven) terwijl er een gezonde kopie van
     // dezelfde opname naast staat, voegt niets toe: naar _dubbel, en is het het nummer, dan komt de gezonde op zijn plek.
     // Saber, 27-10-2026: "zorg er eens voor dat dit goed werkt" — hier stonden zes D'Eux-"studio's" van mp3 naast zijn cd.
@@ -941,7 +1116,10 @@ Future<Soortopruiming> eenPerSoort(
       });
       var best = kopieen.first;
       for (final x in kopieen.skip(1)) {
-        final beter = firstIsBetter(File(x.pad), File(best.pad));
+        // Een onbewezen kopie ([onbewezen]) verliest altijd van een echte: je cd blijft (Saber, 04-12-2026). Anders de keuring.
+        final beter = onbewezen.containsKey(x.pad) != onbewezen.containsKey(best.pad)
+            ? onbewezen.containsKey(best.pad)
+            : firstIsBetter(File(x.pad), File(best.pad));
         final verliezer = beter ? best : x;
         if (beter) best = x;
         if (verliezer.v == null) {
@@ -978,8 +1156,12 @@ Future<Soortopruiming> eenPerSoort(
         await parkeer(File(v.pad), dubbel);
         _ruimLegeMapOp(_map(v.pad));
         naarDubbel++;
-        log?.call('"$naam": ${versieLabel(v.soort, v.persing)} naar _dubbel — er is al een '
-            '${soortVan[v.pad]!.naam}-kopie die minstens zo goed is (één per soort)');
+        final ob = onbewezen[v.pad];
+        log?.call(ob != null
+            ? '"$naam": ${versieLabel(v.soort, v.persing)} naar _dubbel — geen bewezen ${ob.was.naam} (${ob.waarom}); '
+                'je cd blijft (enkel echt)'
+            : '"$naam": ${versieLabel(v.soort, v.persing)} naar _dubbel — er is al een '
+                '${soortVan[v.pad]!.naam}-kopie die minstens zo goed is (één per soort)');
       } catch (e) {
         log?.call('"$naam": ${versieLabel(v.soort, v.persing)} naar _dubbel lukte niet — $e');
       }
@@ -1015,6 +1197,9 @@ Future<Soortopruiming> eenPerSoort(
           tweelingen++;
           log?.call('"$naam": het nummer was dezelfde rip als je ${versieLabel(tweelingVan.soort, tweelingVan.persing)} '
               'onder een ander etiket — naar _dubbel; ${versieLabel(soort, o.persing)} is weer het nummer');
+        } else if (onbewezen[anker] case final ob?) {
+          log?.call('"$naam": het nummer is geen bewezen ${ob.was.naam} (${ob.waarom}) — naar _dubbel; '
+              '${versieLabel(soort, o.persing)} is weer het nummer (enkel echt)');
         } else {
           log?.call('"$naam": je ${versieLabel(soort, o.persing)} is bewezen beter dan het nummer van dezelfde soort — '
               'nu het nummer, het vorige naar _dubbel');
@@ -1091,5 +1276,6 @@ Future<Soortopruiming> eenPerSoort(
     bronVinyl: bronVinyl,
     tidalVinyl: tidalVinyl,
     rechtgezet: rechtgezetTeller,
+    onbewezen: onbewezenTeller,
   );
 }

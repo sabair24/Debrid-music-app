@@ -53,8 +53,8 @@ import 'luidheid.dart' show Gemeten;
 import 'luidheid_veger.dart' show meetLuidheid;
 import 'soortjacht.dart';
 import 'vinyl.dart' show isVinylRip, vinylAchteraan;
-import 'vinyl_bestaan.dart' show vinylVoorNummer, zonderNepVinyl;
-import 'cd_niet_meer.dart' show cdNietMeer;
+import 'vinyl_bestaan.dart' show vinylBestaan, vinylVoorNummer, zonderNepVinyl;
+import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
 import 'versie_opbergen.dart';
 import 'versies.dart' show VersieBereik, versieLabel, versieMapLabel, versies;
 import 'wav_naar_flac.dart' show wavNaarFlac;
@@ -1375,6 +1375,11 @@ bool alleenStudio(SoulseekFile k) =>
 /// seconden). Op 30-11-2026 gaf een tweede tik op Bewaren twee bit-gelijke versies: "My Generation (2)".
 const kTwijfelAlBezig = 'Even geduld — de app is al bezig met deze kopie';
 
+/// Wat één ronde van de vinyljacht deed (`DownloadManager.vinyljachtRonde`): niets (niets aan de beurt, of er loopt al
+/// iets), je vinyl van dit nummer bestaat volgens Discogs (klaar), Discogs zei nee (de vraag stopt), je "vinyl" bestaat
+/// volgens Discogs niet (de opruiming haalt hem weg), Discogs wist het niet (later opnieuw), of hij zocht.
+enum Vinylronde { niets, heeftAl, geenVinyl, nepVinyl, weetNiet, gezocht }
+
 class DownloadManager extends ChangeNotifier {
   /// Wat de luisteraars samen kosten, in haper.log als het traag is (28-10-2026). Zie haperlog.dart.
   @override
@@ -2592,6 +2597,7 @@ class DownloadManager extends ChangeNotifier {
         if (_soortSleutel(uit.path) != _soortSleutel(pad)) {
           soortvragen?.herNoem(pad, uit.path);
           cdjacht?.herNoem(pad, uit.path);
+          vinyljacht?.herNoem(pad, uit.path);
         }
       } else {
         _noteerSoort(uit.path, g.bronpad ?? g.bron);
@@ -2734,6 +2740,7 @@ class DownloadManager extends ChangeNotifier {
       if (uit.werdAnker && _soortSleutel(uit.pad) != _soortSleutel(pad)) {
         soortvragen?.herNoem(pad, uit.pad);
         cdjacht?.herNoem(pad, uit.pad);
+        vinyljacht?.herNoem(pad, uit.pad);
       }
     }
     _log.line('"$naam": ${g.soort == null ? 'twijfelkopie' : '${g.soort!.naam}-kopie'} bewaard als versie (${g.bron}, '
@@ -2868,15 +2875,14 @@ class DownloadManager extends ChangeNotifier {
   void _noteerSoort(String pad, String bronpad, {bool gekozen = false}) {
     try {
       final kop = readFlacTags(File(pad));
-      zetSoort(
-          pad,
-          kopiesoortVan(
-              bronpad: bronpad,
-              bits: kop?.bitsPerSample ?? 0,
-              hz: kop?.sampleRate ?? 0,
-              verliesvrij: isVerliesvrij(soortVan(pad)),
-              oordeel: gemeten(pad)),
-          gekozen: gekozen);
+      final claim = kopiesoortVan(
+          bronpad: bronpad,
+          bits: kop?.bitsPerSample ?? 0,
+          hz: kop?.sampleRate ?? 0,
+          verliesvrij: isVerliesvrij(soortVan(pad)),
+          oordeel: gemeten(pad));
+      // Enkel echt (Saber, 04-12-2026): een studio of vinyl zonder bewijs krijgt dat label niet — hij telt als cd.
+      zetSoort(pad, bewezenSoortVoor(pad, claim, bron: bronpad, cds: schoneCdsVan(pad, claim)), gekozen: gekozen);
     } catch (_) {/* dan geen label; het bestand staat goed */}
   }
 
@@ -6576,8 +6582,40 @@ class DownloadManager extends ChangeNotifier {
   final Map<String, DateTime> _cdjachtNietVoor = {};
   Timer? _cdjachtKlok;
 
-  /// Leeft [v] nog: staat hij nog in zijn lijst ([soortvragen] of [cdjacht]), en niet vervangen door een nieuwe vraag?
-  bool _leeft(Soortvraag v) => identical((v.vanzelf ? cdjacht : soortvragen)?.van(v.pad), v);
+  // ── De vinyljacht (Saber, 04-12-2026; [Vinylronde]) ────────────────────────────────────────────────────────────
+  // *"Als er bewijs is van studio of vinyl, dan moet de app blijven zoeken tot wanneer hij de vinyl of studio heeft."*
+  // Gevraagd voor welke nummers: *"Hele bibliotheek"*. Elk verliesvrij nummer zonder bewezen vinyl ([heeftSoortAl]) krijgt
+  // een stille vraag in `vinyljacht.json`. Zoeken doet hij pas als Discogs zegt dat het nummer op vinyl bestaat
+  // ([vinylVoorNummer]); zegt Discogs nee, dan stopt de vraag (*"gewoon niet meer verder zoeken"*), weet Discogs het niet,
+  // dan later opnieuw. Eén nummer per ronde, en alleen als de cd-jacht niets te doen heeft: de cd is de basis. Wat hij
+  // vindt, blijft alleen als het een bewezen vinyl is (het plaatspoor) en dezelfde opname ([vinylAlsVersieGoed]), en dan
+  // meteen als versie naast je nummer — stil, zoals een cd van de cd-jacht. Een studio die TIDAL in hi-res heeft, haalt
+  // de TIDAL-ronde al voor de hele bibliotheek (tidal_beter.dart).
+  //
+  // En de vinyls die je al hebt: *"Controleer ook … De app moet dit controleren. En voor controle van vinyl gebruik
+  // Discogs"*. Zo'n nummer is pas klaar als Discogs bevestigt dat het op vinyl bestaat; tot dan blijft de vraag, en die
+  // komt vóór het zoeken aan de beurt. Zegt Discogs nee, dan doet de opruiming van de start het opnieuw ([naVinylNee]):
+  // je "vinyl" naar _dubbel naast je cd, of hij heet voortaan cd. Dat kan ook zonder Soulseek.
+
+  /// De vragen van de vinyljacht; gezet door main.dart op de pc. Null: geen vinyljacht.
+  Soortvragen? vinyljacht;
+  DateTime? _vinyljachtGeveegd;
+  bool _vinyljachtBezig = false;
+
+  /// De nummers met een vinyl die Discogs nog niet kent ([_soortSleutel]), van de laatste veegbeurt: die komen eerst. Zo
+  /// hoeft de ronde niet elke minuut van elke vraag de soort te bewijzen (dat leest bij een vinyl de tags uit het bestand).
+  final Set<String> _vinylNakijken = {};
+
+  /// De opruiming van de start opnieuw (versie_opbergen.dart: `eenPerSoort` en `herkeurLosseSoorten`), als Discogs zegt
+  /// dat een vinyl die je hebt niet bestaat; gezet door main.dart. Die vraagt Discogs zelf niets: hij leest wat de
+  /// vinyljacht net hoorde (`vinylVolgensDiscogs` in versie_opbergen.dart).
+  Future<void> Function()? naVinylNee;
+
+  /// De lijst waar [v] in staat: jouw vragen ([soortvragen]), de cd-jacht ([cdjacht]) of de vinyljacht ([vinyljacht]).
+  Soortvragen? _lijstVan(Soortvraag v) => !v.vanzelf ? soortvragen : (v.soort == Kopiesoort.vinyl ? vinyljacht : cdjacht);
+
+  /// Leeft [v] nog: staat hij nog in zijn lijst ([_lijstVan]), en niet vervangen door een nieuwe vraag?
+  bool _leeft(Soortvraag v) => identical(_lijstVan(v)?.van(v.pad), v);
 
   void werkCdjachtStandBij() {
     final c = cdjacht;
@@ -6602,6 +6640,12 @@ class DownloadManager extends ChangeNotifier {
       c.binnen++;
       await c.bewaar();
       werkCdjachtStandBij();
+    }
+    final vj = vinyljacht;
+    if (soort == Kopiesoort.vinyl && vj != null && vj.van(pad) != null) {
+      vj.verwijder(pad);
+      vj.binnen++;
+      await vj.bewaar();
     }
   }
 
@@ -6679,14 +6723,15 @@ class DownloadManager extends ChangeNotifier {
   /// Eén ronde van de cd-jacht: één plaat, het langst wachtende eerst, hoogstens [kCdjachtPerRonde] nummers,
   /// [kCdjachtNummersTegelijk] tegelijk ([_soortRonde]). Niet terwijl er een andere ronde loopt (een eigen vraag, of de
   /// vorige plaat). Wachten op de andere jachten deed hij tot 07-11-2026 ook, en daardoor kwam hij soms urenlang niet
-  /// aan de beurt — de zoekrem verdeelt het zoeken al ([Zoekrem]).
+  /// aan de beurt — de zoekrem verdeelt het zoeken al ([Zoekrem]). Waar als hij een plaat zocht: dan wacht de
+  /// vinyljacht ([vinyljachtRonde]).
   @visibleForTesting
-  Future<void> cdjachtRonde() async {
+  Future<bool> cdjachtRonde() async {
     final c = cdjacht, lijst = twijfel;
-    if (c == null || lijst == null || DateTime.now().isBefore(cdjachtVanaf)) return;
-    if (_soortBezig.isNotEmpty) return;
+    if (c == null || lijst == null || DateTime.now().isBefore(cdjachtVanaf)) return false;
+    if (_soortBezig.isNotEmpty) return false;
     // Een albumpagina wacht op haar telling: die gaat voor ([Zoekrem.tellingWacht]).
-    if (zoekrem.tellingWacht) return;
+    if (zoekrem.tellingWacht) return false;
     final geveegd = _cdjachtGeveegd;
     if (geveegd == null || DateTime.now().difference(geveegd) >= const Duration(hours: 6)) await cdjachtVegen();
     final nu = DateTime.now();
@@ -6708,7 +6753,7 @@ class DownloadManager extends ChangeNotifier {
       await c.bewaar();
       werkCdjachtStandBij();
     }
-    if (klaar.isEmpty) return;
+    if (klaar.isEmpty) return false;
     int wacht(Soortvraag v) => v.laatsteMs == 0 ? v.sindsMs : v.laatsteMs;
     klaar.sort((a, b) => wacht(a).compareTo(wacht(b)));
     String plaat(Soortvraag v) => '${normKey(v.artiest)}|${normKey(v.album)}';
@@ -6718,6 +6763,159 @@ class DownloadManager extends ChangeNotifier {
         '${groep.length} ${groep.length == 1 ? 'nummer' : 'nummers'} zonder cd (${c.alle.length} zoeken)');
     await _soortRonde(groep, album: groep.length > 1 && eerste.album.trim().isNotEmpty ? eerste.album : null);
     werkCdjachtStandBij();
+    return true;
+  }
+
+  /// Welke nummers een vinyl zoeken: elk verliesvrij nummer zonder bewezen vinyl ([heeftSoortAl]), behalve wat volgens
+  /// Discogs zeker niet op vinyl bestaat (wat de app al weet, zonder te vragen) en waarvan je de vinylversie weggooide
+  /// ([vinylNietMeer]). En elk nummer met een vinyl waarvan Discogs nog niet zei dat hij bestaat: dat vraagt de ronde na.
+  /// Wie er intussen een kreeg die Discogs kent, is klaar. Bij de eerste ronde en daarna om de zes uur.
+  @visibleForTesting
+  Future<({int nieuw, int binnen})> vinyljachtVegen() async {
+    final c = vinyljacht, bron = cdjachtNummers;
+    if (c == null || bron == null) return (nieuw: 0, binnen: 0);
+    _vinyljachtGeveegd = DateTime.now();
+    final nu = DateTime.now().millisecondsSinceEpoch;
+    var nieuw = 0, binnen = 0, weg = 0, i = 0;
+    final gezien = <String>{};
+    _vinylNakijken.clear();
+    for (final t in bron()) {
+      if (++i % 10 == 0) await Future<void>.delayed(Duration.zero);
+      if (t.artist.trim().isEmpty || t.title.trim().isEmpty) continue;
+      gezien.add(_soortSleutel(t.path));
+      final v = c.van(t.path);
+      final opVinyl = vinylBestaan.bestaatOpVinyl(t.artist, t.title);
+      if (vinylNietMeer.bevat(t.path) || !isVerliesvrij(soortVan(t.path)) || opVinyl == false) {
+        if (v != null) {
+          c.verwijder(t.path);
+          weg++;
+        }
+        continue;
+      }
+      final heeftAl = heeftSoortAl(t.path, Kopiesoort.vinyl);
+      if (heeftAl && opVinyl == true) {
+        if (v != null) {
+          c.verwijder(t.path);
+          c.binnen++;
+          binnen++;
+        }
+        continue;
+      }
+      // Een vinyl die Discogs nog niet kent: de vraag blijft, om hem na te vragen.
+      if (heeftAl) _vinylNakijken.add(_soortSleutel(t.path));
+      if (v != null) {
+        if (v.artiest != t.artist) c.zet(v.metArtiest(t.artist));
+        continue;
+      }
+      c.zet(Soortvraag(
+        pad: t.path,
+        soort: Kopiesoort.vinyl,
+        artiest: t.artist,
+        titel: t.title,
+        album: t.album,
+        seconden: t.duration?.inSeconds,
+        sindsMs: nu,
+        vanzelf: true,
+        gezag: TrackTags(
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                trackNo: t.trackNo,
+                year: t.year,
+                seconds: t.duration?.inSeconds)
+            .toJson(),
+      ));
+      nieuw++;
+    }
+    for (final v in c.alle.toList()) {
+      if (gezien.contains(_soortSleutel(v.pad)) || File(v.pad).existsSync()) continue;
+      c.verwijder(v.pad);
+      weg++;
+    }
+    if (nieuw + binnen + weg > 0) await c.bewaar();
+    _log.line('vinyljacht: ${c.alle.length} nummers zoeken een vinyl ($nieuw nieuw, $binnen kregen er een'
+        '${weg > 0 ? ', $weg niet meer' : ''}; ${c.binnen} sinds het begin)'
+        '${_vinylNakijken.isNotEmpty ? '; ${_vinylNakijken.length} vinyls die je hebt, wachten op Discogs' : ''}');
+    return (nieuw: nieuw, binnen: binnen);
+  }
+
+  /// Eén ronde van de vinyljacht: het nummer dat het langst wacht — een vinyl die je al hebt, eerst. Eerst Discogs
+  /// ([vinylVoorNummer]): bestaat het op vinyl, dan zoeken ([_soortRonde]), of is je vinyl klaar; zegt Discogs nee, dan
+  /// stopt de vraag, en gaat je "vinyl" eruit ([naVinylNee]); weet Discogs het niet, dan telt het als een ronde zonder
+  /// vinyl en komt hij later terug ([cdjachtWacht]) — je vinyl blijft zolang (Saber: *"Houden tot Discogs beslist"*).
+  /// Niet terwijl er een andere ronde loopt. Zonder [zoeken] (Soulseek kan niet zoeken) alleen je vinyls nakijken.
+  @visibleForTesting
+  Future<Vinylronde> vinyljachtRonde({bool zoeken = true}) async {
+    final c = vinyljacht, lijst = twijfel;
+    if (c == null || lijst == null || DateTime.now().isBefore(cdjachtVanaf)) return Vinylronde.niets;
+    if (_vinyljachtBezig || _soortBezig.isNotEmpty || zoekrem.tellingWacht) return Vinylronde.niets;
+    _vinyljachtBezig = true;
+    try {
+      return await _vinyljachtRondeNu(c, lijst, zoeken: zoeken);
+    } finally {
+      _vinyljachtBezig = false;
+    }
+  }
+
+  Future<Vinylronde> _vinyljachtRondeNu(Soortvragen c, Twijfellijst lijst, {required bool zoeken}) async {
+    final geveegd = _vinyljachtGeveegd;
+    if (geveegd == null || DateTime.now().difference(geveegd) >= const Duration(hours: 6)) await vinyljachtVegen();
+    final nu = DateTime.now();
+    _cdjachtNietVoor.removeWhere((_, t) => !t.isAfter(nu));
+    Soortvraag? eerste;
+    var eersteHeeftAl = false;
+    int wacht(Soortvraag v) => v.laatsteMs == 0 ? v.sindsMs : v.laatsteMs;
+    for (final v in c.alle) {
+      if (!v.aanDeBeurt(nu) || lijst.van(v.pad) != null || !File(v.pad).existsSync()) continue;
+      if (_cdjachtNietVoor.containsKey(_soortSleutel(v.pad))) continue;
+      // Je vroeg zelf om vinyl voor dit nummer: die vraag zoekt al.
+      if (soortvragen?.van(v.pad)?.soort == Kopiesoort.vinyl) continue;
+      // Een nep-vinyl eruit gaat voor een nieuwe erbij.
+      final heeftAl = _vinylNakijken.contains(_soortSleutel(v.pad));
+      if (eerste == null || heeftAl && !eersteHeeftAl || heeftAl == eersteHeeftAl && wacht(v) < wacht(eerste)) {
+        eerste = v;
+        eersteHeeftAl = heeftAl;
+      }
+    }
+    if (eerste == null) return Vinylronde.niets;
+    final v = eerste;
+    final naam = '"${v.artiest} — ${v.titel}"';
+    final heeftAl = heeftSoortAl(v.pad, Kopiesoort.vinyl);
+    _vinylNakijken.remove(_soortSleutel(v.pad));
+    if (!zoeken && !heeftAl) return Vinylronde.niets; // niets na te kijken (of zijn vinyl is intussen weg): niet zoeken
+    final opVinyl = await vinylVoorNummer(v.artiest, v.titel);
+    if (!_leeft(v)) return Vinylronde.niets;
+    if (opVinyl == false) {
+      c.verwijder(v.pad);
+      await c.bewaar();
+      if (!heeftAl) {
+        _log.line('vinyljacht: $naam bestaat niet op vinyl volgens Discogs — niet meer zoeken');
+        return Vinylronde.geenVinyl;
+      }
+      _log.line('vinyljacht: $naam bestaat niet op vinyl volgens Discogs — je "vinyl" is niet echt: de opruiming haalt '
+          'hem weg (naar _dubbel naast je cd, of hij heet voortaan cd)');
+      final ruim = naVinylNee;
+      if (ruim != null) await ruim();
+      return Vinylronde.nepVinyl;
+    }
+    if (opVinyl == null) {
+      v.rondes++;
+      v.laatsteMs = DateTime.now().millisecondsSinceEpoch;
+      await c.bewaar();
+      _log.line('vinyljacht: $naam — Discogs weet niet of hij op vinyl bestaat'
+          '${heeftAl ? ' (je vinyl blijft)' : ''}; opnieuw over ${duurTekst(cdjachtWacht(v.rondes))}');
+      return Vinylronde.weetNiet;
+    }
+    if (heeftAl) {
+      c.verwijder(v.pad);
+      c.binnen++;
+      await c.bewaar();
+      _log.line('vinyljacht: $naam — je vinyl bestaat ook volgens Discogs');
+      return Vinylronde.heeftAl;
+    }
+    _log.line('vinyljacht: $naam bestaat op vinyl volgens Discogs — zoeken (${c.alle.length} zoeken)');
+    await _soortRonde([v]);
+    return Vinylronde.gezocht;
   }
 
   /// Een korte melding voor op het scherm ("cd klaar: …", "nog geen …"); main.dart toont hem.
@@ -6749,6 +6947,7 @@ class DownloadManager extends ChangeNotifier {
     if (te.isEmpty) return 'Geen nummer om voor te zoeken';
     // Zelf om cd-kwaliteit vragen heft "geen cd meer" op (cd_niet_meer.dart).
     if (soort == Kopiesoort.cd) await cdNietMeer.haalWeg([for (final t in te) t.path]);
+    if (soort == Kopiesoort.vinyl) await vinylNietMeer.haalWeg([for (final t in te) t.path]);
     final nu = DateTime.now().millisecondsSinceEpoch;
     final nieuw = <Soortvraag>[];
     var klaar = 0, al = 0;
@@ -6807,13 +7006,20 @@ class DownloadManager extends ChangeNotifier {
   /// Nothing Compares 2 U die zijn eigen cd als omgezet bewees: "Kan ik weer klikken op studio downloaden?").
   @visibleForTesting
   bool heeftSoortAl(String pad, Kopiesoort soort) {
-    if (versies.versiesVan(pad).any((x) => x.soort == soort && !bewezenNep(x.pad) && echteSoort(x.soort, gemeten(x.pad)) == soort)) {
+    // Enkel echt (Saber, 04-12-2026): een studio of vinyl zonder bewijs ([soortbewijsVoor]) heeft die soort niet.
+    bool onbewezen(String p, {String bron = ''}) =>
+        soortbewijsVoor(p, soort, bron: bron).stand == Bewijsstand.onbewezen;
+    if (versies.versiesVan(pad).any((x) =>
+        x.soort == soort &&
+        !bewezenNep(x.pad) &&
+        echteSoort(x.soort, gemeten(x.pad)) == soort &&
+        !onbewezen(x.pad, bron: x.bron))) {
       return true;
     }
     if (bewezenNep(pad)) return false;
     final eigen = soortVoor(pad)?.soort ?? versies.groep(pad)?.soort ?? soortVanBestand(pad, pad);
     // Een studio met een muur rond 20 kHz is geen bewezen studio ([echteSoort]): daar mag hij er wel een zoeken.
-    return echteSoort(eigen, gemeten(pad)) == soort;
+    return echteSoort(eigen, gemeten(pad)) == soort && !onbewezen(pad);
   }
 
   /// De vraag voor [pad] intrekken. Een kopie die al klaarstaat, blijft staan tot je kiest.
@@ -6839,8 +7045,12 @@ class DownloadManager extends ChangeNotifier {
   /// [soortvragenNakijken].
   Future<void> _cdjachtTik() async {
     werkCdjachtStandBij(); // ook de zoekgrens, die tussen de rondes door kan veranderen
-    if (!soulseek.available || soulseek.blocked || soulseek.waaromStil != null) return;
-    await cdjachtRonde();
+    // Zonder Soulseek zoekt geen van beide: tijdens een pauze geen rondes die voor niets twee dagen laten wachten. Je
+    // vinyls nakijken bij Discogs kan wel.
+    final kanZoeken = soulseek.available && !soulseek.blocked && soulseek.waaromStil == null;
+    // De cd is de basis: de vinyljacht alleen als de cd-jacht niets te doen had.
+    if (kanZoeken && await cdjachtRonde()) return;
+    await vinyljachtRonde(zoeken: kanZoeken);
   }
 
   /// De vragen die aan de beurt zijn opnieuw laten zoeken. Ook bij het opstarten (main.dart).
@@ -6877,7 +7087,9 @@ class DownloadManager extends ChangeNotifier {
     // stonden er acht van Adele's 30.
     final cds = [
       for (final g in lijst.alle)
-        if (g.soort == Kopiesoort.cd && (g.vanzelf || cdMeteenHouden(Kopiesoort.cd, g.score)) && !_soortBezig.contains(_soortSleutel(g.pad)))
+        if ((g.soort == Kopiesoort.cd && (g.vanzelf || cdMeteenHouden(Kopiesoort.cd, g.score)) ||
+                g.soort == Kopiesoort.vinyl && g.vanzelf) &&
+            !_soortBezig.contains(_soortSleutel(g.pad)))
           g
     ];
     var gehouden = 0;
@@ -6885,7 +7097,7 @@ class DownloadManager extends ChangeNotifier {
       final gezag = g.gezag == null ? null : TrackTags.fromJson(g.gezag!);
       // Een cd van de cd-jacht die niet meteen kon blijven (het nummer speelde): nu, en stil.
       if (await _houdCdMeteen(g.pad, gezag == null ? baseName(g.pad) : '${gezag.artist} — ${gezag.title}',
-                  standaard: g.vanzelf && cdWordtStandaard(g.pad)) !=
+                  soort: g.soort!, standaard: g.vanzelf && g.soort == Kopiesoort.cd && cdWordtStandaard(g.pad)) !=
               null &&
           !g.vanzelf) {
         gehouden++;
@@ -6908,13 +7120,13 @@ class DownloadManager extends ChangeNotifier {
   /// [gevraagd]: je vroeg het net zelf (de knop, of Weg… van een klaargezette kopie). Dan zoekt hij voor bij de zoekrem
   /// en zoeken [kSoortNummersTegelijk] nummers samen; de ronde die vanzelf terugkomt, gaat achteraan en één voor één.
   Future<void> _soortRonde(List<Soortvraag> te, {String? album, bool gevraagd = false}) async {
-    // De vragen van de cd-jacht staan in hun eigen lijst ([cdjacht]); een ronde is van de ene of van de andere.
-    final vragen = te.isNotEmpty && te.first.vanzelf ? cdjacht : soortvragen;
+    // De vragen van de cd-jacht en de vinyljacht staan in hun eigen lijst ([_lijstVan]); een ronde is van één lijst.
+    final vragen = te.isEmpty ? null : _lijstVan(te.first);
     if (vragen == null) return;
     final open = [for (final v in te) if (_soortBezig.add(_soortSleutel(v.pad))) v];
     if (open.isEmpty) return;
     // Een vraag van de cd-jacht voor een nummer waarvan je de cd-versie weggooide (cd_niet_meer.dart): weg, niet zoeken.
-    for (final v in [for (final v in open) if (v.vanzelf && cdNietMeer.bevat(v.pad)) v]) {
+    for (final v in [for (final v in open) if (v.vanzelf && v.soort == Kopiesoort.cd && cdNietMeer.bevat(v.pad)) v]) {
       vragen.verwijder(v.pad);
       _soortBezig.remove(_soortSleutel(v.pad));
       open.remove(v);
@@ -6937,9 +7149,12 @@ class DownloadManager extends ChangeNotifier {
           _log.line('"${v.artiest} — ${v.titel}": vraag om vinyl gestopt — bestaat niet op vinyl volgens Discogs');
         }
         await vragen.bewaar();
-        _meldKlaar(geen.length == 1
-            ? 'Geen vinyl van "${geen.single.titel}": bestaat niet op vinyl volgens Discogs'
-            : 'Geen vinyl voor ${geen.length} nummers: die bestaan niet op vinyl volgens Discogs');
+        // De vinyljacht is stil.
+        if (!geen.first.vanzelf) {
+          _meldKlaar(geen.length == 1
+              ? 'Geen vinyl van "${geen.single.titel}": bestaat niet op vinyl volgens Discogs'
+              : 'Geen vinyl voor ${geen.length} nummers: die bestaan niet op vinyl volgens Discogs');
+        }
       }
       if (open.isEmpty) return;
     }
@@ -6956,7 +7171,8 @@ class DownloadManager extends ChangeNotifier {
         } catch (_) {/* dan per nummer */}
       }
       final gedaan = <Soortvraag>[], nogNiet = <Soortvraag>[], nietGezocht = <Soortvraag>{};
-      final tegelijk = gevraagd ? kSoortNummersTegelijk : (open.first.vanzelf ? kCdjachtNummersTegelijk : 1);
+      final tegelijk =
+          gevraagd ? kSoortNummersTegelijk : (open.first.vanzelf && open.first.soort == Kopiesoort.cd ? kCdjachtNummersTegelijk : 1);
       await metHoogstens(tegelijk, open, (v) async {
         if (!_leeft(v)) return; // ingetrokken of opnieuw gevraagd
         gedaan.add(v);
@@ -7008,7 +7224,8 @@ class DownloadManager extends ChangeNotifier {
           if (v.rondes == 1 && !v.vanzelf) nietGevonden.add(v.titel);
           final wacht =
               v.vanzelf ? cdjachtWacht(v.rondes, tidalKentHemNiet: v.tidalKentHemNiet) : soortvraagWacht(v.rondes);
-          _log.line('"${v.artiest} — ${v.titel}": nog geen ${v.soort.voluit}${v.vanzelf ? ' (cd-jacht)' : ''} — opnieuw '
+          final jacht = !v.vanzelf ? '' : (v.soort == Kopiesoort.vinyl ? ' (vinyljacht)' : ' (cd-jacht)');
+          _log.line('"${v.artiest} — ${v.titel}": nog geen ${v.soort.voluit}$jacht — opnieuw '
               'over ${duurTekst(wacht)}');
         }
       }
@@ -7325,6 +7542,11 @@ class DownloadManager extends ChangeNotifier {
     final soort = versieplanVoor(staged, v.pad, bronpad).soort;
     if (soort != v.soort) return weg(nepStudioZin(staged) ?? 'geen ${v.soort.voluit} maar ${soort?.voluit ?? kwaliteitZin(kwaliteitVan(staged))}');
     if (soort == Kopiesoort.vinyl && oordeel != null && vinylTegengesproken(oordeel)) return weg(vinylKlifZin(oordeel));
+    // De vinyljacht houdt alleen een bewezen vinyl: het plaatspoor ([soortbewijsVoor]). Discogs zei al ja voor dit nummer.
+    if (v.vanzelf && soort == Kopiesoort.vinyl) {
+      final b = soortbewijsVoor(staged.path, Kopiesoort.vinyl, opVinyl: true);
+      if (b.stand != Bewijsstand.bewezen) return weg('geen bewezen vinyl (${b.waarom})');
+    }
     if (soort == Kopiesoort.studio) {
       if (await geenStudioVolgensTidal(staged, artiest: v.artiest, titel: v.titel) case final geen?) {
         onthoudGeenStudio(v.pad);
@@ -7342,7 +7564,8 @@ class DownloadManager extends ChangeNotifier {
     // De cd-jacht biedt niets aan waar de vingerafdruk over twijfelt (Saber, 05-11-2026: "Niet aanbieden, verder
     // zoeken"): alleen een cd die dezelfde opname is — zeker, of een andere mastering die even lang is
     // ([cdAlsVersieGoed]; "Bewaren vanaf 0,80, lengte ±3 s") — blijft, en dan stil.
-    if (v.vanzelf && !cdAlsVersieGoed(score ?? 0, lengte: lengte, seconden: v.seconden)) {
+    final versieGoed = v.soort == Kopiesoort.vinyl ? vinylAlsVersieGoed : cdAlsVersieGoed;
+    if (v.vanzelf && !versieGoed(score ?? 0, lengte: lengte, seconden: v.seconden)) {
       return weg('de vingerafdruk twijfelt (${(score ?? 0).toStringAsFixed(2).replaceAll('.', ',')}'
           '${lengte != null && v.seconden != null ? ', ${lengte}s tegen ${v.seconden}s' : ''}) — niet aangeboden');
     }
@@ -7351,7 +7574,9 @@ class DownloadManager extends ChangeNotifier {
       final let = misschienAndereOpname(score ?? 0) ? ' — misschien een andere opname' : '';
       // Een cd meteen houden — tenzij de vingerafdruk twijfelt: dan eerst luisteren. Wat de cd-jacht vond, mocht al.
       if (v.vanzelf || cdMeteenHouden(v.soort, score ?? 0)) {
-        if (await _houdCdMeteen(v.pad, naam, standaard: v.vanzelf && cdWordtStandaard(v.pad)) case final zin?) {
+        if (await _houdCdMeteen(v.pad, naam,
+                soort: v.soort, standaard: v.vanzelf && v.soort == Kopiesoort.cd && cdWordtStandaard(v.pad))
+            case final zin?) {
           // De cd-jacht is stil: de teller onder Kwaliteit telt mee ([cdjachtStand]).
           if (!v.vanzelf) _meldKlaar(zin);
           return ok;
@@ -7379,20 +7604,22 @@ class DownloadManager extends ChangeNotifier {
   ///
   /// [standaard]: de cd wordt ook wat je hoort — bij een nummer dat alleen vinyl had (Saber, 05-11-2026: *"Cd wordt
   /// standaard"*, zijn volgorde studio > cd > vinyl).
-  Future<String?> _houdCdMeteen(String pad, String naam, {bool standaard = false}) async {
+  ///
+  /// [soort]: ook een bewezen vinyl van de vinyljacht ([vinyljacht]) blijft zo meteen.
+  Future<String?> _houdCdMeteen(String pad, String naam, {bool standaard = false, Kopiesoort soort = Kopiesoort.cd}) async {
     final zin = await vervangDoorTwijfel(pad, alsVersie: isVerliesvrij(soortVan(pad)), standaard: standaard);
     if (twijfel?.van(pad) != null) {
-      _log.line('"$naam": cd niet meteen gehouden ($zin) — staat klaar om te kiezen');
+      _log.line('"$naam": ${soort.naam} niet meteen gehouden ($zin) — staat klaar om te kiezen');
       return null;
     }
-    _log.line('"$naam": cd meteen gehouden — $zin');
+    _log.line('"$naam": ${soort.naam} meteen gehouden — $zin');
     // Zonder het woord "klaar": dan geen knop Kiezen in de melding, want er valt niets te kiezen.
-    return 'cd binnen: $naam';
+    return '${soort.naam} binnen: $naam';
   }
 
   @visibleForTesting
-  Future<String?> houdCdMeteenVoorToets(Soortvraag v) =>
-      _houdCdMeteen(v.pad, '${v.artiest} — ${v.titel}', standaard: v.vanzelf && cdWordtStandaard(v.pad));
+  Future<String?> houdCdMeteenVoorToets(Soortvraag v) => _houdCdMeteen(v.pad, '${v.artiest} — ${v.titel}',
+      soort: v.soort, standaard: v.vanzelf && v.soort == Kopiesoort.cd && cdWordtStandaard(v.pad));
 
   /// "je nummer", of welke versie je al hebt, als [kandidaat] sample voor sample een kopie is die er bij [anker] al
   /// ligt ([zelfdeSamples]); anders null.

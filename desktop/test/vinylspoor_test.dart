@@ -86,7 +86,9 @@ void main() {
     }
     expect(bron('lib/versie_terugzetter.dart'), contains('      await merkVinylspoor(f.path, anker, f.uri.pathSegments.last);'));
     expect(bron('lib/main.dart'),
-        contains(r"      stilteVan = Stiltemeter(bestand: '$appDir${Platform.pathSeparator}vinylspoor.json').meet;"));
+        contains(r"      final stiltemeter = Stiltemeter(bestand: '$appDir${Platform.pathSeparator}vinylspoor.json');" '\n'
+            '      stilteVan = stiltemeter.meet;'));
+    expect(bron('lib/main.dart'), contains('      bekendeStilte = stiltemeter.bekend;'));
     expect(bron('lib/main.dart'), contains('        final u = await meetUitlijning(digitaal, kandidaat);\n'));
   });
 }

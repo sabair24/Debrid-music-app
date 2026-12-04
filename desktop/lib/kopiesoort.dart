@@ -23,9 +23,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import 'echtheid.dart' show Bandbreedte, Echtheidsoordeel;
+import 'echtheid.dart' show Bandbreedte, Echtheidsoordeel, echteHiresUltra, volOpgeschaaldWand, waarom;
 import 'paths.dart';
 import 'vinyl.dart' show isVinylRip;
+import 'vinylspoor.dart' show kGroefruis;
 
 enum Kopiesoort { studio, cd, vinyl }
 
@@ -127,6 +128,83 @@ bool vinylTegengesproken(Echtheidsoordeel o) => (o.klif?.na ?? 0) <= vinylKlifLe
 
 /// Zo stil boven de klif ([vinylTegengesproken]): digitale stilte.
 const double vinylKlifLeeg = -90;
+
+/// Wat de toets [soortBewijs] zegt: de soort is bewezen, niet bewezen, of er is nog niets gemeten om op te oordelen.
+enum Bewijsstand { bewezen, onbewezen, ongemeten }
+
+/// De uitslag van [soortBewijs], met de reden in woorden voor het logboek.
+typedef Soortbewijs = ({Bewijsstand stand, String waarom});
+
+/// Is [soort] voor deze kopie BEWEZEN? Eén toets voor elke weg: bij binnenkomst, bij de opruiming bij de start en voor
+/// de losse nummers.
+///
+/// * **cd** is altijd bewezen: een cd blijft staan.
+/// * **studio**, de kop boven 48 kHz: echte inhoud boven 24,5 kHz ([Echtheidsoordeel.echteHiresInhoud]).
+/// * **studio**, 24 bit tot 48 kHz: daar kan de meter niets bewijzen. Bewezen door een officiële bron ([officieel]:
+///   TIDAL, Qobuz of HDtracks) of door de nultoets ([nultoetsBron]: je cd is deze kopie, afgerond).
+/// * **vinyl**: het plaatspoor — het stilste halve seconde ([stilste], dB) blijft boven [kGroefruis], en geen klif
+///   met digitale stilte erboven ([vinylTegengesproken]). Een MusicBrainz-tag "MEDIA=Vinyl" alleen is geen bewijs. En
+///   nooit als Discogs zeker weet dat het nummer niet op vinyl verscheen ([opVinyl] onwaar): dan bewijst ook groefruis
+///   niets. Weet Discogs het niet ([opVinyl] null), dan beslist het plaatspoor.
+/// * Nep, kapot of een vermoedelijke muur: nooit bewezen.
+///
+/// [Bewijsstand.ongemeten]: geen oordeel, een oordeel van vóór de strenge meting, geen stilte gemeten, of de nultoets tegen
+/// je cd draaide nog niet ([nultoetsOngemeten]). Een meting die niet draaide, bewijst niets — de aanroeper wacht op de meter.
+///
+/// **Waarom (Saber, 04-12-2026, na een mp3 die als "studio 24/96" zijn cd verdrongen had).** *"Ja, dit moet voor eens en
+/// voor altijd goed gemaakt worden. Ik wil geen nep of fake. Is het fake of nep? CD bijhouden. Enkel als het echt is,
+/// studio of vinyl bijhouden. Anders niets. CD blijft wel staan."* Tot dan gold "niet tegengesproken" als studio
+/// ([echteSoort]). Gevraagd naar de droge telling (426 kopieën bij de start naar `_dubbel`, waarvan 241 studio's van een
+/// andere master zonder nepteken en 103 vinyls zonder stiltemeting): *"Alles onbewezen weg"*. En over vinyl, dezelfde dag:
+/// *"Ook als er geen vinyl bestaat bewezen door Discogs of andere bronnen, gewoon niet meer verder zoeken en CD of studio
+/// houden"* — gevraagd wat er met groefruis gebeurt als Discogs geen zeker antwoord heeft: *"Houden tot Discogs beslist"*.
+Soortbewijs soortBewijs(Kopiesoort soort, Echtheidsoordeel? o,
+    {required int kopHz,
+    required int kopBits,
+    bool officieel = false,
+    bool nultoetsBron = false,
+    bool nultoetsOngemeten = false,
+    double? stilste,
+    bool? opVinyl}) {
+  if (soort == Kopiesoort.cd) return (stand: Bewijsstand.bewezen, waarom: 'cd');
+  if (soort == Kopiesoort.vinyl && opVinyl == false) {
+    return (stand: Bewijsstand.onbewezen, waarom: 'bestaat niet op vinyl volgens Discogs');
+  }
+  if (o == null || o.isOnbekend) return (stand: Bewijsstand.ongemeten, waarom: 'nog niet gemeten');
+  if (o.isKapot) return (stand: Bewijsstand.onbewezen, waarom: 'de controlesom klopt niet');
+  if (o.isNep) return (stand: Bewijsstand.onbewezen, waarom: waarom(o));
+  if (o.isVermoedelijk) return (stand: Bewijsstand.onbewezen, waarom: waarom(o));
+  if (soort == Kopiesoort.vinyl) {
+    if (vinylTegengesproken(o)) return (stand: Bewijsstand.onbewezen, waarom: vinylKlifZin(o));
+    final s = stilste;
+    if (s == null) return (stand: Bewijsstand.ongemeten, waarom: 'de stilte is nog niet gemeten');
+    final db = s.toStringAsFixed(0);
+    return s > kGroefruis
+        ? (stand: Bewijsstand.bewezen, waarom: 'groefruis: nergens stiller dan $db dB')
+        : (stand: Bewijsstand.onbewezen, waarom: 'geen plaatspoor: wordt digitaal stil ($db dB)');
+  }
+  // Studio.
+  if (kopHz > 48000) {
+    if (!o.streng) return (stand: Bewijsstand.ongemeten, waarom: 'nog niet streng gemeten');
+    if (o.echteHiresInhoud) return (stand: Bewijsstand.bewezen, waarom: 'echte inhoud boven 24,5 kHz');
+    final rd = o.randDb, um = o.ultraMed;
+    final reden = rd != null && rd >= volOpgeschaaldWand
+        ? 'een cd-rand rond 22 kHz (${rd.round()} dB)'
+        : um != null && um <= echteHiresUltra
+            ? 'boven 24,5 kHz nauwelijks iets (${um.round()} dB)'
+            : 'geen echte inhoud boven 24,5 kHz gemeten';
+    return (stand: Bewijsstand.onbewezen, waarom: 'geen echte hi-res: $reden');
+  }
+  if (kopBits <= 16) return (stand: Bewijsstand.onbewezen, waarom: '$kopBits bit is geen studio');
+  if (officieel) return (stand: Bewijsstand.bewezen, waarom: 'officiële bron');
+  if (nultoetsBron) return (stand: Bewijsstand.bewezen, waarom: 'nultoets: je cd is deze kopie, afgerond');
+  if (nultoetsOngemeten) return (stand: Bewijsstand.ongemeten, waarom: 'de nultoets tegen je cd draaide nog niet');
+  return (
+    stand: Bewijsstand.onbewezen,
+    waarom: '$kopBits/${(kopHz / 1000).toStringAsFixed(kopHz % 1000 == 0 ? 0 : 1).replaceAll('.', ',')} zonder '
+        'officiële bron, en de nultoets zag je cd er niet in'
+  );
+}
 
 /// Waarom een "vinylrip" geen plaat is ([vinylTegengesproken]), voor het logboek: "geen plaat: een klif van 58 dB op
 /// 20,0 kHz, erboven digitale stilte (-117 dB) — zo snijdt een mp3".
@@ -240,6 +318,9 @@ SoortInfo? soortVoor(String pad) {
   final k = _sleutel(pad);
   return _soorten[k] ?? _vanPc[k];
 }
+
+/// Alles wat soorten.json weet, als kopie: pad (in kleine letters) → soort.
+Map<String, SoortInfo> alleSoorten() => Map.of(_soorten);
 
 /// Wat er net op [pad] landde. [soort] null wist: een nieuwe kopie zonder soort erft die van de vorige niet.
 /// [gekozen]: je koos deze soort zelf. Een automatische landing van dezelfde soort laat een eigen keuze staan.
