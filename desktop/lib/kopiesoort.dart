@@ -245,8 +245,13 @@ bool? kanSoortZijn(Kopiesoort gevraagd, {required String bronpad, int bits = 0, 
 /// De soort van een nummer, en of je die zelf koos.
 typedef SoortInfo = ({Kopiesoort soort, bool gekozen});
 
-String _sleutel(String pad) =>
-    pad.replaceAll('/', Platform.pathSeparator).replaceAll('\\', Platform.pathSeparator).toLowerCase();
+/// In kleine letters: op Windows en macOS zijn Foo.flac en foo.flac hetzelfde bestand. Behalve op Linux (de bouwstraat),
+/// waar het twee bestanden zijn — anders vindt de opruiming ([alleSoorten]) daar het bestand niet terug. Een toestel
+/// (Android) houdt de kleine letters: het krijgt zijn soorten van de pc ([zetSoortVanPc]).
+String _sleutel(String pad) {
+  final p = pad.replaceAll('/', Platform.pathSeparator).replaceAll('\\', Platform.pathSeparator);
+  return Platform.isLinux ? p : p.toLowerCase();
+}
 
 final Map<String, SoortInfo> _soorten = {};
 
@@ -319,7 +324,7 @@ SoortInfo? soortVoor(String pad) {
   return _soorten[k] ?? _vanPc[k];
 }
 
-/// Alles wat soorten.json weet, als kopie: pad (in kleine letters) → soort.
+/// Alles wat soorten.json weet, als kopie: pad (in kleine letters, behalve op Linux: [_sleutel]) → soort.
 Map<String, SoortInfo> alleSoorten() => Map.of(_soorten);
 
 /// Wat er net op [pad] landde. [soort] null wist: een nieuwe kopie zonder soort erft die van de vorige niet.
