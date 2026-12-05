@@ -4242,6 +4242,10 @@ class PlayerStore extends ChangeNotifier
   /// toestel (zones) moet wie bedient de uitkomst zien, niet pas bij de volgende melding.
   void meldStandNu() => unawaited(_saveProgress(force: true));
 
+  /// De plek nu op schijf (resume_pos.json), en wachten tot het er staat: vlak vóór de app zichzelf herstart
+  /// (herstart.dart), zodat [restore] precies hier verder gaat en niet tot vijf seconden eerder.
+  Future<void> bewaarPlekNu() => _saveProgress(force: true);
+
   Future<void> _saveProgress({bool force = false}) async {
     if (_restoring) return;
     if (!_resumable) {

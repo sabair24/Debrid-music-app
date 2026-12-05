@@ -42,6 +42,16 @@ void main() {
     expect(regels(pad), ['een', 'twee', 'drie']);
   });
 
+  test('EEN ANDERE SCHRIJVER ERTUSSEN blijft staan: de runner hangt zijn regels aan hetzelfde start.log', () {
+    // 05-12-2026: in start.log stond "ZE normaal 1224x812" midden in een regel van de runner. FileMode.append zet de
+    // plek maar één keer achteraan, bij het openen; de volgende regel overschreef wat de runner intussen aanhing.
+    final pad = '${map.path}${Platform.pathSeparator}e.log';
+    final log = WarmLog(pad)..line('dart een');
+    File(pad).writeAsStringSync('12:00:00.000  runner: WM_DISPLAYCHANGE 2560x1440\n', mode: FileMode.append);
+    log.line('dart twee');
+    expect(regels(pad), ['dart een', 'runner: WM_DISPLAYCHANGE 2560x1440', 'dart twee']);
+  });
+
   test('een weggehaald logboek komt terug, en de regels verdwijnen niet in een bestand zonder naam', () {
     final pad = '${map.path}${Platform.pathSeparator}c.log';
     final log = WarmLog(pad)..line('voor');

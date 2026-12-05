@@ -273,6 +273,7 @@ import 'zoekplafond.dart';
 import 'zoek_geheugen.dart';
 import 'updater.dart';
 import 'hartslag.dart';
+import 'herstart.dart';
 import 'ui/binnenkomst.dart';
 import 'ui/kleuren.dart';
 import 'ui/kop.dart';
@@ -561,6 +562,43 @@ Future<void> afsluiten(LibraryStore library, SoulseekService soulseek) async {
       await RutrackerVenster.instantie.sluit().timeout(const Duration(seconds: 2));
     } catch (_) {/* een venster dat niet dichtgaat mag het afsluiten niet ophouden */}
   }
+}
+
+/// Het beeld is voorgoed bevroren en losmaken hielp niet (warmtemeter.dart, `herstart`): het briefje voor de volgende
+/// start als hier muziek klonk, alles bewaren zoals bij het kruisje plus de plek tot op de seconde, en opnieuw starten
+/// (herstart.dart). Saber, 05-12-2026: herstarten, en de muziek speelt verder.
+Future<void> _herstartNaBevroren(
+    LibraryStore library, SoulseekService soulseek, PlayerStore player, WarmLog startLog) async {
+  await herstartZelf(
+    map: appDir,
+    speelt: () {
+      final t = player.current;
+      return t != null && player.playing ? (pad: t.path, plekMs: player.position.inMilliseconds) : null;
+    },
+    bewaar: () async {
+      try {
+        await player.bewaarPlekNu();
+      } catch (_) {}
+      await afsluiten(library, soulseek);
+    },
+    sluitAl: () => _sluiter?._bezig ?? false,
+    log: startLog.line,
+  );
+}
+
+/// Na een herstart door een voorgoed bevroren beeld ([_herstartNaBevroren]): staat het nummer van het briefje vooraan
+/// (net teruggezet op zijn plek, gepauzeerd), dan speelt het verder. Anders blijft het gepauzeerd, zoals na elke start.
+Future<void> _hervatNaHerstart(PlayerStore player, WarmLog startLog) async {
+  if (!Platform.isWindows) return;
+  final b = await leesBriefje(appDir, nuMs: DateTime.now().millisecondsSinceEpoch);
+  if (b == null) return;
+  final t = player.current;
+  if (t == null || !speeltVerder(b, t.path)) {
+    startLog.line('herstart: muziek NIET hervat — vooraan staat ${t?.path ?? 'niets'}, niet ${b.pad}');
+    return;
+  }
+  player.speelAf();
+  startLog.line('herstart: muziek speelt verder — ${t.title} op ${(player.position.inMilliseconds / 1000).toStringAsFixed(1)} s');
 }
 
 /// De eerste regels van een stapeltrace naar het logboek, zonder de rommel van Flutter zelf.
@@ -2097,7 +2135,7 @@ Future<void> main() async {
     // plaat draait; voor het glas van menu en spelerbalk, het scrollen en het slepen was er op de pc
     // geen beeldtijd te lezen (17-10-2026: "performance van de glass, in detail").
     final log = WarmLog('$logDir${Platform.pathSeparator}warmte.log');
-    Warmtemeter(
+    _pcBewaker = Warmtemeter(
       stuur: _meldMeting = (regels) async {
         for (final r in regels) {
           log.line('[pc] $r');
@@ -2112,7 +2150,11 @@ Future<void> main() async {
       // nog eens 5 s het venster even van maat laten veranderen (venster.dart, `vensterLosmaken`).
       bijBevroren: haperBevroren,
       losmaken: vensterLosmaken,
-    ).start();
+      // Saber, 05-12-2026: "loopt vast" — de tekendraad hing in het stuurprogramma (RivaTuner + NVIDIA, na het
+      // wegvallen van het scherm), en losmaken kan dat niet. Dan herstart de app zichzelf en speelt de muziek verder
+      // (herstart.dart). Alleen op Windows: daar is het gezien.
+      herstart: Platform.isWindows ? () => _herstartNaBevroren(library, soulseek, player, startLog) : null,
+    )..start();
     haperlogAan = true;
   }
 
@@ -2476,7 +2518,14 @@ Future<void> main() async {
     // En andersom: de muziek van hier speelt nu daar. Hier stoppen (Saber, 23-10-2026: "A stopt helemaal").
     verplaatst: (_) => verder.isVerplaatst(),
     // Een meetronde op afstand (meetronde.dart): de pc vraagt, dit toestel meet zichzelf.
-    meet: (op) => voerMeetrondeUit(op, _meetHaken(player, library)),
+    // Of de proef van de herstart na een bevroren beeld ([_bevriesProef]).
+    meet: (op) async {
+      if (op['proef'] == 'bevroren') {
+        _bevriesProef(op);
+      } else {
+        await voerMeetrondeUit(op, _meetHaken(player, library));
+      }
+    },
     // Dit toestel volgt een groep (stap 3.2).
     samen: (a) async {
       final anker = SamenAnker.fromJson(a);
@@ -3258,6 +3307,8 @@ Future<void> main() async {
     await fase('enrich', () => library.enrich(settings));
     // Reopen the last queue where you left off (paused) — covers are loaded by now.
     await fase('player.restore', () => player.restore(library.trackByPath));
+    // Na een herstart door een voorgoed bevroren beeld (herstart.dart): speelde er muziek, dan speelt die verder.
+    await _hervatNaHerstart(player, startLog);
     // Downloads that were still running when the app (or the PC) went down. After the scan, so
     // anything that did finish is already in the library and won't be fetched twice.
     // Wel INLEZEN, niet starten. Dit was het eerste dat na een pc-herstart inlogde bij Soulseek —
@@ -24176,6 +24227,21 @@ const _meetAlbumRoute = 'meet-album';
 /// Waar de meetronde ([voerMeetrondeUit]) haar regels heen stuurt: `warmte.log` op de pc. Gezet waar de warmtemeter
 /// begint.
 Future<void> Function(List<String> regels)? _meldMeting;
+
+/// De bewaker van het beeld op de pc of Mac (warmtemeter.dart), voor de proef op afstand: `meet` met
+/// `proef: bevroren` ([_bevriesProef]).
+Warmtemeter? _pcBewaker;
+
+/// Een proef op afstand van de herstart na een bevroren beeld (Saber, 05-12-2026: "kan je dan de pc updaten en zelf
+/// testen"): de bewaker doet [op]`['seconden']` (standaard 30, hoogstens 60) alsof er geen beeld komt. Dan loopt de
+/// echte keten — alarm na 5 s, losmaken na 10 s, herstarten na 20 s — en alleen het vastlopen zelf is nagebootst.
+void _bevriesProef(Map<String, dynamic> op) {
+  final b = _pcBewaker;
+  if (b == null) return;
+  final s = (op['seconden'] as num?)?.toInt() ?? 30;
+  haperBevroren('PROEF — bevroren beeld nagebootst voor $s s (zone-opdracht)');
+  b.doeAlsBevroren(Duration(seconds: s));
+}
 
 /// Het dataverbruik van dit toestel (dataverbruik.dart), voor Instellingen › Info. Gezet in `main`; leeg op de pc.
 DataverbruikStore? dataverbruik;
