@@ -339,6 +339,15 @@ class Warmtemeter {
   int? _vorigeTikMs;
   int _naLosMs = 0;
   int _volgendeHerstartMs = 0;
+  int _proefTotMs = 0;
+
+  /// Een proef op afstand (zone-opdracht `meet` met `proef: bevroren`, main.dart): doet [duur] — hoogstens een minuut —
+  /// alsof er geen beeld komt terwijl er een gevraagd staat, zodat de hele keten in de echte app loopt: alarm,
+  /// losmaken, herstarten. Alleen het vastlopen zelf is nagebootst; de regels dragen "PROEF". Saber, 05-12-2026: "kan
+  /// je dan de pc updaten en zelf testen".
+  void doeAlsBevroren(Duration duur) {
+    _proefTotMs = _nuMs() + duur.inMilliseconds.clamp(0, 60000);
+  }
 
   /// Zoveel telt één tik hoogstens mee voor [herstartNaLosMs]. De klok tikt elke 100 ms (op Windows tot ~16 ms later);
   /// een tik die veel later komt, betekent dat de draad zelf stilstond (VAST), en die tijd kreeg het beeld geen kans.
@@ -352,6 +361,7 @@ class Warmtemeter {
   @visibleForTesting
   void beeldGezien() {
     final nu = _nuMs();
+    if (nu < _proefTotMs) return;
     _laatsteBeeldMs = nu;
     if (_bevrorenStap > 0) {
       final hoe = _bevrorenStap == 1 ? 'na een gedwongen beeld' : 'na $_losPogingen× losmaken';
@@ -374,7 +384,10 @@ class Warmtemeter {
     final vorige = _vorigeTikMs;
     final tik = vorige == null ? 0 : (nu - vorige).clamp(0, kTikTeltHoogstensMs);
     _vorigeTikMs = nu;
-    final s = beeldstand();
+    final echt = beeldstand();
+    final s = nu < _proefTotMs
+        ? (aan: echt.aan, gepland: true, tikkers: echt.tikkers, tekst: 'PROEF | ${echt.tekst}')
+        : echt;
     if (!s.aan || (!s.gepland && s.tikkers == 0)) {
       _wilSindsMs = null;
       return;

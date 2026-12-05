@@ -2135,7 +2135,7 @@ Future<void> main() async {
     // plaat draait; voor het glas van menu en spelerbalk, het scrollen en het slepen was er op de pc
     // geen beeldtijd te lezen (17-10-2026: "performance van de glass, in detail").
     final log = WarmLog('$logDir${Platform.pathSeparator}warmte.log');
-    Warmtemeter(
+    _pcBewaker = Warmtemeter(
       stuur: _meldMeting = (regels) async {
         for (final r in regels) {
           log.line('[pc] $r');
@@ -2154,7 +2154,7 @@ Future<void> main() async {
       // wegvallen van het scherm), en losmaken kan dat niet. Dan herstart de app zichzelf en speelt de muziek verder
       // (herstart.dart). Alleen op Windows: daar is het gezien.
       herstart: Platform.isWindows ? () => _herstartNaBevroren(library, soulseek, player, startLog) : null,
-    ).start();
+    )..start();
     haperlogAan = true;
   }
 
@@ -2518,7 +2518,14 @@ Future<void> main() async {
     // En andersom: de muziek van hier speelt nu daar. Hier stoppen (Saber, 23-10-2026: "A stopt helemaal").
     verplaatst: (_) => verder.isVerplaatst(),
     // Een meetronde op afstand (meetronde.dart): de pc vraagt, dit toestel meet zichzelf.
-    meet: (op) => voerMeetrondeUit(op, _meetHaken(player, library)),
+    // Of de proef van de herstart na een bevroren beeld ([_bevriesProef]).
+    meet: (op) async {
+      if (op['proef'] == 'bevroren') {
+        _bevriesProef(op);
+      } else {
+        await voerMeetrondeUit(op, _meetHaken(player, library));
+      }
+    },
     // Dit toestel volgt een groep (stap 3.2).
     samen: (a) async {
       final anker = SamenAnker.fromJson(a);
@@ -24220,6 +24227,21 @@ const _meetAlbumRoute = 'meet-album';
 /// Waar de meetronde ([voerMeetrondeUit]) haar regels heen stuurt: `warmte.log` op de pc. Gezet waar de warmtemeter
 /// begint.
 Future<void> Function(List<String> regels)? _meldMeting;
+
+/// De bewaker van het beeld op de pc of Mac (warmtemeter.dart), voor de proef op afstand: `meet` met
+/// `proef: bevroren` ([_bevriesProef]).
+Warmtemeter? _pcBewaker;
+
+/// Een proef op afstand van de herstart na een bevroren beeld (Saber, 05-12-2026: "kan je dan de pc updaten en zelf
+/// testen"): de bewaker doet [op]`['seconden']` (standaard 30, hoogstens 60) alsof er geen beeld komt. Dan loopt de
+/// echte keten — alarm na 5 s, losmaken na 10 s, herstarten na 20 s — en alleen het vastlopen zelf is nagebootst.
+void _bevriesProef(Map<String, dynamic> op) {
+  final b = _pcBewaker;
+  if (b == null) return;
+  final s = (op['seconden'] as num?)?.toInt() ?? 30;
+  haperBevroren('PROEF — bevroren beeld nagebootst voor $s s (zone-opdracht)');
+  b.doeAlsBevroren(Duration(seconds: s));
+}
 
 /// Het dataverbruik van dit toestel (dataverbruik.dart), voor Instellingen › Info. Gezet in `main`; leeg op de pc.
 DataverbruikStore? dataverbruik;

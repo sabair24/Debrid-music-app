@@ -192,6 +192,50 @@ void main() {
         });
       });
 
+      test('DE PROEF OP AFSTAND: beelden tellen niet, niets gevraagd telt als gevraagd, en de hele keten loopt', () {
+        fakeAsync((fa) {
+          final m = meter(metHerstart: true)..beeldGezien();
+          stand = _stand();
+          m.doeAlsBevroren(const Duration(seconds: 30));
+          for (var i = 0; i < 200; i++) {
+            verder(m, 100);
+            m.beeldGezien();
+          }
+          fa.flushMicrotasks();
+          expect(regels.first, startsWith('BEELD BEVROREN — 5.0 s'));
+          expect(regels.first, contains('PROEF | proef tikkers 0'));
+          expect(losgemaakt, 1);
+          expect(herstart, 0);
+          verder(m, 100);
+          fa.flushMicrotasks();
+          expect(herstart, 1, reason: 'alarm na 5 s, losmaken na 10 s, herstarten na 20 s');
+        });
+      });
+
+      test('de proef duurt hoogstens een minuut, en daarna telt een beeld weer', () {
+        fakeAsync((fa) {
+          final m = meter()..beeldGezien();
+          stand = _stand(tikkers: 1);
+          m.doeAlsBevroren(const Duration(minutes: 5));
+          verder(m, 59900);
+          m.beeldGezien();
+          expect(m.bevrorenStap, 2, reason: 'nog in de proef: dat beeld telt niet');
+          verder(m, 100);
+          m.beeldGezien();
+          expect(regels.last, startsWith('BEELD WEER TERUG na 59.9 s'));
+          expect(m.bevrorenStap, 0);
+        });
+      });
+
+      test('zonder proef geen PROEF in de regels, en een proef van 0 s doet niets', () {
+        fakeAsync((fa) {
+          final m = meter()..beeldGezien();
+          m.doeAlsBevroren(Duration.zero);
+          verder(m, 30000);
+          expect(regels, isEmpty, reason: 'niets gevraagd, en geen proef die het vraagt');
+        });
+      });
+
       test('herstarten dat mislukt staat er ook', () {
         fakeAsync((fa) {
           final m = totLosmaken(fa, herstarten: () => Future<void>.error(StateError('geen schijf')));
@@ -377,5 +421,13 @@ void main() {
     expect('bijBevroren: haperBevroren'.allMatches(bron), hasLength(2));
     expect(bron, contains('losmaken: vensterLosmaken,'));
     expect(bron, contains('losmaken: _isDesktop ? vensterLosmaken : null,'));
+  });
+
+  test('de proef op afstand is aangesloten: de bewaker van de pc is bewaard, en `meet` met proef: bevroren bereikt hem',
+      () {
+    final bron = File('lib/main.dart').readAsStringSync();
+    expect(bron, contains('    _pcBewaker = Warmtemeter(\n      stuur: _meldMeting = (regels) async {\n        for (final r in regels) {'));
+    expect(bron, contains("      if (op['proef'] == 'bevroren') {\n        _bevriesProef(op);"));
+    expect(bron, contains('  b.doeAlsBevroren(Duration(seconds: s));'));
   });
 }
