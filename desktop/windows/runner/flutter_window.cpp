@@ -92,6 +92,19 @@ void FlutterWindow::LogVensterBericht(UINT const message, WPARAM const wparam,
                                       LPARAM const lparam) {
   const unsigned long long na =
       static_cast<unsigned long long>(::GetTickCount64() - gemaakt_op_);
+  // Een scherm dat wegvalt of terugkomt: de HELE tijd, niet alleen de eerste dertig seconden. Op
+  // 05-12-2026 bevroor het beeld een minuut nadat het enige scherm (DisplayPort) van de bus viel, en
+  // wanneer het terugkwam stond nergens (zie lib/herstart.dart). Hooguit tweehonderd per start.
+  if (message == WM_DISPLAYCHANGE) {
+    if (schermregels_ < 200) {
+      ++schermregels_;
+      StartLogRegel("runner: WM_DISPLAYCHANGE %ux%u, %u bpp (+%llu s na het maken)",
+                    static_cast<unsigned>(LOWORD(lparam)),
+                    static_cast<unsigned>(HIWORD(lparam)),
+                    static_cast<unsigned>(wparam), na / 1000ull);
+    }
+    return;
+  }
   if (logregels_ >= 60 || na > 30000ull) {
     return;
   }

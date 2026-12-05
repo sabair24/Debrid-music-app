@@ -119,10 +119,16 @@ class WarmLog {
         raf = null;
       }
       raf ??= _open[_path] = f.openSync(mode: FileMode.append);
-      if (raf.lengthSync() > _maxBytes) {
+      final lengte = raf.lengthSync();
+      if (lengte > _maxBytes) {
         _sluit();
         return false;
       }
+      // Achteraan, ook als een ander er intussen iets bijschreef: `FileMode.append` zoekt het einde maar één keer op,
+      // bij het openen. De runner schrijft in start.log ([StartLogRegel] in windows/runner/utils.cpp), en elke regel
+      // hier overschreef wat hij erbij had gezet — op 05-12-2026 bleef daarvan "ZE normaal 1224x812" over, en het
+      // moment waarop het scherm terugkwam was weg.
+      raf.setPositionSync(lengte);
       raf.writeStringSync(regel);
       return true;
     } catch (e) {

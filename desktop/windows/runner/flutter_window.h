@@ -48,8 +48,11 @@ class FlutterWindow : public Win32Window {
   // Zie LogVensterBericht in flutter_window.cpp.
   ULONGLONG gemaakt_op_ = 0;
   int logregels_ = 0;
+  // Hoeveel schermwissels (WM_DISPLAYCHANGE) er al in start.log staan; die gelden de hele tijd.
+  int schermregels_ = 0;
 
-  // Schrijft de berichten op die de vensterstand bepalen, alleen in de eerste dertig seconden.
+  // Schrijft de berichten op die de vensterstand bepalen, alleen in de eerste dertig seconden; een
+  // schermwissel altijd.
   void LogVensterBericht(UINT const message, WPARAM const wparam,
                          LPARAM const lparam);
 };

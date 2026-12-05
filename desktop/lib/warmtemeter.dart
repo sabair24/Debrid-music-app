@@ -253,6 +253,8 @@ class Warmtemeter {
     this.bijTraagBeeld,
     this.bijBevroren,
     this.losmaken,
+    this.herstart,
+    this.herstartNaLosMs = 10000,
     this.bevrorenNaMs = 5000,
     this.beeldstand = echteBeeldstand,
     this.forceerBeeld = _forceer,
@@ -274,6 +276,14 @@ class Warmtemeter {
   /// Nog altijd geen beeld [bevrorenNaMs] na een gedwongen beeld: het venster losmaken (op de pc: even van maat
   /// veranderen, zodat de tekenaar een nieuw vlak krijgt). Geeft terug wat er gedaan is. Null: alleen opschrijven.
   final Future<String> Function()? losmaken;
+
+  /// Nog altijd geen beeld [herstartNaLosMs] na het eerste losmaken: de app herstart zichzelf (herstart.dart), en
+  /// daarna hoogstens elke minuut opnieuw gevraagd. Alleen samen met [losmaken]. Null: niet herstarten.
+  ///
+  /// **Waarom (05-12-2026).** Losmaken kan een tekendraad die in het stuurprogramma hangt niet bevrijden (RivaTuner +
+  /// NVIDIA, na het wegvallen van het scherm; zie herstart.dart) — alleen een nieuwe start tekent dan weer.
+  final Future<void> Function()? herstart;
+  final int herstartNaLosMs;
 
   /// Zo lang (ms) geen beeld terwijl er een gevraagd staat = bevroren.
   final int bevrorenNaMs;
@@ -326,6 +336,13 @@ class Warmtemeter {
   int _bevrorenOpMs = 0;
   int _volgendeLosMs = 0;
   int _losPogingen = 0;
+  int? _vorigeTikMs;
+  int _naLosMs = 0;
+  int _volgendeHerstartMs = 0;
+
+  /// Zoveel telt één tik hoogstens mee voor [herstartNaLosMs]. De klok tikt elke 100 ms (op Windows tot ~16 ms later);
+  /// een tik die veel later komt, betekent dat de draad zelf stilstond (VAST), en die tijd kreeg het beeld geen kans.
+  static const int kTikTeltHoogstensMs = 250;
 
   /// Hoe ver de bewaker is: 0 = het beeld loopt, 1 = bevroren gezien en een beeld afgedwongen, 2 = losgemaakt.
   @visibleForTesting
@@ -341,15 +358,22 @@ class Warmtemeter {
       bijBevroren?.call('BEELD WEER TERUG na ${((nu - _bevrorenOpMs) / 1000).toStringAsFixed(1)} s ($hoe)');
       _bevrorenStap = 0;
       _losPogingen = 0;
+      _volgendeHerstartMs = 0;
     }
   }
 
   /// Elke 100 ms: vraagt de app een beeld (een geplande beurt of een lopende tikker, en tekenen mag) en kwam er al
   /// [bevrorenNaMs] geen, dan staat het beeld stil. Eerst opschrijven en een beeld afdwingen; nog niets na nog eens
-  /// [bevrorenNaMs], dan [losmaken], en daarna hoogstens elke minuut opnieuw. Openbaar voor de toets.
+  /// [bevrorenNaMs], dan [losmaken], en daarna hoogstens elke minuut opnieuw; nog niets [herstartNaLosMs] na het
+  /// eerste losmaken, dan [herstart]. Die laatste stap telt in tikken van deze klok, elk hoogstens
+  /// [kTikTeltHoogstensMs]: staat de draad zelf lang stil (VAST — op 04-12 zo 4,9 s bij het afsluiten), dan krijgt het
+  /// losmaken toch zijn volle [herstartNaLosMs] om te werken. Openbaar voor de toets.
   @visibleForTesting
   void kijkBeeld() {
     final nu = _nuMs();
+    final vorige = _vorigeTikMs;
+    final tik = vorige == null ? 0 : (nu - vorige).clamp(0, kTikTeltHoogstensMs);
+    _vorigeTikMs = nu;
     final s = beeldstand();
     if (!s.aan || (!s.gepland && s.tikkers == 0)) {
       _wilSindsMs = null;
@@ -368,7 +392,9 @@ class Warmtemeter {
     }
     final los = losmaken;
     if (los == null) return;
+    var netLos = false;
     if (_bevrorenStap == 1 ? sinds >= 2 * bevrorenNaMs : nu >= _volgendeLosMs) {
+      netLos = _bevrorenStap == 1;
       _bevrorenStap = 2;
       _losPogingen++;
       _volgendeLosMs = nu + 60000;
@@ -378,6 +404,14 @@ class Warmtemeter {
         onError: (Object e) => bijBevroren?.call('BEELD NOG BEVROREN — losmaken ($poging) mislukt: $e'),
       ));
     }
+    final her = herstart;
+    if (her == null || _bevrorenStap != 2) return;
+    _naLosMs = netLos ? 0 : _naLosMs + tik;
+    if (_naLosMs < herstartNaLosMs || nu < _volgendeHerstartMs) return;
+    _volgendeHerstartMs = nu + 60000;
+    bijBevroren?.call('BEELD NOG STEEDS BEVROREN na ${(sinds / 1000).toStringAsFixed(1)} s — losmaken hielp niet, de app '
+        'herstart zichzelf | ${s.tekst}');
+    unawaited(her().catchError((Object e) => bijBevroren?.call('BEELD — herstarten mislukt: $e')));
   }
 
   bool get loopt => _vensterKlok != null;

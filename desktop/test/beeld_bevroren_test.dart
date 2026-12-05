@@ -24,8 +24,10 @@ void main() {
     late List<String> regels;
     late int geforceerd;
     late int losgemaakt;
+    late int herstart;
 
-    Warmtemeter meter({bool metLosmaken = true}) => Warmtemeter(
+    Warmtemeter meter({bool metLosmaken = true, bool metHerstart = false, Future<void> Function()? herstarten}) =>
+        Warmtemeter(
           stuur: (_) async {},
           toestelstand: () async => null,
           bijBevroren: regels.add,
@@ -35,6 +37,12 @@ void main() {
                   return 'venster even van maat';
                 }
               : null,
+          herstart: herstarten ??
+              (metHerstart
+                  ? () async {
+                      herstart++;
+                    }
+                  : null),
           beeldstand: () => stand,
           forceerBeeld: () => geforceerd++,
           nuMs: () => nu,
@@ -54,6 +62,144 @@ void main() {
       regels = [];
       geforceerd = 0;
       losgemaakt = 0;
+      herstart = 0;
+    });
+
+    group('herstarten (05-12-2026: de tekendraad hing in het stuurprogramma)', () {
+      /// Tot en met het eerste losmaken: 5,1 s tot het alarm, nog 5 s tot het losmaken (tik 101).
+      Warmtemeter totLosmaken(FakeAsync fa, {Future<void> Function()? herstarten}) {
+        final m = meter(metHerstart: true, herstarten: herstarten)..beeldGezien();
+        stand = _stand(tikkers: 1);
+        verder(m, 10100);
+        fa.flushMicrotasks();
+        expect(losgemaakt, 1);
+        return m;
+      }
+
+      test('DE KERN: tien seconden na het eerste losmaken nog steeds niets — herstarten, en dat staat erbij', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa);
+          verder(m, 9900);
+          fa.flushMicrotasks();
+          expect(herstart, 0, reason: 'het losmaken krijgt zijn volle tien seconden');
+          verder(m, 100);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+          expect(regels.last, startsWith('BEELD NOG STEEDS BEVROREN na 20.0 s — losmaken hielp niet, de app herstart zichzelf'));
+          expect(regels.last, contains('proef tikkers 1'));
+        });
+      });
+
+      test('hoogstens eens per minuut gevraagd (herstart.dart houdt er zelf nog tien minuten tussen)', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa);
+          verder(m, 10000);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+          verder(m, 59900);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+          verder(m, 100);
+          fa.flushMicrotasks();
+          expect(herstart, 2);
+        });
+      });
+
+      test('komt er een beeld, dan begint alles opnieuw: geen herstart', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa);
+          verder(m, 9000);
+          m.beeldGezien();
+          verder(m, 19000);
+          fa.flushMicrotasks();
+          expect(herstart, 0, reason: 'alarm na 5 s en losmaken na 10 s, maar de herstart pas 10 s daarna');
+          expect(losgemaakt, 2);
+          verder(m, 1100);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+        });
+      });
+
+      test('na een beeld dat terugkwam telt een nieuwe bevriezing opnieuw, zonder de minuut van de vorige', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa);
+          verder(m, 10000);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+          m.beeldGezien();
+          verder(m, 20000);
+          fa.flushMicrotasks();
+          expect(herstart, 2, reason: 'alarm na 5 s, losmaken na 10 s, herstart na 20 s');
+        });
+      });
+
+      test('EEN STILSTAND VAN DE DRAAD ZELF telt niet als wachten: elke tik hoogstens 250 ms', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa);
+          // Twee keer 30 s stil, zoals de draad bij het afsluiten stillag: samen 500 ms, geen 60 s.
+          for (var i = 0; i < 2; i++) {
+            nu += 30000;
+            m.kijkBeeld();
+          }
+          fa.flushMicrotasks();
+          expect(herstart, 0);
+          verder(m, 9400);
+          fa.flushMicrotasks();
+          expect(herstart, 0, reason: '500 + 9400 = 9900 ms');
+          verder(m, 100);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+        });
+      });
+
+      test('een stilstand vóór het losmaken: het losmaken komt, maar de herstart wacht nog tien seconden aan tikken', () {
+        fakeAsync((fa) {
+          final m = meter(metHerstart: true)..beeldGezien();
+          stand = _stand(tikkers: 1);
+          verder(m, 100);
+          nu += 40000;
+          m.kijkBeeld();
+          verder(m, 100);
+          fa.flushMicrotasks();
+          expect(losgemaakt, 1, reason: 'alarm en losmaken zoals altijd, op de klok');
+          expect(herstart, 0);
+          verder(m, 9900);
+          fa.flushMicrotasks();
+          expect(herstart, 0);
+          verder(m, 100);
+          fa.flushMicrotasks();
+          expect(herstart, 1);
+        });
+      });
+
+      test('zonder losmaken nooit herstarten: alleen een venster dat al losgemaakt werd', () {
+        fakeAsync((fa) {
+          final m = meter(metLosmaken: false, metHerstart: true)..beeldGezien();
+          stand = _stand(tikkers: 1);
+          verder(m, 120000);
+          fa.flushMicrotasks();
+          expect(herstart, 0);
+        });
+      });
+
+      test('niets gevraagd (geminimaliseerd): nooit herstarten', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa);
+          stand = _stand(aan: false, tikkers: 1);
+          verder(m, 120000);
+          fa.flushMicrotasks();
+          expect(herstart, 0);
+        });
+      });
+
+      test('herstarten dat mislukt staat er ook', () {
+        fakeAsync((fa) {
+          final m = totLosmaken(fa, herstarten: () => Future<void>.error(StateError('geen schijf')));
+          verder(m, 10000);
+          fa.flushMicrotasks();
+          expect(regels.last, 'BEELD — herstarten mislukt: Bad state: geen schijf');
+        });
+      });
     });
 
     test('een tikker die 5 s geen beeld krijgt: opschrijven met de stand, en een beeld afdwingen', () {
