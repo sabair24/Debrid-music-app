@@ -9,6 +9,10 @@
 #include "mediabediening.h"
 #include "win32_window.h"
 
+// Zo lang mag het sluiten duren voor het proces zichzelf hard stopt. Zie OnDestroy in
+// flutter_window.cpp.
+constexpr DWORD kSluitenHoogstensMs = 6000;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -50,6 +54,10 @@ class FlutterWindow : public Win32Window {
   int logregels_ = 0;
   // Hoeveel schermwissels (WM_DISPLAYCHANGE) er al in start.log staan; die gelden de hele tijd.
   int schermregels_ = 0;
+  // Haakt RivaTuner in deze app (1), niet (0), nog niet gekeken (-1); en wanneer het laatst (ms na
+  // het maken). Zie LogVensterBericht.
+  int rtss_ = -1;
+  unsigned long long rtss_gekeken_ = 0;
 
   // Schrijft de berichten op die de vensterstand bepalen, alleen in de eerste dertig seconden; een
   // schermwissel altijd.

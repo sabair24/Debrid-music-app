@@ -90,7 +90,7 @@ void main() {
         });
       });
 
-      test('hoogstens eens per minuut gevraagd (herstart.dart houdt er zelf nog tien minuten tussen)', () {
+      test('hoogstens eens per minuut gevraagd (herstart.dart houdt er zelf nog een uur tussen)', () {
         fakeAsync((fa) {
           final m = totLosmaken(fa);
           verder(m, 10000);

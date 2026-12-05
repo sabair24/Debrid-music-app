@@ -148,7 +148,7 @@ void main() {
       expect(gebeurd.last, 'gestopt');
     });
 
-    test('NOOIT IN EEN KRINGETJE: binnen tien minuten geen tweede herstart', () async {
+    test('NOOIT IN EEN KRINGETJE: binnen het uur geen tweede herstart', () async {
       await herstart();
       gebeurd.clear();
       final uit = await herstart(nu: t0 + kHerstartRust.inMilliseconds - 1);
@@ -190,7 +190,11 @@ void main() {
       await herstart();
       gebeurd.clear();
       await herstart(nu: t0 + 1000, sluitAl: true);
-      expect(gebeurd, ['gestopt'], reason: 'de rust van tien minuten houdt het stoppen niet tegen');
+      expect(gebeurd, ['gestopt'], reason: 'de rust van een uur houdt het stoppen niet tegen');
+    });
+
+    test('de rust is een uur: een nieuwe start hielp niet zolang RivaTuner vastzat (Sabers keuze, 05-12-2026)', () {
+      expect(kHerstartRust, const Duration(hours: 1));
     });
 
     test('de rust staat op schijf: ook een nieuwe start (een nieuw proces) houdt zich eraan', () async {
@@ -211,6 +215,32 @@ void main() {
       expect(bron, contains('await afsluiten(library, soulseek);'));
       expect(bron, contains('sluitAl: () => _sluiter?._bezig ?? false,'));
       expect(bron, contains('player.speelAf();'));
+    });
+
+    test('DE WAAKHOND VAN HET SLUITEN: hangt het opruimen, dan stopt de runner het proces zelf (05-12 09:38)', () {
+      final bron = File('windows/runner/flutter_window.cpp').readAsStringSync().replaceAll('\r\n', '\n');
+      final begin = bron.indexOf('void FlutterWindow::OnDestroy() {');
+      final eind = bron.indexOf('\n}\n', begin);
+      expect(begin, greaterThan(0));
+      final weg = bron.substring(begin, eind);
+      final hond = weg.indexOf('  if (flutter_controller_) {\n    ::CloseHandle(::CreateThread(');
+      expect(hond, greaterThan(0), reason: 'alleen met een controller: Create roept OnDestroy ook aan vóór er iets is');
+      expect(weg.indexOf('::Sleep(kSluitenHoogstensMs);', hond), greaterThan(hond));
+      expect(weg.indexOf('::TerminateProcess(::GetCurrentProcess(), 0);', hond), greaterThan(hond));
+      expect(hond, lessThan(weg.indexOf('tearing_down_ = true;')), reason: 'vóór het opruimen, dat is wat hangt');
+      expect(hond, lessThan(weg.indexOf('flutter_controller_ = nullptr;')));
+      final kop = File('windows/runner/flutter_window.h').readAsStringSync();
+      expect(kop, contains('constexpr DWORD kSluitenHoogstensMs = 6000;'),
+          reason: 'ruim boven een gewoon einde (onder een seconde), kort genoeg om niet als vastloper te voelen');
+    });
+
+    test('de runner schrijft op of RivaTuner in de app haakt, en opnieuw zodra dat verandert', () {
+      final bron = File('windows/runner/flutter_window.cpp').readAsStringSync();
+      expect(bron, contains('if (na >= 3000ull && (rtss_ < 0 || na - rtss_gekeken_ >= 10000ull)) {'));
+      expect(bron, contains('::GetModuleHandleW(L"RTSSHooks64.dll") != nullptr'));
+      expect(bron, contains('if (nu != rtss_) {'));
+      final scherm = bron.indexOf('if (message == WM_DISPLAYCHANGE) {');
+      expect(bron.indexOf('RTSSHooks64.dll'), lessThan(scherm), reason: 'bij elk bericht, vóór alles wat terugkeert');
     });
 
     test('de runner schrijft een schermwissel altijd op, niet alleen de eerste dertig seconden', () {

@@ -19,6 +19,12 @@
 //
 // **Nooit in een kringetje:** hoogstens één herstart per [kHerstartRust], bijgehouden op schijf
 // ([kLaatsteHerstartNaam]), want een volgende start die net zo vastloopt zou anders elke halve minuut herstarten.
+//
+// **Een vangnet, geen genezing (05-12-2026, later die ochtend).** Een nieuwe start om 09:21 bevroor binnen 7 s op
+// precies dezelfde plek, zolang RivaTuner draaide; met RivaTuner dicht tekende de start van 10:00 gewoon. De echte
+// oplossing is dus een uitzondering voor debridmusic.exe in RivaTuner. Sabers keuze daarna: de herstart blijft, maar
+// hoogstens één keer per uur, zodat een herstart die niet helpt de muziek niet steeds opnieuw onderbreekt. Of
+// RivaTuner in de app haakt, staat sindsdien in start.log (de runner, `LogVensterBericht`).
 library;
 
 import 'dart:convert';
@@ -33,8 +39,9 @@ const kBriefjeGeldig = Duration(minutes: 3);
 /// Wanneer de app zichzelf voor het laatst herstartte (ms sinds 1970, als tekst).
 const kLaatsteHerstartNaam = 'herstart_laatst.txt';
 
-/// Hoogstens één herstart per zoveel tijd.
-const kHerstartRust = Duration(minutes: 10);
+/// Hoogstens één herstart per zoveel tijd. Een uur: Sabers keuze van 05-12-2026, toen bleek dat een nieuwe start
+/// niet helpt zolang RivaTuner vastzit.
+const kHerstartRust = Duration(hours: 1);
 
 /// Hoe lang het bewaren mag duren voor de herstart toch doorgaat.
 const kBewaarHoogstens = Duration(seconds: 6);

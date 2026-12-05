@@ -92,6 +92,20 @@ void FlutterWindow::LogVensterBericht(UINT const message, WPARAM const wparam,
                                       LPARAM const lparam) {
   const unsigned long long na =
       static_cast<unsigned long long>(::GetTickCount64() - gemaakt_op_);
+  // Haakt RivaTuner in deze app? Op 05-12-2026 hing de tekendraad twee keer in RTSSHooks64 ->
+  // dxgi -> NVIDIA na het wegvallen van het scherm, en ook een nieuwe start bevroor meteen; met
+  // RivaTuner dicht tekende hij gewoon. Vanaf 3 s, daarna elke 10 s gekeken (RivaTuner kan later
+  // starten), en alleen opgeschreven als het verandert.
+  if (na >= 3000ull && (rtss_ < 0 || na - rtss_gekeken_ >= 10000ull)) {
+    rtss_gekeken_ = na;
+    const int nu = ::GetModuleHandleW(L"RTSSHooks64.dll") != nullptr ? 1 : 0;
+    if (nu != rtss_) {
+      rtss_ = nu;
+      StartLogRegel("runner: RivaTuner %s (+%llu s na het maken)",
+                    nu ? "haakt in deze app (RTSSHooks64.dll geladen)" : "haakt niet in deze app",
+                    na / 1000ull);
+    }
+  }
   // Een scherm dat wegvalt of terugkomt: de HELE tijd, niet alleen de eerste dertig seconden. Op
   // 05-12-2026 bevroor het beeld een minuut nadat het enige scherm (DisplayPort) van de bus viel, en
   // wanneer het terugkwam stond nergens (zie lib/herstart.dart). Hooguit tweehonderd per start.
@@ -151,6 +165,29 @@ void FlutterWindow::LogVensterBericht(UINT const message, WPARAM const wparam,
 }
 
 void FlutterWindow::OnDestroy() {
+  // DE WAAKHOND VAN HET SLUITEN (05-12-2026). Het kruisje liet de app eeuwig hangen: de controller
+  // weggooien (`FlutterDesktopViewControllerDestroy`) wacht op een slot van de tekendraad, en die
+  // hing in het afgeven van het beeld in het stuurprogramma (RTSSHooks64 -> dxgi -> d3d11 ->
+  // nvwgf2umx -> WaitForSingleObject). Gemeten met een debugger om 09:38: hoofddraad in Destroy,
+  // tekendraad in Present, en omdat de hoofddraad ook de Dart-draad is, stond alles stil -- geen
+  // hartslag, geen verzoeken, 452 verbindingen in de wachtrij. Alleen Taakbeheer hielp.
+  //
+  // Dus: komt het proces niet binnen [kSluitenHoogstensMs] aan zijn gewone einde (TerminateProcess
+  // in main.cpp, na de berichtenlus), dan stopt deze draad het zelf. Alleen met een controller:
+  // `Win32Window::Create` roept OnDestroy ook aan vóór er iets bestaat. Alles wat te bewaren viel,
+  // deed `_NetjesAfsluiten` al vóór `destroy()`.
+  if (flutter_controller_) {
+    ::CloseHandle(::CreateThread(
+        nullptr, 0,
+        [](LPVOID) -> DWORD {
+          ::Sleep(kSluitenHoogstensMs);
+          StartLogRegel("runner: sluiten hangt na %lu ms (de tekendraad zit vast) -- proces hard gestopt",
+                        static_cast<unsigned long>(kSluitenHoogstensMs));
+          ::TerminateProcess(::GetCurrentProcess(), 0);
+          return 0;
+        },
+        nullptr, 0, nullptr));
+  }
   // Eerst de vlag, dan pas opruimen: het opruimen zelf brengt ons hieronder terug.
   tearing_down_ = true;
   // Vóór de controller: de mediabediening praat over zijn kanaal met de engine.
