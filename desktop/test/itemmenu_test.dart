@@ -278,7 +278,7 @@ void main() {
 
     test('aangesloten: bij de start, en Versies geeft grijze regels in plaats van een leeg menu', () {
       final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-      final start = main.indexOf('Future<void> main() async {');
+      final start = main.indexOf('Future<void> main([List<String> args = const []]) async {');
       expect(main.substring(start, start + 300), contains('volgMuisVoorMenus();'));
       final versie = main.indexOf('ItemMenu _plaatversieMenu(');
       final lijf = main.substring(versie, main.indexOf('\n}\n', versie));

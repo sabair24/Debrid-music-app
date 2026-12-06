@@ -12,10 +12,10 @@
 //
 // **Hoe.** De bewaker van het beeld (warmtemeter.dart, `kijkBeeld`) roept [herstartZelf] aan als het losmaken niet
 // hielp. Die schrijft een briefje ([schrijfBriefje]: welk nummer, waar), bewaart alles zoals bij het kruisje
-// (`afsluiten`), zet een batchbestandje klaar dat wacht tot dit proces weg is en de app dan opnieuw start
-// ([herstartBatch]), en stopt dit proces hard (`TerminateProcess`, zoals de tweede start in main.dart: een gewone
-// `exit` wacht op de motor, en die wacht op de vastgelopen draad). De nieuwe start leest het briefje ([leesBriefje])
-// en drukt op afspelen als hetzelfde nummer vooraan staat.
+// (`afsluiten`), start de app opnieuw met [kNaHerstartVlag] ([startLos]), en stopt dit proces hard
+// (`TerminateProcess`, zoals de tweede start in main.dart: een gewone `exit` wacht op de motor, en die wacht op de
+// vastgelopen draad). De nieuwe kopie wacht tot de oude het slot loslaat ([neemSlot]), leest het briefje
+// ([leesBriefje]) en drukt op afspelen als hetzelfde nummer vooraan staat.
 //
 // **Nooit in een kringetje:** hoogstens één herstart per [kHerstartRust], bijgehouden op schijf
 // ([kLaatsteHerstartNaam]), want een volgende start die net zo vastloopt zou anders elke halve minuut herstarten.
@@ -81,25 +81,70 @@ Future<Hervatbriefje?> leesBriefje(String map, {required int nuMs}) async {
 /// blijft gepauzeerd, zoals na elke start.
 bool speeltVerder(Hervatbriefje? b, String? vooraan) => b != null && vooraan != null && vooraan == b.pad;
 
-/// Het batchbestandje dat wacht tot proces [pid] weg is (hoogstens ±30 s) en dan [exe] start.
+/// De vlag waarmee de app zichzelf na een herstart opnieuw start: de nieuwe kopie wacht dan op het slot ([neemSlot]).
+const kNaHerstartVlag = '--na-herstart';
+
+/// Zo lang wacht een start met [kNaHerstartVlag] hoogstens tot de vorige kopie het slot loslaat.
+const kSlotWachtHoogstens = Duration(seconds: 30);
+
+/// Neemt het slot van de enige kopie: een poort op 127.0.0.1 die de app vasthoudt zolang hij draait (main.dart,
+/// `_claimSingleInstance`). Null als een ander proces hem heeft.
 ///
-/// Wachten is nodig: de app laat maar één kopie toe (`_claimSingleInstance`), en een nieuwe start die de oude nog
-/// ziet, sluit zichzelf meteen weer af. `ping` en niet `timeout`: die weigert zonder console ("Input redirection is not
-/// supported"), en dit bestandje draait losgekoppeld. Het pid staat tussen spaties, zodat 123 niet in 1234 gevonden
-/// wordt. Een `%` in het pad wordt `%%`, anders leest cmd het als een variabele.
-String herstartBatch({required int pid, required String exe}) => [
-      '@echo off',
-      'set /a n=0',
-      ':wacht',
-      'tasklist /FI "PID eq $pid" /NH 2>nul | find " $pid " >nul || goto start',
-      'set /a n+=1',
-      'if %n% geq 30 goto start',
-      'ping -n 2 127.0.0.1 >nul',
-      'goto wacht',
-      ':start',
-      'start "" "${exe.replaceAll('%', '%%')}"',
-      '',
-    ].join('\r\n');
+/// Na een herstart ([naHerstart]) is die ander de vorige kopie, die nog aan het stoppen is: dan opnieuw proberen, om de
+/// [tussen], tot [wachtHoogstens], in plaats van meteen op te geven. Een gewone tweede start wacht niet: die haalt het
+/// venster van de draaiende kopie naar voren.
+///
+/// **Waarom zo (05-12-2026, de proef op de pc).** Eerst wachtte een batchbestandje met `tasklist | find` tot het oude
+/// proces weg was. Losgekoppeld gestart heeft cmd geen console; elk hulpprogramma krijgt dan een eigen, nieuwe
+/// console, en de omleiding valt weg: `tasklist` schreef 0 bytes (gemeten), `find` las van zijn eigen console en
+/// wachtte eeuwig, en de app kwam niet terug. PowerShell start losgekoppeld helemaal niet (ook gemeten). Nu wacht de
+/// nieuwe kopie zelf, en op het enige wat telt: het slot.
+///
+/// Gewacht wordt alleen als de poort in gebruik is ([slotBezet]); een poort die Windows uitsluit wordt niet vrij door
+/// te wachten. Niet aankloppen om te zien wie er luistert: de draaiende kopie haalt bij elke aanklop haar venster naar
+/// voren. [binden]: alleen voor de toets.
+Future<ServerSocket?> neemSlot(
+  int poort, {
+  bool naHerstart = false,
+  Duration wachtHoogstens = kSlotWachtHoogstens,
+  Duration tussen = const Duration(milliseconds: 200),
+  void Function(String regel)? log,
+  Future<ServerSocket> Function(int poort)? binden,
+}) async {
+  final klok = Stopwatch()..start();
+  var pogingen = 0;
+  while (true) {
+    pogingen++;
+    try {
+      final s = await (binden ?? _bindLoopback)(poort);
+      if (naHerstart) log?.call('na herstart: het slot na ${klok.elapsedMilliseconds} ms ($pogingen× geprobeerd)');
+      return s;
+    } on SocketException catch (e) {
+      if (!naHerstart) return null;
+      if (!slotBezet(e)) {
+        log?.call('na herstart: het slot is niet te nemen (${e.osError?.errorCode}: ${e.osError?.message ?? e.message}) '
+            '— niet gewacht');
+        return null;
+      }
+      if (klok.elapsed >= wachtHoogstens) {
+        log?.call('na herstart: de vorige kopie houdt het slot nog na ${klok.elapsed.inSeconds} s — opgegeven');
+        return null;
+      }
+      await Future<void>.delayed(tussen);
+    }
+  }
+}
+
+Future<ServerSocket> _bindLoopback(int poort) => ServerSocket.bind(InternetAddress.loopbackIPv4, poort);
+
+/// Houdt iemand de poort vast? Gemeten op Windows (05-12-2026): een ander proces geeft 10048 ("in gebruik"), een
+/// uitgesloten poort 10013 (toegang). 98 en 48: "in gebruik" op Linux en macOS. -1: Dart zelf weigert een tweede bind
+/// in hetzelfde proces (zo bootst een toets de vorige kopie na). Alleen hierop heeft wachten zin.
+bool slotBezet(SocketException e) => const {10048, 98, 48, -1}.contains(e.osError?.errorCode);
+
+/// Start [exe] met [args], los van dit proces: het moet blijven leven als dit proces daarna hard stopt. Het erft het
+/// slot niet (gemeten: na het sluiten van de poort in de ouder bindt die opnieuw, terwijl het kind nog leeft).
+Future<Process> startLos(String exe, List<String> args) => Process.start(exe, args, mode: ProcessStartMode.detached);
 
 /// Herstart deze app: briefje, bewaren, de nieuwe start klaarzetten, en dit proces stoppen. Geeft alleen iets terug
 /// als het niet doorging (waarom), of in een toets met een nep-[stopZelf].
@@ -116,8 +161,7 @@ Future<String> herstartZelf({
   bool Function()? sluitAl,
   void Function(String regel)? log,
   String? exe,
-  int? eigenPid,
-  Future<void> Function(File bat)? startBatch,
+  Future<void> Function(String exe, List<String> args)? start,
   void Function()? stopZelf,
   int Function()? nuMs,
   Duration bewaarHoogstens = kBewaarHoogstens,
@@ -137,7 +181,6 @@ Future<String> herstartZelf({
       return waarom;
     }
   } catch (_) {/* nog nooit herstart */}
-  await laatst.writeAsString('$nu');
 
   final s = speelt();
   if (s != null) {
@@ -153,15 +196,23 @@ Future<String> herstartZelf({
     log?.call('herstart: bewaren niet helemaal gelukt ($e) — toch door');
   }
 
-  final bat = File(_in(map, 'herstart.bat'));
-  await bat.writeAsString(herstartBatch(pid: eigenPid ?? pid, exe: exe ?? Platform.resolvedExecutable));
-  await (startBatch ?? _startLos)(bat);
-  log?.call('herstart: nieuwe start klaargezet, deze kopie stopt nu');
+  try {
+    await (start ?? startLos)(exe ?? Platform.resolvedExecutable, const [kNaHerstartVlag]);
+  } catch (e) {
+    // Dan blijft deze kopie (bevroren, maar de muziek loopt), en telt de rust niet: de bewaker mag het over een
+    // minuut nog eens vragen in plaats van een uur te zwijgen.
+    log?.call('herstart: de nieuwe kopie starten lukte niet ($e) — deze kopie blijft');
+    rethrow;
+  }
+  // Pas na een geslaagde start: de rust telt voor een herstart die echt gebeurde. De bewaker vraagt hoogstens elke
+  // minuut (warmtemeter.dart), dus tijdens het bewaren komt er geen tweede.
+  try {
+    await laatst.writeAsString('$nu');
+  } catch (_) {/* dan geen rust: liever nog eens herstarten dan bevroren blijven */}
+  log?.call('herstart: nieuwe kopie gestart ($kNaHerstartVlag, die wacht op het slot), deze kopie stopt nu');
   (stopZelf ?? _stopHard)();
   return 'herstart';
 }
-
-Future<void> _startLos(File bat) => Process.start('cmd.exe', ['/c', bat.path], mode: ProcessStartMode.detached);
 
 /// Hard, zoals de tweede start in main.dart: `TerminateProcess`. Een gewone `exit` draait de DLL's af en wacht op de
 /// motor, en die wacht op de vastgelopen tekendraad.

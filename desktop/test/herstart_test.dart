@@ -19,38 +19,121 @@ void main() {
   String pad(String naam) => '${map.path}${Platform.pathSeparator}$naam';
   const t0 = 1764920000000;
 
-  group('het batchbestandje', () {
-    test('DE KERN: wacht tot het oude proces weg is, en start dan de app', () {
-      final b = herstartBatch(pid: 35796, exe: r'C:\Users\saber\AppData\Local\Programs\DebridMusic\debridmusic.exe');
-      final regels = b.split('\r\n');
-      expect(regels.first, '@echo off');
-      expect(b, contains('tasklist /FI "PID eq 35796" /NH 2>nul | find " 35796 " >nul || goto start'),
-          reason: 'het pid tussen spaties: 3579 mag niet in 35796 gevonden worden');
-      expect(b, contains('goto wacht'));
-      expect(regels.indexOf(':start'), greaterThan(regels.indexOf(':wacht')));
-      expect(b, endsWith('start "" "C:\\Users\\saber\\AppData\\Local\\Programs\\DebridMusic\\debridmusic.exe"\r\n'));
+  // Het slot van de enige kopie (een poort op 127.0.0.1). Na een herstart houdt de vorige kopie het misschien nog
+  // even vast; de nieuwe wacht dan, in plaats van zich meteen weer af te sluiten. Een ander slot in hetzelfde proces
+  // wordt net zo geweigerd als een ander proces (gemeten), dus dit speelt de echte toestand na.
+  group('het slot', () {
+    Future<ServerSocket> houder() => ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+
+    test('DE KERN: na een herstart wacht de nieuwe kopie tot de vorige het slot loslaat', () async {
+      final oud = await houder();
+      final log = <String>[];
+      final klok = Stopwatch()..start();
+      final nieuw = neemSlot(oud.port, naHerstart: true, tussen: const Duration(milliseconds: 50), log: log.add);
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      await oud.close();
+      final s = await nieuw;
+      expect(s, isNotNull, reason: 'het slot kwam vrij binnen de wachttijd');
+      expect(klok.elapsedMilliseconds, greaterThanOrEqualTo(550), reason: 'niet vóór de vorige kopie losliet');
+      expect(log.single, startsWith('na herstart: het slot na '));
+      await s!.close();
     });
 
-    test('nooit eeuwig wachten: na 30 rondes start hij toch', () {
-      final b = herstartBatch(pid: 1, exe: 'x.exe');
-      expect(b, contains('set /a n+=1'));
-      expect(b, contains('if %n% geq 30 goto start'));
+    test('een gewone tweede start wacht niet: die haalt het venster van de draaiende kopie naar voren', () async {
+      final oud = await houder();
+      final klok = Stopwatch()..start();
+      final log = <String>[];
+      expect(await neemSlot(oud.port, log: log.add), isNull);
+      expect(klok.elapsedMilliseconds, lessThan(1000));
+      expect(log, isEmpty);
+      await oud.close();
     });
 
-    test('ping en niet timeout: timeout weigert zonder console, en dit bestandje draait losgekoppeld', () {
-      final b = herstartBatch(pid: 1, exe: 'x.exe');
-      expect(b, contains('ping -n 2 127.0.0.1 >nul'));
-      expect(b, isNot(contains('timeout')));
+    test('nooit eeuwig: houdt de vorige het slot te lang, dan geeft de nieuwe het op', () async {
+      final oud = await houder();
+      final log = <String>[];
+      final klok = Stopwatch()..start();
+      final s = await neemSlot(oud.port,
+          naHerstart: true,
+          wachtHoogstens: const Duration(milliseconds: 400),
+          tussen: const Duration(milliseconds: 50),
+          log: log.add);
+      expect(s, isNull);
+      expect(klok.elapsedMilliseconds, greaterThanOrEqualTo(400));
+      expect(log.single, contains('opgegeven'));
+      await oud.close();
+    }, timeout: const Timeout(Duration(seconds: 10)));
+
+    test('een vrij slot is meteen het onze, ook na een herstart', () async {
+      final vrij = await houder();
+      final poort = vrij.port;
+      await vrij.close();
+      final s = await neemSlot(poort, naHerstart: true);
+      expect(s, isNotNull);
+      await s!.close();
     });
 
-    test('een % in het pad wordt %%, anders leest cmd het als een variabele', () {
-      expect(herstartBatch(pid: 1, exe: r'D:\100% muziek\app.exe'), contains(r'start "" "D:\100%% muziek\app.exe"'));
+    test('een poort die Windows uitsluit (10013) wordt niet vrij door te wachten: meteen opgegeven', () async {
+      final log = <String>[];
+      final klok = Stopwatch()..start();
+      var pogingen = 0;
+      final s = await neemSlot(47829,
+          naHerstart: true,
+          tussen: const Duration(milliseconds: 50),
+          log: log.add,
+          binden: (_) async {
+            pogingen++;
+            throw const SocketException('bind', osError: OSError('toegang geweigerd', 10013));
+          });
+      expect(s, isNull);
+      expect(pogingen, 1, reason: 'geen 30 s wachten op een kopie die er niet is');
+      expect(klok.elapsedMilliseconds, lessThan(1000));
+      expect(log.single, contains('niet te nemen (10013'));
     });
 
-    test('Windows-regeleinden', () {
-      final b = herstartBatch(pid: 1, exe: 'x.exe');
-      expect(b.replaceAll('\r\n', ''), isNot(contains('\n')));
+    test('in gebruik: 10048 (Windows, gemeten), 98 (Linux), 48 (macOS) en een tweede bind in dit proces', () async {
+      for (final c in [10048, 98, 48, -1]) {
+        expect(slotBezet(SocketException('bind', osError: OSError('x', c))), isTrue, reason: '$c');
+      }
+      for (final c in [10013, 13, 10049]) {
+        expect(slotBezet(SocketException('bind', osError: OSError('x', c))), isFalse, reason: '$c');
+      }
+      expect(slotBezet(const SocketException('bind')), isFalse, reason: 'zonder code: niet wachten');
+      // En zoals de toetsen hierboven het nabootsen: hetzelfde proces, hetzelfde slot — dat moet "in gebruik" zijn.
+      final oud = await houder();
+      try {
+        await ServerSocket.bind(InternetAddress.loopbackIPv4, oud.port);
+        fail('een tweede bind lukte');
+      } on SocketException catch (e) {
+        expect(slotBezet(e), isTrue, reason: 'code ${e.osError?.errorCode}');
+      } finally {
+        await oud.close();
+      }
     });
+
+    test('de wachttijd is 30 s: ruim boven het stoppen van een kopie (TerminateProcess: meteen)', () {
+      expect(kSlotWachtHoogstens, const Duration(seconds: 30));
+      expect(kNaHerstartVlag, '--na-herstart');
+    });
+
+    // Losgekoppeld gestart erft een kind het slot niet: na het sluiten in de ouder is de poort weer vrij, terwijl het
+    // kind nog leeft. Anders zou de nieuwe kopie (het kind van de oude) het slot nooit krijgen.
+    test('ECHT OP WINDOWS: een losgekoppeld gestart kind houdt het slot niet vast', () async {
+      final oud = await houder();
+      final poort = oud.port;
+      final kind = await startLos('ping', ['-n', '20', '127.0.0.1']);
+      try {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        final r = await Process.run('tasklist', ['/FI', 'PID eq ${kind.pid}', '/NH', '/FO', 'CSV']);
+        expect(r.stdout.toString(), contains('"${kind.pid}"'), reason: 'het kind leeft (anders bewijst deze toets niets)');
+        await oud.close();
+        final s = await neemSlot(poort);
+        expect(s, isNotNull, reason: 'het kind erfde de poort niet');
+        await s!.close();
+      } finally {
+        Process.killPid(kind.pid); // alleen dit kind, geen andere ping op de pc
+      }
+    }, skip: !Platform.isWindows);
   });
 
   group('het briefje', () {
@@ -106,6 +189,7 @@ void main() {
       bool sluitAl = false,
       int nu = t0,
       Duration bewaarHoogstens = kBewaarHoogstens,
+      Future<void> Function(String exe, List<String> args)? start,
     }) =>
         herstartZelf(
           map: map.path,
@@ -117,8 +201,7 @@ void main() {
           sluitAl: () => sluitAl,
           log: log.add,
           exe: r'C:\app\debridmusic.exe',
-          eigenPid: 4242,
-          startBatch: (bat) async => gebeurd.add('gestart ${bat.path}'),
+          start: start ?? (exe, args) async => gebeurd.add('gestart $exe ${args.join(' ')}'),
           stopZelf: () => gebeurd.add('gestopt'),
           nuMs: () => nu,
           bewaarHoogstens: bewaarHoogstens,
@@ -132,9 +215,9 @@ void main() {
     test('DE KERN: briefje, bewaren, de nieuwe start klaarzetten, en pas dan stoppen', () async {
       final uit = await herstart(speelt: (pad: r'D:\m\a.flac', plekMs: 61000));
       expect(uit, 'herstart');
-      final bat = pad('herstart.bat');
-      expect(gebeurd, ['bewaard', 'gestart $bat', 'gestopt'], reason: 'stoppen als laatste: anders start er niets');
-      expect(File(bat).readAsStringSync(), herstartBatch(pid: 4242, exe: r'C:\app\debridmusic.exe'));
+      expect(gebeurd, ['bewaard', r'gestart C:\app\debridmusic.exe --na-herstart', 'gestopt'],
+          reason: 'de app zelf, met de vlag (de nieuwe kopie wacht dan op het slot); stoppen als laatste');
+      expect(File(pad('herstart.bat')).existsSync(), isFalse, reason: 'geen batchbestandje meer');
       final b = await leesBriefje(map.path, nuMs: t0 + 10000);
       expect(b?.pad, r'D:\m\a.flac');
       expect(b?.plekMs, 61000);
@@ -183,7 +266,6 @@ void main() {
       final uit = await herstart(speelt: (pad: 'a.flac', plekMs: 1), sluitAl: true);
       expect(uit, 'gestopt');
       expect(gebeurd, ['gestopt'], reason: 'niet bewaren (dat deed het kruisje), niets starten');
-      expect(File(pad('herstart.bat')).existsSync(), isFalse);
       expect(File(pad(kBriefjeNaam)).existsSync(), isFalse);
       expect(File(pad(kLaatsteHerstartNaam)).existsSync(), isFalse, reason: 'geen herstart, dus geen rust');
       expect(log.single, contains('het kruisje is al gegeven'));
@@ -201,6 +283,20 @@ void main() {
       await herstart();
       expect(File(pad(kLaatsteHerstartNaam)).readAsStringSync(), '$t0');
     });
+
+    test('STARTEN MISLUKT: deze kopie blijft, en de rust telt niet (anders een uur bevroren)', () async {
+      await expectLater(
+          herstart(start: (_, __) async => throw const ProcessException('debridmusic.exe', [], 'weg', 2)),
+          throwsA(isA<ProcessException>()),
+          reason: 'de bewaker hoort het (warmtemeter.dart: "herstarten mislukt")');
+      expect(gebeurd, ['bewaard'], reason: 'niet gestopt: zonder nieuwe kopie zou de app gewoon weg zijn');
+      expect(File(pad(kLaatsteHerstartNaam)).existsSync(), isFalse,
+          reason: 'over een minuut mag de bewaker het nog eens vragen');
+      expect(log.last, contains('de nieuwe kopie starten lukte niet'));
+      gebeurd.clear();
+      expect(await herstart(nu: t0 + 60000), 'herstart', reason: 'de volgende vraag gaat gewoon door');
+      expect(gebeurd.last, 'gestopt');
+    });
   });
 
   group('aangesloten', () {
@@ -215,6 +311,26 @@ void main() {
       expect(bron, contains('await afsluiten(library, soulseek);'));
       expect(bron, contains('sluitAl: () => _sluiter?._bezig ?? false,'));
       expect(bron, contains('player.speelAf();'));
+    });
+
+    test('de nieuwe kopie krijgt de vlag door, en wacht dan op het slot (main.dart en de runner)', () {
+      final bron = File('lib/main.dart').readAsStringSync();
+      expect(bron, contains('Future<void> main([List<String> args = const []]) async {'));
+      // Vroeg: na de app-map (voor start.log), vóór het eerste opstartwerk dat in die map schrijft.
+      final map = bron.indexOf('  await initAppPaths();\n');
+      final wacht = bron.indexOf('  final vroegSlot = _isDesktop && args.contains(kNaHerstartVlag)\n'
+          '      ? await neemSlot(_instancePort, naHerstart: true, log: _startRegel)\n');
+      final werk = bron.indexOf('  await ruimAudioDbNaamgenotenOp(appDir);');
+      expect(map, greaterThan(0));
+      expect(wacht, greaterThan(map), reason: 'na de app-map');
+      expect(werk, greaterThan(wacht), reason: 'vóór het opruimen, inlezen en loggen');
+      expect(bron.indexOf('startHartslag(appDir);'), greaterThan(wacht));
+      expect(bron, contains('if (!await _claimSingleInstance(vroeg: vroegSlot)) {'));
+      expect(bron, contains('final server = vroeg ?? await neemSlot(_instancePort);'));
+      final runner = File('windows/runner/main.cpp').readAsStringSync();
+      expect(runner, contains('project.set_dart_entrypoint_arguments(std::move(command_line_arguments));'));
+      expect(File('windows/runner/utils.cpp').readAsStringSync(), contains('for (int i = 1; i < argc; i++) {'),
+          reason: 'alles na de programmanaam gaat naar Dart');
     });
 
     test('DE WAAKHOND VAN HET SLUITEN: hangt het opruimen, dan stopt de runner het proces zelf (05-12 09:38)', () {

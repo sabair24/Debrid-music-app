@@ -149,7 +149,7 @@ void main() {
       final m = File('lib/main.dart').readAsStringSync();
       final load = m.substring(m.indexOf('  Future<void> _load() async {'));
       expect(load.substring(0, load.indexOf('tussenstand: (t) {')), contains('trace: spoor,'));
-      final hoofd = m.substring(m.indexOf('Future<void> main() async {'));
+      final hoofd = m.substring(m.indexOf('Future<void> main([List<String> args = const []]) async {'));
       final zet = hoofd.indexOf('kunstSpoor = (r) => Timer.run(() => kunstLog.line(r));');
       expect(zet, greaterThan(0));
       expect(zet, lessThan(hoofd.indexOf('runApp(')), reason: 'vóór het eerste scherm');
