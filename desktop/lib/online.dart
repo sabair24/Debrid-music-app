@@ -2555,6 +2555,15 @@ class DownloadManager extends ChangeNotifier {
       return _bewaarTwijfelAlsVersie(pad, g, lijst,
           standaard: standaard, behalveLezer: behalveLezer, behalveZone: behalveZone);
     }
+    return _vervangTwijfelNu(pad, g, lijst, behalveLezer: behalveLezer, behalveZone: behalveZone);
+  }
+
+  /// Het vervangen zelf, na de controles van [_vervangDoorTwijfelNu] (TIDAL, gekozen onthouden). Ook voor een kopie die
+  /// bij Bewaren "gewoon" blijkt ([_bewaarTwijfelAlsVersie]): die controles liepen daar al, en een tweede keer vroeg
+  /// TIDAL opnieuw en kon anders antwoorden.
+  Future<String> _vervangTwijfelNu(String pad, Twijfelgeval g, Twijfellijst lijst,
+      {String? behalveLezer, String? behalveZone}) async {
+    final f = File(g.kandidaat);
     // Net losgelaten om te vervangen (Deze houden terwijl het speelde): even wachten tot niets het nog open heeft.
     bool inGebruik() =>
         inGebruikVoorHouden?.call(pad, behalveLezer: behalveLezer, behalveZone: behalveZone) ??
@@ -2699,7 +2708,9 @@ class DownloadManager extends ChangeNotifier {
 
     if (plan.besluit == Versiebesluit.gewoon) {
       if (!aangeboden && !firstIsBetter(f, File(pad))) return nietBewaard();
-      return vervangDoorTwijfel(pad, behalveLezer: behalveLezer, behalveZone: behalveZone);
+      // Het vervangen zelf, niet [vervangDoorTwijfel]: deze keuze houdt het slot van [_eenTegelijk] al, en een tweede keer
+      // erdoor weigerde zichzelf — "Even geduld", voorgoed (Saber, 05-12-2026, "Where Is The Love?").
+      return _vervangTwijfelNu(pad, g, lijst, behalveLezer: behalveLezer, behalveZone: behalveZone);
     }
     final dwing = plan.besluit == Versiebesluit.vervangVersie && aangeboden;
     // Alleen met "standaard maken" mag hij het nummer worden; anders een versie ernaast.

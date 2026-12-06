@@ -390,15 +390,25 @@ int titelRegels(BuildContext context) => isCompact(context) ? 3 : 1;
 /// versleutelde ingang voor buiten er niet meer op. Niet in 47980–47990: die houdt Windows vast.
 const _instancePort = 47829;
 
+/// Eén regel in start.log, voor wat er gebeurt vóór er een logboek van de app bestaat (het slot na een herstart).
+void _startRegel(String r) {
+  try {
+    WarmLog('$appDir${Platform.pathSeparator}start.log').line(r);
+  } catch (_) {/* observing must never break the observed */}
+}
+
 /// Claim the single-instance lock, or hand over to the copy that already holds it.
 ///
 /// Two copies means two Soulseek logins on one account, and Soulseek allows exactly one: they kick
 /// each other in turn until the account is refused. That has happened here, so a second launch
 /// must never become a second login.
-Future<bool> _claimSingleInstance() async {
+///
+/// [vroeg]: het slot dat `main` al nam na een herstart (herstart.dart, [kNaHerstartVlag]). Daar wachtte die kopie tot
+/// de vorige het losliet, vóór al het andere opstartwerk.
+Future<bool> _claimSingleInstance({ServerSocket? vroeg}) async {
   if (!_isDesktop) return true; // one app per device already
-  try {
-    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, _instancePort);
+  final server = vroeg ?? await neemSlot(_instancePort);
+  if (server != null) {
     server.listen((s) async {
       s.destroy();
       // Een tweede start laat GEEN spoor na: die kopie sluit zichzelf af voor er ook maar één store
@@ -413,17 +423,16 @@ Future<bool> _claimSingleInstance() async {
       await venster.focus();
     });
     return true;
-  } on SocketException {
-    try {
-      final s = await Socket.connect(InternetAddress.loopbackIPv4, _instancePort,
-          timeout: const Duration(seconds: 2));
-      s.destroy();
-      return false; // somebody answered — it really is us, already running
-    } catch (_) {
-      // The port belongs to something else entirely. Refusing to start over that would be worse
-      // than the duplicate we're guarding against.
-      return true;
-    }
+  }
+  try {
+    final s = await Socket.connect(InternetAddress.loopbackIPv4, _instancePort,
+        timeout: const Duration(seconds: 2));
+    s.destroy();
+    return false; // somebody answered — it really is us, already running
+  } catch (_) {
+    // The port belongs to something else entirely. Refusing to start over that would be worse
+    // than the duplicate we're guarding against.
+    return true;
   }
 }
 
@@ -661,7 +670,7 @@ String versieRegel(String versie, String bouw) {
   return '$v ($b)';
 }
 
-Future<void> main() async {
+Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
   // Een menu na een klik komt bij de muis, niet aan het eind van een brede rij (itemmenu.dart).
   volgMuisVoorMenus();
@@ -682,6 +691,11 @@ Future<void> main() async {
   // Before anything reads a setting or a cache: on iOS the app's own folder cannot be worked out
   // from the environment, it has to be asked for.
   await initAppPaths();
+  // Na een herstart (herstart.dart) houdt de vorige kopie het slot nog even vast terwijl ze stopt: eerst daarop
+  // wachten, vóór er hieronder iets opruimt, inleest of logt — anders werken er even twee kopieën in dezelfde map.
+  final vroegSlot = _isDesktop && args.contains(kNaHerstartVlag)
+      ? await neemSlot(_instancePort, naHerstart: true, log: _startRegel)
+      : null;
   // Vóór er een artiestpagina opengaat: anders leest die nog de foto van de naamgenoot.
   await ruimAudioDbNaamgenotenOp(appDir);
   // Gemeten hoesmaten van "Uitgave kiezen" bewaren. Hier en niet in scanmaat.dart zelf, zodat een
@@ -759,7 +773,7 @@ Future<void> main() async {
     RuTrackerService.vensterStand = () => RutrackerVenster.instantie.stand;
   }
   if (_isDesktop) await venster.ensureInitialized();
-  if (!await _claimSingleInstance()) {
+  if (!await _claimSingleInstance(vroeg: vroegSlot)) {
     // HARD afkappen, en niet `exit(0)`.
     //
     // Er bestaat op dit moment nog geen enkele store — deze kopie sluit zichzelf af voordat er iets

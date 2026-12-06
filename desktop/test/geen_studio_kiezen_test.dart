@@ -24,9 +24,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 String _bron(String pad) => File(pad).readAsStringSync().replaceAll('\r\n', '\n');
 
-/// Een kleine FLAC met een echte kop (10 s): [bps] 24 is een studiokopie, 16 een cd; [som] vult de controlesom.
+/// Een kleine FLAC met een echte kop (10 s, 44,1 kHz): [bps] 24 is een studiokopie, 16 een cd; [som] vult de
+/// controlesom.
 File _flac(String pad, {required int som, int extra = 0, int bps = 16}) {
-  const sr = 44100, ch = 2, totaal = 441000;
+  const sr = 44100;
+  const ch = 2;
+  final totaal = sr * 10;
   final s = Uint8List(34);
   s[0] = 0x10;
   s[2] = 0x10;
@@ -297,6 +300,64 @@ void main() {
       expect(versies.versiesVan(eigen.path).length, 1, reason: 'geen "My Generation (2)"');
       expect(await d.gooiTwijfelWeg(eigen.path), 'Er wacht geen twijfelkopie meer voor dit nummer',
           reason: 'het slot is weer open');
+    });
+
+    // Saber, 05-12-2026, "Where Is The Love?" (Klaar om te kiezen, cd klaar): Bewaren (cd) gaf altijd "Even geduld — de
+    // app is al bezig met deze kopie", en de cd-jacht kon hem om de tien minuten ook niet houden. Een cd van dezelfde
+    // soort en persing als je nummer is "gewoon" (één per soort: bewaren is vervangen), en dat vervangen liep opnieuw door
+    // het slot dat de keuze zelf al hield. Het geval staat er zoals de cd-jacht het zet (soort cd, niet via de poort).
+    test('DE KERN: een cd bewaren die "gewoon" is (bewaren is dan vervangen) weigert zichzelf niet', () async {
+      final eigen = _flac('${map.path}/The Black Eyed Peas/Elephunk/13 - Where Is The Love.flac', som: 1);
+      const tags =
+          TrackTags(title: 'Where Is The Love?', artist: 'The Black Eyed Peas', album: 'Elephunk', trackNo: 13);
+      final cd = _flac('${map.path}/_twijfel/05 Where Is the Love.flac', som: 3, extra: 10);
+      d.twijfel!.zet(Twijfelgeval(
+        id: 'wil',
+        pad: eigen.path,
+        kandidaat: cd.path,
+        bron: 'Soulseek Siraly1978',
+        score: .93,
+        kwaliteit: 'FLAC 16/44,1',
+        ms: 0,
+        grootte: cd.lengthSync(),
+        gezag: tags.toJson(),
+        soort: Kopiesoort.cd,
+        vanzelf: true,
+      ));
+      expect(d.twijfel!.van(eigen.path), isNotNull, reason: 'de cd wacht om te kiezen');
+      final zin = await d.vervangDoorTwijfel(eigen.path, alsVersie: true);
+      expect(zin, isNot(kTwijfelAlBezig), reason: 'de keuze zelf houdt het slot: het vervangen mag er niet opnieuw door');
+      expect(zin, startsWith('Gehouden: cd'), reason: 'de cd ligt nu waar je nummer lag; het vorige staat in _dubbel');
+      expect(d.twijfel!.van(eigen.path), isNull, reason: 'gekozen: het geval is voorbij');
+      expect(await d.gooiTwijfelWeg(eigen.path), 'Er wacht geen twijfelkopie meer voor dit nummer',
+          reason: 'en het slot is weer open');
+    });
+
+    // Bij een kopie die "gewoon" blijkt, liep vroeger de hele keuze nog eens: TIDAL opnieuw gevraagd. Een tweede antwoord
+    // dat anders uitvalt ("alleen cd" na "hi-res"), gooide de gekozen studio dan alsnog weg. Eén keer vragen is genoeg.
+    test('een studio bewaren die "gewoon" is: TIDAL één keer gevraagd, niet nog eens bij het vervangen', () async {
+      final eigen = _flac('${map.path}/Survivor/Greatest Hits/03 - Burning Heart.flac', som: 1, bps: 24);
+      final studio = _flac('${map.path}/_twijfel/03 Burning Heart.flac', som: 3, bps: 24, extra: 10);
+      zetSoort(eigen.path, Kopiesoort.studio);
+      addTearDown(() => zetSoort(eigen.path, null));
+      d.twijfel!.zet(Twijfelgeval(
+        id: 'bh',
+        pad: eigen.path,
+        kandidaat: studio.path,
+        bron: 'Soulseek a',
+        score: .9,
+        kwaliteit: 'FLAC 24/44,1',
+        ms: 0,
+        grootte: studio.lengthSync(),
+        gezag: _burning.toJson(),
+        soort: Kopiesoort.studio,
+      ));
+      var gevraagd = 0;
+      DownloadManager.studioOpTidalVraag =
+          (a, t, s) async => gevraagd++ == 0 ? StudioOpTidal.hires : StudioOpTidal.alleenCd;
+      final zin = await d.vervangDoorTwijfel(eigen.path, alsVersie: true);
+      expect(zin, startsWith('Gehouden: studio'), reason: 'bewaren is hier vervangen');
+      expect(gevraagd, 1, reason: 'het tweede antwoord ("alleen cd") had de gekozen studio weggegooid');
     });
 
     test('ook op het toestel: één keuze tegelijk op de kaart, en de pc koppelt het geheugen', () {
