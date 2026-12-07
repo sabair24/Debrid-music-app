@@ -407,7 +407,9 @@ void main() {
       expect(lijf, contains("getProperty('path')"));
       expect(lijf, contains('adresSleutel(pad'), reason: 'mpv zegt \\\\?\\D:\\… op Windows');
       expect(lijf, contains("setProperty('replaygain-fallback'"));
-      expect(lijf, contains('final db = w?.db ?? 0.0;'), reason: 'onbekend adres → 0 dB, nooit een andere waarde');
+      // Speaker & Room DSP (07-12-2026): langs de stand, zodat bit-perfect ook hier 0 dB geeft.
+      expect(lijf, contains('final db = luidheidVoorStand(_stand, w?.db ?? 0.0);'),
+          reason: 'onbekend adres → 0 dB, nooit een andere waarde');
       final vang = lijf.substring(lijf.indexOf('} catch (e) {'));
       expect(vang, contains("setProperty('replaygain-fallback', '0.00')"),
           reason: 'faalt de haak, dan bleef de versterking van het vorige nummer staan op dit nummer');

@@ -118,6 +118,9 @@ import 'artiest_tags.dart';
 import 'radiosfeer.dart';
 import 'versiecontrole.dart';
 import 'discogs.dart';
+import 'dsp.dart' show VolumeStand, metEq, zonderEq;
+import 'dsp_scherm.dart';
+import 'dsp_winkel.dart';
 import 'discography.dart';
 import 'discography_service.dart';
 import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
@@ -978,7 +981,8 @@ Future<void> main([List<String> args = const []]) async {
             bits: eigen ? t?.bitsPerSample ?? 0 : 0,
             lossless: losslessExtensie(t?.ext ?? 'flac'));
       };
-      vooruit.adresVoor = (p) => player.mediaResolver(p);
+      // Zonder EQ-profiel: een kopie op de gsm blijft het origineel (Speaker & Room DSP, Saber 07-12-2026).
+      vooruit.adresVoor = (p) => zonderEq(player.mediaResolver(p));
       // Thuis het origineel (Saber, 27-10-2026): een kopie in cd-kwaliteit speelt onderweg en zonder pc; thuis, met de pc
       // bereikbaar, stroomt wat je thuis-stand vraagt als dat méér is dan de kopie.
       bool thuisBeter(String p) {
@@ -1008,13 +1012,16 @@ Future<void> main([List<String> args = const []]) async {
       final url = resolver(path);
       final t = library.trackByPath(path);
       if (t == null) return url;
-      return metStand(
-        url,
-        stand: netStore.geldendeStand(settings),
-        sampleRate: t.sampleRate,
-        bits: t.bitsPerSample,
-        lossless: losslessExtensie(t.ext),
-      );
+      // Speaker & Room DSP: het profiel van de uitgang van DIT toestel; de pc bewerkt de stroom ([metEq]).
+      return metEq(
+          metStand(
+            url,
+            stand: netStore.geldendeStand(settings),
+            sampleRate: t.sampleRate,
+            bits: t.bitsPerSample,
+            lossless: losslessExtensie(t.ext),
+          ),
+          DspWinkel.huidige?.codeNu);
       };
     },
     endpoint: mode.endpoint,
@@ -1147,7 +1154,12 @@ Future<void> main([List<String> args = const []]) async {
   // status al draagt ("de pc begint zo met meten") — zie luidheid_winkel.dart.
   if (mode.owner) await laadLuidheid();
 
+  // Speaker & Room DSP (Saber, 07-12-2026): profielen per uitgang en per speaker, in dsp.json van DIT toestel.
+  final dsp = DspWinkel();
+  await dsp.laad();
+  DspWinkel.huidige = dsp;
   player = PlayerStore()
+    ..volumeStand = (() => dsp.standVoor(dsp.uitgangNu))
     ..resolver = online.resolveRadio
     // De speaker, zodat bediening die NIET van het scherm komt ook bij hem uitkomt: de mediatoetsen
     // op de afstandsbediening, het vergrendelscherm, een bluetoothknop, Android Auto. Die lopen via
@@ -1577,6 +1589,44 @@ Future<void> main([List<String> args = const []]) async {
     uidVanSleutel: mode.owner ? (t) => cloud.uidVanSleutel(t) : null,
     firebaseProject: mode.owner ? () => cloud.config.projectId : null,
   );
+  // Speaker & Room DSP op de pc: met een profiel speelt de pc het nummer via zijn eigen server, die de EQ in ffmpeg doet
+  // (64-bit float, 24 bit of 16 bit met dither). De mpv van de app kan dat zelf niet: hij mist de filters (gemeten).
+  if (mode.owner) {
+    // Het scherm kent de speakers, de Sonossen en de KEF via de castmanager van de pc.
+    DspWinkel.speakers = () async {
+      final s = sharing.server;
+      if (s == null) return const [];
+      final lijst = await s.cast.devices(refresh: false);
+      return [
+        for (final d in lijst) (id: '${d['id'] ?? ''}', naam: '${d['name'] ?? 'Speaker'}', soort: '${d['kind'] ?? 'upnp'}'),
+      ];
+    };
+    DspWinkel.sonosLees = (id) async => sharing.server?.cast.sonosKlank(id);
+    DspWinkel.sonosZet = (id, {bas, treble, loudness}) async =>
+        sharing.server?.cast.zetSonosKlank(id, bas: bas, treble: treble, loudness: loudness);
+    DspWinkel.kefLees = (id) async => sharing.server?.cast.kefKamer(id);
+    player.mediaResolver = (pad) {
+      final code = dsp.codeNu;
+      if (code == null || pad.startsWith('http')) return pad;
+      final lus = DspWinkel.lusAdres?.call(pad);
+      return lus == null ? pad : metEq(lus, code);
+    };
+  }
+  // Een wijziging pas toepassen als het schuiven even stilstaat: elke stap zou anders het nummer opnieuw openen.
+  bool exclusiefNu() =>
+      (Platform.isWindows || Platform.isMacOS) && dsp.standVoor(dsp.uitgangNu) == VolumeStand.bitPerfect;
+  Timer? dspKlok;
+  dsp.addListener(() {
+    dspKlok?.cancel();
+    dspKlok = Timer(const Duration(milliseconds: 700), () async {
+      await player.kiesUitgang(dsp.uitgang, exclusief: exclusiefNu());
+      player.pasDspToe();
+      sharing.server?.cast.dspVeranderd();
+    });
+  });
+  // De gekozen uitgang zodra mpv zijn lijst kent (bij het starten, of als er een bijkomt).
+  player.uitgangenStroom.listen((_) => unawaited(player.kiesUitgang(dsp.uitgang, exclusief: exclusiefNu())));
+  unawaited(player.kiesUitgang(dsp.uitgang, exclusief: exclusiefNu()));
   // Wat nog in een rij staat, gooit het opruimen na een radio niet weg (radiosessie.dart, [staatNogInEenRij]): de rij van
   // de eigen speler, en op de pc ook wat elk toestel het afgelopen uur als zijn rij meldde.
   library.inEenRij = (pad) {
@@ -2829,6 +2879,7 @@ Future<void> main([List<String> args = const []]) async {
         ChangeNotifierProvider<LibraryStore>.value(value: library),
         ChangeNotifierProvider<FactsWarmer>.value(value: warmer),
         ChangeNotifierProvider<PlayerStore>.value(value: player),
+        ChangeNotifierProvider<DspWinkel>.value(value: dsp),
         ChangeNotifierProvider<NetsoortStore>.value(value: netStore),
         ChangeNotifierProvider<WachtrijPaneel>(create: (_) => WachtrijPaneel()),
         ChangeNotifierProvider<ZonePaneel>(create: (_) => ZonePaneel()),
@@ -20547,6 +20598,23 @@ class _VerzamelingPaginaState extends State<VerzamelingPagina> {
 /// One button in both players. It carries the state rather than hiding it: cast to a speaker and it
 /// turns accent-coloured and names the speaker underneath, because "why is there no sound from this
 /// device" is the question a silent cast button leaves you with.
+/// Speaker & Room DSP op Nu speelt: Bypass en het profiel van wat nu speelt (dsp_scherm.dart). Speelt de pc naar een
+/// speaker via de speakerkiezer, dan dat van die speaker.
+class _DspKnop extends StatelessWidget {
+  const _DspKnop({this.maat = 20});
+  final double maat;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _misschien<SpeakerTarget>(context, luister: true)?.device;
+    return TvLabelled(
+      label: 'DSP',
+      child: DspSnelknop(
+          speler: context.read<PlayerStore>(), speakerId: d?.id, speakerSoort: d?.kind, grootte: maat),
+    );
+  }
+}
+
 class _SpeakerButton extends StatelessWidget {
   const _SpeakerButton({this.iconSize = 20});
   final double iconSize;
@@ -23406,7 +23474,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                 mainAxisSize: MainAxisSize.min,
                 children: [_echtheidMerk(_klinktAls(context, t)), _soortMerk(_klinktAls(context, t))]),
             kwaliteit: t.sizeBytes > 0 ? _kwaliteitKnop(context, p, t, cast) : null,
-            naast: const _SpeakerButton(iconSize: 22),
+            naast: const Row(mainAxisSize: MainAxisSize.min, children: [
+              _SpeakerButton(iconSize: 22),
+              _DspKnop(maat: 22),
+            ]),
           ),
         ),
         const SizedBox(height: 10),
@@ -23597,6 +23668,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           if (!gestapeld) ...[
             const SizedBox(width: 12),
             const _SpeakerButton(iconSize: 24),
+            const _DspKnop(maat: 24),
           ],
           // Op een tv staat de bovenste rij met ⋯ er niet (48 punten die er niet zijn), en lang OK op de
           // hoes is uitvergroten. Hetzelfde menu dan hier, achteraan, met de keuze voor de stapel
@@ -40833,6 +40905,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     // Gelijk volume BOVENAAN: dat is wat je zoekt als iets ineens zachter klinkt, en
                     // het staat op pc, telefoon en tv in hetzelfde venster. Zie luidheid_keuze.dart.
                     const _LuidheidSectie(),
+                    Divider(color: _line, height: 1),
+                    const SizedBox(height: 12),
+                    // Speaker & Room DSP (Saber, 07-12-2026): EQ per uitgang en per speaker. Zie dsp_scherm.dart.
+                    DspInstellingRegel(speler: context.read<PlayerStore>()),
                     Divider(color: _line, height: 1),
                     const SizedBox(height: 12),
                     // Weergave: licht of donker, het glas en waarom het lichter staat (Saber, 18-10-2026).

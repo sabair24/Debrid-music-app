@@ -124,8 +124,11 @@ void main() {
     final bron = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
 
     test('de badge is de knop naar het blad, de streamknop staat ernaast, de volumezin niet meer', () {
+      // Naast de streamknop staat sinds 07-12-2026 de DSP-snelknop (Speaker & Room DSP).
       expect(bron, contains('kwaliteit: t.sizeBytes > 0 ? _kwaliteitKnop(context, p, t, cast) : null,\n'
-          '            naast: const _SpeakerButton(iconSize: 22),'));
+          '            naast: const Row(mainAxisSize: MainAxisSize.min, children: [\n'
+          '              _SpeakerButton(iconSize: 22),\n'
+          '              _DspKnop(maat: 22),'));
       expect(bron, contains('onPressed: () => _toonKwaliteitBlad(context, p, t, cast),'));
       expect(bron, contains("kop('Gelijk volume'),"), reason: 'de volumezin staat in het blad');
     });

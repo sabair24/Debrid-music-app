@@ -115,7 +115,8 @@ void main() {
       final bron = speler.substring(speler.indexOf('String _bron(String path) {'));
       final lijf = bron.substring(0, bron.indexOf('\n  }'));
       expect(lijf, contains("stroomGrens = opDeLijn ?? (url.startsWith('http') ? null : kopieGrens?.call(speelPad));"));
-      expect(lijf, contains('_omzetten = opDeLijn != null;'),
+      // Een stroom met EQ-profiel (Speaker & Room DSP, 07-12-2026) zet de pc ook eerst om; een kopie nog steeds niet.
+      expect(lijf, contains('_omzetten = opDeLijn != null || eqUitUrl(url) != null;'),
           reason: 'een kopie op het toestel hoeft niet omgezet te worden; 25 s geduld is dan te veel');
 
       final main = _bron('lib/main.dart');

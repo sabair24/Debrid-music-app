@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 import 'artwork.dart' show HoesVlek, kleurEnVlekkenBuitenDeTekendraad;
+import 'dsp.dart' show VolumeStand, dspAnders, eqUitUrl, luidheidVoorStand, volumeVoorStand;
 import 'groeistroom.dart' show Groeistroom, Groeiend;
 import 'kapot_bestand.dart' show waaromNietTeOpenen;
 import 'netsoort.dart' show heropenVoorStand;
@@ -1621,7 +1622,8 @@ class PlayerStore extends ChangeNotifier
     final url = mediaResolver(speelPad);
     final opDeLijn = grensUitUrl(url);
     // Het geduld hoort alleen bij de lijn: een kopie op het toestel hoeft niemand meer om te zetten.
-    _omzetten = opDeLijn != null;
+    // Een stroom met EQ-profiel (Speaker & Room DSP) zet de pc ook eerst om.
+    _omzetten = opDeLijn != null || eqUitUrl(url) != null;
     // De kopie van wat er SPEELT (een versie, kopie_versie.dart), niet van het nummer: een LP-kopie in cd-kwaliteit
     // heet anders "24/96".
     stroomGrens = opDeLijn ?? (url.startsWith('http') ? null : kopieGrens?.call(speelPad));
@@ -1670,7 +1672,8 @@ class PlayerStore extends ChangeNotifier
       final k = adresSleutel(pad, kleineLetters: padenZijnHoofdletterOngevoelig);
       final w = _luidheidPerAdres[k];
       if (w == null) _log?.line('LUIDHEID onbekend adres $k');
-      final db = w?.db ?? 0.0;
+      // Bit-perfect: niets aan het signaal, ook geen gelijk volume.
+      final db = luidheidVoorStand(_stand, w?.db ?? 0.0);
       if (db != _luidheidGezet) await p.setProperty('replaygain-fallback', db.toStringAsFixed(2));
       final terug = await p.getProperty('replaygain-fallback');
       final gelezen = double.tryParse(terug);
@@ -1679,7 +1682,7 @@ class PlayerStore extends ChangeNotifier
       _adresNu = k;
       luidheidToegepast = gelezen == null
           ? const Bijstelling(0, Bijstelbron.mpvWeigert)
-          : (w == null ? const Bijstelling(0, Bijstelbron.onbekendAdres) : w.b);
+          : (w == null ? const Bijstelling(0, Bijstelbron.onbekendAdres) : (db == w.db ? w.b : Bijstelling.nul));
       _log?.line('LUIDHEID ${db.toStringAsFixed(2)} dB ${w?.b.bron.name ?? 'onbekend'}'
           '${(w?.b.alsAlbum ?? false) ? ' album' : ''} — ${w?.titel ?? ''} — mpv=$terug');
       notifyListeners();
@@ -1737,11 +1740,12 @@ class PlayerStore extends ChangeNotifier
     luidheidNu = b;
     _luidheidPerAdres[adres] = (db: b.db, titel: vers.title, b: b);
     try {
-      await p.setProperty('replaygain-fallback', b.db.toStringAsFixed(2));
+      final db = luidheidVoorStand(_stand, b.db);
+      await p.setProperty('replaygain-fallback', db.toStringAsFixed(2));
       final terug = await p.getProperty('replaygain-fallback');
       final gelezen = double.tryParse(terug);
       _luidheidGezet = gelezen ?? double.nan;
-      luidheidToegepast = gelezen == null ? const Bijstelling(0, Bijstelbron.mpvWeigert) : b;
+      luidheidToegepast = gelezen == null ? const Bijstelling(0, Bijstelbron.mpvWeigert) : (db == b.db ? b : Bijstelling.nul);
       _log?.line('LUIDHEID ${b.db.toStringAsFixed(2)} dB ${b.bron.name} (omgezet) — ${vers.title} — mpv=$terug');
     } catch (e) {
       _log?.line('LUIDHEID omzetten faalde: $e');
@@ -2596,6 +2600,65 @@ class PlayerStore extends ChangeNotifier
     }
   }
 
+  /// Speaker & Room DSP veranderde (main.dart, als het schuiven even stilstaat). De volumestand en gelijk volume meteen;
+  /// en is de profielcode van het spelende nummer anders (een ander profiel, Bypass, bit-perfect, of op de pc: van het
+  /// bestand naar de eigen stroom), dan opnieuw open op dezelfde plek (Saber, 07-12-2026). Geeft terug of hij opnieuw opent.
+  bool pasDspToe() {
+    unawaited(_player.setVolume(_volumeUit));
+    unawaited(herzieLuidheid());
+    final t = current;
+    final geopend = mpvAdres;
+    if (t == null || geopend == null || _standHeropen) return false;
+    final nu = mediaResolver(_speelPad(t.path));
+    if (!dspAnders(geopend: geopend, nu: nu)) return false;
+    _log?.line('DSP ANDERS — opnieuw open op $position — ${t.title}');
+    _standHeropen = true;
+    unawaited((playing ? _hervatOpDezelfdePlek() : _heropenGepauzeerd()).whenComplete(() {
+      _standHeropen = false;
+    }));
+    return true;
+  }
+
+  bool _exclusief = false;
+
+  /// De geluidsuitgangen die mpv op dit toestel ziet (een profiel per uitgang).
+  List<AudioDevice> get uitgangen => _player.state.audioDevices;
+  Stream<List<AudioDevice>> get uitgangenStroom => _player.stream.audioDevices;
+
+  /// De uitgang die mpv nu gebruikt (`auto` = de systeemuitgang).
+  String get uitgangNu => _player.state.audioDevice.name;
+
+  /// Kies de uitgang ([naam] zoals mpv hem kent) en of mpv hem exclusief mag openen (bit-perfect: WASAPI op Windows,
+  /// hog mode op de Mac). Een uitgang die mpv niet (meer) ziet, wordt niet gekozen: mpv zou dan zwijgen. Alleen wat
+  /// verandert, want mpv opent de uitgang daarvoor opnieuw.
+  Future<void> kiesUitgang(String naam, {required bool exclusief}) async {
+    final p = _player.platform;
+    try {
+      final doel = naam == 'auto' ? AudioDevice.auto() : uitgangen.where((d) => d.name == naam).firstOrNull;
+      if (doel == null) {
+        _log?.line('UITGANG $naam niet gezien door mpv — de systeemuitgang blijft');
+      } else if (_player.state.audioDevice.name != doel.name) {
+        await _player.setAudioDevice(doel);
+      }
+      if (p is NativePlayer && exclusief != _exclusief) {
+        await p.setProperty('audio-exclusive', exclusief ? 'yes' : 'no');
+        _exclusief = exclusief;
+        await p.command(['ao-reload']);
+        _log?.line('UITGANG exclusief: ${exclusief ? 'ja' : 'nee'}');
+      }
+    } catch (e) {
+      _log?.line('UITGANG $naam niet gekozen: $e');
+    }
+  }
+
+  /// De voorproef en het wisselen van versie spelen op dezelfde uitgang als het gewone spelen.
+  Player _tweedeSpeler() {
+    final p = Player();
+    final d = _player.state.audioDevice;
+    if (d.name != 'auto') unawaited(p.setAudioDevice(d).catchError((Object _) {}));
+    return p;
+  }
+
   /// Wat mpv NU speelt. Na [wordtLokaal] is dat nog het adres van de groeistroom, terwijl het nummer in
   /// de rij al het bestand in je bibliotheek is.
   String? get mpvAdres {
@@ -3076,7 +3139,7 @@ class PlayerStore extends ChangeNotifier
     _log?.line('VOORPROEF: $sleutel${duur == null ? '' : ' (${duur.inSeconds} s)'}${speelde ? ' — het spelende nummer wacht' : ''}');
     notifyListeners();
     try {
-      final p = _proef ??= Player();
+      final p = _proef ??= _tweedeSpeler();
       final n = p.platform;
       if (n is NativePlayer) {
         if (!_proefKlaar) {
@@ -3085,7 +3148,7 @@ class PlayerStore extends ChangeNotifier
         }
         await n.setProperty('replaygain-fallback', '0');
       }
-      await p.setVolume(_gedempt ? _volume * 0.25 : _volume);
+      await p.setVolume(_volumeUit);
       await _voorproefEinde?.cancel();
       _voorproefEinde = p.stream.completed.listen((klaar) {
         if (klaar && _voorproef?.sleutel == sleutel) unawaited(voorproefKlaar(sleutel: sleutel));
@@ -3129,16 +3192,16 @@ class PlayerStore extends ChangeNotifier
   /// [bron] open in de tweede speler, met [db] versterking (zoals [_luidheidHaak] doet bij de eerste), op [plek].
   Future<bool> _proefOpen(String bron, double db, {required Duration plek, required bool spelen}) async {
     try {
-      final p = _proef ??= Player();
+      final p = _proef ??= _tweedeSpeler();
       final n = p.platform;
       if (n is NativePlayer) {
         if (!_proefKlaar) {
           await n.setProperty('replaygain', 'no');
           _proefKlaar = true;
         }
-        await n.setProperty('replaygain-fallback', db.toStringAsFixed(2));
+        await n.setProperty('replaygain-fallback', luidheidVoorStand(_stand, db).toStringAsFixed(2));
       }
-      await p.setVolume(_gedempt ? _volume * 0.25 : _volume);
+      await p.setVolume(_volumeUit);
       await p.open(Media(mediaResolver(bron)), play: spelen);
       if (plek > Duration.zero) {
         for (var i = 0; i < 50 && p.state.duration <= Duration.zero; i++) {
@@ -3233,7 +3296,7 @@ class PlayerStore extends ChangeNotifier
     _versieGekozen = (anker: t.path, pad: naar.track.path);
     final f = luidheidVoor;
     final luid = f == null ? Bijstelling.nul : f(naar.track, rij: _order, plek: _index, opVolgorde: !shuffle);
-    final volume = _gedempt ? _volume * 0.25 : _volume;
+    final volume = _volumeUit;
     int naarPlek(Duration hoofd) => naar.plekVanAnker(van.ankerPlek(hoofd.inMilliseconds));
     _log?.line('VERSIE: ${van.label} → ${naar.label} op ${position.inMilliseconds} ms '
         '(daar ${naarPlek(position)} ms), ${luid.db.toStringAsFixed(1)} dB — ${t.title}');
@@ -3244,7 +3307,7 @@ class PlayerStore extends ChangeNotifier
       notifyListeners();
       return true;
     }
-    final proef = _proef ??= Player();
+    final proef = _proef ??= _tweedeSpeler();
     try {
       // 1. De tweede speler: stil, op de plek waar de eerste zo zal zijn.
       final n = proef.platform;
@@ -3253,13 +3316,13 @@ class PlayerStore extends ChangeNotifier
           await n.setProperty('replaygain', 'no');
           _proefKlaar = true;
         }
-        await n.setProperty('replaygain-fallback', luid.db.toStringAsFixed(2));
+        await n.setProperty('replaygain-fallback', luidheidVoorStand(_stand, luid.db).toStringAsFixed(2));
       }
       await proef.setVolume(0);
       final url = mediaResolver(naar.track.path);
       // Onderweg zet de pc het nummer eerst helemaal om (lan/transcode.dart): dan duurt het even voor het speelt, en de
       // eerste speler loopt intussen gewoon door. Zo ver vooruit openen helpt dan niet; bijschuiven hieronder wel.
-      final omzetten = grensUitUrl(url) != null;
+      final omzetten = grensUitUrl(url) != null || eqUitUrl(url) != null;
       const voor = Duration(milliseconds: 400);
       await proef.open(Media(url, start: Duration(milliseconds: naarPlek(position + voor))), play: true);
       // Wachten tot hij echt loopt (een stroom van de pc kan even duren, omgezet nog langer).
@@ -3299,7 +3362,7 @@ class PlayerStore extends ChangeNotifier
       if (!playing) {
         // De eerste speler kwam niet op gang: dan zelf op de plek van de tweede verder, en die stil.
         final plek = proef.state.position;
-        await _player.setVolume(_gedempt ? _volume * 0.25 : _volume);
+        await _player.setVolume(_volumeUit);
         await proef.stop();
         await _openOpZelfdePlek(t, t.path, plek: plek, spelen: true, luidheid: luid);
         _log?.line('VERSIE: de eerste speler kwam niet op gang — opnieuw geopend op ${plek.inMilliseconds} ms');
@@ -3320,7 +3383,7 @@ class PlayerStore extends ChangeNotifier
         await Future<void>.delayed(kVersieTerug ~/ terug);
       }
       await proef.stop();
-      await _player.setVolume(_gedempt ? _volume * 0.25 : _volume);
+      await _player.setVolume(_volumeUit);
       _log?.line('VERSIE: klaar — ${naar.label} op ${position.inMilliseconds} ms');
       notifyListeners();
       return true;
@@ -3330,7 +3393,7 @@ class PlayerStore extends ChangeNotifier
       try {
         await proef.stop();
       } catch (_) {}
-      await _player.setVolume(_gedempt ? _volume * 0.25 : _volume);
+      await _player.setVolume(_volumeUit);
       _log?.line('VERSIE: wisselen ${e is _WisselGestopt ? 'onderbroken' : 'mislukt: $e'}');
       notifyListeners();
       return false;
@@ -3831,7 +3894,7 @@ class PlayerStore extends ChangeNotifier
     final volgende = _index + 1;
     if (volgende < 0 || volgende >= _order.length) return;
     final url = mediaResolver(_speelPad(_order[volgende].path));
-    if (grensUitUrl(url) == null) return;
+    if (grensUitUrl(url) == null && eqUitUrl(url) == null) return;
     onKlaarzetten!(url);
   }
 
@@ -4003,6 +4066,15 @@ class PlayerStore extends ChangeNotifier
   double _volume = 100;
   bool _gedempt = false;
 
+  /// Speaker & Room DSP (Saber, 07-12-2026): de volumestand van de uitgang die nu speelt (ingehangen in main.dart).
+  /// Vast: mpv op 100, je regelt het volume op de speaker. Bit-perfect: ook geen demping en geen gelijk volume, en de
+  /// uitgang exclusief ([kiesUitgang]).
+  VolumeStand Function()? volumeStand;
+  VolumeStand get _stand => volumeStand?.call() ?? VolumeStand.normaal;
+
+  /// Wat mpv als volume krijgt.
+  double get _volumeUit => volumeVoorStand(_stand, volume: _volume, gedempt: _gedempt);
+
   /// Het ingestelde volume van de app, 0–100 (Saber, 21-10-2026: het volume van een zone is dat van de
   /// app, niet dat van het toestel).
   @override
@@ -4016,7 +4088,7 @@ class PlayerStore extends ChangeNotifier
     v = v.clamp(0, 100).toDouble();
     if (v == _volume) return;
     _volume = v;
-    if (!_gedempt) _player.setVolume(v);
+    if (!_gedempt && _stand == VolumeStand.normaal) _player.setVolume(v);
     bijVolume?.call(v);
     notifyListeners();
     // Melden (en bewaren) pas als het schuiven even stilstaat: elke stap meldde de hele stand aan de pc, en die gaf
@@ -4035,7 +4107,7 @@ class PlayerStore extends ChangeNotifier
   void zetDemping(bool aan) {
     if (_gedempt == aan) return;
     _gedempt = aan;
-    _player.setVolume(aan ? _volume * 0.25 : _volume);
+    _player.setVolume(_volumeUit);
   }
 
   /// De speaker dezelfde nieuwe volgorde geven, zonder het lopende nummer opnieuw te beginnen.
