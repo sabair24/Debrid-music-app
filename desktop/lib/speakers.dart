@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 
+import 'dsp_scherm.dart' show DspSnelknop;
 import 'player.dart' show Speakerbediening;
 
 import 'package:material_ui/material_ui.dart';
@@ -377,6 +378,8 @@ class _SpeakerPickerState extends State<SpeakerPicker> {
                 child: Text('Afspelen op',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               ),
+              // Speaker & Room DSP: Bypass en het profiel van waar het nu speelt (Saber, 07-12-2026).
+              DspSnelknop(speakerId: widget.target.device?.id, speakerSoort: widget.target.device?.kind),
               IconButton(
                 icon: const Icon(Icons.refresh_rounded, size: 20),
                 tooltip: 'Opnieuw zoeken',

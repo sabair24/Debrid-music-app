@@ -6,6 +6,7 @@ import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 
+import '../dsp.dart';
 import '../ai.dart';
 import '../ai_lijst_vraag.dart' show AiLijstTaken;
 import '../audioformaten.dart' show alsFlacVersturen;
@@ -13,6 +14,7 @@ import '../beeldvorm.dart' show KopInstelling, KopScherm, kopSoort;
 import '../album_facts.dart';
 import '../cloud/device_identity.dart';
 import '../downloadbron.dart';
+import '../dsp_winkel.dart';
 import '../echtheid_oordelen.dart' show toonBitsVoor;
 import '../quality.dart' show depthRateLabel;
 import '../album_facts_resolver.dart';
@@ -251,6 +253,13 @@ class LanServer {
       if (t == null) return id;
       final pad = library.speelPadVoor(t.path);
       return pad == t.path ? id : catalog.idVoorPad(pad);
+    };
+    // Speaker & Room DSP: de pc speelt een nummer met profiel via zichzelf (zie [DspWinkel.lusAdres]).
+    DspWinkel.lusAdres = (pad) {
+      final id = catalog.idVoorPad(pad);
+      if (catalog.track(id) == null) return null;
+      // De poort waar hij echt luistert ([boundPort]), niet die van de instelling.
+      return 'http://127.0.0.1:$boundPort/stream/$id.flac?token=$token';
     };
     cast.versiePlek = (van, naar, ms) {
       final a = catalog.track(van), b = catalog.track(naar);
@@ -2807,6 +2816,7 @@ class LanServer {
         alsFlacVersturen(track.ext);
     var rate = track.sampleRate;
     var bits = track.bitsPerSample;
+    // Zie hieronder bij Speaker & Room DSP.
     if ((toestelVraagt || alsFlac) && (rate <= 0 || bits <= 0)) {
       final maat = await transcoder.meet(file);
       if (rate <= 0) rate = maat?.rate ?? 0;
@@ -2831,6 +2841,29 @@ class LanServer {
     // daar niets hoorbaars bij. Zonder gemeten frequentie niet: dan het origineel, zoals altijd.
     if (alsFlac && !grens.omzetten && grens.rate > 0) {
       grens = (omzetten: true, rate: grens.rate, bits: grens.bits > 24 ? 24 : grens.bits);
+    }
+    // Speaker & Room DSP (Saber, 07-12-2026): een profielcode van een toestel, of van de pc zelf voor een speaker of zijn
+    // eigen uitgang. De pc bouwt de keten zelf uit de getallen ([profielUitCode], [lavfiKeten]); er komt nooit
+    // filtertekst van buiten bij ffmpeg. De mpv van media_kit kan dit niet zelf: die mist de filters (gemeten).
+    final eqProfiel = profielUitCode(req.uri.queryParameters['eq']);
+    final eqKeten = eqProfiel == null ? null : lavfiKeten(eqProfiel);
+    if (eqKeten != null && transcoder.available) {
+      if (rate <= 0 || bits <= 0) {
+        final maat = await transcoder.meet(file);
+        if (rate <= 0) rate = maat?.rate ?? 0;
+        if (bits <= 0) bits = maat?.bits ?? 0;
+      }
+      final r = grens.omzetten ? grens.rate : rate;
+      final b = grens.omzetten ? grens.bits : bits;
+      if (r > 0) {
+        // Zelfde frequentie (of het plafond dat gevraagd werd). 16 bit blijft 16 bit, met dither NA de EQ; al het andere
+        // 24 bit, zo diep als FLAC gaat — de afrondingsruis ligt dan rond −144 dB.
+        return _streamResampled(req, file, r, b > 0 && b <= 16 ? 16 : 24,
+            // Snel voor een speaker en voor de pc zelf (de lus); klein voor een toestel, dat over wifi of je bundel gaat.
+            recept: (vanSpeaker || (req.connectionInfo?.remoteAddress.isLoopback ?? false) ? receptCast : receptStroom)
+                .metEq(eqKeten),
+            track: track);
+      }
     }
     if (grens.omzetten) {
       // Een gekoppeld toestel vraagt om KLEIN (het gaat over iemands databundel), een speaker om
@@ -2868,7 +2901,7 @@ class LanServer {
   /// een plafond een nummer dat overgeslagen wordt — precies wat er zonder ffmpeg ook al gebeurde.
   Future<void> _streamResampled(HttpRequest req, File file, int maxRate, int maxBits,
       {Omzetrecept recept = receptCast, Track? track}) async {
-    final map = recept.naam == receptCast.naam ? 'cast_cache' : 'stream_cache';
+    final map = recept.basis == receptCast.naam ? 'cast_cache' : 'stream_cache';
     final cache = Directory('$appDir${Platform.pathSeparator}$map');
     // Van buiten telt alleen NIEUW werk, en een geraakt plafond weigert niets: dan het origineel. Dat
     // is groter, maar het speelt — omzetten voor 5G mag nooit de reden zijn dat een nummer stilvalt.
@@ -2895,7 +2928,7 @@ class LanServer {
               ? 'omzetten naar $maxBits/$maxRate MISLUKT na $ms ms — origineel  ${_mb(track.sizeBytes)}'
               : '${ms < 40 ? 'uit de cache' : 'omgezet'} naar $maxBits/$maxRate in $ms ms'
                   '${transcoder.soxr ? ' (soxr)' : ''}  ${_mb(klaar.lengthSync())}'
-                  '${recept.naam == receptCast.naam ? '  [speaker]' : ''}');
+                  '${recept.basis == receptCast.naam ? '  [speaker]' : ''}');
     }
     // Het merkteken van een omzetting is bron plus recept: de naam in de cache (`_sleutel`).
     final naam = klaar?.uri.pathSegments.last ?? '';

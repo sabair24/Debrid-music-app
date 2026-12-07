@@ -375,6 +375,41 @@ class UpnpControlPoint {
         '<DesiredVolume>${volume.clamp(0, 100)}</DesiredVolume>');
   }
 
+  /// De eigen klank van een Sonos (Speaker & Room DSP, Saber 07-12-2026): bas en treble −10..+10, loudness aan of uit.
+  /// Null als hij niet (volledig) antwoordt.
+  Future<({int bas, int treble, bool loudness})?> sonosKlank(Renderer r) async {
+    final url = r.renderingControlUrl;
+    if (url == null) return null;
+    int? getal(String? body, String tag) =>
+        int.tryParse(RegExp('<$tag>(-?\\d+)</$tag>').firstMatch(body ?? '')?.group(1) ?? '');
+    final bas = getal(await _soap(url, 'RenderingControl', 'GetBass', '<InstanceID>0</InstanceID>'), 'CurrentBass');
+    final treble =
+        getal(await _soap(url, 'RenderingControl', 'GetTreble', '<InstanceID>0</InstanceID>'), 'CurrentTreble');
+    final loud = getal(
+        await _soap(url, 'RenderingControl', 'GetLoudness', '<InstanceID>0</InstanceID><Channel>Master</Channel>'),
+        'CurrentLoudness');
+    if (bas == null || treble == null || loud == null) return null;
+    return (bas: bas, treble: treble, loudness: loud == 1);
+  }
+
+  /// Bas, treble en/of loudness van een Sonos zetten (alleen wat meegegeven is).
+  Future<void> zetSonosKlank(Renderer r, {int? bas, int? treble, bool? loudness}) async {
+    final url = r.renderingControlUrl;
+    if (url == null) return;
+    if (bas != null) {
+      await _soap(url, 'RenderingControl', 'SetBass',
+          '<InstanceID>0</InstanceID><DesiredBass>${bas.clamp(-10, 10)}</DesiredBass>');
+    }
+    if (treble != null) {
+      await _soap(url, 'RenderingControl', 'SetTreble',
+          '<InstanceID>0</InstanceID><DesiredTreble>${treble.clamp(-10, 10)}</DesiredTreble>');
+    }
+    if (loudness != null) {
+      await _soap(url, 'RenderingControl', 'SetLoudness',
+          '<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredLoudness>${loudness ? 1 : 0}</DesiredLoudness>');
+    }
+  }
+
   /// Waar een Sonos zijn andere diensten heeft: dezelfde host en poort als zijn AVTransport.
   static String _sonosBasis(Renderer r) {
     final u = Uri.parse(r.avTransportUrl);

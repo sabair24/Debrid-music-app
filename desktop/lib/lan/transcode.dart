@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 
 import '../uitvoerbaar.dart';
 
@@ -24,7 +27,27 @@ import 'package:flutter/foundation.dart';
 /// stilzwijgend oude bestanden blijven serveren die met de vórige vlaggen gemaakt zijn — en dat is
 /// precies het soort fout dat maanden meegaat.
 class Omzetrecept {
-  const Omzetrecept({required this.naam, required this.compressie, required this.bewaar, this.zonderHoes = false});
+  const Omzetrecept(
+      {required this.naam, required this.compressie, required this.bewaar, this.zonderHoes = false, this.eq, String? basis})
+      : _basis = basis;
+
+  /// Een EQ-keten van Speaker & Room DSP ([lavfiKeten] in dsp.dart), vóór het herbemonsteren. Null: geen bewerking.
+  final String? eq;
+  final String? _basis;
+
+  /// Het recept waar dit van afgeleid is: [receptCast] of [receptStroom], ook met een EQ erbij. Voor de cachemap.
+  String get basis => _basis ?? naam;
+
+  /// Dit recept met een EQ-keten. De keten gaat (als hash) in de [naam] en dus in de cachesleutel: een ander profiel is
+  /// een andere omzetting, en een oude mag nooit doorgaan voor een nieuwe.
+  Omzetrecept metEq(String keten) => Omzetrecept(
+        naam: '${basis}q${sha1.convert(utf8.encode(keten)).toString().substring(0, 10)}',
+        compressie: compressie,
+        bewaar: bewaar,
+        zonderHoes: zonderHoes,
+        eq: keten,
+        basis: basis,
+      );
 
   /// Kort, en uniek per set vlaggen. Gaat in de cachesleutel.
   final String naam;
@@ -88,7 +111,10 @@ List<String> omzetArgumenten({
   bool soxr = false,
 }) {
   final naarZestien = maxBits <= 16;
-  final keten = StringBuffer(soxr
+  // Speaker & Room DSP eerst, in 64-bit (de keten begint met aformat=dbl); dan pas herbemonsteren en de diepte. Bij
+  // 16 bit komt de dither dus NA de EQ, waar hij hoort.
+  final keten = StringBuffer(recept.eq == null ? '' : '${recept.eq},');
+  keten.write(soxr
       ? 'aresample=$maxSampleRate:resampler=soxr:precision=28'
       : 'aresample=$maxSampleRate:filter_size=256');
   if (naarZestien) keten.write(':out_sample_fmt=s16:dither_method=triangular_hp');

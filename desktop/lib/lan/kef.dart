@@ -86,6 +86,9 @@ Object? kefWaarde(String body) {
 }
 
 /// Het getal uit `[{"type":"i64_","i64_":22198}]` (of `i32_`), of null.
+/// Desk en wall mode van een KEF, met hun dB ([KefApi.kamerCorrectie]).
+typedef KefKamer = ({bool desk, double deskDb, bool wall, double wallDb});
+
 int? kefGetal(String body) {
   final w = kefWaarde(body);
   if (w is! Map) return null;
@@ -249,6 +252,29 @@ class KefApi {
   Future<void> spoel(int ms) => _zet('player:player/control', 'activate', {'control': 'seekTime', 'time': ms});
 
   Future<int?> volume() async => kefGetal(await _lees('player:volume'));
+
+  /// De kamercorrectie van de KEF zelf, alleen gelezen (Speaker & Room DSP, Saber 07-12-2026): desk mode en wall mode
+  /// met hun dB. Staan die aan naast een profiel van de app, dan corrigeert de bas twee keer.
+  /// Gemeten vorm: `[{"bool_":true,"type":"bool_"}]` en `[{"double_":-3,"type":"double_"}]`.
+  Future<KefKamer?> kamerCorrectie() async {
+    Object? ruw(String body) {
+      final w = kefWaarde(body);
+      return w is Map ? w.entries.where((e) => e.key != 'type').firstOrNull?.value : null;
+    }
+
+    const basis = 'settings:/kef/dsp/v2/';
+    final desk = ruw(await _lees('${basis}deskMode'));
+    final deskDb = ruw(await _lees('${basis}deskModeSetting'));
+    final wall = ruw(await _lees('${basis}wallMode'));
+    final wallDb = ruw(await _lees('${basis}wallModeSetting'));
+    if (desk is! bool || wall is! bool) return null;
+    return (
+      desk: desk,
+      deskDb: deskDb is num ? deskDb.toDouble() : 0.0,
+      wall: wall,
+      wallDb: wallDb is num ? wallDb.toDouble() : 0.0,
+    );
+  }
 
   Future<void> zetVolume(int v) => _zet('player:volume', 'value', {'type': 'i32_', 'i32_': v.clamp(0, 100)});
 }

@@ -203,7 +203,9 @@ void main() {
     expect(m, contains("    tussendoor: (t) async {\n      if (player.naarSpeaker) return 'Hier speelt een speaker"));
     expect(m, contains('    if (TussendoorStand.nu.bezig) unawaited(TussendoorStand.nu.stop());'));
     final p = bron('lib/player.dart');
-    expect(p, contains('final p = _proef ??= Player();'), reason: 'een tweede speler: de eerste houdt zijn rij');
+    // Sinds Speaker & Room DSP (07-12-2026) via _tweedeSpeler: een nieuwe Player op dezelfde uitgang als de eerste.
+    expect(p, contains('final p = _proef ??= _tweedeSpeler();'), reason: 'een tweede speler: de eerste houdt zijn rij');
+    expect(p, contains('  Player _tweedeSpeler() {\n    final p = Player();'), reason: 'altijd een nieuwe speler');
     expect(p, contains('    // Een ander nummer dan wat je tussendoor beluisterde: dat stopt ([tussendoor]); jij koos iets anders.'));
     final s = bron('lib/lan/server.dart');
     expect(s, contains("await cast.tussendoor(speaker, a: tid, b: '\$kKandidaatId\${g.id}');"));
