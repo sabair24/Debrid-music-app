@@ -12,6 +12,7 @@ import 'package:debridmusic/lan/verzendteller.dart';
 import 'package:debridmusic/library.dart' show hoesMerkZonderPlafond;
 import 'package:debridmusic/netsoort.dart';
 import 'package:debridmusic/ui/dataverbruik_info.dart' show verdelingZin;
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -106,6 +107,33 @@ void main() {
       s.legTerug(r);
       expect(s.neemRegels(), r);
       s.dispose();
+    });
+
+    test('de bewaarklok begint niet bij elk verzoek opnieuw: 20 s na de eerste telling staat het op schijf', () {
+      // Controle 06-12-2026: met een peiling om de 15 s liep de klok nooit af, en een gedode app verloor alles.
+      final map = Directory.systemTemp.createTempSync('dm_verbruik_klok_');
+      addTearDown(() {
+        try {
+          map.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      fakeAsync((fa) {
+        final s = DataverbruikStore(
+            bestand: '${map.path}${Platform.pathSeparator}dataverbruik.json',
+            logboek: null,
+            netNu: () => Netsoort.mobiel,
+            klok: () => DateTime(2026, 10, 27, 14));
+        Iterable<FakeTimer> bewaarklokken() =>
+            fa.pendingTimers.where((t) => t.duration == const Duration(seconds: 20));
+        s.tel(Verkeerssoort.pc, 100);
+        expect(bewaarklokken(), hasLength(1));
+        fa.elapse(const Duration(seconds: 15));
+        s.tel(Verkeerssoort.pc, 100);
+        expect(bewaarklokken(), hasLength(1), reason: 'nog altijd die ene klok');
+        fa.elapse(const Duration(seconds: 6)); // 21 s na de eerste telling
+        expect(bewaarklokken(), isEmpty, reason: 'de klok liep af; met herstarten stond hij nu nog op 14 s');
+        s.dispose();
+      });
     });
   });
 

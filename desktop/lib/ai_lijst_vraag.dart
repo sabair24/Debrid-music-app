@@ -51,19 +51,31 @@ class AiLijstVrager {
     final taak = start['taak'];
     if (taak == null) throw StateError('De pc nam de vraag niet aan.');
     final tot = DateTime.now().add(geduld);
+    Object? onbereikbaar;
     while (DateTime.now().isBefore(tot)) {
       await Future<void>.delayed(peiling);
-      final s = await a('/api/ailijst', {'op': 'stand', 'taak': taak});
+      final Map<String, dynamic> s;
+      try {
+        s = await a('/api/ailijst', {'op': 'stand', 'taak': taak});
+      } catch (e) {
+        // Eén mislukte peiling (een gsm die van wifi wisselt, een time-out) breekt de vraag niet af: de pc rekent door,
+        // en het antwoord is betaald. Gewoon opnieuw peilen (controle 06-12-2026).
+        onbereikbaar = e;
+        continue;
+      }
+      onbereikbaar = null;
       if (s['fout'] is String) throw StateError(s['fout'] as String);
       if (s['klaar'] == true) return s;
     }
+    if (onbereikbaar != null) throw StateError('De pc is niet bereikbaar: $onbereikbaar');
     throw StateError('De AI deed er te lang over. Probeer het zo nog eens, of vraag minder nummers.');
   }
 }
 
 /// De pc-kant van `/api/ailijst`: de taken die lopen, en hun antwoord. [doe] voert een vraag uit (`maak` of `bijsturen`)
-/// en geeft het antwoord als JSON. Een antwoord wordt één keer opgehaald; wat na [kAiLijstGeduld] niemand ophaalde,
-/// verdwijnt.
+/// en geeft het antwoord als JSON. Een antwoord blijft staan tot [kAiLijstGeduld] na zijn aankomst: ging het eerste
+/// "klaar" onderweg verloren, dan krijgt de volgende peiling het nog eens (tot de controle van 06-12-2026 was het na één
+/// keer weg, en dan moest je opnieuw vragen — en opnieuw betalen).
 class AiLijstTaken {
   AiLijstTaken(this.doe, {this.haalAlles});
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> vraag) doe;
@@ -76,12 +88,13 @@ class AiLijstTaken {
 
   Map<String, dynamic> beantwoord(Map<String, dynamic> body) {
     final op = '${body['op'] ?? ''}';
+    final nu = DateTime.now();
+    _taken.removeWhere((_, t) => nu.difference(t.sinds) > kAiLijstGeduld);
     if (op == 'stand') {
       final id = '${body['taak'] ?? ''}';
       final t = _taken[id];
       if (t == null) return {'fout': 'Die vraag kent de pc niet (meer) — misschien is hij herstart. Vraag het opnieuw.'};
       if (t.uit == null) return {'klaar': false};
-      _taken.remove(id);
       return {'klaar': true, ...t.uit!};
     }
     if (op == 'haalAlles') {
@@ -92,8 +105,6 @@ class AiLijstTaken {
       return {'gestart': true};
     }
     if (op != 'maak' && op != 'bijsturen') return {'fout': 'Onbekende vraag.'};
-    final nu = DateTime.now();
-    _taken.removeWhere((_, t) => nu.difference(t.sinds) > kAiLijstGeduld);
     final id = '${++_nr}';
     _taken[id] = (sinds: nu, uit: null);
     doe(body).then((uit) {

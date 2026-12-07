@@ -184,10 +184,15 @@ void main() {
     });
 
     test('wat je ophaalt verdwijnt: gezeefd tegen de bibliotheek van nu, bij elke verandering', () {
+      // Op aantal en metaRev: [LibraryStore.tracks] is altijd dezelfde lijst, dus `identical` zag nooit iets veranderen
+      // (controle 06-12-2026).
       expect(
         view,
-        contains('final lib = context.watch<LibraryStore>();\n    if (!identical(_bezitVan, lib.tracks)) {'),
+        contains('final lib = context.watch<LibraryStore>();\n'
+            '    final stand = (aantal: lib.tracks.length, rev: lib.metaRev);\n'
+            '    if (_bezitVan != stand) {'),
       );
+      expect(view, isNot(contains('identical(_bezitVan')));
       expect(view, contains('final zichtbaar = ontdekZichtbaar(_lijst, bezit: _bezit, weg: _wegHier);'));
     });
 

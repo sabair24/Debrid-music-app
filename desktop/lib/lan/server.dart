@@ -3922,6 +3922,8 @@ class LanServer {
         op != 'assignRows' &&
         // Een correctie uit een voorstel hangt aan nummers; een toestel stuurt er geen album bij (controle 06-12-2026).
         op != 'gegevens' &&
+        // Titels rechtzetten hangt ook aan losse nummers (controle 06-12-2026).
+        op != 'trackTitles' &&
         album == null) {
       // The client is looking at a catalogue this PC has moved on from — say so, rather than
       // silently editing the wrong record.
@@ -4126,6 +4128,28 @@ class LanServer {
           }
           final r = await library.zetGegevens(paden, veld, '${body['naar'] ?? ''}');
           return await _json(req.response, {'ok': true, 'geschreven': r.geschreven, 'mislukt': r.mislukt});
+        case 'trackTitles':
+          // Titel (en desgewenst artiest) rechtzetten vanaf een toestel ([LibraryStore.pasTitelsAan]). Tot de controle van
+          // 06-12-2026 kende de pc deze naam niet: elke poging van een gsm of Mac eindigde in "Onbekende bewerking".
+          final stappen = <TitelStap>[];
+          for (final it in (body['items'] as List? ?? const [])) {
+            if (it is! Map) continue;
+            final t = it['trackId'] is String ? catalog.track(it['trackId'] as String) : null;
+            final titel = '${it['title'] ?? ''}'.trim();
+            if (t == null || titel.isEmpty) continue;
+            stappen.add(TitelStap(t, titel, artiest: it['artist'] is String ? it['artist'] as String : null));
+          }
+          if (stappen.isEmpty) {
+            return await _json(req.response, {'error': 'Dat nummer staat hier niet (meer).'},
+                status: HttpStatus.notFound);
+          }
+          final r = await library.pasTitelsAan(stappen);
+          if (r.failed.isNotEmpty) {
+            // Een fout status, zodat het toestel het toont in plaats van "naar de pc gestuurd".
+            return await _json(req.response, {'error': 'Niet gelukt: ${r.failed.join('; ')}'},
+                status: HttpStatus.unprocessableEntity);
+          }
+          return await _json(req.response, {'ok': true, 'geschreven': r.written});
         case 'removeTracks':
           final paths = <String>[];
           for (final id in (body['trackIds'] as List? ?? const [])) {

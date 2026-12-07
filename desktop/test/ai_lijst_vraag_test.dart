@@ -35,7 +35,49 @@ void main() {
     expect(v.zin, 'kerstliedjes');
     expect(v.nummers.single.titel, 'White Christmas');
     expect(peilingen, greaterThanOrEqualTo(2), reason: 'gepeild tot het antwoord er was');
-    expect(pc.beantwoord({'op': 'stand', 'taak': '1'})['fout'], isA<String>(), reason: 'een antwoord haal je één keer op');
+    // Controle 06-12-2026: het antwoord blijft staan, zodat een "klaar" dat onderweg verloren ging nog eens opgehaald kan
+    // worden (tot dan was het weg na één keer, en moest je opnieuw vragen en betalen).
+    final nogEens = pc.beantwoord({'op': 'stand', 'taak': '1'});
+    expect(nogEens['klaar'], isTrue, reason: 'een verloren antwoord haal je nog eens op');
+    expect(nogEens['voorstel'], isNotNull);
+  });
+
+  test('een mislukte peiling breekt de vraag niet af: de pc rekent door (controle 06-12-2026)', () async {
+    final klaar = Completer<void>();
+    final pc = AiLijstTaken((vraag) async {
+      await klaar.future;
+      return {'voorstel': _voorstel('${vraag['zin']}').toJson()};
+    });
+    var peilingen = 0;
+    final vrager = AiLijstVrager(
+      ask: (pad, body) async {
+        if (body['op'] == 'stand') {
+          peilingen++;
+          // De eerste twee peilingen vallen weg (wifi wisselt), daarna is het antwoord er.
+          if (peilingen <= 2) {
+            if (peilingen == 2) klaar.complete();
+            throw StateError('Kon de pc niet bereiken');
+          }
+        }
+        return pc.beantwoord(body);
+      },
+      peiling: const Duration(milliseconds: 5),
+    );
+    final v = await vrager.maak('kerst').timeout(const Duration(seconds: 5));
+    expect(v.zin, 'kerst');
+    expect(peilingen, greaterThanOrEqualTo(3));
+  });
+
+  test('blijft de pc onbereikbaar tot het geduld op is, dan zegt de fout dat (en niet "te lang")', () async {
+    final pc = AiLijstTaken((_) => Completer<Map<String, dynamic>>().future);
+    final vrager = AiLijstVrager(
+        ask: (_, body) async {
+          if (body['op'] == 'stand') throw StateError('Kon de pc niet bereiken');
+          return pc.beantwoord(body);
+        },
+        peiling: const Duration(milliseconds: 5),
+        geduld: const Duration(milliseconds: 40));
+    await expectLater(vrager.maak('x'), throwsA(predicate((e) => '$e'.contains('niet bereikbaar'))));
   });
 
   test('bijsturen gaat net zo, en het verschil komt heel over', () async {

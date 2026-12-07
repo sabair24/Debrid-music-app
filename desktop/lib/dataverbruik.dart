@@ -337,7 +337,10 @@ class DataverbruikStore extends ChangeNotifier {
   void _bewaarStraks() {
     final b = bestand;
     if (b == null) return;
-    _bewaren?.cancel();
+    // Loopt de klok al, dan laten: hoogstens 20 s na de eerste ongeschreven telling staat alles op schijf. Tot de
+    // controle van 06-12-2026 begon hij bij elk verzoek opnieuw, en met een peiling om de 15 s liep hij nooit af — een
+    // gedode app verloor alles sinds de laatste stille 20 s.
+    if (_bewaren?.isActive ?? false) return;
     _bewaren = Timer(const Duration(seconds: 20), () async {
       // 92 dagen bewaren: drie maanden om te vergelijken.
       final grens = dagSleutel(_klok().subtract(const Duration(days: 92)));

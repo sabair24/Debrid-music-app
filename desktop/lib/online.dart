@@ -437,7 +437,8 @@ class OnlineService {
     final candidates = instantOnly ? cached : [...cached, ...top.where((r) => !isCached(r))];
     for (final r in candidates.take(instantOnly ? 3 : 4)) {
       try {
-        final (item, files) = await resolveForDownload(r, null); // patient poll when not cached
+        // Altijd via TorBox: de radio speelt een adres, en een lokale torrent heeft er geen (zie [resolveForDownload]).
+        final (item, files) = await resolveForDownload(r, null, alleenTorbox: true, klaarBijTorbox: isCached(r));
         TbFile? pick;
         for (final f in files) {
           if (_titleMatch(f.name, title)) {
@@ -693,15 +694,23 @@ class OnlineService {
   /// [bestand] is het bestand zoals de keuzelijst het TOONDE. Geef het mee waar je het hebt: dan
   /// wordt er op naam en grootte gekozen en doet de nummering er niet meer toe — zie
   /// [zelfdeBestandIn] voor wat er misging toen alleen [fileId] meeging.
+  ///
+  /// [alleenTorbox]: nooit de lokale motor. De radio wil een ADRES van TorBox om te spelen; een lokale aria2-torrent
+  /// (id 0) heeft dat niet, en `requestDownload(0, …)` gaf niets — elke kandidaat een verloren poging, tot "Geen bron
+  /// gevonden" (controle 06-12-2026). [klaarBijTorbox]: wat de aanvrager zelf al weet over de cache (een kandidaat uit een
+  /// losse cachevraag heeft `r.cached` onwaar), zodat er niet geduldig gewacht wordt op iets wat klaarstaat.
   Future<(TbTorrent, List<TbFile>)> resolveForDownload(SearchResult r, int? fileId,
-      {TbFile? bestand, void Function(double, String)? onProgress}) async {
+      {TbFile? bestand,
+      void Function(double, String)? onProgress,
+      bool alleenTorbox = false,
+      bool? klaarBijTorbox}) async {
     List<TbFile> kies(List<TbFile> lijst, TbFile? bedoeld) {
       if (bedoeld == null) return lijst.where((f) => f.id == fileId).toList();
       final bij = zelfdeBestandIn(lijst, bedoeld);
       return bij == null ? const [] : [bij];
     }
 
-    if (lokaalVoor(r)) {
+    if (!alleenTorbox && lokaalVoor(r)) {
       final lokaal = await _lokaleTracklist(r);
       if (lokaal != null) {
         final (torrent, audio) = lokaal;
@@ -720,7 +729,7 @@ class OnlineService {
     // Love binnengekregen; Sunshine aangeklikt, Maybe Your Baby binnengekregen.
     final bedoeld = fileId == null ? null : bestand ?? await _uitEigenLijst(r, fileId);
     final (id, hash) = await _addOrFind(r);
-    final item = await _pollReady(id, hash, patient: !r.cached, onProgress: onProgress);
+    final item = await _pollReady(id, hash, patient: !(klaarBijTorbox ?? r.cached), onProgress: onProgress);
     final files = fileId != null ? kies(item.files, bedoeld) : _sortedAudio(item);
     if (files.isEmpty) {
       throw fileId != null ? 'Dit nummer staat niet in de lijst van TorBox' : 'Geen audio gevonden';

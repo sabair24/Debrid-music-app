@@ -495,7 +495,36 @@ class OfflineStore extends ChangeNotifier {
   /// Alles wat nog in de eigen map van de app staat, één keer naar de openbare map — zonder opnieuw te
   /// downloaden (Saber, 28-10-2026: "Verhuizen naar de map"). Wat de pc nog niet beschreef ([pcPadVoor] null),
   /// blijft tot een volgende keer staan. Geeft het aantal verhuisde kopieën.
-  Future<int> verhuisNaarOpenbaar() async {
+  ///
+  /// **Eén ronde tegelijk.** De start, de catalogus en elke terugkeer in de app roepen dit los aan. Twee rondes tegelijk
+  /// zagen hetzelfde bestand nog in de eigen map: de tweede wiste in [_verplaats] het (half) gekopieerde doel en faalde
+  /// daarna op de al gewiste bron, en de index wees naar een verdwenen bestand (controle 06-12-2026). Wie vraagt terwijl
+  /// er een loopt, krijgt een tweede ronde erna (er kan intussen een pad van de pc bijgekomen zijn) en 0 als antwoord:
+  /// de eerste vrager telt.
+  Future<int> verhuisNaarOpenbaar() {
+    final loopt = _verhuizing;
+    if (loopt != null) {
+      _nogEensVerhuizen = true;
+      return loopt.then((_) => 0);
+    }
+    Future<int> rondes() async {
+      var n = 0;
+      do {
+        _nogEensVerhuizen = false;
+        n += await _verhuisEenRonde();
+      } while (_nogEensVerhuizen);
+      return n;
+    }
+
+    final f = rondes().whenComplete(() => _verhuizing = null);
+    _verhuizing = f;
+    return f;
+  }
+
+  Future<int>? _verhuizing;
+  bool _nogEensVerhuizen = false;
+
+  Future<int> _verhuisEenRonde() async {
     if (openbareMap?.call() == null) return 0;
     var n = 0;
     for (final t in List.of(_tracks.values)) {

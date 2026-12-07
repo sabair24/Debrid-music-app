@@ -106,6 +106,54 @@ void main() {
     expect(weer.localFor('nummer'), nieuw);
   });
 
+  test('verhuizen: twee rondes tegelijk (start, catalogus, terugkeer) wissen elkaars bestand niet (controle 06-12-2026)',
+      () async {
+    final paden = <String, String>{};
+    for (var i = 0; i < 6; i++) {
+      final f = File('${app.path}${sep}offline${sep}n$i.flac')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(List<int>.filled(200000, i));
+      paden['nummer$i'] = f.path;
+    }
+    File('${app.path}${sep}offline.json').writeAsStringSync(jsonEncode([
+      for (final e in paden.entries)
+        {'path': e.key, 'file': e.value, 'bytes': 200000, 'title': e.key, 'artist': 'A', 'album': 'B'},
+    ]));
+    final o = metMap({for (final k in paden.keys) k: 'A/B/$k.flac'});
+    await o.load();
+    final uit = await Future.wait([o.verhuisNaarOpenbaar(), o.verhuisNaarOpenbaar(), o.verhuisNaarOpenbaar()]);
+    expect(uit, [6, 0, 0], reason: 'de eerste vrager telt; de anderen wachten op dezelfde ronde');
+    for (final k in paden.keys) {
+      final nieuw = '${openbaar.path}${sep}A${sep}B$sep$k.flac';
+      expect(o.localFor(k), nieuw);
+      expect(File(nieuw).lengthSync(), 200000, reason: 'heel aangekomen, niet door een tweede ronde gewist');
+    }
+  });
+
+  test('wie vraagt terwijl er een ronde loopt, krijgt er een tweede: een pad van de pc kan intussen bijgekomen zijn',
+      () async {
+    final paden = <String, String>{};
+    // "laat" eerst: de eerste ronde slaat hem (nog zonder pad) over vóór zijn eerste await, en is er dan al voorbij.
+    for (final k in ['laat', 'vroeg']) {
+      final f = File('${app.path}${sep}offline$sep$k.flac')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3]);
+      paden[k] = f.path;
+    }
+    File('${app.path}${sep}offline.json').writeAsStringSync(jsonEncode([
+      for (final e in paden.entries) {'path': e.key, 'file': e.value, 'bytes': 3, 'title': e.key, 'artist': 'A', 'album': 'B'},
+    ]));
+    final pcPaden = <String, String>{'vroeg': 'A/B/vroeg.flac'};
+    final o = metMap(pcPaden);
+    await o.load();
+    final eerste = o.verhuisNaarOpenbaar();
+    pcPaden['laat'] = 'A/B/laat.flac'; // de catalogus kwam binnen terwijl de eerste ronde liep
+    final tweede = o.verhuisNaarOpenbaar();
+    expect(await eerste, 2, reason: 'de tweede ronde (erna) nam "laat" mee');
+    expect(await tweede, 0);
+    expect(o.localFor('laat'), '${openbaar.path}${sep}A${sep}B${sep}laat.flac');
+  });
+
   test('weghalen: het bestand en de lege mappen weg, en zelf gewist in Bestanden = niet meer op dit toestel', () async {
     final bestand = File('${openbaar.path}${sep}Amy Winehouse${sep}Back to Black${sep}01 - Rehab.flac')
       ..parent.createSync(recursive: true)

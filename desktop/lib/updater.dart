@@ -794,17 +794,46 @@ Future<void> toonUpdate(BuildContext context, Uitgave u, {Updater updater = cons
   await _haalEnInstalleer(context, u, updater);
 }
 
+/// Sluit een venster hoogstens één keer, en niet als het al dicht is.
+///
+/// De voortgangsbalk van het bijwerken werd op twee plaatsen gesloten: vóór het installeren, en nog eens in de `catch`
+/// als het installeren mislukte. Die tweede `pop` haalde de pagina eronder weg. En de terugknop van Android sloot het
+/// venster zonder dat iemand het wist, waarna de volgende `pop` ook de pagina wegnam (controle 06-12-2026).
+class VensterSluiter {
+  bool _open = true;
+  bool get open => _open;
+
+  /// Het venster ging dicht (hoe dan ook): vanaf nu niets meer poppen.
+  void dicht() => _open = false;
+
+  /// Sluit het venster met [pop], alleen als het nog open staat.
+  void sluit(void Function() pop) {
+    if (!_open) return;
+    _open = false;
+    pop();
+  }
+}
+
 /// De voortgangsbalk, en wat erna komt.
 Future<void> _haalEnInstalleer(BuildContext context, Uitgave u, Updater updater) async {
   final voortgang = ValueNotifier<double>(0);
   var afgebroken = false;
+  final sluiter = VensterSluiter();
 
   // barrierDismissible staat uit: buiten het venster tikken zou het sluiten terwijl de download
   // doorloopt, en dan gebeurt er straks iets waar niets meer bij staat.
   unawaited(showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (d) => AlertDialog(
+    builder: (d) => PopScope(
+      // De terugknop doet hetzelfde als Annuleren, en niet stilletjes het venster dicht.
+      canPop: false,
+      onPopInvokedWithResult: (gesloten, _) {
+        if (gesloten) return;
+        afgebroken = true;
+        sluiter.sluit(() => Navigator.pop(d));
+      },
+      child: AlertDialog(
       backgroundColor: kPaneel,
       title: const Text('Bezig met binnenhalen'),
       content: ValueListenableBuilder<double>(
@@ -823,13 +852,14 @@ Future<void> _haalEnInstalleer(BuildContext context, Uitgave u, Updater updater)
         TextButton(
           onPressed: () {
             afgebroken = true;
-            Navigator.pop(d);
+            sluiter.sluit(() => Navigator.pop(d));
           },
           child: const Text('Annuleren'),
         ),
       ],
     ),
-  ));
+    ),
+  ).then((_) => sluiter.dicht()));
 
   final boodschapper = ScaffoldMessenger.maybeOf(context);
   final navigator = Navigator.of(context);
@@ -839,11 +869,11 @@ Future<void> _haalEnInstalleer(BuildContext context, Uitgave u, Updater updater)
       await apk.delete().catchError((_) => apk);
       return;
     }
-    navigator.pop(); // de voortgangsbalk weg vóór het installatiescherm van Android opent
+    sluiter.sluit(() => navigator.pop()); // de voortgangsbalk weg vóór het installatiescherm van Android opent
     await updater.installeer(apk);
   } catch (e) {
     if (afgebroken) return;
-    navigator.pop();
+    sluiter.sluit(() => navigator.pop());
     // Wél een melding, anders dan bij het zoeken: hier heb JIJ op een knop gedrukt en moet er iets
     // gebeuren. Stilte zou lezen als een knop die niets doet.
     boodschapper?.showSnackBar(

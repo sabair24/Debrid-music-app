@@ -236,6 +236,32 @@ void main() {
     expect((jsonDecode(res.body) as Map)['ok'], isTrue, reason: res.body);
   });
 
+  // Controle 06-12-2026: "titel rechtzetten" vanaf een toestel ('trackTitles') kende de pc niet — 404 zonder album, en
+  // anders "Onbekende bewerking". Nu doet de pc het, en een mislukte schrijfpoging komt als fout terug (niet als ok).
+  test('"trackTitles" kent de pc: hij schrijft, en wat niet lukt komt als fout terug', () async {
+    final voor = await catalogus();
+    final res = await bewerk({
+      'op': 'trackTitles',
+      'items': [
+        {'trackId': voor.tracks.first.id, 'title': 'Nieuwe titel'},
+      ],
+    });
+    // De bestanden in deze opstelling zijn vier losse bytes: schrijven moet mislukken, en dat moet het toestel horen.
+    expect(res.statusCode, HttpStatus.unprocessableEntity, reason: res.body);
+    expect((jsonDecode(res.body) as Map)['error'], startsWith('Niet gelukt: '), reason: res.body);
+  });
+
+  test('"trackTitles" op een nummer dat hier niet (meer) staat: een nette 404, geen "naar de pc gestuurd"', () async {
+    final res = await bewerk({
+      'op': 'trackTitles',
+      'items': [
+        {'trackId': 'bestaat-niet', 'title': 'X'},
+      ],
+    });
+    expect(res.statusCode, HttpStatus.notFound, reason: res.body);
+    expect((jsonDecode(res.body) as Map)['error'], contains('nummer'), reason: res.body);
+  });
+
   test('en een onbekend nummer levert een nette weigering, geen stilte', () async {
     final res = await bewerk({
       'op': 'assignRows',
