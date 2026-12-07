@@ -359,12 +359,17 @@ class FactsWarmer extends ChangeNotifier {
     // own spacing once fewer than twelve are left — so every record ran past ninety seconds and five
     // minutes produced nothing. "One at a time" has to be enforced here, not just in the caller.
     if (_artRunning) {
+      // Ligt er echt feitenwerk, dan maakt de trage volledige Discogs-ronde plaats ([_warmVolledig]); anders wachtten
+      // nieuwe albums tot die hele ronde klaar was (controle 06-12-2026). Alleen bij echt werk: anders brak de ronde om
+      // niets af, en een lege feitenveeg start de scans niet opnieuw.
+      if (!_feitenWachten && _todo().isNotEmpty) _feitenWachten = true;
       _log.line('feiten: uitgesteld, de scans zijn aan de beurt');
       _rearm?.cancel();
       _rearm = Timer(rearmDelay, () => unawaited(_wantFacts()));
       return;
     }
 
+    _feitenWachten = false;
     final todo = _todo();
     _log.line('feiten: veeg start, ${todo.length} te doen van ${library.albums.length} albums');
     if (todo.isEmpty) return;
@@ -552,6 +557,10 @@ class FactsWarmer extends ChangeNotifier {
   /// Er kwam werk bij (een nieuwe download) terwijl de hoesveeg liep — zie [_warmVolledig].
   bool _artOpnieuw = false;
 
+  /// De feitenveeg wacht met echt werk op de scans: de volledige ronde maakt plaats (zie [_sweep]). De feitenveeg zet
+  /// hem terug zodra hij zelf begint; daarna start hij de scans opnieuw, en de volledige ronde gaat verder waar hij was.
+  bool _feitenWachten = false;
+
   /// Albums die deze sessie al de volledige ronde kregen.
   final Set<String> _volTried = {};
 
@@ -570,7 +579,7 @@ class FactsWarmer extends ChangeNotifier {
   Future<int> _warmVolledig() async {
     var gedaan = 0;
     for (final album in _artOrder()) {
-      if (_stopped || !settings.warmFacts || _artOpnieuw) break;
+      if (_stopped || !settings.warmFacts || _artOpnieuw || _feitenWachten) break;
       if (!await _waitForScan()) break;
       final uid = library.uidOf(album);
       if (uid.isEmpty || _volTried.contains(uid)) continue;

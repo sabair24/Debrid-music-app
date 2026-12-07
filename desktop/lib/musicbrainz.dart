@@ -660,7 +660,13 @@ class MusicBrainzService {
     if (cached != null) {
       final miss = _missAge(cached);
       if (miss == null) return cached; // a real answer
-      if (miss <= (_isNotFound(cached) ? _missKeepFound : _missKeepFlaky)) return null;
+      if (miss <= (_isNotFound(cached) ? _missKeepFound : _missKeepFlaky)) {
+        // Een onthouden WANKELE nee (een time-out, een 503) is nog altijd een storing en geen "bestaat niet": tellen,
+        // anders lezen de vergelijkingen met [transportErrors] een uur lang "geen fout" en dus "niets gevonden"
+        // (controle 06-12-2026).
+        if (!_isNotFound(cached)) transportErrors++;
+        return null;
+      }
       // A remembered "no" that has had its chance to change — fall through and ask again.
     }
 

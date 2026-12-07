@@ -16854,8 +16854,9 @@ class _KlaarOmTeKiezenSchermState extends State<KlaarOmTeKiezenScherm> {
   @override
   Widget build(BuildContext context) {
     final lib = context.watch<LibraryStore>();
-    // Zodat "Beluisteren" "Terug naar je kopie (A)" wordt zodra B klinkt.
-    context.watch<PlayerStore>();
+    // Zodat "Beluisteren" "Terug naar je kopie (A)" wordt zodra B klinkt — maar niet bij de vier positietikken per
+    // seconde: dan liep [klaarOmTeKiezen] elke keer over de hele bibliotheek (controle 06-12-2026).
+    context.select<PlayerStore, int>((p) => p.staatVersie);
     return ValueListenableBuilder<int>(
       valueListenable: twijfelUitgave,
       builder: (context, _, __) {
@@ -30026,7 +30027,10 @@ class KwaliteitView extends StatefulWidget {
 }
 
 class _KwaliteitViewState extends State<KwaliteitView> {
-  int? _open;
+  /// Welke rij open staat, op [_sleutel] en niet op plaats: verdween de rij erboven (een vervanger landde), dan schoof
+  /// het volgende nummer naar die plaats en stonden de bronnen van het oude onder de kop van het nieuwe — met de tags
+  /// van het nieuwe, dus verkeerd getagde bestanden (controle 06-12-2026).
+  String? _open;
   bool _bezig = false;
   int _done = 0, _total = 0;
   String? _uitslag;
@@ -30046,6 +30050,11 @@ class _KwaliteitViewState extends State<KwaliteitView> {
   /// verstrijken van de tijd tussen twee rondes. Tien seconden is fijn genoeg voor een balk die er
   /// twintig minuten over doet, en grof genoeg om niets te kosten. Stopt met de pagina.
   Timer? _tikker;
+
+  /// De drie lijsten van [build], per [LibraryStore.standVersie]: een tik van [_tikker] (alleen voor de tijden in de
+  /// jachtstrook) rekent ze niet opnieuw uit.
+  int? _lijstenVan;
+  List<List<({Track track, Echtheidsoordeel oordeel})>> _lijsten = const [[], [], []];
 
   @override
   void initState() {
@@ -30308,15 +30317,18 @@ class _KwaliteitViewState extends State<KwaliteitView> {
 
   @override
   Widget build(BuildContext context) {
-    // Beide, en om verschillende redenen. De bibliotheek verandert als een vervanger geland is (de
-    // oude kopie staat dan in `_dubbel` en de scan slaat die map over, dus de rij verdwijnt vanzelf);
-    // de downloadlijst verandert al tijdens het binnenhalen, en dat is wat de voortgangsringetjes op
-    // de bronregels laat lopen.
+    // De bibliotheek verandert als een vervanger geland is (de oude kopie staat dan in `_dubbel` en de scan slaat die
+    // map over, dus de rij verdwijnt vanzelf). De downloadlijst kijkt hier NIET meer mee: de voortgangsringetjes op de
+    // bronregels hebben hun eigen Consumer ([_downloadControl]), en met een watch hier doorliepen de drie lijsten de hele
+    // bibliotheek bij elke downloadmelding (tot vijf per seconde) en bij elke tik van [_tikker] (controle 06-12-2026).
     final lib = context.watch<LibraryStore>();
-    context.watch<DownloadManager>();
-    final rijen = lib.uitMp3Bestanden();
-    final teVervangen = lib.teVervangenBestanden();
-    final eigenKeuzes = lib.eigenKeuzesDieNepZijn();
+    if (_lijstenVan != lib.standVersie) {
+      _lijstenVan = lib.standVersie;
+      _lijsten = [lib.uitMp3Bestanden(), lib.teVervangenBestanden(), lib.eigenKeuzesDieNepZijn()];
+    }
+    final rijen = _lijsten[0];
+    final teVervangen = _lijsten[1];
+    final eigenKeuzes = _lijsten[2];
     // Op een gsm of iPad staan de bestanden niet: meten en `_dubbel` nakijken kan alleen de pc. De
     // lijst en de getallen zijn wel die van de pc (de metingen en je keuzes reizen mee in de
     // catalogus), en de knoppen die iets op de verlanglijst zetten, doen dat op de pc.
@@ -30432,8 +30444,8 @@ class _KwaliteitViewState extends State<KwaliteitView> {
 
   Widget _rij(({Track track, Echtheidsoordeel oordeel}) r, int i) {
     final t = r.track;
-    final open = _open == i;
     final sleutel = _sleutel(t);
+    final open = _open == sleutel;
     final vorig = _padBijOpenen[sleutel];
     final nogSteeds = vorig != null && vorig != t.path;
     final hz = r.oordeel.afkapHz;
@@ -30447,7 +30459,7 @@ class _KwaliteitViewState extends State<KwaliteitView> {
           InkWell(
             borderRadius: BorderRadius.circular(10),
             onTap: () => setState(() {
-              _open = open ? null : i;
+              _open = open ? null : sleutel;
               if (!open) _padBijOpenen[sleutel] = t.path;
             }),
             child: Padding(
@@ -30510,6 +30522,8 @@ class _KwaliteitViewState extends State<KwaliteitView> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SourcesView(
+                // Een ander nummer = een nieuwe State: SourcesView zoekt alleen in initState.
+                key: ValueKey('kwaliteit|$sleutel'),
                 query: '${t.artist} ${t.title}',
                 tags: context.read<LibraryStore>().tagsVoorVervanger(t),
               ),
@@ -44528,7 +44542,19 @@ class _ArtistArtGalleryState extends State<ArtistArtGallery> {
       return;
     }
     final nieuw = DiscogsImage(adres, adres, w, h, false);
-    await lib.setArtistArt(widget.artist, nieuw.isWide ? kSoortLiggend : kSoortStaand, adres);
+    try {
+      await lib.setArtistArt(widget.artist, nieuw.isWide ? kSoortLiggend : kSoortStaand, adres);
+    } catch (e) {
+      // Op een toestel kan de pc weigeren (of weg zijn): zeg het, en laat het venster niet op "Ophalen…" hangen
+      // (controle 06-12-2026).
+      if (mounted) {
+        setState(() {
+          _haalt = false;
+          _melding = 'Niet bewaard: $e';
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _eigen
@@ -45407,7 +45433,15 @@ class _RenumberDialogState extends State<RenumberDialog> {
 
   Future<void> _go() async {
     setState(() => _busy = true);
-    await context.read<LibraryStore>().applyRenumber(widget.plan);
+    try {
+      await context.read<LibraryStore>().applyRenumber(widget.plan);
+    } catch (e) {
+      // Een fout van de pc of bij het schrijven: melden, en de knop niet eeuwig laten draaien (controle 06-12-2026).
+      if (!mounted) return;
+      _srcToast(context, 'Nummering niet overgenomen: $e');
+      setState(() => _busy = false);
+      return;
+    }
     if (!mounted) return;
     _srcToast(context, 'Nummering overgenomen');
     Navigator.of(context).pop(true);

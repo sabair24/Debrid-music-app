@@ -5811,9 +5811,9 @@ extension LibraryNormalise on LibraryStore {
       // "the file is read-only" and "ID3v2.2, not fully modelled" are things a person can act on,
       // and both of those are real files in this library.
       final redenen = <String>[];
-      final ok = mp3
-          ? writeMp3Fields(File(t.path), velden, trace: redenen.add)
-          : writeFlacFields(File(t.path), velden, trace: redenen.add);
+      // Op een isolate: een volledige herschrijving van een groot bestand hield de draad van het scherm
+      // seconden vast (controle 06-12-2026).
+      final ok = await writeTagFields(File(t.path), velden, waarom: redenen.add);
       if (!ok) {
         failed.add(redenen.isEmpty ? naam : '$naam — ${redenen.join('; ')}');
         continue;
@@ -5879,9 +5879,9 @@ extension LibraryNormalise on LibraryStore {
       final raw = mp3 ? readMp3RawFields(File(t.path)) : readFlacRawFields(File(t.path));
       final before = {for (final k in velden.keys) k: raw[k.toLowerCase()]};
       final redenen = <String>[];
-      final ok = mp3
-          ? writeMp3Fields(File(t.path), velden, trace: redenen.add)
-          : writeFlacFields(File(t.path), velden, trace: redenen.add);
+      // Op een isolate: een volledige herschrijving van een groot bestand hield de draad van het scherm
+      // seconden vast (controle 06-12-2026).
+      final ok = await writeTagFields(File(t.path), velden, waarom: redenen.add);
       if (!ok) {
         failed.add(redenen.isEmpty ? naam : '$naam — ${redenen.join('; ')}');
         continue;

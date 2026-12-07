@@ -8,14 +8,48 @@
 // Gevolg zonder deze tellers: één keer opstarten zonder netwerk schrijft failedMs over de hele
 // bibliotheek, elke albumpagina staat een etmaal leeg, en de artwork-lus komt ook niet meer aan de
 // bak omdat die platen zonder tracklijst overslaat.
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:debridmusic/discogs.dart';
 import 'package:debridmusic/musicbrainz.dart';
+import 'package:debridmusic/paths.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 void main() {
   setUp(() {
     MusicBrainzService.transportErrors = 0;
     DiscogsService.transportErrors = 0;
+  });
+
+  test('een onthouden WANKELE nee telt nog altijd als storing, een onthouden 404 niet (controle 06-12-2026)', () async {
+    final map = Directory.systemTemp.createTempSync('dm_mb_wankel_');
+    addTearDown(() {
+      try {
+        map.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    setAppDirForTest(map.path);
+    var vragen = 0;
+    await http.runWithClient(() async {
+      final mb = MusicBrainzService();
+      // Een 500: geen antwoord, en geen "bestaat niet".
+      expect(await mb.release('11111111-1111-1111-1111-111111111111'), isNull);
+      expect(MusicBrainzService.transportErrors, 1);
+      // Dezelfde vraag binnen het uur komt uit het geheugen — en blijft een storing.
+      expect(await mb.release('11111111-1111-1111-1111-111111111111'), isNull);
+      expect(vragen, 1, reason: 'uit het geheugen, niet opnieuw gevraagd');
+      expect(MusicBrainzService.transportErrors, 2, reason: 'anders leest de warmer een uur lang "niets gevonden"');
+      // Een 404 is een antwoord: ook onthouden telt hij niet.
+      expect(await mb.release('22222222-2222-2222-2222-222222222222'), isNull);
+      expect(await mb.release('22222222-2222-2222-2222-222222222222'), isNull);
+      expect(MusicBrainzService.transportErrors, 2);
+    },
+        () => MockClient((req) async {
+              vragen++;
+              return http.Response('', req.url.path.contains('2222') ? 404 : 500);
+            }));
   });
 
   test('de tellers beginnen op nul en zijn los van elkaar', () {
