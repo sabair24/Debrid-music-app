@@ -2128,6 +2128,9 @@ Future<void> main([List<String> args = const []]) async {
       stuur: _meldMeting = (regels) async {
         final e = session.endpoint;
         if (e == null) throw StateError('nog niet gekoppeld');
+        // Onderweg niet: de eigen deur weigert /api/diag/warmte toch (403), en elke poging kost mobiele data en wekt de
+        // radio. De regels blijven hier staan tot het toestel weer thuis is (controle 06-12-2026).
+        if (netStore.onderweg) throw StateError('onderweg — warmte blijft hier tot thuis');
         final c = RemoteClient(e, timeout: const Duration(seconds: 10));
         try {
           await c.ask('/api/diag/warmte', {'toestel': warmteToestel(await ik), 'regels': regels});
@@ -28338,7 +28341,10 @@ class _OntdekViewState extends State<OntdekView> {
   String? _status;
 
   // De sleutels van je bibliotheek, opnieuw zodra die verandert (een nummer dat landt, verdwijnt meteen).
-  List<Track>? _bezitVan;
+  //
+  // Op aantal en metaRev, niet op de lijst zelf: [LibraryStore.tracks] is altijd dezelfde lijst (clear/addAll), dus
+  // `identical` was na de eerste keer altijd waar en een opgehaald nummer bleef staan (controle 06-12-2026).
+  ({int aantal, int rev})? _bezitVan;
   Set<String> _bezit = const {};
 
   @override
@@ -28538,8 +28544,9 @@ class _OntdekViewState extends State<OntdekView> {
   @override
   Widget build(BuildContext context) {
     final lib = context.watch<LibraryStore>();
-    if (!identical(_bezitVan, lib.tracks)) {
-      _bezitVan = lib.tracks;
+    final stand = (aantal: lib.tracks.length, rev: lib.metaRev);
+    if (_bezitVan != stand) {
+      _bezitVan = stand;
       _bezit = {for (final t in lib.tracks) ...bezitSleutelsVan(t.artist, t.title)};
     }
     final zichtbaar = ontdekZichtbaar(_lijst, bezit: _bezit, weg: _wegHier);
@@ -45971,7 +45978,19 @@ class _TitelRechtzettenDialogState extends State<TitelRechtzettenDialog> {
     });
     final lib = context.read<LibraryStore>();
     final remote = lib.isRemote;
-    final r = await lib.pasTitelsAan([TitelStap(widget.track, titel, artiest: credit)]);
+    final ({int written, List<String> failed}) r;
+    try {
+      r = await lib.pasTitelsAan([TitelStap(widget.track, titel, artiest: credit)]);
+    } catch (e) {
+      // Een toestel krijgt een fout van de pc (of geen pc): toon hem, laat de knop niet eeuwig draaien (controle 06-12-2026).
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _mislukt = ['$e'];
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     if (r.failed.isEmpty) {
       // Op een telefoon of Mac schrijft de PC het bestand, en die telt hier niet terug — "0
@@ -46259,8 +46278,19 @@ class _AlleTitelsDialogState extends State<AlleTitelsDialog> {
     });
     final lib = context.read<LibraryStore>();
     final remote = lib.isRemote;
-    final r = await lib.pasTitelsAan(
-        [for (final s in doen) TitelStap(s.track, s.titel, artiest: s.artiest)]);
+    final ({int written, List<String> failed}) r;
+    try {
+      r = await lib.pasTitelsAan(
+          [for (final s in doen) TitelStap(s.track, s.titel, artiest: s.artiest)]);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _mislukt = ['$e'];
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     if (r.failed.isEmpty) {
       _srcToast(

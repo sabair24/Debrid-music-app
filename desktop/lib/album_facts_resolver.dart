@@ -72,6 +72,13 @@ List<String> zoekTitelsVoorFeiten(String titel) {
 /// Never throws. A record nothing answers for comes back with an empty tracklist and a
 /// [AlbumFacts.failedMs], which is what stops the six-request chain from being paid again at every
 /// open for the rest of time.
+/// Neemt het antwoord van Discogs het over? Altijd, behalve als je een Discogs-persing vastzette, MusicBrainz al een
+/// antwoord had, en Discogs een ANDERE persing gaf ([DiscogsService.edition] mag terugvallen). Dan blijft het
+/// MusicBrainz-antwoord staan en krijgt de niet gehaalde pin alleen zijn dag rust (`failedMs`) — een terugval is geen
+/// reden om een goed antwoord weg te gooien (controle 06-12-2026).
+bool discogsVervangtMb({required bool discogsGevraagd, required bool mbHad, required int? gekregen, required int? pinned}) =>
+    !(discogsGevraagd && mbHad && gekregen != pinned);
+
 Future<AlbumFacts> resolveAlbumFacts(
   Album album, {
   required String uid,
@@ -215,11 +222,21 @@ Future<AlbumFacts> resolveAlbumFacts(
       final e = await (discogs ?? DiscogsService(settings)).edition(album.artist, album.title,
           expectedTracks: albumTrackCount(album.tracks), pinned: pinned);
       stap('Discogs: ${e == null ? "niets" : "${e.tracklist.length} nummers"}');
-      if (e != null && e.tracklist.isNotEmpty) {
+      final mbHad = out.isNotEmpty;
+      if (e != null &&
+          e.tracklist.isNotEmpty &&
+          discogsVervangtMb(discogsGevraagd: discogsGevraagd, mbHad: mbHad, gekregen: e.releaseId, pinned: pinned)) {
         out = [for (final t in e.tracklist) ChoiceTrack(t.position, t.title, t.seconds)];
         year = e.albumYear ?? e.year;
         from = 'Discogs';
         release = e.releaseId;
+        if (mbHad) {
+          // De MusicBrainz-persing is niet meer de bron. Zijn mbid liet de hoes van DIE persing komen (facts_warmer geeft
+          // hem als exact antwoord door), en zijn extra's en passing gingen over zijn eigen lijst (controle 06-12-2026).
+          mbid = null;
+          bonus = const <BonusTrack>[];
+          bestFit = matchAlbumTracks(out, album.tracks, album.artist, album: album.title).namesEverything;
+        }
       }
     } catch (_) {
       threw = true;

@@ -94,7 +94,9 @@ String _gewoneTekens(String s) => s
 /// ze zonder accenten schreef een ander nummer.
 String vouw(String s) {
   const van = 'àáâãäåāçćčèéêëēėęìíîïīñńòóôõöøōùúûüūýÿžźżšśł';
-  const naar = 'aaaaaaaccceeeeeeeiiiiinnoooooooouuuuuyyzzzssl';
+  const naar = 'aaaaaaaccceeeeeeeiiiiinnooooooouuuuuyyzzzssl';
+  // Even lang, of alles na de fout schuift één plaats op (controle 06-12-2026: een "o" te veel maakte ù→o, ł→s).
+  assert(van.length == naar.length);
   final buf = StringBuffer();
   for (final r in s.runes) {
     final c = String.fromCharCode(r);

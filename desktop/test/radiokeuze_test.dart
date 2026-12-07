@@ -170,4 +170,19 @@ void main() {
       expect(basisTitel('Venen'), isNot(basisTitel('Vandand')));
     });
   });
+
+  group('accenten vouwen', () {
+    test('elke letter naar zijn eigen kale letter, ook achteraan de tabel (controle 06-12-2026)', () {
+      // De tabel had een "o" te veel: vanaf ù schoof alles één plaats op (ù→o, ý→u, ž→y, š→z, ł→s).
+      expect(vouw('ù'), 'u');
+      expect(vouw('ý'), 'y');
+      expect(vouw('ž'), 'z');
+      expect(vouw('š'), 's');
+      expect(vouw('ł'), 'l');
+      expect(vouw('Łódź'), 'lodz');
+      expect(vouw('Dvořák Šárka'), contains('sarka'));
+      expect(vouw('Désenchantée'), 'Desenchantee', reason: 'letters buiten de tabel houden hun hoofdletter');
+      expect(vouw('øōö'), 'ooo');
+    });
+  });
 }
