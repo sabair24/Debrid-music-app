@@ -105,6 +105,48 @@ void main() {
       final uit = l.nummersVan(l.byId(id)!, (i) => kaart[i]);
       expect([for (final t in uit) t.title], ['a', 'b']);
     });
+
+    // Controle 06-12-2026: het scherm toont alleen wat gevonden werd, maar ✕ en slepen rekenden met de regel op het
+    // scherm als plek in de id-lijst. Met één verdwenen nummer ervoor haalde ✕ het verkeerde nummer weg.
+    group('✕ en slepen met een verdwenen nummer in de lijst', () {
+      const ids = ['a', 'weg', 'b', 'c'];
+      final kaart = {'a': tr('a'), 'b': tr('b'), 'c': tr('c')};
+      List<int> plekken() => plekkenVan(ids, (i) => kaart[i]);
+
+      test('elke regel op het scherm weet zijn plek in de lijst', () {
+        expect(plekken(), [0, 2, 3]);
+      });
+
+      test('DE KERN: ✕ op "b" haalt b eruit, niet het verdwenen nummer', () {
+        expect(idsZonderRegel(ids, plekken(), 1), ['a', 'weg', 'c']);
+        expect(idsZonderRegel(ids, plekken(), 0), ['weg', 'b', 'c']);
+        expect(idsZonderRegel(ids, plekken(), 9), ids, reason: 'een regel die er niet is verandert niets');
+      });
+
+      test('DE KERN: "c" bovenaan slepen verschuift c, niet b', () {
+        // ReorderableListView: van 2 naar 0.
+        expect(idsVerschoven(ids, plekken(), 2, 0), ['c', 'a', 'weg', 'b']);
+      });
+
+      test('naar onderen slepen, en het verdwenen nummer blijft waar het stond', () {
+        // Van 0 naar het eind (3 = het aantal regels).
+        expect(idsVerschoven(ids, plekken(), 0, 3), ['weg', 'b', 'c', 'a']);
+        // Van 0 tot vóór "c" (2): a komt tussen b en c.
+        expect(idsVerschoven(ids, plekken(), 0, 2), ['weg', 'b', 'a', 'c']);
+        expect(idsVerschoven(ids, plekken(), 1, 1), ids, reason: 'op zijn plek laten is niets veranderen');
+        expect(idsVerschoven(ids, plekken(), 7, 0), ids);
+        // Een verdwenen nummer achteraan blijft achteraan: "a naar het eind" is na de laatste regel op het scherm.
+        const achteraan = ['a', 'b', 'weg'];
+        expect(idsVerschoven(achteraan, plekkenVan(achteraan, (i) => kaart[i]), 0, 2), ['b', 'a', 'weg']);
+      });
+
+      test('het scherm rekent zo', () {
+        final m = File('lib/main.dart').readAsStringSync();
+        expect(m, contains('final plekken = plekkenVan(lijst.trackIds, (i) => perId[i]);'));
+        expect(m, contains('lijsten.zetNummers(id, idsVerschoven(lijst.trackIds, plekken, van, naar));'));
+        expect(m, contains('lijsten.zetNummers(id, idsZonderRegel(lijst.trackIds, plekken, i));'));
+      });
+    });
   });
 
   group('op een iPad of gsm', () {

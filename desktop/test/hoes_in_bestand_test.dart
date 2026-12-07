@@ -172,19 +172,28 @@ void main() {
 
     test('een achterkant vooraan blijft, maar de nieuwe voorkant komt ervoor; oude voorkanten weg', () {
       final achter = _jpeg(600, 600, 3000, zaad: 8);
+      final ander = _jpeg(300, 300, 800, zaad: 9);
       final f = schrijf(
           'd.flac',
           _flac([
             (4, tags),
             (6, _picture(4, achter)),
             (6, _picture(3, oudeHoes)),
-            (6, _picture(0, _jpeg(300, 300, 800, zaad: 9))),
+            (6, _picture(0, ander)),
             (1, Uint8List(4096)),
           ], audio));
       final nieuw = _jpeg(1200, 1200, 7000, zaad: 3);
-      expect(schrijfVoorkantInFlac(f.path, nieuw).uitkomst, HoesUitkomst.zelfdeGrootte);
+      final oudMap = '${map.path}${Platform.pathSeparator}oud';
+      final r = schrijfVoorkantInFlac(f.path, nieuw, bewaarOud: oudMap);
+      expect(r.uitkomst, HoesUitkomst.zelfdeGrootte);
       expect(readFlacPicture(f).hoes, nieuw, reason: 'de bibliotheek leest de eerste plaat');
       expect(_platen(f).map((p) => p.$1).toList(), [3, 4]);
+      // Controle 06-12-2026: alleen de EERSTE plaat werd bewaard, en alleen als dat een voorkant was. Hier is dat de
+      // achterkant, dus de echte voorkant verdween zonder kopie. Elke plaat die weg gaat, wordt nu bewaard.
+      final bewaard = Directory(oudMap).listSync().map((e) => (e as File).readAsBytesSync()).toList();
+      expect(bewaard, unorderedEquals([oudeHoes, ander]), reason: 'beide weggehaalde platen staan in hoes_oud');
+      expect(File('$oudMap${Platform.pathSeparator}${r.oud}').readAsBytesSync(), oudeHoes,
+          reason: 'het register wijst naar de voorkant');
     });
 
     test('alleen in een bestand zonder plaat — als dat gevraagd is', () {

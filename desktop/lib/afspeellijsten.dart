@@ -168,3 +168,34 @@ class Afspeellijsten extends GedeeldeOps {
   List<Track> nummersVan(Playlist p, Track? Function(String id) zoek) =>
       [for (final id in p.trackIds) if (zoek(id) case final t?) t];
 }
+
+/// Waar elke regel van [Afspeellijsten.nummersVan] in [ids] staat: regel i van het scherm is `ids[plekken[i]]`.
+///
+/// Het scherm slaat over wat niet gevonden wordt, dus regel en plek lopen uiteen zodra er een nummer verdwenen is. ✕ en
+/// slepen rekenden met de regel als plek en raakten dan het verkeerde nummer (controle 06-12-2026).
+List<int> plekkenVan(List<String> ids, Object? Function(String id) zoek) =>
+    [for (var i = 0; i < ids.length; i++) if (zoek(ids[i]) != null) i];
+
+/// [ids] zonder de regel [regel] van het scherm. Alleen die ene kopie: hetzelfde nummer twee keer is een echte wens.
+List<String> idsZonderRegel(List<String> ids, List<int> plekken, int regel) {
+  if (regel < 0 || regel >= plekken.length) return ids;
+  return [...ids]..removeAt(plekken[regel]);
+}
+
+/// [ids] met regel [van] van het scherm naar [naar] gesleept (zoals `ReorderableListView.onReorder` ze geeft). Een
+/// verdwenen nummer blijft waar het stond: herschikken mag zo'n regel niet stilletjes wegpoetsen.
+List<String> idsVerschoven(List<String> ids, List<int> plekken, int van, int naar) {
+  if (van < 0 || van >= plekken.length) return ids;
+  final weg = plekken[van];
+  final uit = [...ids];
+  final x = uit.removeAt(weg);
+  // De andere regels, met hun plek in [uit].
+  final rest = [for (var k = 0; k < plekken.length; k++) if (k != van) plekken[k] > weg ? plekken[k] - 1 : plekken[k]];
+  final doel = van < naar ? naar - 1 : naar;
+  final waar = doel < 0
+      ? (rest.isEmpty ? 0 : rest.first)
+      : doel < rest.length
+          ? rest[doel]
+          : (rest.isEmpty ? uit.length : rest.last + 1);
+  return uit..insert(waar, x);
+}

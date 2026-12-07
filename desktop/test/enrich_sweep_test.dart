@@ -50,6 +50,70 @@ void main() {
         reason: 'de volgende start moet dit album kunnen overslaan');
   });
 
+  // Controle 06-12-2026: elke bron slikte haar fout in, dus "geen verbinding" werd "niets gevonden" — veertien dagen
+  // geen hoes na één slechte minuut bij de start. Nu een kort briefje, zoals bij de albuminfo.
+  test('zonder verbinding: een kort briefje (een dag), geen twee weken', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final e = CoverEnricher(settings);
+      final a = albumOf('Stil', 'Geen Verbinding');
+      await e.fetchAndCache(a);
+      expect(await e.searchedAndEmpty(a), isTrue, reason: 'vandaag niet nog eens de hele keten');
+      final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
+      expect(marker.readAsStringSync(), 'stil', reason: 'de bronnen bleven stil: dat zegt niets over de plaat');
+      marker.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
+      expect(await e.searchedAndEmpty(a), isFalse, reason: 'na een dag opnieuw zoeken, niet pas na twee weken');
+    }, _GeenNet());
+  });
+
+  group('wat er op het briefje komt', () {
+    tearDown(() => CoverEnricher.zoekVoorToets = null);
+
+    test('niets gevonden en geen bron die faalde: een gewoon briefje', () async {
+      CoverEnricher.zoekVoorToets = (_, __) async => null;
+      final e = CoverEnricher(settings);
+      final a = albumOf('Gewoon', 'Niets');
+      await e.fetchAndCache(a);
+      final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
+      expect(marker.readAsStringSync(), '', reason: 'dit zegt wel iets over de plaat: twee weken');
+    });
+
+    test('TheAudioDB die stil bleef tijdens het zoeken: een kort briefje', () async {
+      final e = CoverEnricher(settings);
+      CoverEnricher.zoekVoorToets = (artiest, album) async {
+        await e.onthoudGeenAlbumInfo(artiest, album, stil: true);
+        return null;
+      };
+      final a = albumOf('AudioDB', 'Stil');
+      await e.fetchAndCache(a);
+      final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
+      expect(marker.readAsStringSync(), 'stil');
+    });
+
+    test('en TheAudioDB die de plaat niet kent, telt niet als stil', () async {
+      final e = CoverEnricher(settings);
+      CoverEnricher.zoekVoorToets = (artiest, album) async {
+        await e.onthoudGeenAlbumInfo(artiest, album);
+        return null;
+      };
+      final a = albumOf('AudioDB', 'Kent Niet');
+      await e.fetchAndCache(a);
+      final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
+      expect(marker.readAsStringSync(), '');
+    });
+  });
+
+  test('een gewoon briefje (niets gevonden, geen fout) blijft twee weken staan', () async {
+    final e = CoverEnricher(settings);
+    final a = albumOf('Echt', 'Nergens');
+    final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('');
+    marker.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
+    expect(await e.searchedAndEmpty(a), isTrue, reason: 'na twee dagen nog niet opnieuw de hele keten');
+    marker.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 15)));
+    expect(await e.searchedAndEmpty(a), isFalse);
+  });
+
   test('een latere vondst haalt het album van de lijst af', () async {
     final e = CoverEnricher(settings);
     final a = albumOf('Later', 'Gevonden');
@@ -141,6 +205,13 @@ void main() {
     await lib.enrichFromWeb(settings);
     expect(lib.enriching, isFalse);
   });
+}
+
+/// Geen enkele verbinding lukt: elke bron faalt meteen, zoals bij een start zonder internet.
+class _GeenNet extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => super.createHttpClient(context)
+    ..connectionFactory = (uri, proxyHost, proxyPort) async => throw const SocketException('geen verbinding (toets)');
 }
 
 /// Een future laten lopen zonder erop te wachten, zonder een import alleen daarvoor.

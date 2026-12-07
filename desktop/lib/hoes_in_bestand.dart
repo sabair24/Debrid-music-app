@@ -273,10 +273,19 @@ String bewaarOudeVoorkant(Uint8List b, String map) {
       return (uitkomst: HoesUitkomst.heeftAlEen, oud: null, reden: null);
     }
 
-    // De oude voorkant bewaren, één keer per beeld.
-    final oud = bewaarOud != null && eerste != null && (eerste.soort == 3 || eerste.soort == 0)
-        ? bewaarOudeVoorkant(eerste.beeld, bewaarOud)
-        : null;
+    // De oude voorkanten bewaren, één keer per beeld: ELKE plaat die [nieuweBlokken] weghaalt (soort 3 en 0), niet
+    // alleen de eerste plaat. Stond er eerst een achterkant, of waren er twee voorkanten, dan verdween de echte voorkant
+    // anders zonder kopie (controle 06-12-2026). [oud] (het register) wijst naar de eerste ervan.
+    String? oud;
+    if (bewaarOud != null) {
+      for (final b in blokken) {
+        if (b.soort != 6) continue;
+        final p = _leesPicture(b.lijf);
+        if (p == null || (p.soort != 3 && p.soort != 0)) continue;
+        final naam = bewaarOudeVoorkant(p.beeld, bewaarOud);
+        oud ??= naam;
+      }
+    }
 
     final nieuw = nieuweBlokken(blokken, pictureLijf(beeld, k), audioBegin - begin - 4);
     final kop = BytesBuilder(copy: false)

@@ -15245,6 +15245,8 @@ class _AfspeellijstPaginaState extends State<AfspeellijstPagina> {
         if (lib.gedeeldId(t.path) case final i?) i: t,
     };
     final nummers = lijsten.nummersVan(lijst, (i) => perId[i]);
+    // Regel i hierboven is `lijst.trackIds[plekken[i]]`: wat verdwenen is, staat niet in beeld maar wel in de lijst.
+    final plekken = plekkenVan(lijst.trackIds, (i) => perId[i]);
 
     return Scaffold(
       backgroundColor: _bg,
@@ -15377,16 +15379,10 @@ class _AfspeellijstPaginaState extends State<AfspeellijstPagina> {
                   20, 12 + kToolbarHeight + MediaQuery.paddingOf(context).top, 20, 12 + MediaQuery.paddingOf(context).bottom),
               itemCount: nummers.length,
               onReorder: (van, naar) {
-                final doel = van < naar ? naar - 1 : naar;
-                final ids = [...lijst.trackIds];
                 // Op de id-lijst en niet op de gevonden nummers: een id waarvan het bestand weg is
                 // staat niet in `nummers` maar wél in de lijst, en herschikken mag zo'n regel niet
-                // stilletjes wegpoetsen.
-                if (van < ids.length) {
-                  final x = ids.removeAt(van);
-                  ids.insert(doel.clamp(0, ids.length), x);
-                  lijsten.zetNummers(id, ids);
-                }
+                // stilletjes wegpoetsen. Via [plekken], want regel en plek lopen dan uiteen.
+                lijsten.zetNummers(id, idsVerschoven(lijst.trackIds, plekken, van, naar));
               },
               itemBuilder: (_, i) => ListTile(
                 key: ValueKey('${nummers[i].path}#$i'),
@@ -15414,11 +15410,7 @@ class _AfspeellijstPaginaState extends State<AfspeellijstPagina> {
                       onPressed: () {
                         // setTracks en niet remove: `remove` gooit ELKE kopie van dat id eruit, en
                         // hetzelfde nummer twee keer in een lijst is een echte wens.
-                        final ids = [...lijst.trackIds];
-                        if (i < ids.length) {
-                          ids.removeAt(i);
-                          lijsten.zetNummers(id, ids);
-                        }
+                        lijsten.zetNummers(id, idsZonderRegel(lijst.trackIds, plekken, i));
                       },
                     ),
                     ),
@@ -40035,6 +40027,12 @@ class _SharingSectionState extends State<_SharingSection> {
               onPressed: () async {
                 final path = _root.text.trim();
                 if (path.isEmpty) return;
+                if (!Directory(path).existsSync()) {
+                  // Niet bewaren: bij de volgende start zou de app anders in een map zoeken die er niet is.
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text('Die map bestaat niet: $path — niets veranderd')));
+                  return;
+                }
                 final lib = context.read<LibraryStore>();
                 settings.musicRoot = path;
                 await settings.save();

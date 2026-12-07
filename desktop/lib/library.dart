@@ -282,7 +282,9 @@ ScanUitslag _scanTags(String root, String? cachePad) {
   final cache = _laadTagCache(cachePad);
   var uitCache = 0, gelezen = 0;
   final dir = Directory(root);
-  if (!dir.existsSync()) return (rijen: out, uitCache: 0, gelezen: 0);
+  // Een fout, geen lege map: met nul rijen leegde [LibraryStore.scan] de bibliotheek en ruimde het versieregister op
+  // (controle 06-12-2026, kritiek). Een tikfout in het pad of een losgekoppelde schijf mag dat nooit doen.
+  if (!dir.existsSync()) throw FileSystemException('de muziekmap bestaat niet (of de schijf is weg)', root);
   for (final e in dir.listSync(recursive: true, followLinks: false)) {
     if (e is! File || !_audioExt.contains(_ext(e.path))) continue;
     // Skip the download staging folder. Files in there are still arriving — a half-finished 2 MB

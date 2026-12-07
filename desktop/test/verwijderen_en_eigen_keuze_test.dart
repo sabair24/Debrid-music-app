@@ -78,6 +78,30 @@ void main() {
       expect(uit.order.map((t) => t.path), ['b.flac', 'a.flac']);
       expect(uit.index, 1);
     });
+
+    // Controle 06-12-2026: wis je het album dat speelt, dan opende "volgende" nummer 2 van datzelfde album — een bestand
+    // dat een tel later van schijf ging. Dan door naar het eerste nummer dat blijft.
+    test('DE KERN: valt het spelende album weg, dan door naar het eerste nummer dat blijft', () {
+      final rij = ['x1', 'x2', 'x3', 'y1', 'y2'];
+      bool blijft(int i) => !rij[i].startsWith('x');
+      expect(plekNaWeghalen(rij.length, 0, blijft), 3, reason: 'x2 en x3 gaan ook weg; y1 is het volgende');
+    });
+
+    test('DE GRENS: niets meer na het spelende nummer — stoppen, of bij herhaal alles vooraan verder', () {
+      final rij = ['y1', 'x1', 'x2'];
+      bool blijft(int i) => !rij[i].startsWith('x');
+      expect(plekNaWeghalen(rij.length, 1, blijft), isNull);
+      expect(plekNaWeghalen(rij.length, 1, blijft, rondAf: true), 0);
+      expect(plekNaWeghalen(rij.length, 1, (_) => false, rondAf: true), isNull, reason: 'alles weg is stoppen');
+      expect(plekNaWeghalen(0, -1, (_) => true, rondAf: true), isNull);
+    });
+
+    test('de speler gebruikt die plek, in de rij en in de radio', () {
+      final p = File('lib/player.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      expect(p, contains('plekNaWeghalen(_radio.length, _radioIndex, (i) => !isWeg(_radio[i].local?.path))'));
+      expect(p, contains('plekNaWeghalen(_order.length, _index, (i) => !isWeg(_order[i].path),\n'
+          '              rondAf: repeat == RepeatMode.all)'));
+    });
   });
 
   group('2 — eerst de speler, dan pas de schijf', () {

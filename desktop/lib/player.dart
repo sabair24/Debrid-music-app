@@ -134,6 +134,23 @@ abstract interface class NowPlayingSource implements Listenable {
   return (original: nieuwOriginal, order: nieuwOrder, index: nieuweIndex);
 }
 
+/// Waar de speler heen gaat als het spelende nummer weggaat: de eerste plek ná [index] die [blijft], en bij [rondAf]
+/// (herhaal alles) daarna vooraan verder. Null: er is niets meer om te spelen.
+///
+/// Niet gewoon "volgende": wis je het album dat speelt, dan is het volgende nummer meestal van datzelfde album, en dat
+/// opende een bestand dat een tel later van schijf ging (controle 06-12-2026).
+int? plekNaWeghalen(int lengte, int index, bool Function(int i) blijft, {bool rondAf = false}) {
+  for (var i = index + 1; i < lengte; i++) {
+    if (blijft(i)) return i;
+  }
+  if (rondAf) {
+    for (var i = 0; i < index && i < lengte; i++) {
+      if (blijft(i)) return i;
+    }
+  }
+  return null;
+}
+
 ({List<Track> original, List<Track> order})? remapQueue(
   List<Track> original,
   List<Track> order,
@@ -263,6 +280,13 @@ Uint8List? hoesOpScherm(Uint8List? staatEr, Uint8List? gevonden, {required bool 
     index: anker == null ? 0 : order.indexWhere((t) => t.path == anker.path).clamp(0, order.length - 1),
   );
 }
+
+/// Wat er in [order] vóór [index] staat én deze sessie echt opende ([geopend]) — het verleden voor [ordenVoor].
+///
+/// Niet gewoon `order.sublist(0, index)`: in een album of een lijst staat vóór het spelende nummer ook wat je oversloeg
+/// door verderop te tikken. Dat werd bij een druk op shuffle "al gespeeld" en kwam nooit meer (controle 06-12-2026).
+List<Track> reedsGespeeldIn(List<Track> order, int index, bool Function(String pad) geopend) =>
+    [for (final t in order.take(index)) if (geopend(t.path)) t];
 
 /// "Shuffle alles" voor een rij ids van de pc — een speaker in een zone (server.dart `schudIds`): dezelfde trekking als
 /// [PlayerStore.shuffleAll], met [gewicht] (`PlayerStore.schudGewicht`). Ids die [nummer] niet kent, gaan door elkaar
@@ -3578,8 +3602,9 @@ class PlayerStore extends ChangeNotifier
   ///
   /// Een NIEUWE wachtrij heeft geen verleden; daar blijft dit uit.
   void _rebuildOrder({Track? start, bool behoudGespeeld = false}) {
-    final prefix =
-        (behoudGespeeld && _index > 0) ? _order.sublist(0, _index) : const <Track>[];
+    final prefix = (behoudGespeeld && _index > 0)
+        ? reedsGespeeldIn(_order, _index, _geopendDezeSessie.contains)
+        : const <Track>[];
     final uit = ordenVoor(_original, start ?? current,
         shuffle: shuffle, reedsGespeeld: prefix, gewicht: _gewichtVanNummer);
     _order = uit.order;
@@ -3684,8 +3709,22 @@ class PlayerStore extends ChangeNotifier
     bool isWeg(String? pad) => pad != null && pad.isNotEmpty && weg.contains(sleutelVoor(pad));
 
     if (isWeg(current?.path)) {
-      if (hasNext) {
+      // Een speaker kiest zelf zijn volgende nummer; de speler hier heeft het bestand dan niet open.
+      final plek = _bijSpeaker != null
+          ? null
+          : radioMode
+              ? plekNaWeghalen(_radio.length, _radioIndex, (i) => !isWeg(_radio[i].local?.path))
+              : plekNaWeghalen(_order.length, _index, (i) => !isWeg(_order[i].path),
+              rondAf: repeat == RepeatMode.all);
+      if (_bijSpeaker != null && hasNext) {
         await next();
+      } else if (plek != null && radioMode) {
+        _wilVerder = false;
+        _radioIndex = plek;
+        await _openRadioCurrent();
+      } else if (plek != null) {
+        _index = plek;
+        await _openCurrent();
       } else {
         // Niets meer om naar door te gaan: stoppen, en het bestand loslaten. In een radio niet op -1:
         // dan vond de droogtak hieronder het spelende nummer niet terug, zette `clamp` de index op 0
