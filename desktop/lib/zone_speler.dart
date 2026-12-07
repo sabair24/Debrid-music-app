@@ -764,7 +764,9 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   Future<void> speelNuMetRest(Track t) {
     final id = idVan(t);
     if (id == null) return _meld('Dit nummer kan niet mee: het staat niet in je bibliotheek op de pc.');
-    return _stuur('nu', {'id': id});
+    // Niet 'id': dat is het opdracht-id waarmee stuurNaarZone een dubbel herkent, en dat schreef over het nummer heen
+    // (controle 06-12-2026: "Speel nu" in een zone speelde niets).
+    return _stuur('nu', {'trackId': id});
   }
 
   /// Een radio starten in deze zone, rond [artiest] met [zaad] (of het nummer [titel]) eerst.

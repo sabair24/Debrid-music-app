@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:debridmusic/cloud/catalog_mirror.dart';
 import 'package:debridmusic/cloud/firestore.dart';
+import 'package:debridmusic/cloud/queue_store.dart';
 import 'package:debridmusic/lan/catalog.dart';
 import 'package:debridmusic/lan/client.dart';
 import 'package:debridmusic/library.dart';
@@ -115,6 +116,46 @@ void main() {
           '${a.title} · ${a.artist} · ${a.edition ?? '-'} · '
               '${a.tracks.map((t) => '${t.trackNo} ${t.title}').join('|')}'
       ];
+
+  // Controle 06-12-2026: een Firestore draagt één sleutel, en Firebase-sleutels verlopen na ongeveer een uur. De spiegel en
+  // de wachtrij hielden er één vast tot de app herstartte, dus na een uur faalden ze stil.
+  group('na een uur een nieuwe sleutel', () {
+    test('de spiegel vraagt per handeling een verse Firestore', () async {
+      final oud = FakeDb(), vers = FakeDb();
+      var keer = 0;
+      final m = CatalogMirror(vers: () async => keer++ == 0 ? oud : vers, uid: 'u');
+      expect(await m.publish(catalog.snapshot()), isTrue);
+      expect(oud.writes, greaterThan(0));
+      final leesVoor = oud.reads;
+      expect(await m.fetch(), isNull, reason: 'de verse (lege) databank, niet de oude sleutel');
+      expect(vers.reads, greaterThan(0));
+      expect(oud.reads, leesVoor);
+    });
+
+    test('de wachtrij ook', () async {
+      final oud = FakeDb(), vers = FakeDb();
+      var keer = 0;
+      final q = FirestoreQueue(vers: () async => keer++ == 0 ? oud : vers, uid: 'u');
+      await q.list();
+      await q.list();
+      expect((oud.reads, vers.reads), (1, 1));
+    });
+
+    test('de app bouwt ze met cloud.db, niet met één vaste Firestore', () {
+      final m = File('lib/main.dart').readAsStringSync();
+      expect(m, isNot(contains('FirestoreQueue(db:')));
+      expect(m, isNot(contains('CatalogMirror(db:')));
+      expect('FirestoreQueue(vers: cloud.db, uid: cloud.uid)'.allMatches(m).length, 2);
+      expect('CatalogMirror(vers: cloud.db, uid: cloud.uid)'.allMatches(m).length, 2);
+    });
+
+    test('uitgelogd intussen: een fout, geen verzoek met een lege sleutel', () async {
+      final q = FirestoreQueue(vers: () async => null, uid: 'u');
+      await expectLater(q.list(), throwsStateError);
+      final m = CatalogMirror(vers: () async => null, uid: 'u');
+      expect(await m.publish(catalog.snapshot()), isFalse, reason: 'publish gooit nooit');
+    });
+  });
 
   test('dataverbruik: wie deze kopie al heeft, leest alleen het merkteken (één document, geen stukken)', () async {
     await mirror().publish(catalog.snapshot());

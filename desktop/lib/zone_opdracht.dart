@@ -208,7 +208,7 @@ class ZoneUitvoerder {
             await rij.playQueue(r.rij, r.plek);
           }
         case 'nu':
-          final t = nummer('${op['id'] ?? ''}');
+          final t = nummer('${op['trackId'] ?? ''}');
           if (t == null) {
             fout = 'Dat nummer staat hier niet in de bibliotheek';
           } else {

@@ -24,9 +24,20 @@ import 'firestore.dart';
 const int kCatalogChunkChars = 300 * 1024;
 
 class CatalogMirror {
-  CatalogMirror({required this.db, required this.uid});
+  /// Een vaste [Firestore] (toetsen), of [vers]: per handeling een met een sleutel die nú geldt. Firebase-sleutels
+  /// verlopen na ongeveer een uur; met één vaste viel dit na een uur stil uit tot de app herstartte (controle 06-12-2026).
+  CatalogMirror({Firestore? db, Future<Firestore?> Function()? vers, required this.uid})
+      : _vast = db,
+        _vers = vers;
 
-  final Firestore db;
+  final Firestore? _vast;
+  final Future<Firestore?> Function()? _vers;
+
+  Future<Firestore> _db() async {
+    final d = _vers == null ? _vast : await _vers();
+    if (d == null) throw StateError('niet (meer) ingelogd bij de cloud');
+    return d;
+  }
   final String uid;
 
   String get _meta => 'users/$uid/catalog/meta';
@@ -43,6 +54,7 @@ class CatalogMirror {
   Future<bool> publish(CatalogSnapshot snapshot) async {
     try {
       if (_lastEtag == snapshot.etag) return false;
+      final db = await _db();
 
       // Ask before writing. On a fresh start this PC has no _lastEtag but the cloud may already
       // hold this exact catalogue — from the previous run, or from a second machine.
@@ -94,6 +106,7 @@ class CatalogMirror {
   /// de catalogus — elke vijftien seconden. Zonder [behalve] waren dat telkens alle stukken, ingepakt ongeveer een halve
   /// megabyte: zo'n 120 MB per uur op precies de plek waar de pc onbereikbaar is (de sportschool, mobiele data).
   Future<MirroredCatalog?> fetch({String? behalve}) async {
+    final db = await _db();
     final meta = await db.get(_meta);
     if (meta == null) return null;
     if (behalve != null && behalve.isNotEmpty && (meta.data['etag'] ?? '').toString() == behalve) return null;

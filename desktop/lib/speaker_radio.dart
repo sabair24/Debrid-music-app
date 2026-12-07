@@ -108,12 +108,17 @@ class SpeakerRadio extends ChangeNotifier implements Radiospeler {
     _index = start.clamp(0, speelbaar.isEmpty ? 0 : speelbaar.length - 1);
     _wilVerder = false;
     _weg = false;
-    _sub ??= cast.radioGebeurtenis.where((e) => e.id == speaker).listen(_opGebeurtenis);
-    if (speelbaar.isEmpty) {
-      notifyListeners();
-      return;
+    // Pas luisteren nádat de nieuwe rij speelt: [CastManager.play] sluit eerst de oude sessie op deze speaker, en die
+    // meldt (synchroon) "weg". Dat gaat over de vorige radio, niet over deze; ermee geabonneerd hoorde deze radio zijn
+    // eigen einde en ging alles wat hij daarna aanvulde nergens heen (controle 06-12-2026).
+    // Niet wachten op cancel(): bij een broadcast-stroom stopt het luisteren meteen, en de teruggegeven future voltooit in
+    // de root-zone (een toets met fake_async wacht daar eeuwig op). Net als in [verlaatRadio].
+    unawaited(_sub?.cancel());
+    _sub = null;
+    if (speelbaar.isNotEmpty) {
+      await cast.play(speaker, [for (final it in speelbaar) _id[it]!], _index, alsZone: true, radio: naam());
     }
-    await cast.play(speaker, [for (final it in speelbaar) _id[it]!], _index, alsZone: true, radio: naam());
+    _sub ??= cast.radioGebeurtenis.where((e) => e.id == speaker).listen(_opGebeurtenis);
     notifyListeners();
   }
 

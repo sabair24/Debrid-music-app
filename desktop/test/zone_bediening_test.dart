@@ -365,10 +365,17 @@ void main() {
         {'cmd': 'speel', 'ids': ['Nummer a', 'Nummer c'], 'plek': 1},
         {'cmd': 'speel', 'ids': ['Nummer a', 'Nummer c'], 'plek': 0, 'shuffle': true},
         {'cmd': 'hierna', 'ids': ['Nummer c']},
-        {'cmd': 'nu', 'id': 'Nummer a'},
+        {'cmd': 'nu', 'trackId': 'Nummer a'},
       ]);
       expect(z.speelFout, 'THUIS is niet bereikbaar');
       z.dispose();
+    });
+
+    // Controle 06-12-2026: 'id' is het opdracht-id (stuurNaarZone schrijft het over); het nummer reist als 'trackId'.
+    test('"Speel nu" naar een speaker leest het nummer uit trackId, niet uit het opdracht-id', () {
+      final s = File('lib/lan/server.dart').readAsStringSync();
+      expect(s, contains(r"await cast.speelNu(speaker, '${op['trackId'] ?? ''}');"));
+      expect(s, isNot(contains(r"cast.speelNu(speaker, '${op['id']")));
     });
 
     test('een opdracht die niet aankomt, staat op het scherm', () async {
@@ -448,7 +455,7 @@ void main() {
         {'id': '10', 'cmd': 'speel', 'ids': ['a', 'c'], 'plek': 0, 'shuffle': true},
         {'id': '11', 'cmd': 'hierna', 'ids': ['c']},
         {'id': '12', 'cmd': 'achteraan', 'ids': ['a']},
-        {'id': '13', 'cmd': 'nu', 'id': 'c'},
+        {'id': '13', 'cmd': 'nu', 'trackId': 'c'},
         {'id': '14', 'cmd': 'radio', 'artiest': 'La Bouche', 'zaad': 'a'},
       ]) {
         await u.voerUit(op);

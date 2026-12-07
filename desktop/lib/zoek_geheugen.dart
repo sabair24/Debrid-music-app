@@ -118,14 +118,28 @@ class ZoekGeheugen {
   static int gen = 0;
 
   /// Een nieuwe zoekopdracht: geef het volgnummer terug waarmee zijn uitkomsten getoetst worden.
-  static int nieuweRonde() => ++gen;
+  static int nieuweRonde({String? soort}) {
+    final r = ++gen;
+    if (soort != null) _laatstePerSoort[soort] = r;
+    return r;
+  }
 
   /// Hoort een uitkomst met dit volgnummer nog bij de laatste vraag?
   static bool geldig(int ronde) => ronde == gen;
 
+  /// De laatste ronde per soort zoekopdracht (bladeren, direct, TIDAL).
+  static final Map<String, int> _laatstePerSoort = {};
+
+  /// Is [ronde] de laatste van zijn [soort]? Dan zet hij zijn bezig-vlag terug, ook als een andere soort intussen zocht.
+  ///
+  /// [geldig] is daar te streng voor: zoeken op een ander tabblad maakte deze ronde ongeldig, en dan bleef zijn vlag
+  /// voorgoed aan — de Zoek-knop grijs, het draaiwiel draaiend (controle 06-12-2026).
+  static bool laatsteVanSoort(String soort, int ronde) => _laatstePerSoort[soort] == ronde;
+
   /// Alles terug naar leeg. Alleen voor toetsen — de app doet dit nooit, want een leeg geheugen is
   /// precies wat er niet moet gebeuren.
   static void wis() {
+    _laatstePerSoort.clear();
     tab = ZoekTab.bladeren;
     vraag = '';
     artiesten = const [];

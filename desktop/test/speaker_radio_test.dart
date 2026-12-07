@@ -281,6 +281,29 @@ void main() {
     });
   });
 
+  // Controle 06-12-2026: het sluiten van de oude sessie meldde "weg", en de radio hoorde dat als zijn eigen einde: hij
+  // zei zijn abonnement op vóór de nieuwe rij speelde, en wat de radio daarna aanvulde ging nergens heen.
+  test('een tweede radio op dezelfde speaker blijft aan: wat erbij komt, komt op de speaker', () {
+    fakeAsync((fa) {
+      final m = maak(fa);
+      unawaited(m.uit.playRadio([item(ids[0])]));
+      fa.elapse(const Duration(seconds: 2));
+      unawaited(m.uit.playRadio([item(ids[1])]));
+      fa.elapse(const Duration(seconds: 2));
+      expect(m.sonos.opdrachten.last, 'open ${titel(ids[1])}');
+      expect(m.einde, isEmpty, reason: 'de oude sessie sluiten is niet het einde van deze radio');
+      expect(m.uit.playing, isTrue);
+      final c = item(ids[2]);
+      m.uit.voegToeAanRadio([c]);
+      fa.flushMicrotasks();
+      expect(m.uit.radioQueue.length, 2, reason: 'de aanvulling hoort bij de nieuwe radio');
+      expect(identical(m.uit.radioQueue[1], c), isTrue);
+      expect(m.cast.rijVan(_move.id)?.rij, hasLength(2), reason: 'en staat ook in de rij van de speaker');
+      m.cast.dispose();
+      fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
   test('begint de radio zonder iets speelbaars, dan start het eerste dat landt de speaker', () {
     fakeAsync((fa) {
       final m = maak(fa);
