@@ -170,6 +170,18 @@ void main() {
     });
   });
 
+  // Controle 06-12-2026: _haal loopt synchroon tot de eerste await, dus binnen de startlus van _pas. Riep de past-niet-tak
+  // daar _pas zelf aan, dan startte die geneste ronde plekken die de buitenste lus daarna nóg eens startte: hetzelfde
+  // nummer twee keer gehaald.
+  test('wat bij het halen niet past, plant de volgende ronde in in plaats van midden in de lus', () {
+    final r = File('lib/radio.dart').readAsStringSync().replaceAll('\r\n', '\n');
+    final begin = r.indexOf('  Future<void> _haal(int sessie, Radioplek p) async {');
+    expect(begin, isNonNegative);
+    final tak = r.substring(begin, r.indexOf('    final keur = _keur;', begin));
+    expect(tak, contains('_pasStraks(sessie);'));
+    expect(tak, isNot(contains('      _pas(sessie);')));
+  });
+
   test('aangesloten: twee paar knoppen in Nu speelt, en de radio kent het oordeel', () {
     final m = File('lib/main.dart').readAsStringSync();
     final knop = m.substring(m.indexOf('class _RadioOordeel extends StatelessWidget {'));

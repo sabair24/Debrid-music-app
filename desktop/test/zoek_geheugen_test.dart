@@ -15,6 +15,8 @@
 /// resultaat oplevert.
 library;
 
+import 'dart:io';
+
 import 'package:debridmusic/quality.dart';
 import 'package:debridmusic/soulseek.dart';
 import 'package:debridmusic/zoek_geheugen.dart';
@@ -100,6 +102,31 @@ void main() {
       final na = ZoekGeheugen.nieuweRonde();
       expect(na, greaterThan(oud));
       expect(ZoekGeheugen.geldig(oud), isFalse);
+    });
+
+    // Controle 06-12-2026: zoeken op een ander tabblad maakte de vorige ronde ongeldig, en alleen een geldige ronde zette
+    // zijn bezig-vlag terug. Die bleef dan voorgoed aan: de Zoek-knop grijs, het draaiwiel bleef draaien.
+    test('een andere soort zoekopdracht neemt de bezig-vlag niet over', () {
+      final bladeren = ZoekGeheugen.nieuweRonde(soort: 'bladeren');
+      final direct = ZoekGeheugen.nieuweRonde(soort: 'direct');
+      expect(ZoekGeheugen.geldig(bladeren), isFalse, reason: 'zijn resultaten landen niet meer');
+      expect(ZoekGeheugen.laatsteVanSoort('bladeren', bladeren), isTrue, reason: 'maar zijn vlag mag hij terugzetten');
+      expect(ZoekGeheugen.laatsteVanSoort('direct', direct), isTrue);
+      final weerBladeren = ZoekGeheugen.nieuweRonde(soort: 'bladeren');
+      expect(ZoekGeheugen.laatsteVanSoort('bladeren', bladeren), isFalse, reason: 'een nieuwere van dezelfde soort loopt');
+      expect(ZoekGeheugen.laatsteVanSoort('bladeren', weerBladeren), isTrue);
+      expect(ZoekGeheugen.laatsteVanSoort('tidal', bladeren), isFalse);
+    });
+
+    test('elke zoekfunctie zet zijn vlag terug als laatste van zijn soort', () {
+      final m = File('lib/main.dart').readAsStringSync();
+      for (final (soort, vlag) in [('tidal', '_tidalBusy'), ('bladeren', '_browseBusy'), ('direct', '_busy')]) {
+        expect(m, contains("ZoekGeheugen.nieuweRonde(soort: '$soort')"));
+        expect(m, contains("if (ZoekGeheugen.laatsteVanSoort('$soort', gen) && mounted) setState(() => $vlag = false);"));
+      }
+      expect(m, isNot(contains('if (geldig() && mounted) setState(() => _slskBusy = false);')));
+      expect("laatsteVanSoort('direct', gen) && mounted) setState(() => _slskBusy = false);".allMatches(m).length, 2,
+          reason: 'het Soulseek-draaiwiel stopt bij een uitkomst die niet meer landt, en bij een fout');
     });
 
     test('nul is geen geldige ronde zodra er gezocht is', () {

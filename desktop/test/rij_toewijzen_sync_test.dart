@@ -222,6 +222,20 @@ void main() {
     expect(res.statusCode, 200, reason: res.body);
   });
 
+  // Controle 06-12-2026: een correctie uit een voorstel (genre, jaar, artiest) komt van een toestel ook zonder albumId,
+  // en kreeg daardoor altijd "Dat album staat hier niet (meer)" — de correctie slaagde nooit.
+  test('ook "gegevens" hangt aan nummers en niet aan een album: geen 404', () async {
+    final voor = await catalogus();
+    final res = await bewerk({
+      'op': 'gegevens',
+      'trackIds': [voor.tracks.first.id],
+      'veld': 'genre',
+      'naar': 'Funk',
+    });
+    expect(res.statusCode, 200, reason: res.body);
+    expect((jsonDecode(res.body) as Map)['ok'], isTrue, reason: res.body);
+  });
+
   test('en een onbekend nummer levert een nette weigering, geen stilte', () async {
     final res = await bewerk({
       'op': 'assignRows',

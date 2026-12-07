@@ -753,7 +753,7 @@ class LanServer {
             final ids = [for (final x in (op['ids'] as List? ?? const [])) '$x'];
             await cast.voegToe(speaker, ids, hierna: cmd == 'hierna');
           case 'nu':
-            await cast.speelNu(speaker, '${op['id'] ?? ''}');
+            await cast.speelNu(speaker, '${op['trackId'] ?? ''}');
           case 'radio':
             final f = bijSpeakerRadio;
             if (f == null) return (status: 409, antwoord: {'error': 'De pc kan nu geen radio starten.'});
@@ -3920,6 +3920,8 @@ class LanServer {
         op != 'albumArtRoles' &&
         op != 'renumber' &&
         op != 'assignRows' &&
+        // Een correctie uit een voorstel hangt aan nummers; een toestel stuurt er geen album bij (controle 06-12-2026).
+        op != 'gegevens' &&
         album == null) {
       // The client is looking at a catalogue this PC has moved on from — say so, rather than
       // silently editing the wrong record.

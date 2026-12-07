@@ -82,4 +82,21 @@ void main() {
     expect(bouw.substring(0, kijk), isNot(contains('_officialVraag')),
         reason: '`context.read` in build gooit een fout in een debugbouw; vandaar _vraagMet(lib)');
   });
+
+  // Controle 06-12-2026: na het wachten keek _loadOfficial alleen of de pagina er nog was. Een traag antwoord voor de
+  // vorige persing werd dan bewaard én overgenomen — en _adoptFacts stempelde het als antwoord op de nieuwe vraag, dus
+  // "Tags gelijktrekken" schreef de persing die je net vervangen had.
+  test('een antwoord op een oude vraag wordt niet bewaard en niet overgenomen', () {
+    final b = _bron();
+    final begin = b.indexOf('Future<void> _loadOfficial(');
+    expect(begin, isNonNegative);
+    final lijf = b.substring(begin, b.indexOf('\n  }\n', begin));
+    final wacht = lijf.indexOf('await resolveAlbumFacts(');
+    final toets = lijf.indexOf('if (!mounted || _officialVraag != want) return;', wacht);
+    expect(toets, greaterThan(wacht), reason: 'na het wachten opnieuw kijken of dit nog de vraag is');
+    expect(toets, lessThan(lijf.indexOf('lib.facts.put(fresh')), reason: 'vóór het bewaren');
+    expect(toets, lessThan(lijf.indexOf('_adoptFacts(fresh)')), reason: 'en vóór het overnemen');
+    expect(lijf, contains('if (mounted && _officialVraag == want) setState(() => _officialBusy = false);'),
+        reason: 'een oud "niets" zet de draaier van de nieuwe vraag niet uit');
+  });
 }

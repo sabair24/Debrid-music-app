@@ -229,6 +229,7 @@ import 'tidal_beter.dart';
 import 'studio_op_tidal.dart';
 import 'blijvende_jacht.dart';
 import 'dubbel_opruimer.dart';
+import 'een_voor_een.dart';
 import 'torrent_beter.dart';
 import 'vinyl.dart' show isVinylRip;
 import 'vinyl_bestaan.dart'
@@ -3210,9 +3211,10 @@ Future<void> main([List<String> args = const []]) async {
       manager.requestedBy = deviceName();
       void refreshQueue() {
         unawaited(cloud.db().then((db) {
-          manager.queue = db == null ? null : FirestoreQueue(db: db, uid: cloud.uid);
+          // Met cloud.db en niet met deze ene db: die sleutel verloopt na een uur ([FirestoreQueue]).
+          manager.queue = db == null ? null : FirestoreQueue(vers: cloud.db, uid: cloud.uid);
           // The same account also holds the catalogue copy this device falls back on.
-          session.mirror = db == null ? null : CatalogMirror(db: db, uid: cloud.uid);
+          session.mirror = db == null ? null : CatalogMirror(vers: cloud.db, uid: cloud.uid);
         }).catchError((Object _) {
           // No queue is a worse experience than a queue, but not worth failing a start over: an
           // unreachable PC then simply reports the failure it always did.
@@ -4039,7 +4041,7 @@ Future<void> publishAsOwner(CloudSession cloud, AppSettings settings, LanSharing
   if (db != null && server != null) {
     _worker?.stop();
     _worker = QueueWorker(
-      backend: FirestoreQueue(db: db, uid: cloud.uid),
+      backend: FirestoreQueue(vers: cloud.db, uid: cloud.uid),
       server: server,
       downloads: downloads,
       workerId: settings.serverId,
@@ -4049,7 +4051,7 @@ Future<void> publishAsOwner(CloudSession cloud, AppSettings settings, LanSharing
     // catalogue's own fingerprint, so an unchanged library costs one read and no writes — and
     // enriching a cover, which changes no byte of that catalogue, costs nothing at all.
     _mirrorTimer?.cancel();
-    final mirror = CatalogMirror(db: db, uid: cloud.uid);
+    final mirror = CatalogMirror(vers: cloud.db, uid: cloud.uid);
     Future<void> publish() async {
       if (library.tracks.isEmpty) return; // never publish an empty library over a good one
       await mirror.publish(server.catalog.snapshot());
@@ -9495,9 +9497,13 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
             pinned: pinned,
           );
     if (fresh == null) {
-      if (mounted) setState(() => _officialBusy = false);
+      if (mounted && _officialVraag == want) setState(() => _officialBusy = false);
       return;
     }
+    // Is dit nog de vraag? Intussen kan er een andere persing vastgezet zijn. Een traag antwoord voor de vorige werd
+    // anders bewaard en overgenomen, en [_adoptFacts] stempelde het als antwoord op de nieuwe vraag: "Tags
+    // gelijktrekken" schreef dan de persing die je net vervangen had (controle 06-12-2026).
+    if (!mounted || _officialVraag != want) return;
 
     // Kept even when it found nothing — an empty answer carries a failedMs, and remembering a "no"
     // for a day is what stops the six-request chain being paid again at every open.
@@ -9847,25 +9853,16 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
     // nog aan deze pagina — zie [DownloadManager.zoekEnHaal]. Het zoeken zelf blijft één voor één,
     // net als hiervoor: tien zoekopdrachten tegelijk naar Soulseek is een zoekstorm, en daar wordt een
     // account voor geblokkeerd. De albumbrede zoektocht doet het meeste werk en loopt maar één keer.
-    var vorige = Future<void>.value();
+    // Via [EenVoorEen]: loopt een nummer al, dan zoekt zoekEnHaal niet, en dan moet zijn beurt toch vrijkomen.
+    final rij = EenVoorEen();
     final uitkomsten = <Future<ZoekUitkomst>>[];
     for (final s in wanted) {
-      final mijnBeurt = vorige;
-      final klaar = Completer<void>();
-      vorige = klaar.future;
-      uitkomsten.add(dm
-          .zoekEnHaal(
+      uitkomsten.add(rij
+          .zet<ZoekUitkomst, List<SoulseekFile>>((inBeurt) => dm.zoekEnHaal(
               naam: s.title,
               key: _jobKey(s.index),
               authority: _authorityFor(s),
-              zoek: () async {
-                await mijnBeurt;
-                try {
-                  return await _candidatesFor(s, soulseek);
-                } finally {
-                  klaar.complete();
-                }
-              })
+              zoek: () => inBeurt(() => _candidatesFor(s, soulseek))))
           .catchError((_) => ZoekUitkomst.geenBron));
     }
     final alle = await Future.wait(uitkomsten);
@@ -32352,7 +32349,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
     final tidal = context.read<TidalService>();
     final viaTidaler = _tidalerZoekt;
     if (!viaTidaler && !tidal.connected) return;
-    final gen = ZoekGeheugen.nieuweRonde();
+    final gen = ZoekGeheugen.nieuweRonde(soort: 'tidal');
     bool geldig() => ZoekGeheugen.geldig(gen);
     setState(() {
       _tidalBusy = true;
@@ -32392,7 +32389,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
       ZoekGeheugen.status = _status;
       if (mounted) setState(() {});
     } finally {
-      if (geldig() && mounted) setState(() => _tidalBusy = false);
+      if (ZoekGeheugen.laatsteVanSoort('tidal', gen) && mounted) setState(() => _tidalBusy = false);
     }
   }
 
@@ -32751,7 +32748,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
 
   Future<void> _searchBrowse(String q) async {
     // Zelfde volgnummer als bij direct zoeken — één zoekveld, één lopende vraag. Zie [ZoekGeheugen].
-    final gen = ZoekGeheugen.nieuweRonde();
+    final gen = ZoekGeheugen.nieuweRonde(soort: 'bladeren');
     bool geldig() => ZoekGeheugen.geldig(gen);
     setState(() {
       _browseBusy = true;
@@ -32805,7 +32802,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
       ZoekGeheugen.status = _status;
       if (mounted) setState(() {});
     } finally {
-      if (geldig() && mounted) setState(() => _browseBusy = false);
+      if (ZoekGeheugen.laatsteVanSoort('bladeren', gen) && mounted) setState(() => _browseBusy = false);
     }
   }
 
@@ -32823,7 +32820,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
     // Het volgnummer staat in [ZoekGeheugen] en niet meer hier. Dat is een reparatie op zichzelf:
     // als veld van dit scherm begon het bij elke sectiewissel weer bij nul, en dan werd een oudere,
     // nog lopende zoekopdracht per ongeluk weer geldig verklaard.
-    final gen = ZoekGeheugen.nieuweRonde();
+    final gen = ZoekGeheugen.nieuweRonde(soort: 'direct');
     // ALLEEN over de vraag, niet meer over het scherm. Wie wegloopt naar de speler terwijl Soulseek
     // nog bezig is, kwam vroeger terug bij een leeg scherm: de resultaten kwamen wél binnen, maar
     // `mounted` was onwaar en er was niemand meer die ze aannam. Nu worden ze altijd bewaard en
@@ -32859,11 +32856,15 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
         ZoekGeheugen.slsk = p;
         if (mounted && _slskRem.mag()) setState(() => _slsk = p);
       }).then((r) {
-        if (!geldig()) return;
+        if (!geldig()) {
+          // Een andere soort zocht intussen: de uitkomst landt niet, maar het draaiwiel moet wel stoppen.
+          if (ZoekGeheugen.laatsteVanSoort('direct', gen) && mounted) setState(() => _slskBusy = false);
+          return;
+        }
         ZoekGeheugen.slsk = r;
         if (mounted) setState(() { _slsk = r; _slskBusy = false; });
       }).catchError((_) {
-        if (geldig() && mounted) setState(() => _slskBusy = false);
+        if (ZoekGeheugen.laatsteVanSoort('direct', gen) && mounted) setState(() => _slskBusy = false);
       });
     }
     try {
@@ -32883,7 +32884,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
       ZoekGeheugen.status = 'Torrent-zoeken mislukt: $e';
       if (mounted) setState(() => _status = ZoekGeheugen.status);
     } finally {
-      if (geldig() && mounted) setState(() => _busy = false);
+      if (ZoekGeheugen.laatsteVanSoort('direct', gen) && mounted) setState(() => _busy = false);
     }
   }
 

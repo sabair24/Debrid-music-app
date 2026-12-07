@@ -1945,7 +1945,9 @@ class RadioBesturing extends ChangeNotifier {
       p.weer = Weerreden.sfeer;
       _spoor?.call('radio-sfeer: niet gehaald — past niet in deze radio: ${p.artiest} — ${p.titel}');
       notifyListeners();
-      _pas(sessie);
+      // Straks, niet nu: tot hier loopt _haal nog synchroon binnen de startlus van [_pas]. Een geneste _pas startte
+      // plekken die die lus daarna nog eens startte — hetzelfde nummer twee keer gehaald (controle 06-12-2026).
+      _pasStraks(sessie);
       return;
     }
     final keur = _keur;

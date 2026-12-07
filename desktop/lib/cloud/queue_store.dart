@@ -8,16 +8,27 @@ import 'firestore.dart';
 import 'queue.dart';
 
 class FirestoreQueue implements QueueBackend {
-  FirestoreQueue({required this.db, required this.uid});
+  /// Een vaste [Firestore] (toetsen), of [vers]: per handeling een met een sleutel die nú geldt. Firebase-sleutels
+  /// verlopen na ongeveer een uur; met één vaste viel dit na een uur stil uit tot de app herstartte (controle 06-12-2026).
+  FirestoreQueue({Firestore? db, Future<Firestore?> Function()? vers, required this.uid})
+      : _vast = db,
+        _vers = vers;
 
-  final Firestore db;
+  final Firestore? _vast;
+  final Future<Firestore?> Function()? _vers;
+
+  Future<Firestore> _db() async {
+    final d = _vers == null ? _vast : await _vers();
+    if (d == null) throw StateError('niet (meer) ingelogd bij de cloud');
+    return d;
+  }
   final String uid;
 
   String get _collection => 'users/$uid/queue';
 
   @override
   Future<List<QueueItem>> list() async {
-    final docs = await db.list(_collection);
+    final docs = await (await _db()).list(_collection);
     final items = <QueueItem>[];
     for (final d in docs) {
       final item = QueueItem.fromFields(d.id, d.data);
@@ -30,17 +41,17 @@ class FirestoreQueue implements QueueBackend {
 
   @override
   Future<QueueItem?> get(String id) async {
-    final doc = await db.get('$_collection/$id');
+    final doc = await (await _db()).get('$_collection/$id');
     return doc == null ? null : QueueItem.fromFields(doc.id, doc.data);
   }
 
   @override
-  Future<void> put(QueueItem item) => db.set('$_collection/${item.id}', item.toFields());
+  Future<void> put(QueueItem item) async => (await _db()).set('$_collection/${item.id}', item.toFields());
 
   @override
-  Future<void> patch(String id, Map<String, dynamic> fields) =>
-      db.set('$_collection/$id', fields);
+  Future<void> patch(String id, Map<String, dynamic> fields) async =>
+      (await _db()).set('$_collection/$id', fields);
 
   @override
-  Future<void> remove(String id) => db.delete('$_collection/$id');
+  Future<void> remove(String id) async => (await _db()).delete('$_collection/$id');
 }
