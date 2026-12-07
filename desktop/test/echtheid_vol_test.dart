@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:debridmusic/echtheid.dart';
+import 'package:debridmusic/echtheid_meter.dart';
 import 'package:debridmusic/keuring.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -197,5 +198,18 @@ void main() {
       expect(lib, contains('o.band == Bandbreedte.afgekapt || o.band == Bandbreedte.vermoedelijk'),
           reason: 'vermoedelijk staat wel op het Kwaliteit-scherm, om zelf te kiezen');
     });
+  });
+
+  // Controle 06-12-2026: ffmpeg die het bestand niet kan openen (vergrendeld, schijf even weg) stopt met een fout en
+  // zonder één frame. Alleen een tijdsoverschrijding telde als mislukt; met nul frames kwam er toch een oordeel uit
+  // ("boven 22 kHz" en "kapot"), en dat werd onthouden. Een programma dat meteen met een fout stopt, speelt dat na.
+  test('een meting zonder één frame is geen oordeel (geen "kapot" voor een vergrendeld bestand)', () async {
+    final o = await meetHeelBestand(
+        exe: Platform.isWindows ? 'where' : 'false',
+        pad: '${Directory.systemTemp.path}${Platform.pathSeparator}bestaat_niet_96k.flac',
+        kopSampleRate: 96000,
+        kopBits: 24,
+        duurSeconden: 200);
+    expect(o, isNull, reason: 'niets gemeten is niets weten');
   });
 }

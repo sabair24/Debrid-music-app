@@ -12,6 +12,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -70,6 +71,23 @@ void main() {
       DeezerBaan.haal('https://api.deezer.com/genre', client: klant),
       throwsA(isA<DeezerFout>()),
     );
+  });
+
+  // Controle 06-12-2026: de hoezen moeten "Deezer faalde" van "Deezer kent het niet" kunnen onderscheiden.
+  test('elke fout telt mee in DeezerBaan.fouten, een gewoon antwoord niet', () async {
+    Future<void> probeer(http.Client klant) async {
+      try {
+        await DeezerBaan.haal('https://api.deezer.com/search/album?q=x', client: klant);
+      } on DeezerFout {/* verwacht */}
+    }
+
+    final voor = DeezerBaan.fouten;
+    await probeer(MockClient((_) async => throw const SocketException('geen verbinding (toets)')));
+    expect(DeezerBaan.fouten, voor + 1, reason: 'geen verbinding');
+    await probeer(MockClient((_) async => http.Response('{"error":{"message":"Quota limit exceeded","code":4}}', 200)));
+    expect(DeezerBaan.fouten, voor + 2, reason: 'de weigering die als 200 binnenkomt');
+    await probeer(MockClient((_) async => http.Response('{"data":[]}', 200)));
+    expect(DeezerBaan.fouten, voor + 2, reason: 'niets gevonden is geen fout');
   });
 
   test('de verzoeken houden afstand van elkaar', () async {

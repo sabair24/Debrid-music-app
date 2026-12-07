@@ -43,6 +43,21 @@ void main() {
     expect(library.albums.single.title, 'Dummy');
   });
 
+  // Controle 06-12-2026 (kritiek): "Opnieuw scannen" met een pad dat niet bestaat — een tikfout, of een losgekoppelde
+  // schijf — gaf nul rijen, en de scan nam dat aan als een lege map: bibliotheek leeg, versieregister opgeruimd.
+  test('een muziekmap die er niet is, is een fout en geen lege map: de bibliotheek blijft', () async {
+    final library = LibraryStore()..rootPath = root.path;
+    await library.scan();
+    expect(library.tracks, hasLength(2));
+    library.rootPath = '${root.path}${Platform.pathSeparator}bestaat-niet';
+    await library.scan();
+    expect(library.tracks, hasLength(2), reason: 'een schijf die even weg is, wist je bibliotheek niet');
+    expect(library.scanning, isFalse);
+    library.rootPath = root.path;
+    await library.scan();
+    expect(library.tracks, hasLength(2), reason: 'en daarna gewoon verder');
+  });
+
   test('and reads the format details the cast path depends on', () async {
     final library = LibraryStore()..rootPath = root.path;
     library.addListener(() {});

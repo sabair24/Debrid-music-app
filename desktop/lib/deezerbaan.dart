@@ -68,6 +68,10 @@ class DeezerBaan {
   static int _wachtend = 0;
   static int get wachtend => _wachtend;
 
+  /// Hoe vaak [haal] een [DeezerFout] gaf (weigering, budget, geen verbinding), sinds de start. Wie een fout inslikt,
+  /// kan zo nog zien of "niets gevonden" ook "niets gevraagd" kan zijn (de hoezen: [CoverEnricher.fetchAndCache]).
+  static int fouten = 0;
+
   /// De artiest-id's die al eens opgezocht zijn, gedeeld door alle diensten.
   ///
   /// `latestFromArtists` zoekt de id van twaalf artiesten op en `discover` doet dat daarna nog eens
@@ -127,8 +131,10 @@ class DeezerBaan {
         }
         return j;
       } on DeezerFout {
+        fouten++;
         rethrow;
       } catch (e) {
+        fouten++;
         throw DeezerFout('$e');
       } finally {
         _wachtend--;

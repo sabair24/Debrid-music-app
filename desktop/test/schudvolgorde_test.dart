@@ -9,6 +9,7 @@
 /// zonder toestel. `Random(7)` overal, zodat deze toets nooit kan flakkeren.
 library;
 
+import 'dart:io';
 import 'dart:math';
 
 import 'package:debridmusic/models.dart';
@@ -254,6 +255,37 @@ void main() {
       final uit = ordenVoor(alles, null, shuffle: true, toeval: Random(7));
       expect(uit.index, 0);
       expect(uit.order.length, 20);
+    });
+
+    // Controle 06-12-2026: wat vóór het spelende nummer in de lijst staat, heeft daarom nog niet geklonken. Tik je in een
+    // album op nummer 7 en druk je dan op shuffle, dan kwamen 1 tot 6 onder "Eerder gespeeld" en nooit meer aan de beurt.
+    test('wat vóór het spelende nummer staat maar nooit opende, is geen verleden', () {
+      final album = reeks(12);
+      // Getikt op n6, daarna n7 en n8 gehoord; n9 speelt nu.
+      final geopend = {album[6].path, album[7].path, album[8].path, album[9].path};
+      final verleden = reedsGespeeldIn(album, 9, (p) => geopend.contains(p));
+      expect(paden(verleden), paden(album.sublist(6, 9)), reason: 'alleen wat echt opende, op volgorde');
+
+      final uit = ordenVoor(album, album[9], shuffle: true, reedsGespeeld: verleden, toeval: Random(7));
+      expect(uit.index, 3, reason: 'drie nummers verleden, dan wat er klinkt');
+      expect(uit.order[uit.index].path, album[9].path);
+      final komt = paden(uit.order.skip(uit.index + 1)).toSet();
+      for (final nooit in album.take(6)) {
+        expect(komt.contains(nooit.path), isTrue, reason: '${nooit.title} klonk nooit en moet nog komen');
+      }
+      expect(paden(uit.order).toSet(), paden(album).toSet());
+    });
+
+    test('de shuffle-knop rekent het verleden zo uit', () {
+      final p = File('lib/player.dart').readAsStringSync();
+      expect(p, contains('? reedsGespeeldIn(_order, _index, _geopendDezeSessie.contains)'));
+      expect(p, isNot(contains('_order.sublist(0, _index)')));
+    });
+
+    test('verleden kan niet verder reiken dan de lijst', () {
+      final album = reeks(3);
+      expect(reedsGespeeldIn(album, 0, (_) => true), isEmpty);
+      expect(paden(reedsGespeeldIn(album, 9, (_) => true)), paden(album));
     });
   });
 

@@ -2154,6 +2154,7 @@ class CoverEnricher {
 
   /// Schrijf het briefje. [stil] voor "de bron gaf geen antwoord", anders "die kent deze plaat niet".
   Future<void> onthoudGeenAlbumInfo(String artist, String album, {bool stil = false}) async {
+    if (stil) _audioDbStil++;
     try {
       await _albumInfoDir.create(recursive: true);
       await _albumInfoMissFile(artist, album).writeAsString(stil ? 'stil' : '');
@@ -2291,12 +2292,31 @@ class CoverEnricher {
 
   File _missFile(Album a) => File('${cacheDir.path}${Platform.pathSeparator}${keyFor(a)}.none');
 
+  /// Hoe vaak TheAudioDB stil bleef (tijdslimiet, foutcode), sinds de start — voor [_bronFouten].
+  static int _audioDbStil = 0;
+
+  /// Alle bronnen van een hoes samen: hoe vaak er één niet antwoordde. Groeit dit tijdens een zoektocht, dan zegt
+  /// "niets gevonden" niets over de plaat. Gedeeld over gelijktijdige zoektochten: een fout van een ander album maakt
+  /// dit briefje hooguit korter, nooit langer.
+  static int _bronFouten() =>
+      DeezerBaan.fouten + _audioDbStil + DiscogsService.transportErrors + MusicBrainzService.transportErrors;
+
+  /// Voor toetsen: in plaats van de hele keten over het net. Zo is "niets gevonden, zonder fout" na te spelen, wat met
+  /// een echt net niet te garanderen is.
+  @visibleForTesting
+  static Future<Uint8List?> Function(String artiest, String album)? zoekVoorToets;
+
   /// Has this album been searched recently and come up empty?
+  ///
+  /// Twee soorten briefjes, zoals bij de albuminfo ([albumInfoGezochtEnLeeg]): "geen bron kent deze plaat" houdt
+  /// [_rememberMiss], "een bron bleef stil" maar [_stilKort]. Anders liet één minuut zonder internet bij de start de
+  /// hele bibliotheek twee weken zonder hoes (controle 06-12-2026).
   Future<bool> searchedAndEmpty(Album a) async {
     try {
       final f = _missFile(a);
       if (!await f.exists()) return false;
-      if (DateTime.now().difference(await f.lastModified()) <= _rememberMiss) return true;
+      final bewaar = (await f.readAsString()).trim() == 'stil' ? _stilKort : _rememberMiss;
+      if (DateTime.now().difference(await f.lastModified()) <= bewaar) return true;
       await f.delete().catchError((_) => f);
       return false;
     } catch (_) {
@@ -2308,7 +2328,8 @@ class CoverEnricher {
     // Een tegel van een naam die over meer platen verdeeld is: op naam vind je één van de twee, en dan staat op de
     // andere de verkeerde hoes ([gedeeldeNamen]). Zijn hoes komt van zijn eigen persing.
     if (a.plaat != null) return null;
-    final bytes = await _find(a.artist, a.title);
+    final foutenVoor = _bronFouten();
+    final bytes = await (zoekVoorToets ?? _find)(a.artist, a.title);
     try {
       await cacheDir.create(recursive: true);
       if (bytes != null) {
@@ -2317,8 +2338,9 @@ class CoverEnricher {
         final miss = _missFile(a);
         if (await miss.exists()) await miss.delete().catchError((_) => miss);
       } else {
-        // Nothing found. Write that down, or the next start repeats the whole chain.
-        await _missFile(a).writeAsString('');
+        // Nothing found. Write that down, or the next start repeats the whole chain. Bleef er intussen een bron stil,
+        // dan een kort briefje: dat zegt niets over de plaat ([searchedAndEmpty]).
+        await _missFile(a).writeAsString(_bronFouten() > foutenVoor ? 'stil' : '');
       }
     } catch (_) {/* a note we could not write only costs one repeated search */}
     return bytes;

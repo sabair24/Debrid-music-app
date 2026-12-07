@@ -393,7 +393,10 @@ Future<Echtheidsoordeel?> meetHeelBestand({
   });
   await klaar.timeout(const Duration(seconds: 10), onTimeout: () {});
   await err.cancel();
-  if (code == -1) return null;
+  // Niets gemeten is niets weten: ffmpeg die het bestand niet kon openen (vergrendeld, schijf even weg) stopt met een
+  // fout en zonder één frame. Met nul frames werd het anders "boven 22 kHz" én "kapot", en dat werd onthouden
+  // (controle 06-12-2026).
+  if (code == -1 || frames == 0) return null;
   md5In.close();
 
   // ── Integriteit: alleen wat bewezen is ──
