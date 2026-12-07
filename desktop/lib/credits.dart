@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
-import 'discogs.dart' show zonderDiscogsNummer;
+import 'discogs.dart' show DiscogsService, zonderDiscogsNummer;
 import 'release_format.dart';
 import 'settings.dart';
 
@@ -59,42 +59,34 @@ class CreditsService {
     final key = '${artist.toLowerCase()}|${album.toLowerCase()}|$volledigAantal';
     final hit = _cache[key];
     if (hit != null) return hit;
-    final token = settings.discogsToken.trim();
-    if (token.isEmpty) return const [];
+    if (settings.discogsToken.trim().isEmpty) return const [];
 
     try {
-      final headers = {'User-Agent': _ua, 'Authorization': 'Discogs token=$token'};
-
-      /// The strict field search misses more than you'd think — Thriller came back empty on
-      /// artist+release_title while a plain query found it at once — so fall back to that.
-      Future<List?> search(String url) async {
-        final r = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 12));
-        if (r.statusCode != 200) return null;
-        return (jsonDecode(utf8.decode(r.bodyBytes))['results'] as List?) ?? const [];
-      }
+      // Alles over de baan van DiscogsService: zelfde budget, zelfde teller, zelfde schijfcache. Eigen
+      // http.get-vragen hier zagen het budget niet (controle 06-12-2026).
+      final discogs = DiscogsService(settings);
+      final storingenVoor = DiscogsService.transportErrors;
+      // Een lege uitslag na een storing is geen antwoord: niet onthouden, anders blijft de pagina de
+      // hele sessie leeg na één wankele verbinding.
+      List<Credit> bewaar(List<Credit> c) =>
+          c.isEmpty && DiscogsService.transportErrors != storingenVoor ? c : _cache[key] = c;
 
       // Gather candidates from both searches. Not every pressing carries credits — Thriller's
       // top strict hit had none at all — so try a few and keep the first that actually does.
+      // The strict field search misses more than you'd think — Thriller came back empty on
+      // artist+release_title while a plain query found it at once — so fall back to that.
       final ids = <int>[];
-      for (final url in [
-        'https://api.discogs.com/database/search?type=release&per_page=3'
-            '&artist=${Uri.encodeComponent(artist)}&release_title=${Uri.encodeComponent(album)}',
-        'https://api.discogs.com/database/search?type=release&per_page=3'
-            '&q=${Uri.encodeComponent('$artist $album')}',
-      ]) {
-        for (final r in (await search(url)) ?? const []) {
-          final id = (r as Map)['id'];
+      for (final vrij in const [false, true]) {
+        for (final r in await discogs.zoekUitgaven(artist, album, vrij: vrij)) {
+          final id = r['id'];
           if (id is int && !ids.contains(id)) ids.add(id);
         }
       }
-      if (ids.isEmpty) return _cache[key] = const [];
+      if (ids.isEmpty) return bewaar(const []);
 
       for (final id in ids.take(4)) {
-        final r = await http
-            .get(Uri.parse('https://api.discogs.com/releases/$id'), headers: headers)
-            .timeout(const Duration(seconds: 12));
-        if (r.statusCode != 200) continue;
-        final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+        final j = await discogs.plaatMetNummers(release: id);
+        if (j == null) continue;
 
         // Is dit dezelfde plaat? De tracklijst zit al in dit antwoord, dus deze toets kost niets.
         // Dezelfde regel als overal elders — zie DiscogsService.fitsTrackCount.
@@ -118,7 +110,7 @@ class CreditsService {
         out.sort((a, b) => _rank(a.role).compareTo(_rank(b.role)));
         return _cache[key] = out;
       }
-      return _cache[key] = const [];
+      return bewaar(const []);
     } catch (_) {
       return const [];
     }

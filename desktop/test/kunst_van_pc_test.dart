@@ -1,6 +1,7 @@
 // De cd en de achterkant meteen: een toestel vraagt ze eerst aan de pc (Saber, 21-10-2026, over Azizam op de
 // gsm: "het duurde even voor ik de afbeelding van de cd zag … Ook na updates of koude start of wissel van
 // toestel moet die er direct staan").
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -112,6 +113,24 @@ void main() {
       expect(gevraagd, [true, false]);
       expect(opWifi?.disc, vol.disc);
       expect(await dienst.hasReleaseArt('Ed Sheeran', 'Azizam', expectedTracks: 1, roles: rollen), isTrue);
+    });
+
+    test('op mobiele data en de pc geeft niets (time-out): geen keten over je databundel (controle 06-12-2026)', () async {
+      DiscogsArtwork.zuinig = () => true;
+      DiscogsArtwork.vanDePc = (artist, album, {bool klein = false, String? plaat}) async => throw TimeoutException('pc');
+      final naarBuiten = <String>[];
+      final dienst = DiscogsService(AppSettings());
+      final art = await http.runWithClient(
+          // Een zelf aangewezen voorkant: dan zoekt releaseArt de digitale hoes niet apart (Deezer/TADB, "digitaal wint
+          // altijd" — ook op mobiele data, en klein). Wat er dan nog naar buiten gaat, is de keten.
+          () => dienst.releaseArt('Ed Sheeran', 'Azizam',
+              expectedTracks: 1, roles: const {'front': 'https://voorbeeld.invalid/voor.jpg'}),
+          () => MockClient((req) async {
+                naarBuiten.add(req.url.host);
+                return http.Response('', 404);
+              }));
+      expect(naarBuiten, isEmpty, reason: 'TADB, CAA en Discogs wachten op wifi');
+      expect(art, isNull, reason: 'er lag nog niets');
     });
   });
 

@@ -26,6 +26,11 @@ import 'package:flutter/foundation.dart';
 
 import 'paths.dart';
 
+/// Hoeft de kopie op het toestel niet opnieuw gelezen en overgenomen te worden? Alleen als het scherm al een kopie
+/// toont en het bestand nog precies hetzelfde is ([CatalogusKopie.merk]) als bij de vorige overname.
+bool eigenKopieOverslaan({required String? merk, required String? vorigMerk, required bool toontAlEenKopie}) =>
+    merk != null && merk == vorigMerk && toontAlEenKopie;
+
 class CatalogusKopie {
   const CatalogusKopie();
 
@@ -80,6 +85,21 @@ class CatalogusKopie {
       // Een onleesbare kopie is een lege kopie. Hij wordt bij de eerstvolgende verbinding met de pc
       // gewoon opnieuw geschreven.
       debugPrint('Catalogus op dit toestel onleesbaar: $e');
+      return null;
+    }
+  }
+
+  /// Een goedkoop merk van wat er ligt (lengte en tijdstip), zonder het te lezen. Null als er niets ligt.
+  ///
+  /// Zolang de pc onbereikbaar is, viel de sessie elke 15 s terug op deze kopie, en die werd dan telkens helemaal
+  /// gelezen en ontleed (megabytes JSON op de hoofddraad) en opnieuw overgenomen, met een melding aan het hele scherm
+  /// erbij. Met dit merk ziet de sessie dat het dezelfde kopie is als de vorige keer (controle 06-12-2026).
+  Future<String?> merk() async {
+    try {
+      final s = await _bestand.stat();
+      if (s.type == FileSystemEntityType.notFound) return null;
+      return '${s.size}|${s.modified.millisecondsSinceEpoch}';
+    } catch (_) {
       return null;
     }
   }

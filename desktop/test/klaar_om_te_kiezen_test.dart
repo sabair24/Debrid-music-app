@@ -18,6 +18,10 @@ class _Speler implements PlayerStore {
   Track? current;
   @override
   String? vergelijkBron;
+  // Het scherm luistert sinds de controle van 06-12-2026 alleen nog naar deze teller (niet naar elke
+  // positietik); noSuchMethod gaf null, en dat is geen int.
+  @override
+  int get staatVersie => 0;
   @override
   dynamic noSuchMethod(Invocation i) => null;
 }

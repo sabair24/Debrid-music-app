@@ -3320,6 +3320,9 @@ class DownloadManager extends ChangeNotifier {
           for (final live in [...job.live]) {
             live.cancel();
           }
+          // Kwam er tijdens het TIDAL-werk toch een winnaar binnen, dan bleef die in staging liggen (controle 06-12-2026).
+          final laat = winner;
+          if (laat != null) await _discardStaged(laat.path);
           return null;
         }
       }
@@ -3406,7 +3409,9 @@ class DownloadManager extends ChangeNotifier {
       }
       for (var i = 0; i < delen.length; i++) {
         if (i > 0) {
-          if (job.cancelled) return null;
+          // TIDAL leverde al (tijdens de wachtrijen van het eerste deel): geen tweede race, anders kon een kopie van een
+          // andere lengte alsnog naast of over de TIDAL-kopie geborgen worden (controle 06-12-2026).
+          if (viaTidal || job.cancelled) return null;
           job.detail = 'geen kopie van ${_mmss(officieel!)} leverde — nu een van een andere lengte';
           notifyListeners();
           _log.line('"${job.name}": geen kopie met de officiële lengte leverde — nu de andere lengtes');
@@ -6886,16 +6891,20 @@ class DownloadManager extends ChangeNotifier {
     var eersteHeeftAl = false;
     int wacht(Soortvraag v) => v.laatsteMs == 0 ? v.sindsMs : v.laatsteMs;
     for (final v in c.alle) {
-      if (!v.aanDeBeurt(nu) || lijst.van(v.pad) != null || !File(v.pad).existsSync()) continue;
+      if (!v.aanDeBeurt(nu) || lijst.van(v.pad) != null) continue;
       if (_cdjachtNietVoor.containsKey(_soortSleutel(v.pad))) continue;
       // Je vroeg zelf om vinyl voor dit nummer: die vraag zoekt al.
       if (soortvragen?.van(v.pad)?.soort == Kopiesoort.vinyl) continue;
       // Een nep-vinyl eruit gaat voor een nieuwe erbij.
       final heeftAl = _vinylNakijken.contains(_soortSleutel(v.pad));
-      if (eerste == null || heeftAl && !eersteHeeftAl || heeftAl == eersteHeeftAl && wacht(v) < wacht(eerste)) {
-        eerste = v;
-        eersteHeeftAl = heeftAl;
-      }
+      final beter =
+          eerste == null || heeftAl && !eersteHeeftAl || heeftAl == eersteHeeftAl && wacht(v) < wacht(eerste);
+      // De schijf als laatste, en alleen voor wie de huidige beste verslaat: dit draait elke minuut over alle vragen
+      // (bijna allemaal aan de beurt), en er is maar één kandidaat nodig (controle 06-12-2026). De uitkomst is dezelfde:
+      // de beste van wat bestaat.
+      if (!beter || !File(v.pad).existsSync()) continue;
+      eerste = v;
+      eersteHeeftAl = heeftAl;
     }
     if (eerste == null) return Vinylronde.niets;
     final v = eerste;

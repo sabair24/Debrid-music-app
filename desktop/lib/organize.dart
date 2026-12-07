@@ -1420,16 +1420,24 @@ Future<bool> writeTagFields(
     // The one place the format is decided, because it is also the one place undoing goes through.
     // Both writers keep the same promise: rebuild only the tag, copy every other byte, land through
     // a temporary file, and refuse rather than guess.
-    final gelukt = await Isolate.run(() => mp3
-            ? writeMp3Fields(File(path), fields)
-            : writeFlacFields(File(path), fields))
+    // De trace komt mee terug uit de isolate. Zonder hem zei elke weigering "herkende de tag niet", ook
+    // een bestand dat gewoon openstond of op alleen-lezen stond (21-11-2026, en controle 06-12-2026).
+    final (gelukt, redenen) = await Isolate.run(() {
+      final r = <String>[];
+      final ok = mp3
+          ? writeMp3Fields(File(path), fields, trace: r.add)
+          : writeFlacFields(File(path), fields, trace: r.add);
+      return (ok, r);
+    })
         // Dertig seconden is ruim: een volledige herschrijving van 723 MB op 32/384 -- het grootste
         // dat hier binnenkomt -- gemeten op 3 seconden. Dit kapt een vastgelopen schrijver af, geen
         // eerlijke kopie.
         .timeout(const Duration(seconds: 30));
     // De schrijver zegt zelf nee. Dat is geen uitzondering maar een oordeel: hij weigert liever dan
     // te gokken op een tag die hij niet begrijpt.
-    if (!gelukt) waarom?.call('de schrijver herkende de tag in dit bestand niet');
+    if (!gelukt) {
+      waarom?.call(redenen.isEmpty ? 'de schrijver herkende de tag in dit bestand niet' : redenen.join('; '));
+    }
     return gelukt;
   } on TimeoutException {
     waarom?.call('het schrijven liep vast en is na 30 seconden afgekapt');

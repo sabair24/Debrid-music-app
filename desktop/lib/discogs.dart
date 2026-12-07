@@ -1400,6 +1400,17 @@ class DiscogsService {
     return n is String && n.trim().isNotEmpty ? n.trim() : null;
   }
 
+  /// Een zoekvraag voor de credits (credits.dart): over dezelfde baan, teller en schijfcache als de rest. Die
+  /// vroeg tot de controle van 06-12-2026 met een eigen http.get — tot zes vragen per albumpagina die het
+  /// gedeelde budget van zestig per minuut niet zagen, en dus ook niet afremden als dat op was.
+  Future<List<Map>> zoekUitgaven(String artiest, String album, {bool vrij = false}) async {
+    final b = await _get(vrij
+        ? 'https://api.discogs.com/database/search?type=release&per_page=3&q=${Uri.encodeComponent('$artiest $album')}'
+        : 'https://api.discogs.com/database/search?type=release&per_page=3'
+            '&artist=${Uri.encodeComponent(artiest)}&release_title=${Uri.encodeComponent(album)}');
+    return [for (final r in (b?['results'] as List?) ?? const []) if (r is Map) r];
+  }
+
   /// Een master of losse persing met zijn tracklijst (vinyl_bestaan.dart). Uit de cache als die er is: een plaat
   /// verandert zijn nummers niet.
   Future<Map<String, dynamic>?> plaatMetNummers({int? master, int? release}) {
@@ -2103,6 +2114,13 @@ extension DiscogsArtwork on DiscogsService {
         // afgerond — zie hierboven.
         if (v.klaar || klein) return a;
       }
+    }
+    // Op mobiele data geen keten over je databundel, ook niet als de pc niets bruikbaars gaf (een time-out, geen
+    // achterkant) of als alleen vrije bronnen gevraagd werden: dan wat er al ligt, en op wifi de rest. Tot de controle
+    // van 06-12-2026 haalde de gsm dan alsnog TADB, CAA en Discogs in volle resolutie over 4G.
+    if (pc != null && zuinig?.call() == true) {
+      trace?.call('  [kunst] mobiele data en niets bruikbaars van de pc — de keten wacht op wifi');
+      return _readArt(dir);
     }
     final vers = await _releaseArtFresh(artist, album, expectedTracks, pinned, pinnedMbid, roles, dir, trace, freeOnly, meld);
     // De keten zelf legt de rollen eroverheen ("What the user SAID an image is outranks everything below").

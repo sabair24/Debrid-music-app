@@ -603,6 +603,11 @@ class RadioBesturing extends ChangeNotifier {
   int _opgeruimd = 0;
   final Set<String> _opruimBezig = {};
 
+  /// Wat deze sessie niet naar de prullenbak kreeg (een schijf zonder prullenbak, een vast bestand). Niet opnieuw
+  /// proberen: elke tik van [_pas] (5 s) kostte anders een powershell-proces en een logregel, en vijf blijvend mislukte
+  /// paden vulden de bundel zodat latere nooit aan de beurt kwamen (controle 06-12-2026). Het overzicht biedt ze aan.
+  final Set<String> _opruimMislukt = {};
+
   /// Wanneer de radio voor het laatst iets herhaalde. Zolang hij herhaalt, ruimt hij niet op: dan is wat hij hoorde
   /// precies wat hij nog nodig heeft (plan A4: "niet zolang herhalen nodig is").
   DateTime? _herhaaldOp;
@@ -629,6 +634,7 @@ class RadioBesturing extends ChangeNotifier {
       voorbijteller: _voorbijteller,
       rijVanaf: vanaf,
       houdt: h,
+      bezig: _opruimMislukt,
     );
     if (paden.isEmpty) return;
     _opruimBezig.addAll(paden);
@@ -660,6 +666,7 @@ class RadioBesturing extends ChangeNotifier {
     await speler.haalUitRadio(pad);
     final weg = await bron.vergeet(pad: pad, artiest: artiest, titel: titel);
     if (!weg) {
+      _opruimMislukt.add(pad);
       _spoor?.call('radio-opruimen: "$artiest — $titel" kon niet naar de prullenbak — het overzicht biedt het aan');
       return;
     }
@@ -1122,8 +1129,12 @@ class RadioBesturing extends ChangeNotifier {
     }
     familie = '';
     _plan = _zonderPastNiet(_plan, 'de start');
+    // Vanaf hier over het GEFILTERDE plan: een "past niet" kwam anders toch in de eerste rij en werd gehaald, en de
+    // plaatsen klopten niet meer met de latere [_pas]-berekening (controle 06-12-2026).
+    final plan = _plan;
     _loopt = true;
     _doorRadio.clear();
+    _opruimMislukt.clear();
     _lopend = RadioSessie(naam: naam, begonnenMs: DateTime.now().millisecondsSinceEpoch, verzameling: verzameling);
     // Stond er nog een overzicht open ("Later beslissen"), dan gaat dat MEE in deze radio. Er is één
     // notitie op schijf, en de eerste landing van deze radio zou hem anders overschrijven — waarna die
@@ -1154,21 +1165,21 @@ class RadioBesturing extends ChangeNotifier {
     // radio loopt.
     // Met de tijd erbij: er klinkt nog niets, en wat er in gaat telt op — zie `kRuimeRest`. Zonder
     // dat kwam er bij de start meteen een tweede nummer van de zaadartiest achter het zaad.
-    final standen = [for (final p in nieuw) p.stand];
+    final standen = [for (final p in plan) p.stand];
     final besluit = voorraadPlan(
         manueel
             ? manueelBegrensd(standen,
-                gekozen: [for (final p in nieuw) p.gekozen], voorstellenVooruit: 0, speelbaar: 0)
+                gekozen: [for (final p in plan) p.gekozen], voorstellenVooruit: 0, speelbaar: 0)
             : standen,
-        artiesten: [for (final p in nieuw) p.artiest],
+        artiesten: [for (final p in plan) p.artiest],
         vooruitNu: 0,
         restSeconden: 0,
-        seconden: [for (final p in nieuw) _lengte(p)],
+        seconden: [for (final p in plan) _lengte(p)],
         zaad: zaadArtiest);
     final eerste = <RadioItem>[];
     for (final i in besluit.inRij) {
-      nieuw[i].stand = Haalstand.inRij;
-      eerste.add(_itemVan(nieuw[i]));
+      plan[i].stand = Haalstand.inRij;
+      eerste.add(_itemVan(plan[i]));
     }
     // Geen `radioExtend`: dat is de oude weg, die er per lading verse AANBEVELINGEN bij haalde. Hier
     // is het plan al bekend en gaat het erom wat ervan geland is.
@@ -1191,8 +1202,8 @@ class RadioBesturing extends ChangeNotifier {
     bijStart?.call(sessie);
 
     for (final i in besluit.starten) {
-      nieuw[i].stand = Haalstand.onderweg;
-      unawaited(_haal(sessie, nieuw[i]));
+      plan[i].stand = Haalstand.onderweg;
+      unawaited(_haal(sessie, plan[i]));
     }
     // Vijf seconden, en bewust niet meeluisteren met de speler: die meldt zich vier keer per seconde
     // zolang er iets klinkt, en dan zou deze rekensom vier keer per seconde draaien om te ontdekken

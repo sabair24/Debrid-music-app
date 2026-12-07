@@ -958,6 +958,7 @@ class ClientSession extends ChangeNotifier {
     // En de inhoudsopgave van die pc gaat mee. Wie zegt "vergeet die pc" bedoelt niet "maar hou de
     // lijst van mijn muziek nog even".
     await kopie.wis();
+    _eigenKopieMerk = null;
     library.laatsteCatalogusBytes = null;
     library.remote = null;
     applyMediaResolver((p) => p);
@@ -1026,14 +1027,25 @@ class ClientSession extends ChangeNotifier {
     }
   }
 
+  /// Het merk van de kopie op dit toestel die als laatste overgenomen werd ([CatalogusKopie.merk]).
+  String? _eigenKopieMerk;
+
   /// De kopie van de catalogus op dit toestel op het scherm, als die er is en het scherm nog leeg is
   /// (of zelf een kopie toont). Geen netwerk, dus meteen. True als hij er nu staat.
   Future<bool> _toonEigenKopie() async {
+    // Dezelfde kopie als de vorige keer, en het scherm toont al een kopie: niet elke 15 s opnieuw lezen, ontleden en
+    // overnemen ([CatalogusKopie.merk], controle 06-12-2026).
+    final merk = await kopie.merk();
+    if (eigenKopieOverslaan(
+        merk: merk, vorigMerk: _eigenKopieMerk, toontAlEenKopie: library.tracks.isNotEmpty && library.fromCloudMirror)) {
+      return false;
+    }
     final eigen = await kopie.lees();
     if (eigen == null ||
         !library.adoptMirror(eigen.json, updatedAt: eigen.bijgewerkt, vanToestel: true)) {
       return false;
     }
+    _eigenKopieMerk = merk;
     // Ook hier de hoezen, want die staan in de cache op dit toestel. Zonder deze aanroep is het een
     // raster van lege vakjes, en dat leest als een kapotte bibliotheek in plaats van als een pc die
     // uit staat.
