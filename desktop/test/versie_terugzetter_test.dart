@@ -56,6 +56,17 @@ class _NepVingerafdruk extends Fingerprinter {
       Fingerprint(200, [for (var i = 0; i < 400; i++) anders.contains(path) ? i * 7919 : i * 31], null);
 }
 
+/// Het nummer en een kopie die op 5 van de 32 bits per beeld verschilt: vingerafdruk 0,84 — een andere mastering.
+class _AndereMastering extends Fingerprinter {
+  _AndereMastering(this.anker);
+  final String anker;
+  @override
+  bool get available => true;
+  @override
+  Future<Fingerprint?> of(String path, {bool compressed = false, bool heel = false}) async => Fingerprint(
+      200, [for (var i = 0; i < 400; i++) ((i * 2654435761) & 0xFFFFFFFF) ^ (path == anker ? 0 : 0x1F)], null);
+}
+
 void main() {
   late Directory root, config;
   late String sep, anker, dubbelCd;
@@ -177,6 +188,27 @@ void main() {
     schrijf(dubbelCd, hz: 44100, bits: 16);
     expect((await zetter(anders: {dubbelCd}).ronde()).bleven, 1);
     expect(File(dubbelCd).existsSync(), isTrue);
+  });
+
+  test('een andere mastering (vingerafdruk 0,84) mag terug als cd voor een nummer zonder cd, niet als hi-res', () async {
+    // Saber, 05-11-2026: "Bewaren vanaf 0,80, lengte ±3 s" — alleen voor een cd ([cdAlsVersieGoed]); de rest blijft 0,90.
+    schrijf(anker, hz: 96000, bits: 24, vulling: 40000);
+    final hires = schrijf('${root.path}$sep${'_dubbel'}$sep${'hires'}$sep${'10 - Africa.flac'}', hz: 96000, bits: 24);
+    final cd = schrijf('${root.path}$sep${'_dubbel'}$sep${'cd'}$sep${'10 - Africa.flac'}', hz: 44100, bits: 16);
+    final besluiten = <String, String>{};
+    await VersieTerugzetter(
+      wortel: root.path,
+      nummerVan: (a, t, {int? seconden}) => t == 'Africa' ? anker : null,
+      klaar: () async {},
+      bestand: '${config.path}${sep}versies_dubbel.json',
+      cdNodig: (_) => true,
+      droog: true,
+      bijBesluit: (p, b) => besluiten[p] = b,
+      vingerafdruk: _AndereMastering(anker),
+    ).ronde();
+    expect(besluiten[hires.path], 'andere opname (0.84)');
+    expect(besluiten[cd.path], isNot(startsWith('andere opname')), reason: 'een cd die het nummer nog mist: 0,84 is genoeg');
+    expect(besluiten[cd.path], isNotNull);
   });
 
   test('kapot is kapot: _dubbel/afgekeurd komt niet terug', () async {

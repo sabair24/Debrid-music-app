@@ -16,6 +16,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'adem.dart';
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
@@ -29,6 +30,38 @@ import 'twijfel.dart' show cdAlsVersieGoed;
 import 'versie_opbergen.dart';
 import 'versies.dart' show soortRang;
 import 'warm_log.dart';
+
+/// Kop en tags van een bestand in `_dubbel`: [cd] = 16 bit / 44,1 kHz volgens de FLAC-kop; [fout] als het lezen mislukte.
+typedef DubbelKop = ({bool cd, TrackTags? tags, String? fout});
+
+/// Leest kop en tags van één bestand. Op het hoogste niveau: de toets geeft een eigen lezer mee ([leesDubbelKoppen]).
+DubbelKop leesDubbelKop(String pad) {
+  final f = File(pad);
+  final kop = readFlacTags(f);
+  return (cd: kop != null && kop.bitsPerSample == 16 && kop.sampleRate == 44100, tags: readTags(f), fout: null);
+}
+
+/// Eén bestand dat niet te lezen is, is één bestand en niet de hele ronde: zijn fout komt in versies.log.
+DubbelKop _zonderBreken(DubbelKop Function(String pad) lezer, String pad) {
+  try {
+    return lezer(pad);
+  } catch (e) {
+    return (cd: false, tags: null, fout: '$e');
+  }
+}
+
+/// Kop en tags van [paden], op een eigen draad gelezen.
+///
+/// **Waarom (Saber, 08-12-2026: *"app stottert"*).** Gemeten op de pc, tien minuten na de start: 702 bestanden in `_dubbel`
+/// in 11,2 s, en Nu speelt zakte acht seconden lang naar 37–60 beelden per seconde, terwijl de tekendraad bijna niets
+/// rekende (0–31 ms per 200 ms): hij wachtte per bestand op de draaiende schijf D:, ~16 ms, omdat de kop en de tags
+/// synchroon gelezen werden. Ademen tussen de bestanden ([Ademhaling], 3.9.780) maakte van bevriezen alleen stotteren:
+/// elk wachten op de schijf bleef een beeld te laat. Op een eigen draad wacht alleen die draad.
+///
+/// Op het hoogste niveau en niet in [VersieTerugzetter]: een closure in een methode neemt `this` mee, en daarmee wat niet
+/// over kan (geheugen "isolate-closure neemt this mee"). [lezer] is voor de toets en moet ook op het hoogste niveau staan.
+Future<Map<String, DubbelKop>> leesDubbelKoppen(List<String> paden, {DubbelKop Function(String pad) lezer = leesDubbelKop}) =>
+    Isolate.run(() => {for (final p in paden) p: _zonderBreken(lezer, p)}, debugName: '_dubbel lezen');
 
 /// Wat de ronde deed.
 typedef Terugzetuitslag = ({int bekeken, int versies, int nummers, int bleven});
@@ -45,7 +78,11 @@ class VersieTerugzetter {
     this.logboek,
     this.cdNodig,
     Fingerprinter? vingerafdruk,
+    this.lezer = leesDubbelKop,
   }) : _fp = vingerafdruk ?? Fingerprinter();
+
+  /// Hoe kop en tags gelezen worden, op een eigen draad ([leesDubbelKoppen]). Alleen een toets geeft een andere.
+  final DubbelKop Function(String pad) lezer;
 
   /// Heeft het nummer op dit pad nog geen schone cd (`heeftSchoneCd`)? Dan komt een cd-kopie in _dubbel die al eens
   /// nagekeken was opnieuw aan de beurt: toen was het nummer misschien zelf nog een cd. Saber, 05-11-2026: "Ja,
@@ -152,15 +189,18 @@ class VersieTerugzetter {
         await for (final e in dubbel.list(recursive: true, followLinks: false))
           if (e is File && isVerliesvrij(soortVan(e.path)) && !e.path.toLowerCase().contains(kapot)) e,
       ];
-      // Per bestand synchroon werk (tags lezen op een draaiende schijf, het nummer zoeken in de bibliotheek), en voor een al
-      // nagekeken bestand zonder echte `await` ertussen: zonder ademen werd dit 10 minuten na elke start één blok van 7–10 s
-      // (Saber, 03-12-2026: "bevriest"). Zie adem.dart.
+      // Kop en tags van een draaiende schijf: op een eigen draad ([leesDubbelKoppen]; Saber, 08-12-2026: "app stottert").
+      final koppen = await leesDubbelKoppen([for (final f in bestanden) f.path], lezer: lezer);
+      // Wat hier per bestand overblijft (het nummer zoeken in de bibliotheek), zonder echte `await` ertussen voor een al
+      // nagekeken bestand: zonder ademen werd dit 10 minuten na elke start één blok van 7–10 s (Saber, 03-12-2026:
+      // "bevriest"). Zie adem.dart.
       final adem = Ademhaling();
       for (final f in bestanden) {
         await adem.adem();
+        final kop = koppen[f.path] ?? (cd: false, tags: null, fout: 'niet gelezen');
         final herkans = gedaan.contains(f.path);
-        if (herkans && (cdNodig == null || !_isCdKop(f))) continue;
-        final uit = await _kijk(f, herkans: herkans);
+        if (herkans && (cdNodig == null || !kop.cd)) continue;
+        final uit = await _kijk(f, kop, herkans: herkans);
         if (uit == 'al nagekeken') continue;
         bekeken++;
         bijBesluit?.call(f.path, uit);
@@ -196,18 +236,18 @@ class VersieTerugzetter {
     }
   }
 
-  static bool _isCdKop(File f) {
-    final kop = readFlacTags(f);
-    return kop != null && kop.bitsPerSample == 16 && kop.sampleRate == 44100;
-  }
-
-  /// Wat er met [f] gebeurde: 'versie', 'nummer', of waarom hij bleef. [herkans]: al eens nagekeken; alleen opnieuw als
-  /// het nummer nog een cd nodig heeft ([cdNodig]), anders 'al nagekeken'.
-  Future<String> _kijk(File f, {bool herkans = false}) async {
+  /// Wat er met [f] gebeurde: 'versie', 'nummer', of waarom hij bleef. [kop]: zijn kop en tags, vooraf gelezen
+  /// ([leesDubbelKoppen]). [herkans]: al eens nagekeken; alleen opnieuw als het nummer nog een cd nodig heeft ([cdNodig]),
+  /// anders 'al nagekeken'.
+  Future<String> _kijk(File f, DubbelKop kop, {bool herkans = false}) async {
     try {
       // Nep (opgeschaald, uit een mp3) komt niet terug.
       if (gemeten(f.path)?.isNep ?? false) return herkans ? 'al nagekeken' : 'nep';
-      final tags = readTags(f);
+      if (kop.fout case final fout?) {
+        log?.line('_dubbel: ${f.path} — $fout');
+        return 'fout';
+      }
+      final tags = kop.tags;
       if (tags == null || tags.title.trim().isEmpty) return herkans ? 'al nagekeken' : 'geen tags';
       final anker = nummerVan(tags.artist, tags.title, seconden: tags.seconds) ??
           nummerVan(tags.artist, tags.title);
@@ -218,7 +258,7 @@ class VersieTerugzetter {
       final score = similarity(a.raw, b.raw, maxOffset: 120);
       // Een cd voor een nummer dat nog geen cd heeft, mag ook een andere mastering zijn als hij even lang is
       // ([cdAlsVersieGoed]; Saber, 05-11-2026: "Bewaren vanaf 0,80, lengte ±3 s").
-      final goed = _isCdKop(f) && (cdNodig?.call(anker) ?? false)
+      final goed = kop.cd && (cdNodig?.call(anker) ?? false)
           ? cdAlsVersieGoed(score, lengte: looptijdInSeconden(f), seconden: looptijdInSeconden(File(anker)))
           : score >= maybeSameRecordingScore;
       if (!goed) return 'andere opname (${score.toStringAsFixed(2)})';

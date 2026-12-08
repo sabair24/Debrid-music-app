@@ -40,6 +40,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'catalog.dart';
@@ -441,6 +442,48 @@ List<NieuweUitgave> kiesUitgaven(
   });
   return uit.take(max).toList();
 }
+
+/// Eén keuze voor [kiesUitgavenApart]: dezelfde knoppen als [kiesUitgaven]. [telWeg]: tellen wat afviel (`weg` van
+/// [kiesUitgaven]), voor het logboek.
+typedef Uitgavekeuze = ({Set<UitgaveSoort>? soorten, int terug, int vooruit, int perArtiest, int max, bool telWeg});
+
+/// De oude lijst ([ReleasesLijst.uitgaven]) zoals hij was: [kiesUitgaven] met zijn eigen standaarden, zonder te tellen.
+const Uitgavekeuze kOudeLijst = (soorten: null, terug: 90, vooruit: 45, perArtiest: 2, max: 15, telWeg: false);
+
+/// Wat de oude lijst aanvult met verwante artiesten, als hij te kort is.
+const Uitgavekeuze kOudeLijstVerwant = (soorten: null, terug: 60, vooruit: 45, perArtiest: 1, max: 50, telWeg: false);
+
+/// [kiesUitgaven] voor elke keuze in [keuzes], op een eigen draad: per keuze een lijst, en samen geteld wat afviel.
+///
+/// **Waarom (Saber, 08-12-2026: *"app stottert"*).** Gemeten op de pc met Nu speelt open: met 613 artiesten hield kiezen de
+/// tekendraad 2 × 0,37 s vast (de cd stond 0,75 s stil), en de oude lijst aan het eind nog eens 0,48 s. [kiesUitgaven] leest
+/// per artiest elke titel van zijn hele discografie (`_vroegsteJaren`, met regexen), ook wat ver buiten het venster valt.
+/// Het aanbod gaat één keer over voor alle keuzes; de lijsten komen zonder kopie terug.
+///
+/// Op het hoogste niveau en niet in [NieuweReleases]: een closure in een methode neemt `this` mee, en daarmee de
+/// http-client (geheugen "isolate-closure neemt this mee").
+Future<({List<List<NieuweUitgave>> lijsten, Map<String, int> weg})> kiesUitgavenApart(
+  List<Aanbod> aanbod,
+  List<Uitgavekeuze> keuzes, {
+  required DateTime nu,
+  Set<String> alInBezit = const {},
+}) =>
+    Isolate.run(() {
+      final weg = <String, int>{};
+      final lijsten = [
+        for (final k in keuzes)
+          kiesUitgaven(aanbod,
+              nu: nu,
+              alInBezit: alInBezit,
+              terug: k.terug,
+              vooruit: k.vooruit,
+              perArtiest: k.perArtiest,
+              max: k.max,
+              soorten: k.soorten,
+              weg: k.telWeg ? weg : null),
+      ];
+      return (lijsten: lijsten, weg: weg);
+    }, debugName: 'releases kiezen');
 
 // ── De twee rijen: nummers, en albums & EP's (19-10-2026) ──────────────────
 
@@ -1220,27 +1263,30 @@ class NieuweReleasesZoeker {
           artiest: a.naam, relevantie: relevantie(a, nuMs: nuMs), albums: h.albums, eerder: a.titelJaar));
     }
 
-    // Gemeten: het afronden van een ronde hield de tekendraad 0,84 s vast (haper.log 28-10-2026, 534 artiesten).
-    List<NieuweUitgave> kies(List<Aanbod> van, Set<UitgaveSoort> soorten, {int perArtiest = kNieuwPerArtiest}) =>
-        traagMeten(
-            'releases kiezen (${van.length} artiesten)',
-            () => kiesUitgaven(van,
-                nu: nu,
-                alInBezit: alInBezit,
-                terug: kNieuwTerug,
-                vooruit: kNieuwVooruit,
-                perArtiest: perArtiest,
-                max: kNieuwMax,
-                soorten: soorten,
-                weg: v.weg));
+    // Op een eigen draad ([kiesUitgavenApart]): op de tekendraad hield dit hem 0,84 s vast (haper.log 28-10-2026, 534
+    // artiesten), en 2 × 0,37 s plus 0,48 s (08-12-2026, 613 artiesten) — zo lang stond de cd op Nu speelt stil.
+    Future<List<List<NieuweUitgave>>> kies(List<Aanbod> van, List<Uitgavekeuze> keuzes) async {
+      final r = await kiesUitgavenApart(van, keuzes, nu: nu, alInBezit: alInBezit);
+      r.weg.forEach((reden, n) => v.weg[reden] = (v.weg[reden] ?? 0) + n);
+      return r.lijsten;
+    }
 
     const albumSoorten = {UitgaveSoort.album, UitgaveSoort.ep};
     const singleSoort = {UitgaveSoort.single};
-    // Ruimer dan twee per artiest: wat een heruitgave blijkt ([oudeOpnamen]) maakt plaats, en dan
+    Uitgavekeuze rij(Set<UitgaveSoort> soorten, int perArtiest) => (
+          soorten: soorten,
+          terug: kNieuwTerug,
+          vooruit: kNieuwVooruit,
+          perArtiest: perArtiest,
+          max: kNieuwMax,
+          telWeg: true
+        );
+    // Albums ruimer dan twee per artiest: wat een heruitgave blijkt ([oudeOpnamen]) maakt plaats, en dan
     // schuift de volgende van die artiest op. De grens van twee komt daarna ([hoogstensPerArtiest]).
-    final albumsEigen = kies(aanbod, albumSoorten, perArtiest: _ruimPerArtiest);
-    // Ruimer dan twee: de grens per artiest komt in [kiesNieuweNummers], samen met de albumnummers.
-    final singlesEigen = kies(aanbod, singleSoort, perArtiest: 6);
+    // Singles ruimer dan twee: de grens per artiest komt in [kiesNieuweNummers], samen met de albumnummers.
+    // De derde is de oude lijst, voor een toestel dat de twee rijen nog niet kent.
+    final eigen = await kies(aanbod, [rij(albumSoorten, _ruimPerArtiest), rij(singleSoort, 6), kOudeLijst]);
+    final albumsEigen = eigen[0], singlesEigen = eigen[1];
 
     // Verwant: de buren van wie zelf iets nieuws uitbracht, eigen artiesten eerst.
     final actief = {
@@ -1275,8 +1321,8 @@ class NieuweReleasesZoeker {
         verwant.add(Aanbod(artiest: naam, relevantie: 0, albums: albums, lijktOp: h.eigen.naam));
       }
     }
-    final albumsVerwantRuim = kies(verwant, albumSoorten, perArtiest: _ruimPerArtiest);
-    final singlesVerwantRuim = kies(verwant, singleSoort, perArtiest: 6);
+    final verwantGekozen = await kies(verwant, [rij(albumSoorten, _ruimPerArtiest), rij(singleSoort, 6), kOudeLijstVerwant]);
+    final albumsVerwantRuim = verwantGekozen[0], singlesVerwantRuim = verwantGekozen[1];
 
     // De nummers van elke kandidaat, ook van elke single: één vraag per plaat, en daarna bewaard. Aan
     // hun ISRC's is te zien of het een heruitgave is ([oudeOpnamen]).
@@ -1335,10 +1381,9 @@ class NieuweReleasesZoeker {
         singles: singlesVerwant, albums: albumsVerwant, nummersPerAlbum: speelbaar, inBezit: nummersInBezit);
 
     // De oude lijst, voor een toestel dat de twee rijen nog niet kent: zoals hij was.
-    var oud = kiesUitgaven(aanbod, nu: nu, alInBezit: alInBezit);
+    var oud = eigen[2];
     if (oud.length < aanvullenOnder && verwant.isNotEmpty) {
-      final alle = kiesUitgaven(verwant, nu: nu, alInBezit: alInBezit, terug: 60, perArtiest: 1, max: 50);
-      oud = [...oud, ...omDeBeurt(alle, (u) => u.lijktOp ?? '', aanvullenTot - oud.length)];
+      oud = [...oud, ...omDeBeurt(verwantGekozen[2], (u) => u.lijktOp ?? '', aanvullenTot - oud.length)];
     }
     v.verwant = albumsVerwant.length + nummersVerwant.length;
     v.vragen = _vragen;
