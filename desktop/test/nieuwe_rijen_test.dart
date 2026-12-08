@@ -378,6 +378,46 @@ void main() {
       expect(d.gevraagd, contains('/album/106/tracks?limit=100'), reason: 'alleen /tracks draagt de ISRC');
     });
 
+    test('wat bij het kiezen afvalt, staat in het verslag: eigen en verwant opgeteld, de oude lijst niet (08-12-2026)',
+        () async {
+      // Sinds 08-12-2026 kiest de ronde op een eigen draad (kiesUitgavenApart); wat daar afvalt, komt terug in het verslag.
+      final metAfval = {
+        ...antwoorden,
+        '/artist/8/albums': {
+          'data': [
+            {'id': 100, 'title': 'Future Nostalgia', 'release_date': '2020-03-27', 'record_type': 'album'},
+            {'id': 101, 'title': 'Radical Optimism', 'release_date': '2026-10-10', 'record_type': 'album'},
+            {'id': 107, 'title': 'Radical Optimism (Deluxe Edition)', 'release_date': '2026-10-12', 'record_type': 'album'},
+            {'id': 108, 'title': 'Houdini (Karaoke)', 'release_date': '2026-10-01', 'record_type': 'single'},
+            {'id': 102, 'title': 'Houdini', 'release_date': '2026-09-20', 'record_type': 'single'},
+          ],
+          'total': 5,
+        },
+        '/artist/9/albums': {
+          'data': [
+            {'id': 200, 'title': 'Genesis', 'release_date': '2026-10-15', 'record_type': 'single'},
+            {'id': 201, 'title': 'Genesis (Karaoke)', 'release_date': '2026-10-16', 'record_type': 'single'},
+            {'id': 202, 'title': 'Escapism', 'release_date': '2026-10-01', 'record_type': 'single'},
+          ],
+          'total': 3,
+        },
+        '/album/202': {
+          'data': [
+            {'id': 6, 'title': 'Escapism', 'rank': 650, 'track_position': 1, 'isrc': 'GBAHT2600006'},
+          ]
+        },
+      };
+      final v = ReleasesVerslag();
+      final uit = await nep(metAfval).z.zoekAlles([dua], nu: _nu, verslag: v);
+      expect(v.weg['heruitgave'], 1, reason: 'de rij albums telt hem; de oude lijst kiest hem ook weg, maar telt niet');
+      expect(v.weg['karaoke'], 2, reason: 'één van Dua Lipa, één van de verwante Raye: opgeteld');
+      // De oude lijst, voor een toestel dat de twee rijen nog niet kent: alle soorten, twee per artiest, en aangevuld met
+      // één per verwante artiest uit de laatste 60 dagen.
+      final oud = [for (final u in uit.oud) '${u.artiest}: ${u.album.title}'];
+      expect(oud.where((s) => s.startsWith('Dua Lipa: ')), unorderedEquals(['Dua Lipa: Radical Optimism', 'Dua Lipa: Houdini']));
+      expect(oud.where((s) => s.startsWith('Raye: ')), hasLength(1), reason: 'Raye heeft er twee; de aanvulling neemt er één');
+    });
+
     test('een intro, interlude of skit van een album is geen nieuw nummer', () {
       final album = _u('Angèle', 'Instinct', '2026-10-16', soort: 'album', score: 8);
       final uit = kiesNieuweNummers(
