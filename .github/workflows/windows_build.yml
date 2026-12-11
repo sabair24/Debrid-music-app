@@ -103,6 +103,16 @@ jobs:
           if (-not (Test-Path "$dir\debridmusic.exe")) { echo "MISSING: $dir\debridmusic.exe"; Get-ChildItem $dir; exit 1 }
           echo "OK: $dir\debridmusic.exe"
 
+      # De pc-app viel vanzelf weg (11-12-2026): het NVIDIA-stuurprogramma crasht als een TWEEDE draad
+      # (de IO-draad die hoezen uploadt) hetzelfde D3D11-apparaat flusht. Vier van de vier dumps. De lap
+      # laat de motor alleen nog de tekendraad gebruiken. Faalt met opzet bij een andere Flutter-motor,
+      # zie tool/motorlap.dart.
+      - name: Motor lappen (hoezen niet via een tweede draad naar de kaart)
+        shell: pwsh
+        run: |
+          dart run tool/motorlap.dart build\windows\x64\runner\Release\flutter_windows.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # Chromaprint's fpcalc: turns audio into the numbers that say what a recording IS, regardless
       # of how it is tagged. 1.7 MB zipped, next to the app's own exe — the installer copies this
       # whole folder, so nothing downstream needs to know it is here.
