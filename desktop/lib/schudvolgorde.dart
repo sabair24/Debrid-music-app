@@ -86,6 +86,47 @@ const kRecentGewicht = .03;
 double recentFactor(int? geopendOpMs, {required int nuMs}) =>
     geopendOpMs != null && geopendOpMs > 0 && nuMs - geopendOpMs < kSchudWeg.inMilliseconds ? kRecentGewicht : 1;
 
+// ── De ronde en het overslaan (Saber, 11-12-2026) ───────────────────────────────────────────────────────────────────
+//
+// *"Doet jij echt de shuffle? Herhaalt hij niet te veel liedjes?"* Gemeten in schud.log, 11-11 → 05-12 (24 dagen): 2425
+// nummers geopend maar 1692 verschillende, ~670 van de 2364 kwamen nooit op. Binnen drie dagen kwam ~3 % terug (de regel
+// hierboven werkt), maar binnen veertien dagen 34–53 % per week, vooral na 7–14 dagen. Elke "Shuffle alles" is een
+// verse trekking die alleen de laatste drie dagen kent. En overslaan (66 % van wat opende) liet niets na: 45 nummers
+// kwamen 3× of vaker op en werden elke keer overgeslagen. Saber koos:
+//  * **Eerst alles één keer.** Een nummer komt pas terug als de rest aan de beurt was, op alle toestellen samen. Ook
+//    favorieten.
+//  * **Overslaan duwt verder weg.** Elke keer overslaan maakt het een tijd zeldzamer, en dat ebt na een maand weg. Nooit
+//    helemaal weg, en het telt niet als beluisterd ([gewichtVan] blijft zoals hij was).
+
+/// Hoe ver de eerste ronde terugkijkt, als de pc er nog geen kent: wat de laatste drie weken klonk, was al aan de beurt.
+const kRondeEersteKeer = Duration(days: 21);
+
+/// Een gedeeld id kort, voor de ronde en het overslaan in het antwoord van de pc: de eerste acht tekens. Twee van de
+/// ~2500 nummers met dezelfde acht tekens is één kans op ~1300, en dan staat één nummer in de verkeerde laag — geen
+/// fout die iemand hoort. Het scheelt de helft van de bytes, en die gaan bij elke wijziging naar elk toestel.
+String kortId(String id) => id.length <= 8 ? id : id.substring(0, 8);
+
+/// De laag van een nummer in de trekking: 0 = deze ronde nog niet aan de beurt, 1 = wel. Null (onbekend) telt als 0.
+int laagVoor(bool? alAanDeBeurt) => alAanDeBeurt == true ? 1 : 0;
+
+/// Na hoeveel tijd een keer overslaan nog maar half telt. Na een maand is er een achtste van over.
+const kOverslaanHalvering = Duration(days: 10);
+
+/// Wat overslaan weegt: [druk] is het aantal keren overgeslagen, elke keer weggeëbd met [overslaanDrukNa]. Eén keer net
+/// overgeslagen geeft een derde, drie keer een zevende — en nooit nul.
+double overslaanFactor(double druk) => druk <= 0 ? 1 : 1 / (1 + 2 * druk);
+
+/// [druk] na [dagen]: de helft per [kOverslaanHalvering].
+double overslaanDrukNa(double druk, double dagen) =>
+    dagen <= 0 ? druk : druk * pow(.5, dagen / (kOverslaanHalvering.inMilliseconds / Duration.millisecondsPerDay));
+
+/// [druk] als één cijfer voor het antwoord aan de toestellen: halve stappen, 9 = 4,5 of meer, 0 = niet meer de moeite
+/// (minder dan een kwart: een keer overslaan van een maand geleden).
+int overslaanCijfer(double druk) => (druk * 2).round().clamp(0, 9).toInt();
+
+/// Terug van [overslaanCijfer] naar een druk.
+double drukUitCijfer(int cijfer) => cijfer.clamp(0, 9) / 2;
+
 /// Telt dit als beluisterd? De helft van het nummer, of twee minuten — wat het eerst komt.
 ///
 /// **[geluisterd] is opgetelde luistertijd, niet de stand van de teller.** Dat verschil is de hele
@@ -116,10 +157,16 @@ bool telMeeAlsGespeeld({required Duration geluisterd, required Duration? duur}) 
 ///
 /// `u = 1 - nextDouble()` en niet `nextDouble()`: die laatste kan exact 0 zijn, en `ln(0)` is
 /// min oneindig.
+///
+/// **[laag] is de ronde** (Saber, 11-12-2026: "eerst alles één keer"): laag 0 komt helemaal vóór laag 1, elk deel gewogen
+/// zoals hierboven. Geen klein gewicht maar een harde grens — een sleutel `-ln(u)/w` kan bij elk gewicht dicht bij nul
+/// vallen, dus geen enkel getal houdt een nummer met zekerheid achter de rest. Is er niets meer in laag 0 (deze lijst
+/// was al helemaal aan de beurt), dan telt de laag niet: dan is de weging alles wat er is.
 List<Track> gewogenVolgorde(
   List<Track> alles, {
   required double Function(Track) gewicht,
   required Random toeval,
+  int Function(Track)? laag,
 }) {
   if (alles.length < 2) return List.of(alles);
   final sleutels = <double>[];
@@ -128,8 +175,16 @@ List<Track> gewogenVolgorde(
     final u = 1 - toeval.nextDouble();
     sleutels.add(-log(u) / (w <= 0 ? 1e-9 : w));
   }
+  // Staat alles in dezelfde laag, dan beslist de laag niets en is dit de trekking zonder ronde.
+  final lagen = laag == null ? null : [for (final t in alles) laag(t)];
   final plekken = List<int>.generate(alles.length, (i) => i)
-    ..sort((a, b) => sleutels[a].compareTo(sleutels[b]));
+    ..sort((a, b) {
+      if (lagen != null) {
+        final l = lagen[a].compareTo(lagen[b]);
+        if (l != 0) return l;
+      }
+      return sleutels[a].compareTo(sleutels[b]);
+    });
   return [for (final i in plekken) alles[i]];
 }
 

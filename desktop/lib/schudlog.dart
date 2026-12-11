@@ -37,6 +37,18 @@ const int kSchudNaastElkaar = 500;
 /// Is een rij van [n] nummers de hele bibliotheek van [bibliotheek]?
 bool isHeleBibliotheek(int n, int bibliotheek) => bibliotheek > 0 && n >= bibliotheek * kHeleBibliotheek;
 
+/// Onder hoeveel nummers "alles wat op dit toestel staat" geen shuffle van alles is: een gsm met drie albums erop.
+const int kSchudMinHier = 100;
+
+/// Is een rij van [n] nummers "alles": de hele bibliotheek, of alles wat op dit toestel staat ([hier] nummers).
+///
+/// **Waarom het tweede (Saber, 11-12-2026).** schud.log stond sinds 05-12 stil, terwijl de gsm elke dag honderd
+/// nummers opende. Onderweg op mobiele data schudt "Shuffle alles" alleen wat op de gsm staat (`speelLijst`,
+/// `alleenHierOpMobiel`): 2025 van de ~2400, minder dan [kHeleBibliotheek] — dus geen kop en geen regel. Op 11-12 stond
+/// de gsm op plek 721 van zo'n rij.
+bool isAlles(int n, {required int bibliotheek, int hier = 0}) =>
+    isHeleBibliotheek(n, bibliotheek) || (hier >= kSchudMinHier && n >= hier * kHeleBibliotheek);
+
 /// Hoe vaak dezelfde artiest direct na de vorige komt.
 int zelfdeArtiestNaElkaar(List<Track> rij) {
   var n = 0;
@@ -56,7 +68,14 @@ String _datum(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
 
 class SchudLogboek {
-  SchudLogboek({required this.schrijf, required this.bibliotheek, this.speelstand, DateTime Function()? klok})
+  SchudLogboek(
+      {required this.schrijf,
+      required this.bibliotheek,
+      this.hierStaat,
+      this.speelstand,
+      this.alAanDeBeurt,
+      this.overslaan,
+      DateTime Function()? klok})
       : _klok = klok ?? DateTime.now;
 
   /// Waar de regels heen gaan.
@@ -65,8 +84,19 @@ class SchudLogboek {
   /// Hoeveel nummers de bibliotheek op dit toestel heeft.
   final int Function() bibliotheek;
 
+  /// Hoeveel nummers er op dit toestel staan ("Op dit toestel"), voor [isAlles]. Null of 0: alleen de bibliotheek telt.
+  final int Function()? hierStaat;
+
   /// Hoe vaak en wanneer een nummer klonk (voor "nooit gehoord" en de kop).
   final Speelstand? Function(Track t)? speelstand;
+
+  /// Was het deze ronde al aan de beurt (schudvolgorde.dart, "eerst alles één keer")? Voor de kop.
+  final bool? Function(Track t)? alAanDeBeurt;
+
+  /// Wat overslaan nog weegt (1 = niet overgeslagen). Voor de kop.
+  final double Function(Track t)? overslaan;
+
+  bool _isAlles(int n) => isAlles(n, bibliotheek: bibliotheek(), hier: hierStaat?.call() ?? 0);
 
   final DateTime Function() _klok;
 
@@ -101,7 +131,7 @@ class SchudLogboek {
   /// De kop komt pas bij het eerste nummer dat voorbijkomt: elke update start de app opnieuw, en een kop zonder één
   /// nummer eronder zegt niets.
   void hervat(List<Track> volgorde, {required String hoe, int vanaf = 0, required int generatie}) {
-    _hervat = isHeleBibliotheek(volgorde.length, bibliotheek())
+    _hervat = _isAlles(volgorde.length)
         ? (volgorde: List.of(volgorde), hoe: hoe, vanaf: vanaf, generatie: generatie, op: _klok())
         : null;
   }
@@ -110,7 +140,8 @@ class SchudLogboek {
       {required String hoe, required int vanaf, required int generatie, required DateTime nu, required bool verder}) {
     _hervat = null;
     final bib = bibliotheek();
-    if (!isHeleBibliotheek(volgorde.length, bib)) return;
+    if (!_isAlles(volgorde.length)) return;
+    final alleenHier = !isHeleBibliotheek(volgorde.length, bib);
     final regels = <String>[if (_id != null) _slot(nu)];
     _id = (nu.millisecondsSinceEpoch ~/ 1000).toRadixString(36);
     _generatie = generatie;
@@ -127,7 +158,8 @@ class SchudLogboek {
     final overlap = verder || _vorigeVooraan.isEmpty ? null : vooraanPaden.intersection(_vorigeVooraan).length;
     if (!verder) _vorigeVooraan = vooraanPaden;
     regels.add([
-      'SCHUD ${_datum(nu)} #$_id ($hoe): ${volgorde.length} van $bib nummers in de bibliotheek',
+      'SCHUD ${_datum(nu)} #$_id ($hoe): ${volgorde.length} van $bib nummers in de bibliotheek'
+          '${alleenHier ? ' (alles wat op dit toestel staat)' : ''}',
       if (verder) 'verder vanaf plek ${vanaf + 1}' else if (vanaf > 0) 'de eerste $vanaf blijven staan',
       '$uniek verschillend, ${staart.length - uniek} dubbel',
       'nooit gehoord ${staart.where(nooit).length} (in de eerste ${vooraan.length}: ${vooraan.where(nooit).length})',
@@ -137,6 +169,8 @@ class SchudLogboek {
             : 'van de eerste ${vooraan.length} stonden er $overlap ook vooraan bij de vorige shuffle',
       'zelfde artiest direct na elkaar in de eerste $kSchudNaastElkaar: '
           '${zelfdeArtiestNaElkaar(staart.take(kSchudNaastElkaar).toList())}',
+      ?_ronde(staart, vooraan),
+      ?_overslaan(staart, vooraan),
     ].join(' · '));
     // Bij een vervolg op de plek in de wachtrij, zoals de regels per nummer eronder.
     final eerst = verder ? vanaf : 0;
@@ -156,12 +190,13 @@ class SchudLogboek {
       required int generatie,
       required Duration geluisterd,
       Duration? duur,
-      String? waarom}) {
+      String? waarom,
+      bool zelf = false}) {
     final h = _hervat;
     if (h != null && shuffle && generatie == h.generatie) {
       _kop(h.volgorde, hoe: h.hoe, vanaf: h.vanaf, generatie: h.generatie, nu: h.op, verder: true);
     }
-    if (_id == null || !shuffle || generatie != _generatie || !isHeleBibliotheek(lengte, bibliotheek())) return;
+    if (_id == null || !shuffle || generatie != _generatie || !_isAlles(lengte)) return;
     final gehoord = telMeeAlsGespeeld(geluisterd: geluisterd, duur: duur);
     if (gehoord) {
       _gehoord++;
@@ -173,7 +208,8 @@ class SchudLogboek {
     schrijf([
       // Waarom, als het niet je eigen tik in de app was (PlayerStore.verderOmdat): een knop buiten de app, een nummer dat
       // ophield, geen pc. Saber, 30-11-2026: "Daarnet skipte men song le Lien zomaar".
-      '  #$_id ${plek + 1}/$lengte ${_naam(t)}: ${gehoord ? 'gehoord ${_mmss(geluisterd)}$van' : 'overgeslagen na ${_mmss(geluisterd)}$van'}'
+      // "(zelf gekozen)": aangetikt of in de rij gezet, niet door de shuffle getrokken — telt niet als overslaan.
+      '  #$_id ${plek + 1}/$lengte ${_naam(t)}${zelf ? ' (zelf gekozen)' : ''}: ${gehoord ? 'gehoord ${_mmss(geluisterd)}$van' : 'overgeslagen na ${_mmss(geluisterd)}$van'}'
           '${waarom == null ? '' : ' — $waarom'}',
     ]);
   }
@@ -187,6 +223,33 @@ class SchudLogboek {
   }
 
   String _naam(Track t) => '${t.artist} — ${t.title}';
+
+  /// "ronde: 640 nog niet aan de beurt (in de eerste 100: 100)" — of null zonder ronde. Zo staat in het logboek of "eerst
+  /// alles één keer" doet wat het zegt: zolang er genoeg over is, moet het tweede getal de eerste honderd zijn.
+  String? _ronde(List<Track> staart, List<Track> vooraan) {
+    final f = alAanDeBeurt;
+    if (f == null) return null;
+    var bekend = false;
+    bool nog(Track t) {
+      final a = f(t);
+      if (a != null) bekend = true;
+      return a != true;
+    }
+
+    final over = staart.where(nog).length;
+    if (!bekend) return null;
+    return 'ronde: $over nog niet aan de beurt (in de eerste ${vooraan.length}: ${vooraan.where(nog).length})';
+  }
+
+  /// "overgeslagen en daarom later: 380 (in de eerste 100: 4)" — of null als niets overgeslagen telt.
+  String? _overslaan(List<Track> staart, List<Track> vooraan) {
+    final f = overslaan;
+    if (f == null) return null;
+    bool later(Track t) => f(t) < 1;
+    final n = staart.where(later).length;
+    if (n == 0) return null;
+    return 'overgeslagen en daarom later: $n (in de eerste ${vooraan.length}: ${vooraan.where(later).length})';
+  }
 
   String _stand(Track t, DateTime nu) {
     final s = speelstand?.call(t);

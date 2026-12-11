@@ -69,7 +69,7 @@ void main() {
         s,
         contains('    final vorig = _telNummer;\n    final w = _waaromVerder;\n    _waaromVerder = null;\n'
             '    final waarom = redenBijWissel(w, DateTime.now());\n'));
-    expect(s, contains('          duur: _telDuur,\n          waarom: waarom);'));
+    expect(s, contains('          duur: _telDuur,\n          waarom: waarom,\n          zelf: _telZelf);'));
     // Geen pc: drie plekken, telkens vlak na de logregel.
     expect(
         "verderOmdat(kVerderGeenPc);".allMatches(s).length, 3);

@@ -63,7 +63,8 @@ void main() {
 
     test('de speler weegt het mee, naast hoe vaak je het hoorde en je duim', () {
       final s = _bron('lib/player.dart');
-      expect(s, contains('    if (lees == null && duim == null && recent == null) return null;\n'));
+      // Sinds 11-12-2026 weegt ook overslaan mee (schud_ronde_test.dart).
+      expect(s, contains('    if (lees == null && duim == null && recent == null && overslaan == null) return null;\n'));
       expect(s, contains('      if (recent != null) basis *= recentFactor(recent(t), nuMs: nu);\n'));
       expect(s, contains('      _geopendDezeSessie.add(t.path);\n'
           '      _geopendHierOp[t.path] = DateTime.now().millisecondsSinceEpoch;\n      bijGeopend?.call(t);\n'));
@@ -144,9 +145,13 @@ void main() {
       await sub.cancel();
     });
 
-    test('ouder dan drie dagen valt eruit, ook na een herstart', () async {
+    // Sinds 11-12-2026 ("eerst alles één keer") blijft het zolang de ronde loopt: hier begon die twee dagen geleden.
+    test('ouder dan drie dagen (en van vóór de ronde) valt eruit, ook na een herstart', () async {
       final w = winkel();
       final nu = DateTime.now().millisecondsSinceEpoch;
+      w.applyOps([
+        {'type': 'ronde', 'begin': nu - 2 * _dag}
+      ]);
       w.applyOps([
         {'type': 'opened', 'trackId': 'oud', 'at': nu - 4 * _dag},
         {'type': 'opened', 'trackId': 'vers', 'at': nu - _dag},
@@ -158,10 +163,10 @@ void main() {
       expect(terug.geopend.keys, ['vers']);
     });
 
-    test('een state.json van een week geleden: bij het inlezen al gesnoeid', () async {
+    test('een state.json van een week geleden, met een ronde van twee dagen: bij het inlezen al gesnoeid', () async {
       final nu = DateTime.now().millisecondsSinceEpoch;
       File('${map.path}${Platform.pathSeparator}state.json').writeAsStringSync(
-          '{"rev":3,"geopend":{"oud":{"at":${nu - 5 * _dag},"dev":"tv"},"vers":{"at":${nu - 3600000},"dev":"gsm"}}}');
+          '{"rev":3,"rondeBegin":${nu - 2 * _dag},"geopend":{"oud":{"at":${nu - 5 * _dag},"dev":"tv"},"vers":{"at":${nu - 3600000},"dev":"gsm"}}}');
       final w = winkel();
       await w.load();
       expect(w.geopend.keys, ['vers']);
@@ -220,7 +225,8 @@ void main() {
         '          if (samenVolger.volgt) return;\n'));
     expect(hoofd, contains('    sharing.state.geopendNu.listen((g) {\n'));
     expect(hoofd, contains("          ], deviceId: 'spk:\$speaker');\n"));
-    expect(hoofd, contains('      s.schudIds = (ids) => schudIdsGewogen(ids, nummer: verder.bron.nummer, gewicht: player.schudGewicht);\n'));
+    expect(hoofd, contains('      s.schudIds = (ids) =>\n'
+        '          schudIdsGewogen(ids, nummer: verder.bron.nummer, gewicht: player.schudGewicht, laag: player.schudLaag);\n'));
   });
 
   // Saber, 03-11-2026, na het schudlogboek: "Geheugen op de gsm", "Altijd de juiste naam", "Ook het klaarstaande nummer".

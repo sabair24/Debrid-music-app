@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show min;
 
-import '../schudvolgorde.dart' show kSchudWeg;
+import '../schudvolgorde.dart'
+    show kRondeEersteKeer, kSchudWeg, kortId, overslaanCijfer, overslaanDrukNa;
 
 /// A playlist, as every device sees it.
 ///
@@ -257,10 +259,41 @@ class LanStateStore {
   /// Afgehandeld blijft als `{klaar: true, at}` staan, zodat een late op het niet terugzet. Zie `radio.dart`.
   final Map<String, Map<String, dynamic>> radioOverzichten = {};
 
-  /// Wat er de laatste [kSchudWeg] op een van je toestellen opende, gehoord of overgeslagen: id → `{at, dev}` (wanneer, en
-  /// welk toestel: zijn deviceId, `spk:<id>` voor een speaker, leeg voor de pc zelf). Elke shuffle houdt er rekening mee
-  /// (schudvolgorde.dart, Saber 31-10-2026). Ouder dan [kSchudWeg] valt eruit.
+  /// Wat er op een van je toestellen opende, gehoord of overgeslagen: id → `{at, dev}` (wanneer, en welk toestel: zijn
+  /// deviceId, `spk:<id>` voor een speaker, leeg voor de pc zelf). Elke shuffle houdt er rekening mee (schudvolgorde.dart,
+  /// Saber 31-10-2026). Bewaard zolang de ronde loopt ([rondeBegin]), en altijd [kSchudWeg]; ouder valt eruit.
   final Map<String, Map<String, dynamic>> geopend = {};
+
+  /// Sinds wanneer de ronde loopt (ms): wat sindsdien ergens opende of klonk, was al aan de beurt, en komt in elke shuffle
+  /// pas na de rest (Saber, 11-12-2026: "eerst alles één keer"). Een toestel dat een lijst schudt die helemaal aan de beurt
+  /// was, begint een nieuwe (op `ronde`). Zonder bewaarde ronde: [kRondeEersteKeer] terug.
+  int get rondeBegin => _rondeBegin > 0
+      ? _rondeBegin
+      : (_rondeBegin = DateTime.now().millisecondsSinceEpoch - kRondeEersteKeer.inMilliseconds);
+  int _rondeBegin = 0;
+
+  /// Was [id] deze ronde al aan de beurt: geopend of beluisterd sinds [rondeBegin].
+  bool alAanDeBeurt(String id) {
+    final b = rondeBegin;
+    return ((geopend[id]?['at'] as num?)?.toInt() ?? 0) >= b || (plays[id]?.lastPlayedMs ?? 0) >= b;
+  }
+
+  /// Overslaan duwt verder weg (Saber, 11-12-2026): id → `{d, at}`, met `d` hoe vaak overgeslagen, weggeëbd tot [at]
+  /// ([overslaanDrukNa]). Wat minder dan een kwart weegt, valt eruit.
+  final Map<String, Map<String, dynamic>> overgeslagen = {};
+
+  /// Hoe vaak [id] nu nog als overgeslagen telt.
+  double overslaanDruk(String id, {int? nuMs}) {
+    final o = overgeslagen[id];
+    if (o == null) return 0;
+    final nu = nuMs ?? DateTime.now().millisecondsSinceEpoch;
+    return overslaanDrukNa((o['d'] as num?)?.toDouble() ?? 0, (nu - ((o['at'] as num?)?.toInt() ?? nu)) / Duration.millisecondsPerDay);
+  }
+
+  /// Drie cijfers na de komma is genoeg voor een druk, en houdt state.json klein.
+  static double _drie(double d) => (d * 1000).roundToDouble() / 1000;
+
+  void _snoeiOvergeslagen(int nu) => overgeslagen.removeWhere((id, _) => overslaanCijfer(overslaanDruk(id, nuMs: nu)) == 0);
 
   final _geopendNu = StreamController<({String trackId, String dev, int at})>.broadcast();
 
@@ -289,7 +322,10 @@ class LanStateStore {
   /// 31-10-2026). Niet op schijf: na een herstart van de pc meldt elk toestel het opnieuw.
   final Set<String> slapend = {};
 
-  void _snoeiGeopend(int nu) => geopend.removeWhere((_, v) => nu - ((v['at'] as num?)?.toInt() ?? 0) > kSchudWeg.inMilliseconds);
+  void _snoeiGeopend(int nu) {
+    final grens = min(rondeBegin, nu - kSchudWeg.inMilliseconds);
+    geopend.removeWhere((_, v) => ((v['at'] as num?)?.toInt() ?? 0) < grens);
+  }
   PlaybackProgress progress = PlaybackProgress();
 
   /// Wat elk toestel het laatst meldde, per toestel-id — de zones (Saber, 21-10-2026: "als ik op de pc
@@ -368,9 +404,14 @@ class LanStateStore {
         if (r['klaar'] == true && ((r['at'] as num?) ?? 0) < oud) return;
         radioOverzichten[k.toString()] = r;
       });
+      _rondeBegin = (m['rondeBegin'] as num?)?.toInt() ?? 0;
       (m['geopend'] as Map?)?.forEach((k, v) {
         if (v is Map) geopend[k.toString()] = v.cast<String, dynamic>();
       });
+      (m['overgeslagen'] as Map?)?.forEach((k, v) {
+        if (v is Map) overgeslagen[k.toString()] = v.cast<String, dynamic>();
+      });
+      _snoeiOvergeslagen(DateTime.now().millisecondsSinceEpoch);
       final tweeWekenGeleden = DateTime.now().millisecondsSinceEpoch - const Duration(days: 14).inMilliseconds;
       (m['radioOpProef'] as Map?)?.forEach((k, v) {
         if (v is Map && ((v['at'] as num?) ?? 0) >= tweeWekenGeleden) radioOpProef[k.toString()] = v.cast<String, dynamic>();
@@ -398,6 +439,8 @@ class LanStateStore {
         'radioSfeer': radioSfeer,
         'radioOverzichten': radioOverzichten,
         'geopend': geopend,
+        'rondeBegin': rondeBegin,
+        if (overgeslagen.isNotEmpty) 'overgeslagen': overgeslagen,
         if (radioOpProef.isNotEmpty) 'radioOpProef': radioOpProef,
         'progress': progress.toJson(),
       };
@@ -415,10 +458,39 @@ class LanStateStore {
         'ratings': ratings,
         'radioSfeer': radioSfeer,
         'radioOverzichten': radioOverzichten,
-        'geopend': geopend,
+        ...rondeVoorToestellen(DateTime.now().millisecondsSinceEpoch),
         'progress': progress.toJson(),
         if (verzoek != null) 'verzoek': verzoek,
       };
+
+  /// Wat een toestel voor de shuffle krijgt, zo klein mogelijk: dit gaat bij elke wijziging naar elk toestel, ook over
+  /// mobiele data (dataverbruik, 27-10-2026).
+  ///  * `geopend`: alleen de laatste [kSchudWeg], zoals altijd — de ronde staat apart.
+  ///  * `ronde`: het begin, en de korte id's ([kortId]) van wat sindsdien opende. Wat sindsdien klonk, weet het toestel
+  ///    al uit `plays`.
+  ///  * `overgeslagen`: kort id → [overslaanCijfer], ook als het leeg is.
+  Map<String, dynamic> rondeVoorToestellen(int nu) {
+    final b = rondeBegin;
+    final recent = nu - kSchudWeg.inMilliseconds;
+    return {
+      'geopend': {
+        for (final e in geopend.entries)
+          if (((e.value['at'] as num?)?.toInt() ?? 0) >= recent) e.key: e.value,
+      },
+      'ronde': {
+        'begin': b,
+        'al': [
+          for (final e in geopend.entries)
+            if (((e.value['at'] as num?)?.toInt() ?? 0) >= b) kortId(e.key),
+        ],
+      },
+      // Ook leeg: zo weet een toestel dat er niets (meer) overgeslagen is, en houdt het geen oude cijfers vast.
+      'overgeslagen': {
+        for (final id in overgeslagen.keys)
+          if (overslaanCijfer(overslaanDruk(id, nuMs: nu)) case final c when c > 0) kortId(id): c,
+      },
+    };
+  }
 
   /// Apply a batch of operations from one device. Returns the resulting revisions.
   ///
@@ -608,6 +680,30 @@ class LanStateStore {
           if (at >= was) geopend[id] = {'at': at, 'dev': deviceId};
           _snoeiGeopend(now);
           _geopendNu.add((trackId: id, dev: deviceId, at: at));
+          durableChanged = true;
+
+        case 'skipped':
+          // Overgeslagen in een shuffle (Saber, 11-12-2026: "overslaan duwt verder weg"). Geen nieuwe [rev]: het opende
+          // net iets anders, en die 'opened' brengt dit mee naar elk toestel.
+          final id = (op['trackId'] ?? '') as String;
+          if (id.isEmpty) break;
+          final o = overgeslagen[id];
+          final was = (o?['at'] as num?)?.toInt() ?? at;
+          final d = (o?['d'] as num?)?.toDouble() ?? 0;
+          // Een late melding (een toestel dat zonder pc speelde) telt mee voor zover ze nog telt, en zet [at] niet terug.
+          overgeslagen[id] = at >= was
+              ? {'d': _drie(overslaanDrukNa(d, (at - was) / Duration.millisecondsPerDay) + 1), 'at': at}
+              : {'d': _drie(d + overslaanDrukNa(1, (was - at) / Duration.millisecondsPerDay)), 'at': was};
+          _snoeiOvergeslagen(now);
+          stilBewaren = true;
+
+        case 'ronde':
+          // Een toestel schudde een lijst die deze ronde al helemaal aan de beurt was: een nieuwe ronde. Alleen vooruit,
+          // en niet in de toekomst (een toestel met een verkeerde klok).
+          final begin = (op['begin'] as num?)?.toInt() ?? at;
+          if (begin <= rondeBegin || begin > now + 60000) break;
+          _rondeBegin = begin;
+          _snoeiGeopend(now);
           durableChanged = true;
 
         case 'rating':
