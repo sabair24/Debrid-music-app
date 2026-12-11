@@ -247,13 +247,15 @@ Uint8List? hoesOpScherm(Uint8List? staatEr, Uint8List? gevonden, {required bool 
 /// lengte en dezelfde verzameling, en de speaker meldt zijn plek terug als index in deze lijst.
 ///
 /// **[gewicht] is de weging.** Null betekent gelijk gewicht, en dat is wat een verse installatie en
-/// elke toets krijgt. Zie `schudvolgorde.dart` voor wat er anders gebeurt.
+/// elke toets krijgt. Zie `schudvolgorde.dart` voor wat er anders gebeurt. **[laag] is de ronde**: wat deze ronde nog
+/// niet aan de beurt was, komt eerst ([gewogenVolgorde], Saber 11-12-2026).
 ({List<Track> order, int index}) ordenVoor(
   List<Track> alles,
   Track? anker, {
   required bool shuffle,
   List<Track> reedsGespeeld = const <Track>[],
   double Function(Track)? gewicht,
+  int Function(Track)? laag,
   Random? toeval,
 }) {
   if (shuffle && alles.isNotEmpty) {
@@ -261,9 +263,9 @@ Uint8List? hoesOpScherm(Uint8List? staatEr, Uint8List? gevonden, {required bool 
     // dat de vorige beurt van een nummer dat nu opnieuw klinkt, en niet hetzelfde exemplaar.
     final prefix = zonder(reedsGespeeld, [if (anker != null) anker]);
     final rest = zonder(alles, [...prefix, if (anker != null) anker]);
-    final geschud = gewicht == null
+    final geschud = gewicht == null && laag == null
         ? (List.of(rest)..shuffle(toeval))
-        : gewogenVolgorde(rest, gewicht: gewicht, toeval: toeval ?? Random());
+        : gewogenVolgorde(rest, gewicht: gewicht ?? (_) => 1, toeval: toeval ?? Random(), laag: laag);
     // De kop is wat vaststaat: het verleden, en daarachter wat er nu klinkt.
     final kop = [...prefix, if (anker != null) anker];
     // Spreiden over de HELE lijst maar alleen vanaf de staart, zodat het eerste nieuwe nummer ook
@@ -293,7 +295,7 @@ List<Track> reedsGespeeldIn(List<Track> order, int index, bool Function(String p
 /// [PlayerStore.shuffleAll], met [gewicht] (`PlayerStore.schudGewicht`). Ids die [nummer] niet kent, gaan door elkaar
 /// achteraan: weggooien zou de rij korter maken dan wat er gevraagd was.
 List<String> schudIdsGewogen(List<String> ids,
-    {required Track? Function(String id) nummer, double Function(Track)? gewicht, Random? toeval}) {
+    {required Track? Function(String id) nummer, double Function(Track)? gewicht, int Function(Track)? laag, Random? toeval}) {
   final idVan = Map<Track, String>.identity();
   final los = <String>[];
   for (final id in ids) {
@@ -304,7 +306,7 @@ List<String> schudIdsGewogen(List<String> ids,
       idVan[t] = id;
     }
   }
-  final volgorde = ordenVoor(idVan.keys.toList(), null, shuffle: true, gewicht: gewicht, toeval: toeval).order;
+  final volgorde = ordenVoor(idVan.keys.toList(), null, shuffle: true, gewicht: gewicht, laag: laag, toeval: toeval).order;
   return [for (final t in volgorde) idVan[t]!, ...(los..shuffle(toeval))];
 }
 
@@ -830,12 +832,63 @@ const kVerderGeldig = Duration(seconds: 15);
 String? redenBijWissel(({String reden, DateTime op})? w, DateTime nu) =>
     w != null && !nu.isBefore(w.op) && nu.difference(w.op) <= kVerderGeldig ? w.reden : null;
 
+/// De ronde als laag voor de trekking ([gewogenVolgorde], [laagVoor]), of null zonder [alAanDeBeurt]. Los van
+/// [PlayerStore], die een libmpv-speler bouwt en in een toets niet bestaat.
+int Function(Track)? schudLaagVan(bool? Function(Track)? alAanDeBeurt) =>
+    alAanDeBeurt == null ? null : (t) => laagVoor(alAanDeBeurt(t));
+
+/// Was [lijst] deze ronde al helemaal aan de beurt ([alAanDeBeurt] overal waar)? Een onbekend nummer (null) was het
+/// niet, en zonder [alAanDeBeurt] of zonder nummers is er geen ronde om te sluiten.
+bool rondeOm(List<Track> lijst, bool? Function(Track)? alAanDeBeurt) {
+  if (alAanDeBeurt == null || lijst.isEmpty) return false;
+  for (final t in lijst) {
+    if (alAanDeBeurt(t) != true) return false;
+  }
+  return true;
+}
+
+/// Telt het verlaten van een nummer als overslaan (Saber, 11-12-2026: "overslaan duwt verder weg")?
+///
+/// Alleen in een shuffle (geen radio, geen album: daar sla je over om bij een ander nummer van de plaat te komen), alleen
+/// als het echt klonk ([geluisterd] boven nul: een wachtrij die na een herstart klaarstond en die je verliet voor iets
+/// anders, sloeg je niet over), niet als het als beluisterd telde ([telMeeAlsGespeeld]), en alleen als jij het deed:
+/// een tik in de app ([waarom] null — ook een nummer dat gewoon afliep, maar dat telde dan als beluisterd) of een knop
+/// buiten de app ([kVerderMediaknop]). Een nummer dat ophield, of geen pc, is niets wat je koos.
+///
+/// Ook niet als je teruggaat ([terug], "vorige"): dan wou je het vorige nog eens horen. En niet bij een nummer dat je zelf
+/// koos ([zelfGekozen]: aangetikt, "Nu spelen", "Hierna" of "Achteraan"): overslaan zegt iets over wat de shuffle je
+/// aanbood, niet over een nummer dat je zelf even wou horen. Een tik op een ander nummer is evenmin overslaan
+/// ([kVerderZelfGekozen]).
+bool telAlsOvergeslagen(
+        {required bool inSchud,
+        required Duration geluisterd,
+        Duration? duur,
+        String? waarom,
+        bool terug = false,
+        bool zelfGekozen = false}) =>
+    inSchud &&
+    !terug &&
+    !zelfGekozen &&
+    geluisterd > Duration.zero &&
+    !telMeeAlsGespeeld(geluisterd: geluisterd, duur: duur) &&
+    (waarom == null || waarom == kVerderMediaknop);
+
 /// De reden in schud.log als het volgende nummer van buiten de app kwam: de mediasessie van het toestel — een
 /// koptelefoon, de auto, het vergrendelscherm of de knoppen in de melding (`now_playing.dart`, `skipToNext`).
 const kVerderMediaknop = 'knop buiten de app (koptelefoon, auto, vergrendelscherm of melding)';
 
 /// De reden in schud.log als de pc niet te bereiken was en de speler doorging naar wat al op het toestel staat.
 const kVerderGeenPc = 'geen pc — door naar wat al op dit toestel staat';
+
+/// Je koos zelf een ander nummer (een tik in een lijst of de wachtrij, "Nu spelen", een nieuwe lijst of "Shuffle alles")
+/// terwijl dit speelde: je wees het niet af, je wou iets anders horen. Telt dus niet als overslaan
+/// ([telAlsOvergeslagen]). Saber, 11-12-2026: "als ik gewoon op een liedje klik … wat gebeurt daarmee?" — in schud.log
+/// stonden 174 zelfgekozen nummers in 24 dagen, de meeste na 20 à 40 s alweer vervangen door een volgende keuze.
+const kVerderZelfGekozen = 'je koos zelf iets anders';
+
+/// Overgenomen van een ander toestel, of de leider bij samen spelen ging verder ([PlayerStore.neemOver]): ook geen
+/// overslaan hier — de leider meldt zijn eigen overslaan.
+const kVerderOvergenomen = 'overgenomen (een ander toestel of de leider)';
 
 String _mmss(Duration d) => '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
@@ -1336,6 +1389,30 @@ class PlayerStore extends ChangeNotifier
   /// (`Speelstanden.geopend`), zodat de shuffles op de andere toestellen het naar achteren schuiven.
   void Function(Track track)? bijGeopend;
 
+  /// Was dit nummer deze ronde al aan de beurt, op een van je toestellen (`Speelstanden.alAanDeBeurt`)? Null: onbekend
+  /// (een pc die nog geen ronde kent). Wat nog niet aan de beurt was, komt in elke shuffle eerst ([schudLaag]; Saber,
+  /// 11-12-2026: "eerst alles één keer").
+  bool? Function(Track track)? alAanDeBeurt;
+
+  /// Hoe zwaar overslaan nog weegt, als factor op de weging (`Speelstanden.overslaanFactor`, [overslaanFactor]).
+  double Function(Track track)? overslaanVan;
+
+  /// Een nummer in een shuffle werd overgeslagen ([telAlsOvergeslagen]): main.dart meldt het aan de pc
+  /// (`Speelstanden.overgeslagen`), zodat het een tijd verder weg schuift — op elk toestel.
+  void Function(Track track)? bijOvergeslagen;
+
+  /// Een lijst die geschud wordt, was deze ronde al helemaal aan de beurt ([alAanDeBeurt]): main.dart begint een nieuwe
+  /// ronde als het om alles gaat (de hele bibliotheek, of alles wat op dit toestel staat), niet bij een album.
+  void Function(List<Track> lijst)? bijRondeOm;
+
+  /// De ronde als laag voor de trekking ([gewogenVolgorde]), of null zonder [alAanDeBeurt].
+  int Function(Track)? get schudLaag => schudLaagVan(alAanDeBeurt);
+
+  /// [bijRondeOm] als in [lijst] niets meer staat dat deze ronde nog niet aan de beurt was ([rondeOm]).
+  void _rondeOmIn(List<Track> lijst) {
+    if (bijRondeOm != null && rondeOm(lijst, alAanDeBeurt)) bijRondeOm?.call(lijst);
+  }
+
   /// Wat er deze sessie geopend werd, ongeacht of het als beluisterd telde. Zie [_gewichtVanNummer].
   final Set<String> _geopendDezeSessie = {};
 
@@ -1388,9 +1465,22 @@ class PlayerStore extends ChangeNotifier
           generatie: _telGeneratie,
           geluisterd: _geluisterd,
           duur: _telDuur,
-          waarom: waarom);
+          waarom: waarom,
+          zelf: _telZelf);
+      // Terug in dezelfde rij ("vorige"): je wou het vorige nog eens, je sloeg dit niet over.
+      final terug = _telLengte == _order.length && _index >= 0 && _index < _telPlek;
+      if (telAlsOvergeslagen(
+          inSchud: _telInSchud,
+          geluisterd: _geluisterd,
+          duur: _telDuur,
+          waarom: waarom,
+          terug: terug,
+          zelfGekozen: _telZelf)) {
+        bijOvergeslagen?.call(vorig);
+      }
     }
     _telNummer = t;
+    _telZelf = t != null && _zelfGekozen.remove(t.path);
     _telPlek = _index;
     _telLengte = _order.length;
     _telInSchud = shuffle && !radioMode;
@@ -1405,6 +1495,9 @@ class PlayerStore extends ChangeNotifier
       _geopendDezeSessie.add(t.path);
       _geopendHierOp[t.path] = DateTime.now().millisecondsSinceEpoch;
       bijGeopend?.call(t);
+      // Het laatste nummer van de ronde opende: dan begint de volgende nu, niet pas bij de volgende "Shuffle alles" — wat
+      // tot dan klonk, hoort al bij de nieuwe ronde.
+      if (shuffle && !radioMode) _rondeOmIn(_order);
     }
   }
 
@@ -1507,7 +1600,14 @@ class PlayerStore extends ChangeNotifier
       required int generatie,
       required Duration geluisterd,
       Duration? duur,
-      String? waarom})? bijNummerVoorbij;
+      String? waarom,
+      bool zelf})? bijNummerVoorbij;
+
+  /// Nummers die je zelf in de rij zette of aantikte ([speelNuMetRest], [speelHierna], [zetAchteraan], [springNaar], de
+  /// aangetikte van [playQueue]) en die nog moeten openen; [_telZelf]: het nummer dat nu klinkt, was er zo een. Zie
+  /// [telAlsOvergeslagen].
+  final Set<String> _zelfGekozen = {};
+  bool _telZelf = false;
 
   /// Welke trekking het is: elke shuffle één verder. Een nummer draagt de trekking van toen het begon.
   int _schudGeneratie = 0;
@@ -2813,6 +2913,10 @@ class PlayerStore extends ChangeNotifier
   Future<void> playQueue(List<Track> tracks, int index, {Uint8List? cover}) async {
     keuzes++;
     if (await _handedToSpeaker(tracks, index, cover)) return;
+    verderOmdat(kVerderZelfGekozen);
+    _zelfGekozen
+      ..clear()
+      ..addAll([if (index >= 0 && index < tracks.length) tracks[index].path]);
     _verlaatRadio();
     _resumable = true;
     resumedPaused = false;
@@ -2840,6 +2944,8 @@ class PlayerStore extends ChangeNotifier
       if (positie > const Duration(seconds: 1)) seek(positie);
       return;
     }
+    verderOmdat(kVerderOvergenomen);
+    _zelfGekozen.clear();
     _verlaatRadio();
     _resumable = true;
     resumedPaused = false;
@@ -2950,7 +3056,9 @@ class PlayerStore extends ChangeNotifier
     // tweede, verderop, die de lijst nóg eens schudde. Twee shuffle-wegen naast elkaar is precies
     // hoe er één achterblijft zonder weging: de knop "Shuffle alles" ging langs de ene, het
     // shuffle-icoontje langs de andere.
-    final shuffled = ordenVoor(tracks, null, shuffle: true, gewicht: _gewichtVanNummer).order;
+    final shuffled = ordenVoor(tracks, null, shuffle: true, gewicht: _gewichtVanNummer, laag: schudLaag).order;
+    // Was deze hele lijst deze ronde al aan de beurt, dan begint er een nieuwe ([bijRondeOm]).
+    _rondeOmIn(tracks);
     // Een nieuwe trekking: wat hierna begint, hoort bij deze shuffle ([bijNummerVoorbij]). Het logboek pas ná het openen
     // van het eerste nummer, zodat het laatste nummer van de vorige shuffle nog bij die vorige landt.
     final generatie = ++_schudGeneratie;
@@ -2960,6 +3068,8 @@ class PlayerStore extends ChangeNotifier
       notifyListeners();
       return;
     }
+    verderOmdat(kVerderZelfGekozen);
+    _zelfGekozen.clear();
     _verlaatRadio();
     _resumable = true;
     resumedPaused = false;
@@ -3669,7 +3779,7 @@ class PlayerStore extends ChangeNotifier
         ? reedsGespeeldIn(_order, _index, _geopendDezeSessie.contains)
         : const <Track>[];
     final uit = ordenVoor(_original, start ?? current,
-        shuffle: shuffle, reedsGespeeld: prefix, gewicht: _gewichtVanNummer);
+        shuffle: shuffle, reedsGespeeld: prefix, gewicht: _gewichtVanNummer, laag: schudLaag);
     _order = uit.order;
     _index = uit.index;
   }
@@ -3685,13 +3795,16 @@ class PlayerStore extends ChangeNotifier
     final lees = speelstandVan;
     final duim = oordeelWeging;
     final recent = geopendOp;
-    if (lees == null && duim == null && recent == null) return null;
+    final overslaan = overslaanVan;
+    if (lees == null && duim == null && recent == null && overslaan == null) return null;
     final nu = DateTime.now().millisecondsSinceEpoch;
     return (t) {
       var basis = lees == null ? 1.0 : gewichtVan(lees(t), nuMs: nu);
       if (duim != null) basis *= duim(t);
       // Opende het de laatste drie dagen op een van je toestellen — gehoord of overgeslagen — dan achteraan.
       if (recent != null) basis *= recentFactor(recent(t), nuMs: nu);
+      // Overgeslagen: een tijd verder weg, en dat ebt weg (Saber, 11-12-2026).
+      if (overslaan != null) basis *= overslaan(t);
       // **Wat deze sessie al geopend werd, weegt lichter — ook als het niet als beluisterd telde.**
       // "Precies één keer" geldt per trekking. Druk je halverwege nog eens op shuffle, dan is dat
       // een nieuwe trekking, en een nummer dat je na twintig seconden wegklikte draagt geen straf
@@ -4011,7 +4124,7 @@ class PlayerStore extends ChangeNotifier
       // Zonder anker: elk nummer mag ronde twee openen. `_rebuildOrder` zou hier `current` als
       // anker nemen — het laatste nummer van ronde één — en dat vooraan vastzetten.
       if (shuffle) {
-        _order = ordenVoor(_original, null, shuffle: true, gewicht: _gewichtVanNummer).order;
+        _order = ordenVoor(_original, null, shuffle: true, gewicht: _gewichtVanNummer, laag: schudLaag).order;
       }
       _index = 0;
       await _openCurrent();
@@ -4210,6 +4323,7 @@ class PlayerStore extends ChangeNotifier
       _voegInRadio(nieuw, hierna: hierna);
       return;
     }
+    _zelfGekozen.addAll(nieuw.map((t) => t.path));
     // Niets om achter te zetten: dan is dit gewoon "speel dit". Anders zou de eerste klik op
     // "toevoegen aan de wachtrij" bij een stille app niets hoorbaars doen.
     if (_order.isEmpty) {
@@ -4252,6 +4366,7 @@ class PlayerStore extends ChangeNotifier
       return;
     }
     if (_order.isEmpty || current == null) return playQueue([t], 0);
+    _zelfGekozen.add(t.path);
     _pas(voegInWachtrijVerplaatsend(_nu, [t], hierna: true));
     await springNaar(_index + 1);
   }
@@ -4281,6 +4396,8 @@ class PlayerStore extends ChangeNotifier
     if (plek < 0 || plek >= _order.length) return;
     keuzes++;
     if (_bijSpeaker != null && await _handedToSpeaker(List.of(_order), plek, currentCover)) return;
+    verderOmdat(kVerderZelfGekozen);
+    _zelfGekozen.add(_order[plek].path);
     _index = plek;
     resumedPaused = false;
     await _openCurrent();

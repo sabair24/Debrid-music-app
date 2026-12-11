@@ -46,6 +46,14 @@ class Speelstanden extends GedeeldeOps {
   /// hoorde.
   String? bestand;
 
+  /// De ronde zoals de pc hem gaf (Saber, 11-12-2026: "eerst alles één keer"): sinds wanneer, en de korte id's
+  /// ([kortId]) van wat sindsdien ergens opende. Null: de pc kent (nog) geen ronde, en dan schudt alles zoals vroeger.
+  int? _rondeBegin;
+  final Set<String> _rondeAl = {};
+
+  /// Overslaan zoals de pc het gaf (kort id → [overslaanCijfer]), plus wat hier sindsdien overgeslagen werd.
+  final Map<String, int> _overslaanCijfers = {};
+
   /// Wat hier klonk terwijl de pc het niet aannam (id → ms): telt mee tot de pc het zelf weet, hoogstens [_hierBewaren].
   final Map<String, int> _hierGehoord = {};
   static const _hierBewaren = Duration(days: 7);
@@ -80,6 +88,20 @@ class Speelstanden extends GedeeldeOps {
           if (at > (_geopend['${e.key}'] ?? 0)) _geopend['${e.key}'] = at;
         }
       }
+      final ronde = j['ronde'];
+      if (ronde is Map && _rondeBegin == null) {
+        final b = (ronde['begin'] as num?)?.toInt() ?? 0;
+        if (b > 0) {
+          _rondeBegin = b;
+          _rondeAl.addAll([for (final x in (ronde['al'] as List? ?? const [])) '$x']);
+        }
+      }
+      final overgeslagen = j['overgeslagen'];
+      if (overgeslagen is Map && _overslaanCijfers.isEmpty) {
+        overgeslagen.forEach((k, v) {
+          if (v is num && v > 0) _overslaanCijfers['$k'] = v.toInt().clamp(0, 9).toInt();
+        });
+      }
       final hier = j['hier'];
       if (hier is Map) {
         for (final e in hier.entries) {
@@ -104,6 +126,8 @@ class Speelstanden extends GedeeldeOps {
           'plays': {for (final e in _vanPc.entries) e.key: [e.value.aantal, e.value.laatstMs]},
           'geopend': _geopend,
           'hier': _hierGehoord,
+          if (_rondeBegin != null) 'ronde': {'begin': _rondeBegin, 'al': _rondeAl.toList()},
+          if (_overslaanCijfers.isNotEmpty) 'overgeslagen': _overslaanCijfers,
         }));
         await tmp.rename(b);
       } catch (_) {/* de volgende keer */}
@@ -146,16 +170,116 @@ class Speelstanden extends GedeeldeOps {
     for (final e in geopend.entries) {
       final at = ((e.value is Map ? e.value['at'] : null) as num?)?.toInt() ?? 0;
       if (at > (_geopend[e.key] ?? 0)) _geopend[e.key] = at;
+      _inRonde(e.key, at);
     }
     _bewaarStraks();
+  }
+
+  /// `ronde` en `overgeslagen` uit `/api/state` overnemen (`LanStateStore.rondeVoorToestellen`). Alleen op een client.
+  /// Een pc die ze niet kent, geeft null: dan blijft wat er was.
+  void vanServerRonde(Object? ronde, Object? overgeslagen) {
+    if (ronde is Map) {
+      final b = (ronde['begin'] as num?)?.toInt() ?? 0;
+      final hier = _rondeBegin;
+      if (b > 0 && (hier == null || b >= hier)) {
+        _rondeBegin = b;
+        _rondeAl
+          ..clear()
+          ..addAll([for (final x in (ronde['al'] as List? ?? const [])) '$x']);
+        // Wat hier of elders opende en nog niet in dit antwoord zat.
+        for (final e in _geopend.entries) {
+          _inRonde(e.key, e.value);
+        }
+      } else if (hier != null && b > 0) {
+        // Hier begon een nieuwe ronde die de pc niet kreeg (er was geen pc): nog eens. Een op wordt niet bewaard tot
+        // later, dus zonder dit bleef elk ander toestel in de oude ronde.
+        unawaited(_stuurRonde(hier).catchError((_) {}));
+      }
+    }
+    if (overgeslagen is Map) {
+      _overslaanCijfers.clear();
+      overgeslagen.forEach((k, v) {
+        if (v is num && v > 0) _overslaanCijfers['$k'] = v.toInt().clamp(0, 9).toInt();
+      });
+    }
+    _bewaarStraks();
+  }
+
+  void _inRonde(String id, int at) {
+    final b = _rondeBegin;
+    if (b != null && at >= b) _rondeAl.add(kortId(id));
   }
 
   /// De zonelijn meldt dat [id] ergens anders opende.
   void elders(String id, int at) {
     if (id.isEmpty) return;
     if (at > (_geopend[id] ?? 0)) _geopend[id] = at;
+    _inRonde(id, at);
     _bewaarStraks();
   }
+
+  /// Was [t] deze ronde al aan de beurt, op een van je toestellen: geopend of beluisterd sinds het begin van de ronde.
+  /// Null: geen ronde bekend, of een nummer zonder gedeeld id. Zie [kRondeEersteKeer].
+  bool? alAanDeBeurt(Track t) {
+    final id = idVanPad?.call(t.path);
+    if (id == null || id.isEmpty) return null;
+    final w = winkel;
+    if (w != null) return w.alAanDeBeurt(id);
+    final b = _rondeBegin;
+    if (b == null) return null;
+    if (_rondeAl.contains(kortId(id)) || (_geopend[id] ?? 0) >= b) return true;
+    return (standVan(t)?.laatstMs ?? 0) >= b;
+  }
+
+  /// Hoe zwaar overslaan nog weegt voor [t], als factor op de weging ([overslaanFactor]). 1 = niet overgeslagen.
+  double overslaanFactorVan(Track t) {
+    final id = idVanPad?.call(t.path);
+    if (id == null || id.isEmpty) return 1;
+    final w = winkel;
+    if (w != null) return overslaanFactor(w.overslaanDruk(id));
+    final c = _overslaanCijfers[kortId(id)];
+    return c == null ? 1 : overslaanFactor(drukUitCijfer(c));
+  }
+
+  /// [t] werd overgeslagen in een shuffle (`telAlsOvergeslagen` in player.dart): naar de pc, zodat het op elk toestel een
+  /// tijd verder weg schuift. Hier meteen één keer meer. Stil bij een fout.
+  Future<void> overgeslagen(Track t) async {
+    final id = idVanPad?.call(t.path);
+    if (id == null || id.isEmpty) return;
+    final k = kortId(id);
+    try {
+      await pasToe(
+        [
+          {'type': 'skipped', 'trackId': id, 'at': nu}
+        ],
+        vooruit: () => _overslaanCijfers[k] = ((_overslaanCijfers[k] ?? 0) + 2).clamp(0, 9).toInt(),
+      );
+    } catch (_) {/* geen pc: hier weet hij het tot de pc weer antwoordt */}
+    _bewaarStraks();
+  }
+
+  /// Een lijst die alles is (de hele bibliotheek, of alles op dit toestel) was deze ronde al helemaal aan de beurt: een
+  /// nieuwe ronde, vanaf nu. Stil bij een fout; [vanServerRonde] stuurt hem dan later nog eens.
+  Future<void> nieuweRonde() async {
+    try {
+      await _stuurRonde(nu);
+    } catch (_) {}
+    _bewaarStraks();
+  }
+
+  Future<void> _stuurRonde(int begin) => pasToe(
+        [
+          {'type': 'ronde', 'begin': begin}
+        ],
+        vooruit: () {
+          if (begin == _rondeBegin) return;
+          _rondeBegin = begin;
+          _rondeAl.clear();
+          for (final e in _geopend.entries) {
+            _inRonde(e.key, e.value);
+          }
+        },
+      );
 
   /// Wanneer [t] het laatst op een van je toestellen opende (ms), of null. Zie `kSchudWeg` in schudvolgorde.dart.
   int? geopendOp(Track t) {
@@ -177,7 +301,10 @@ class Speelstanden extends GedeeldeOps {
         [
           {'type': 'opened', 'trackId': id, 'at': nu}
         ],
-        vooruit: () => _geopend[id] = nu,
+        vooruit: () {
+          _geopend[id] = nu;
+          _inRonde(id, nu);
+        },
       );
     } catch (_) {
       // Geen pc: hier weet hij het toch (vooruit), en de volgende shuffle op dit toestel houdt er rekening mee.

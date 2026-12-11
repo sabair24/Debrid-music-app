@@ -294,7 +294,7 @@ import 'ui/tegel.dart';
 import 'ui/tegel_spiegel.dart';
 import 'ui/getekende_schijf.dart';
 import 'ui/glasproef.dart';
-import 'schudlog.dart' show SchudLogboek, SchudZender, kSchudLogBytes;
+import 'schudlog.dart' show SchudLogboek, SchudZender, isAlles, kSchudLogBytes;
 import 'ui/kantel_hoes.dart';
 import 'meetronde.dart' show MeetBlok, MeetHaken, meetTel, meetrondeLoopt, voerMeetrondeUit, zonderVoorMeting;
 import 'ui/schijf_licht.dart';
@@ -1890,6 +1890,16 @@ Future<void> main([List<String> args = const []]) async {
   // opende, komt in elke shuffle achteraan (schudvolgorde.dart, kSchudWeg).
   player.geopendOp = speelstanden.geopendOp;
   player.bijGeopend = (t) => unawaited(speelstanden.geopend(t));
+  // Eerst alles één keer, en overslaan duwt verder weg (Saber, 11-12-2026; schudvolgorde.dart). Een nieuwe ronde alleen
+  // als de lijst alles is — de bibliotheek, of alles op dit toestel — niet als een album helemaal klonk.
+  player.alAanDeBeurt = speelstanden.alAanDeBeurt;
+  player.overslaanVan = speelstanden.overslaanFactorVan;
+  player.bijOvergeslagen = (t) => unawaited(speelstanden.overgeslagen(t));
+  player.bijRondeOm = (lijst) {
+    if (isAlles(lijst.length, bibliotheek: library.tracks.length, hier: offline.aantal)) {
+      unawaited(speelstanden.nieuweRonde());
+    }
+  };
 
   // De scans van albums (cd, achterkant) op een TOESTEL binnen een grens (Saber, 31-10-2026: op de Mac 800 MB, nooit
   // gesnoeid). De pc bewaart alles en geeft ze weer als je het album opent; wat hier bewaard is ("Op dit toestel"),
@@ -2252,7 +2262,12 @@ Future<void> main([List<String> args = const []]) async {
       }, bewaar: appFile('schud_wacht.json')).voegToe;
     }
     final schudLog = SchudLogboek(
-        schrijf: schrijf, bibliotheek: () => library.tracks.length, speelstand: (t) => player.speelstandVan?.call(t));
+        schrijf: schrijf,
+        bibliotheek: () => library.tracks.length,
+        hierStaat: () => offline.aantal,
+        speelstand: (t) => player.speelstandVan?.call(t),
+        alAanDeBeurt: (t) => player.alAanDeBeurt?.call(t),
+        overslaan: (t) => player.overslaanVan?.call(t) ?? 1);
     player.bijSchudden = schudLog.geschud;
     player.bijNummerVoorbij = schudLog.voorbij;
     player.bijHervatten = schudLog.hervat;
@@ -2776,7 +2791,8 @@ Future<void> main([List<String> args = const []]) async {
       s.cast.bijGeopend = (id, speaker) => s.state.applyOps([
             {'type': 'opened', 'trackId': id, 'at': DateTime.now().millisecondsSinceEpoch}
           ], deviceId: 'spk:$speaker');
-      s.schudIds = (ids) => schudIdsGewogen(ids, nummer: verder.bron.nummer, gewicht: player.schudGewicht);
+      s.schudIds = (ids) =>
+          schudIdsGewogen(ids, nummer: verder.bron.nummer, gewicht: player.schudGewicht, laag: player.schudLaag);
       // De reserve voor een tv die niet antwoordt (Saber, 31-10-2026: "Wekken, en dan via adb starten"): alleen als adb
       // op deze pc staat. Zie adb_wekker.dart.
       final adb = zoekAdb();
@@ -3009,6 +3025,7 @@ Future<void> main([List<String> args = const []]) async {
               (s['plays'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{});
           speelstanden.vanServerGeopend(
               (s['geopend'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{});
+          speelstanden.vanServerRonde(s['ronde'], s['overgeslagen']);
           // Wat elders opende terwijl deze app dicht was of de lijn weg was, ook uit de lopende shuffle hier (Saber,
           // 06-11-2026; PlayerStore.haalGeopendIn) — behalve wie een groep volgt: die speelt de rij van de leider.
           if (!samenVolger.volgt) player.haalGeopendIn();

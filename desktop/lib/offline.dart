@@ -248,6 +248,10 @@ class OfflineStore extends ChangeNotifier {
 
   int get bytes => _tracks.values.fold(0, (sum, t) => sum + t.bytes);
 
+  /// Hoeveel nummers hier staan, zonder [tracks] te sorteren: voor het schudlogboek en de ronde ("alles wat op dit
+  /// toestel staat", schudlog.dart `isAlles`).
+  int get aantal => _tracks.length;
+
   bool has(String path) => _tracks.containsKey(path);
 
   /// [libraryPath] op dit toestel, en wachten tot hij er is — of het mislukte, of [tot] om is. Ook als hij al onderweg
