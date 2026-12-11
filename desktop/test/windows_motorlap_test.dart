@@ -86,4 +86,18 @@ void main() {
     expect(installer, greaterThan(lap), reason: 'het installatieprogramma moet de gelapte dll meenemen');
     expect(code.substring(lap, installer), contains(r'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'));
   });
+
+  // Release 3.9.791 bouwde niet: het runner-beeld windows-2022 van 07-12-2026 heeft geen unzip meer, en
+  // flutter-action pakt Flutter uit met unzip zodra de cache mist ("unzip: command not found").
+  test('unzip staat klaar voor bash vóór flutter-action Flutter uitpakt', () {
+    final wf = File('../.github/workflows/windows_build.yml').readAsStringSync().replaceAll('\r\n', '\n');
+    final code = wf.split('\n').where((r) => !r.trimLeft().startsWith('#')).join('\n');
+    final klaar = code.indexOf('choco install unzip');
+    final flutter = code.indexOf('uses: subosito/flutter-action');
+    expect(klaar, isNonNegative);
+    expect(flutter, greaterThan(klaar), reason: 'unzip moet er zijn voor flutter-action het nodig heeft');
+    final stap = code.substring(klaar, flutter);
+    expect(stap, contains(r'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'));
+    expect(stap, contains('bash -c "command -v unzip"'), reason: 'flutter-action zoekt unzip vanuit bash');
+  });
 }
