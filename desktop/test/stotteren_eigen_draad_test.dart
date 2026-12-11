@@ -290,8 +290,8 @@ void main() {
       // Zoals de pc: honderden artiesten met elk hun hele discografie, waarvan het meeste ver buiten het venster valt. De
       // titels zijn zwaarder dan gemiddeld (heruitgave-merken voor de regexen): 150 artiesten kosten hier wat er op de pc
       // 613 kostten.
-      final veel = [
-        for (var a = 0; a < 150; a++)
+      List<Aanbod> maak(int n) => [
+        for (var a = 0; a < n; a++)
           Aanbod(artiest: 'Artiest $a', relevantie: a % 7 / 1, albums: [
             for (var j = 0; j < 60; j++)
               j < 3
@@ -308,12 +308,23 @@ void main() {
          telWeg: true),
         kOudeLijst,
       ];
-      final klok = Stopwatch()..start();
-      for (final k in keuzes) {
-        kiesUitgaven(veel,
-            nu: nu, terug: k.terug, vooruit: k.vooruit, perArtiest: k.perArtiest, max: k.max, soorten: k.soorten);
+      // Een snelle bouwserver is geen fout van de app (11-12-2026: twee keer 507 ms, de release van 3.9.793 bleef rood):
+      // dan meer artiesten, tot het kiezen op de tekendraad ruim boven de grens zit — anders meet de toets niets.
+      var veel = maak(150);
+      int meet() {
+        final klok = Stopwatch()..start();
+        for (final k in keuzes) {
+          kiesUitgaven(veel,
+              nu: nu, terug: k.terug, vooruit: k.vooruit, perArtiest: k.perArtiest, max: k.max, soorten: k.soorten);
+        }
+        return klok.elapsedMilliseconds;
       }
-      final opDeTekendraad = klok.elapsedMilliseconds;
+
+      var opDeTekendraad = meet();
+      for (var n = 300; opDeTekendraad <= 4 * _grensMs && n <= 1200; n *= 2) {
+        veel = maak(n);
+        opDeTekendraad = meet();
+      }
       expect(opDeTekendraad, greaterThan(4 * _grensMs),
           reason: 'op de tekendraad kost dit $opDeTekendraad ms: ruim boven de grens, anders meet de toets niets');
       late List<List<NieuweUitgave>> lijsten;
