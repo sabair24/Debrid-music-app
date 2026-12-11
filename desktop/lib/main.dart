@@ -18853,7 +18853,17 @@ class _WachtrijPaneelViewState extends State<WachtrijPaneelView> with SingleTick
             child: ClipRect(
               child: tv
                   ? Focus(canRequestFocus: false, skipTraversal: true, onKeyEvent: (_, e) => _tvPijl(e), child: lijst)
-                  : lijst,
+                  // Terug naar wat nu speelt (Saber, 11-12-2026: "nu moet ik scrollen en scrol ik er soms over").
+                  : Stack(children: [
+                      Positioned.fill(child: lijst),
+                      if (rij.isNotEmpty)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 14 + MediaQuery.paddingOf(context).bottom,
+                          child: Center(child: NaarNuSpeeltKnop(rol: _rol)),
+                        ),
+                    ]),
             ),
           ),
         ],
@@ -18865,6 +18875,82 @@ class _WachtrijPaneelViewState extends State<WachtrijPaneelView> with SingleTick
 /// Ongeveer hoe hoog een regel in de wachtrij is: zoveel schuift de lijst op als het volgende nummer
 /// begint.
 const kWachtrijRegel = 54.0;
+
+/// Hoe hoog het blok "Nu speelt" in de wachtrij ongeveer is (de kop, de regel met de hoes, de kop "Hierna").
+const kWachtrijNuHoogte = 110.0;
+
+/// Waar het spelende nummer staat ten opzichte van wat je in de wachtrij ziet ([WachtrijPaneelView]). De lijst draait om
+/// dat nummer ([CustomScrollView.center]): op [offset] 0 staat het bovenaan, positief = je scrolde naar beneden in
+/// "Hierna", negatief = omhoog in "Eerder gespeeld". Null: het staat (grotendeels) in beeld, dan is er geen knop nodig;
+/// -1: het staat erboven; 1: het staat eronder.
+int? nuSpeeltRichting({required double offset, required double viewport, double nuHoogte = kWachtrijNuHoogte}) {
+  if (offset > nuHoogte * .6) return -1;
+  if (offset < -(viewport - nuHoogte * .6)) return 1;
+  return null;
+}
+
+/// Het knopje onderaan de wachtrij dat terugbrengt naar wat nu speelt (Saber, 11-12-2026: "als ik scroll in de
+/// wachtlijst wil ik ook een knop waardoor ik naar de nu spelende song direct kan weerkeren, want nu moet ik scrollen en
+/// scrol ik er soms over"). Alleen als dat nummer uit beeld is ([nuSpeeltRichting]), met de pijl naar waar het staat.
+class NaarNuSpeeltKnop extends StatelessWidget {
+  const NaarNuSpeeltKnop({super.key, required this.rol});
+
+  /// De rol van de wachtrij; 0 = het spelende nummer bovenaan.
+  final ScrollController rol;
+
+  /// Terug naar 0. Van ver (honderden nummers) eerst springen tot dertig regels ervoor, dan het laatste stuk glijden: zo
+  /// zie je waar je landt, zonder een rit van seconden.
+  void _terug() {
+    if (!rol.hasClients) return;
+    final o = rol.offset;
+    const ver = kWachtrijRegel * 30;
+    if (o.abs() > ver) rol.jumpTo(o.sign * ver);
+    unawaited(rol.animateTo(0, duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic));
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: rol,
+        builder: (context, _) {
+          // Bij het eerste beeld kent de lijst zijn hoogte nog niet (viewportDimension gooit dan): dan staat hij op 0, en is
+          // er geen knop nodig.
+          final pos = rol.hasClients && rol.positions.length == 1 ? rol.position : null;
+          final r = pos != null && pos.hasViewportDimension && pos.hasPixels
+              ? nuSpeeltRichting(offset: pos.pixels, viewport: pos.viewportDimension)
+              : null;
+          return IgnorePointer(
+            ignoring: r == null,
+            child: AnimatedOpacity(
+              opacity: r == null ? 0 : 1,
+              duration: const Duration(milliseconds: 180),
+              child: Material(
+                color: _accent,
+                elevation: 3,
+                shape: const StadiumBorder(),
+                child: InkWell(
+                  key: const ValueKey('wachtrij-naar-nu'),
+                  customBorder: const StadiumBorder(),
+                  onTap: _terug,
+                  child: Tooltip(
+                    message: 'Terug naar wat nu speelt',
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 7, 14, 7),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(r == 1 ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                            size: 16, color: Colors.white),
+                        const SizedBox(width: 6),
+                        const Text('Nu speelt',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+}
 
 /// Hoeveel regels voor het einde van het venster een zone op afstand er meer bij haalt ([ZoneSpeler.meerHierna]).
 const kZoneRijBijhalen = 40;
