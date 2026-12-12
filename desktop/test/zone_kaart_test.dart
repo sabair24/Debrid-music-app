@@ -281,6 +281,20 @@ void main() {
     final gsm = _zone('dev:gsm-1', 'Galaxy');
     final weg = _zone('dev:ipad-1', 'iPad', online: false);
 
+    test('alleen een zone die nu speelt, toont haar hoes — wat ooit speelde niet (12-12-2026)', () {
+      final bron = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      final rij = bron.substring(bron.indexOf('class _ZoneRij extends StatelessWidget {'));
+      final speelt = rij.indexOf('    final speelt = speeltNu(zone, nuMs: nuPc);\n');
+      final hoes = rij.indexOf('((l) => nummer == null || !speelt ? null : l.coverForTrack(nummer));');
+      expect(speelt, greaterThan(0));
+      expect(hoes, greaterThan(speelt));
+      expect('final speelt = speeltNu('.allMatches(rij.substring(0, rij.indexOf('Widget build(', 10) + 4000)).length, 1);
+      // "Speelt niets" en een hoes horen niet samen: dezelfde [speeltNu] beslist beide.
+      final gestopt = _zone('dev:mac', 'Mac', trackId: 'b', opMs: _nu - 3 * 60 * 60 * 1000);
+      expect(speeltNu(gestopt, nuMs: _nu), isFalse);
+      expect(speeltNu(_zone('dev:pc', 'Pc', playing: true, trackId: 'b'), nuMs: _nu), isTrue);
+    });
+
     for (final breed in [360.0, 1920.0]) {
       testWidgets('op $breed breed: "Je bedient", de volgorde, de knoppen met een woordje, en geen "via"', (t) async {
         zoneKnoppenMetWoord = true;

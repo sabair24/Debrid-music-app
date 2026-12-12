@@ -60,11 +60,14 @@ void main() {
     addTearDown(rol.dispose);
     await t.pumpWidget(_rij(rol));
     expect(_zicht(t), 0, reason: 'bij openen staat wat nu speelt bovenaan: geen knop');
+    expect(find.byKey(const ValueKey('wachtrij-naar-nu')).hitTestable(), findsNothing,
+        reason: 'onzichtbaar mag hij geen tik opvangen van het nummer eronder');
 
     await t.drag(find.byType(CustomScrollView), const Offset(0, -900));
     await t.pumpAndSettle();
     expect(rol.offset, greaterThan(300));
     expect(_zicht(t), 1);
+    expect(find.byKey(const ValueKey('wachtrij-naar-nu')).hitTestable(), findsOneWidget);
     expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
     expect(find.text('NU'), findsNothing);
 

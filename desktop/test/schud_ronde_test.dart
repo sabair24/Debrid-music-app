@@ -492,7 +492,10 @@ void main() {
     expect(hoofd, contains('  player.alAanDeBeurt = speelstanden.alAanDeBeurt;\n'));
     expect(hoofd, contains('  player.overslaanVan = speelstanden.overslaanFactorVan;\n'));
     expect(hoofd, contains('  player.bijOvergeslagen = (t) => unawaited(speelstanden.overgeslagen(t));\n'));
-    expect(hoofd, contains('    if (isAlles(lijst.length, bibliotheek: library.tracks.length, hier: offline.aantal)) {\n'
+    // Tegen de mix: "Shuffle alles" schudt zonder de verzamelingen (12-12-2026: 2074 nummers, het logboek zweeg).
+    expect(hoofd, contains('        bibliotheek: () => library.mixTracks.length,\n'));
+    expect(hoofd, isNot(contains('        bibliotheek: () => library.tracks.length,\n')));
+    expect(hoofd, contains('    if (isAlles(lijst.length, bibliotheek: library.mixTracks.length, hier: offline.aantal)) {\n'
         '      unawaited(speelstanden.nieuweRonde());\n'));
     expect(hoofd, contains("          speelstanden.vanServerRonde(s['ronde'], s['overgeslagen']);\n"));
     expect(hoofd, contains('schudIdsGewogen(ids, nummer: verder.bron.nummer, gewicht: player.schudGewicht, laag: player.schudLaag);\n'));

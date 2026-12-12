@@ -1896,7 +1896,10 @@ Future<void> main([List<String> args = const []]) async {
   player.overslaanVan = speelstanden.overslaanFactorVan;
   player.bijOvergeslagen = (t) => unawaited(speelstanden.overgeslagen(t));
   player.bijRondeOm = (lijst) {
-    if (isAlles(lijst.length, bibliotheek: library.tracks.length, hier: offline.aantal)) {
+    // Tegen de mix ([LibraryStore.mixTracks]): "Shuffle alles" schudt je bibliotheek zonder de verzamelingen. Tegen alle
+    // nummers (met de verzamelingen) bleef Saber's "Shuffle alles" op de pc op 12-12-2026 (2074 nummers) onder de 90 %:
+    // geen "alles", het logboek zweeg, en de ronde begon nooit opnieuw.
+    if (isAlles(lijst.length, bibliotheek: library.mixTracks.length, hier: offline.aantal)) {
       unawaited(speelstanden.nieuweRonde());
     }
   };
@@ -2263,7 +2266,8 @@ Future<void> main([List<String> args = const []]) async {
     }
     final schudLog = SchudLogboek(
         schrijf: schrijf,
-        bibliotheek: () => library.tracks.length,
+        // De mix, zoals "Shuffle alles" hem schudt (zie [bijRondeOm] hierboven): anders zweeg het logboek bij verzamelingen.
+        bibliotheek: () => library.mixTracks.length,
         hierStaat: () => offline.aantal,
         speelstand: (t) => player.speelstandVan?.call(t),
         alAanDeBeurt: (t) => player.alAanDeBeurt?.call(t),
@@ -14041,8 +14045,13 @@ class _ZoneRij extends StatelessWidget {
     final lijst = context.read<ZoneLijst>();
     final verder = context.read<VerderLuisteren>();
     final nummer = zone.speeltIets ? verder.bron.nummer(zone.trackId) : null;
-    final hoes = context.select<LibraryStore, Uint8List?>((l) => nummer == null ? null : l.coverForTrack(nummer));
     final nuPc = lijst.nuOpPc();
+    final speelt = speeltNu(zone, nuMs: nuPc);
+    // Alleen wie nu speelt (of net pauzeerde), toont de hoes; de rest haar icoon. Saber, 12-12-2026: "ik zie de hoes nu
+    // bij de drie, pc, mac en tv, omdat ik die zo heb gespeeld, maar is wel verwarrend. Enkel bij die die actueel speelt
+    // moet ik de hoes zien."
+    final hoes =
+        context.select<LibraryStore, Uint8List?>((l) => nummer == null || !speelt ? null : l.coverForTrack(nummer));
     final titel = nummer?.title ?? zone.titel;
     final artiest = nummer?.artist ?? zone.artiest;
 
@@ -14053,7 +14062,6 @@ class _ZoneRij extends StatelessWidget {
     // Ging haar muziek net naar een andere zone: dat even zeggen, daarna "Speelt niets" (Saber, 23-10-2026:
     // "als ik ze verplaats blijft op de andere ook, om den duur weet ik niet meer welke speelt").
     final verplaatst = verplaatstMelding(zone, nuMs: nuPc);
-    final speelt = speeltNu(zone, nuMs: nuPc);
     if (verplaatst != null) {
       regel = verplaatst;
       tijd = null;
