@@ -463,6 +463,9 @@ class CastManager {
 
   /// Wat elke speaker met een sessie het laatst zei — zonder hem iets te vragen: de tijdklok van vijf
   /// seconden en elke statusvraag houden het bij. Zie `zones.dart`.
+  /// Is de rij op speaker [id] geschud (gestart met shuffle, of overgedragen van een zone met shuffle aan)?
+  bool isGeschud(String id) => _sessies[id]?.geschud ?? false;
+
   List<SpeakerStand> get laatsteStanden => [
         for (final sessie in _sessies.values) _standVan(sessie),
         // Wie via de pc meespeelt, staat in de groep van zijn leider (zones.dart): hier alleen voor zijn eigen volume.
@@ -1108,6 +1111,24 @@ class CastManager {
     // seconde kijken houdt dat gat kort; om de 5 s was het tot 5 s stilte.
     session.advance = Timer.periodic(Duration(seconds: _snelVragen(renderer) ? 1 : 5), (_) => _maybeAdvance(session));
     unawaited(_haalVolume(session));
+  }
+
+  /// Een pauze die niet aankwam: kijk na [kPauzeNakijken] of de speaker echt stilstaat, en zo niet, nog eens — hoogstens
+  /// drie keer. 12-12-2026: de KEF kreeg de pauze één seconde na het spoelen naar de plek van een overdracht, en speelde
+  /// gewoon door (cast.log 11:12:21, "kijk: PLAYING" om 11:12:25).
+  void _houdPauze(_Session s, Renderer r, [int poging = 1]) {
+    Timer(kPauzeNakijken, () async {
+      if (!identical(_sessies[r.id], s) || !s.gepauzeerd) return;
+      final stand = await _voor(r).transportState(r).catchError((_) => null);
+      if (stand == null || !stand.isPlaying || !s.gepauzeerd) return;
+      _log?.line('pauze kwam niet aan (speelt nog): nog eens (poging ${poging + 1})');
+      try {
+        await _voor(r).pause(r);
+      } catch (_) {
+        // Dan de volgende keer.
+      }
+      if (poging < 3) _houdPauze(s, r, poging + 1);
+    });
   }
 
   /// Na het opnieuw openen ([control] `play` na een pauze die stopte): straks naar [plekMs], zoals [_spoelNaStart].
@@ -2113,6 +2134,7 @@ class CastManager {
             ..gepauzeerd = true
             ..gepauzeerdOpMs = ms;
           _meldStil(sessie, ms);
+          _houdPauze(sessie, renderer);
         }
       case 'stop':
         if (sessie != null) {
@@ -2384,6 +2406,9 @@ class _Volger {
 
   int? volume;
 }
+
+/// Hoe lang na een pauze de pc nakijkt of de speaker echt stilstaat ([CastManager._houdPauze]).
+const kPauzeNakijken = Duration(seconds: 2);
 
 class _Session {
   _Session({required this.renderer, required this.queue, required this.index, this.alsZone = false});
