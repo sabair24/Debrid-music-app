@@ -188,6 +188,26 @@ void main() {
           contains('    zones.speakerRij = cast.rijVan;\n    zones.speakerGeschud = cast.isGeschud;\n'));
     });
 
+    test('een speaker die herhaalt, toont dat, en "hierna" volgt het (12-12-2026, reeks X: altijd "off")', () {
+      reg.speakerHerhaal = (id) => id == 'move' ? 'one' : (id == 'kef' ? 'all' : 'off');
+      reg.speakerRij = (id) => (rij: ['x', 'y'], index: id == 'kef' ? 1 : 0);
+      reg.zetSpeakers([
+        (id: 'move', naam: 'Sonos Move', trackId: 'x', index: 0, lengte: 2, speelt: true, positieMs: 0, duurMs: 0, opMs: nu, volume: 25, radio: ''),
+        (id: 'kef', naam: 'KEF', trackId: 'y', index: 1, lengte: 2, speelt: true, positieMs: 0, duurMs: 0, opMs: nu, volume: 30, radio: ''),
+      ], bekend: [
+        (id: 'move', naam: 'Sonos Move', sonos: true),
+        (id: 'kef', naam: 'KEF', sonos: false),
+      ], groepen: const []);
+      ZoneStaat z(String id) => reg.lijst().firstWhere((x) => x.id == id);
+      expect(z('spk:move').repeat, 'one');
+      expect(z('spk:move').hierna, 'Titel x — Artiest', reason: 'hetzelfde nummer nog eens');
+      expect(z('spk:kef').repeat, 'all');
+      expect(z('spk:kef').hierna, 'Titel x — Artiest', reason: 'na het laatste weer het eerste');
+      expect(ZoneStaat.fromJson(z('spk:move').toJson()).repeat, 'one', reason: 'zo gaat het naar de andere toestellen');
+      reg.speakerHerhaal = null;
+      reg.zetSpeakers(const []);
+    });
+
     test('"Stop": meteen "Speelt niets", tot de zone weer speelt', () {
       reg.stroomOpen('gsm-1', naam: 'Galaxy', soort: ZoneSoort.gsm);
       staat.applyOps([melding('a')], deviceId: 'gsm-1', deviceName: 'Galaxy');

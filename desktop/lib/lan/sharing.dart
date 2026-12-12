@@ -361,7 +361,26 @@ class LanSharing extends ChangeNotifier {
     String volgt = '',
   }) {
     final id = _trackId(trackPath);
-    if (id == null) return null;
+    if (id == null) {
+      // Een nummer zonder id (een online radionummer, een los adres) kan niet in de gedeelde stand. Staat het hier stil
+      // buiten de radio (de radio ging elders verder), dan wel melden dat hier niets speelt, alleen voor de eigen zone.
+      // 12-12-2026, reeks W: anders bleef deze zone op "speelt", en vroeg de pc een stilstaande bron vier keer te stoppen.
+      if (playing || radio != null) return null;
+      return {
+        'type': 'progress',
+        'trackId': '',
+        'positionMs': 0,
+        'queue': const <String>[],
+        'index': 0,
+        'playing': false,
+        'shuffle': shuffle,
+        'repeat': herhaal,
+        if (overname.isNotEmpty) 'overname': overname,
+        if (volume >= 0) 'volume': volume,
+        'alleenZone': true,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      };
+    }
     final versie = versiePad.isEmpty || versiePad == trackPath ? null : _trackId(versiePad);
     return {
       'type': 'progress',

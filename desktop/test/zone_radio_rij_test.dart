@@ -94,8 +94,10 @@ void main() {
   group('aangesloten', () {
     test('de speler meldt de radiorij', () {
       final p = _bron('lib/player.dart');
-      expect(p, contains('        final m = radioMelding(_radio, _radioIndex);\n'
-          '        onProgress?.call(t, positieNauwkeurig, playing, m.rij.isEmpty ? [t] : m.rij, m.index);'));
+      // Via [meldingZonderBewaren] (12-12-2026): in de radio is dat [radioMelding], een lege radio het nummer zelf.
+      expect(p, contains('        final m = meldingZonderBewaren(t,\n'
+          '            radio: radioMode, radioRij: _radio, radioIndex: _radioIndex, rij: _order, index: _index);\n'
+          '        onProgress?.call(t, positieNauwkeurig, playing, m.rij, m.index);'));
     });
 
     test('het paneel toont de radio van een zone als radio', () {

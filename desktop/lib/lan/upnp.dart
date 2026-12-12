@@ -358,6 +358,11 @@ class UpnpControlPoint {
         '<NextURIMetaData>${_escape(metadata)}</NextURIMetaData>');
   }
 
+  /// Wat er als volgende klaarstond weer weghalen (een lege NextURI): dan houdt hij op na het huidige nummer. Herhalen
+  /// dat uitgaat op het laatste nummer had het eerste al klaargezet ([CastManager.zetHerhaal]).
+  Future<void> wisVolgende(Renderer renderer) => _soap(renderer.avTransportUrl, 'AVTransport', 'SetNextAVTransportURI',
+      '<InstanceID>0</InstanceID><NextURI></NextURI><NextURIMetaData></NextURIMetaData>');
+
   Future<void> play(Renderer r) =>
       _soap(r.avTransportUrl, 'AVTransport', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>');
 

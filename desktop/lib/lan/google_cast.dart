@@ -478,6 +478,19 @@ class CastKanaal {
     }
   }
 
+  /// Wat er klaarstond en nog niet speelt, weghalen (`QUEUE_REMOVE`): dan houdt hij op na het huidige nummer. Eerst vers
+  /// vragen welk item speelt: is het vorige "volgende" intussen begonnen, dan blijft het staan.
+  Future<void> wisVolgende() async {
+    await mediaStand();
+    final t = _transport, ms = mediaSessie;
+    if (t == null || ms == null) return;
+    final huidig = (laatsteMedia?['currentItemId'] as num?)?.toInt();
+    final weg = [for (final i in _klaar) if (i != huidig) i];
+    if (weg.isEmpty) return;
+    await vraag(t, kCastMedia, {'type': 'QUEUE_REMOVE', 'mediaSessionId': ms, 'itemIds': weg});
+    _klaar.removeAll(weg);
+  }
+
   /// Zet [url] klaar als het volgende nummer (`QUEUE_INSERT`): de speler speelt het naadloos na het huidige, zoals een
   /// Sonos met SetNextAVTransportURI. Gemeten op de Nest "Kantoor" (01-11-2026): van item 1 naar 2 zonder IDLE ertussen,
   /// in dezelfde mediasessie, en de plek begon weer bij 0.
@@ -486,15 +499,9 @@ class CastKanaal {
   /// wijziging, en speelt hij na het huidige een oud "volgende". Eerst vers vragen welk item speelt: is het vorige
   /// "volgende" intussen begonnen, dan blijft het staan.
   Future<void> zetVolgende(String url, {required String mime, required Map<String, dynamic> metadata}) async {
-    await mediaStand();
+    await wisVolgende();
     final t = _transport, ms = mediaSessie;
     if (t == null || ms == null) return;
-    final huidig = (laatsteMedia?['currentItemId'] as num?)?.toInt();
-    final weg = [for (final i in _klaar) if (i != huidig) i];
-    if (weg.isNotEmpty) {
-      await vraag(t, kCastMedia, {'type': 'QUEUE_REMOVE', 'mediaSessionId': ms, 'itemIds': weg});
-      _klaar.removeAll(weg);
-    }
     final a = await vraag(t, kCastMedia, {
       'type': 'QUEUE_INSERT',
       'mediaSessionId': ms,
@@ -652,6 +659,9 @@ class CastBediening extends UpnpControlPoint {
           String? artUrl,
           Duration? duration}) =>
       kanaal(renderer).zetVolgende(url, mime: mime, metadata: _metadata(title, artist, album, artUrl));
+
+  @override
+  Future<void> wisVolgende(Renderer renderer) => kanaal(renderer).wisVolgende();
 
   @override
   Future<void> play(Renderer r) => kanaal(r).media('PLAY');

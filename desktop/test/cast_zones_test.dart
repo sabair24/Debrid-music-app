@@ -353,6 +353,25 @@ void main() {
       expect(tweede.laatsteStanden, isEmpty);
     });
 
+    test('herhalen komt ook terug, en omzetten wordt ook bewaard (12-12-2026: herhalen op een speaker)', () async {
+      final pad = '${map.path}/cast_sessies.json';
+      final eerste = nieuw(pad);
+      await eerste.play(_a.id, [ids[0], ids[1]], 0, alsZone: true, herhaal: 'all');
+      await eerste.bewaardVoorToets;
+      expect(File(pad).readAsStringSync(), contains('"herhaal":"all"'));
+      await eerste.zetHerhaal(_a.id, 'one');
+      await eerste.bewaardVoorToets;
+      expect(File(pad).readAsStringSync(), contains('"herhaal":"one"'));
+      eerste.dispose();
+
+      final tweede = nieuw(pad);
+      addTearDown(tweede.dispose);
+      expect(tweede.herhaalVan(_a.id), 'off');
+      await tweede.herstelSessies();
+      expect(tweede.herhaalVan(_a.id), 'one');
+      await tweede.bewaardVoorToets; // hij schrijft na het herstellen; pas dan mag de map weg
+    });
+
     test('herstelPlek: de bewaarde plek, anders waar het nummer staat, anders niets', () {
       expect(herstelPlek(['a', 'b', 'a'], 2, 'a'), 2, reason: 'hetzelfde nummer twee keer: de bewaarde plek');
       expect(herstelPlek(['a', 'b', 'c'], 0, 'c'), 2, reason: 'verder dan bewaard');

@@ -681,7 +681,8 @@ void main() {
       expect(main, contains("'volume': player.volume.round(),"));
       expect(main,
           contains("volume: player.volume.round(),\n          alleenZone: m.alleenZone,\n          versiePad: player.speelPad ?? '',\n"));
-      expect(main, contains("if (m.alleenZone) 'alleenZone': true,"));
+      // Ook een nummer zonder id dat buiten de radio stilstaat, meldt alleen voor de eigen zone (12-12-2026).
+      expect(main, contains("if (m.alleenZone || id == null) 'alleenZone': true,"));
       expect(main, contains('verplaatst: (_) => verder.isVerplaatst(),'));
       expect(lees('lib/settings.dart'), contains("'gekozen_zone': gekozenZone,"));
     });

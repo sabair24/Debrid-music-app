@@ -211,7 +211,8 @@ void main() {
     expect(server, contains('alsZone: true, geschud: geschud);'));
     expect(_bron('lib/zone_lijst.dart'), contains("          case 'geopend':\n            opGeopend?.call("));
     final cast = _bron('lib/lan/cast_manager.dart');
-    expect(cast, contains('      if (s.zagIndex != s.index && s.alsZone) {\n'));
+    expect(cast, contains('    final nieuw = s.zagIndex != s.index || s.zagBeurt != s.beurt;\n'));
+    expect(cast, contains('      if (nieuw && s.alsZone) {\n'));
     expect(cast, contains("if (s.geschud) 'geschud': true}"));
     expect(cast, contains("..geschud = e['geschud'] == true;"));
     final hoofd = _bron('lib/main.dart');

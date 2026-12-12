@@ -981,8 +981,9 @@ class ZoneRegister {
       final rij = speakerRij?.call(s.id);
       final bron = rij == null ? (s.radio.isEmpty ? null : (soort: 'radio', naam: s.radio)) : _bronVoor('spk:${s.id}', rij.rij, s.radio);
       final b = s.trackId == null ? null : bestandVan?.call(versieOpSpeaker?.call(s.id) ?? s.trackId!);
+      final herhaal = speakerHerhaal?.call(s.id) ?? 'off';
       uit.add(ZoneStaat(
-        hierna: rij == null ? '' : _hiernaVan(rij.rij, rij.index, 'off'),
+        hierna: rij == null ? '' : _hiernaVan(rij.rij, rij.index, herhaal),
         volgendeId: rij == null ? '' : volgendeOpdracht(rij.rij, rij.index),
         bronSoort: bron?.soort ?? '',
         bronNaam: bron?.naam ?? '',
@@ -1015,6 +1016,7 @@ class ZoneRegister {
         volume: s.volume,
         radio: s.radio,
         shuffle: speakerGeschud?.call(s.id) ?? false,
+        repeat: herhaal,
       ));
     }
     final actief = {for (final s in _speakers) s.id};
@@ -1162,6 +1164,9 @@ class ZoneRegister {
   /// Speelt speaker [speakerId] een geschudde rij? Voor de shuffle op zijn kaart (12-12-2026: die stond altijd uit).
   bool Function(String speakerId)? speakerGeschud;
 
+  /// Wat speaker [speakerId] herhaalt ('off', 'all', 'one'): [CastManager.herhaalVan].
+  String Function(String speakerId)? speakerHerhaal;
+
   /// Een venster op de wachtrij van een zone, rond het spelende nummer: [voor] ervoor en [na] erna. Een
   /// geschudde bibliotheek is dertigduizend ids; die horen niet bij elk nieuw nummer over mobiele data.
   /// Null als de zone geen wachtrij meldt. [na] groeit als je in het paneel naar het einde scrolt
@@ -1212,7 +1217,9 @@ const kZoneRijHoogstens = 50000;
 /// Wat een speaker speelt als melding zoals een toestel ze geeft (`PlaybackProgress`): om de muziek van
 /// een speaker naar een andere zone te verplaatsen. [nuMs] op de klok van de pc.
 /// [geschud]: de rij op de speaker is geschud ([CastManager.isGeschud]); dan ook shuffle aan op het toestel dat overneemt.
-Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required int nuMs, bool geschud = false}) {
+/// [herhaal]: wat de speaker herhaalt ([CastManager.herhaalVan]); dat herhaalt het toestel dat overneemt dan ook.
+Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij,
+    {required int nuMs, bool geschud = false, String herhaal = 'off'}) {
   final pos = s.speelt ? s.positieMs + (nuMs - s.opMs).clamp(0, 6 * 60 * 60 * 1000) : s.positieMs;
   return {
     'trackId': s.trackId ?? '',
@@ -1224,7 +1231,7 @@ Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required
     'deviceId': 'spk:${s.id}',
     'deviceName': s.naam,
     'shuffle': geschud,
-    'repeat': 'off',
+    'repeat': herhaal,
   };
 }
 
