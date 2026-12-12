@@ -80,7 +80,7 @@ void main() {
     expect(_bron('lib/lan/state_store.dart'), contains("            versie: '\${op['versie'] ?? ''}',"));
     final main = _bron('lib/main.dart');
     expect(main, contains("              if (player.speelPad case final v? when v != track.path) 'versie': library.gedeeldId(v) ?? '',"));
-    expect(main, contains("          versiePad: player.speelPad ?? '');"));
+    expect(main, contains("          versiePad: player.speelPad ?? '',\n"));
   });
 
   // Nagelopen op de pc (26-10-2026): na het terugzetten stond de cd op de plek van de vinylrip, evenveel nummers — en de
