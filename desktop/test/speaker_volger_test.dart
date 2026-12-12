@@ -219,6 +219,14 @@ void main() {
       expect(besluit(leider: null, volger: (speelt: true, positieMs: 1)).stap, VolgStap.niets);
     });
 
+    test('DE KERN 12-12: de leider pauzeert terwijl de plek van de volger even onbekend is (net gespoeld) — toch pauze',
+        () {
+      expect(besluit(leider: (speelt: false, positieMs: 61000), volger: null).stap, VolgStap.pauze,
+          reason: 'de KEF speelde anders door terwijl de Move stil stond');
+      expect(besluit(leider: (speelt: true, positieMs: 62000), volger: null).stap, VolgStap.verder,
+          reason: 'en weer verder (de aanroeper hervat alleen wie hij pauzeerde)');
+    });
+
     test('instappen: waar de leider nu is (plus schuif en voorsprong), niet vanaf 0', () {
       int op(({String trackId, bool speelt, int positieMs})? l) =>
           volgerBegintOp(leider: l, trackId: 't2', vertragingMs: 40, voorsprongMs: 250);

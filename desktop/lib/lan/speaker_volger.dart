@@ -65,8 +65,14 @@ enum VolgStap { niets, pauze, verder, spoel }
 
 /// Wat de volger nu moet doen, met [leider] en [volger] zoals ze NU zijn (de plek in ms, op dezelfde klok).
 ///
-/// - De leider staat stil en de volger speelt: pauze.
-/// - De leider speelt en de volger staat stil (gepauzeerd met de leider): verder.
+/// - De leider staat stil en de volger speelt: pauze. Ook als de plek van de volger even niet bekend is ([volger] null:
+///   net gespoeld, zijn klok meet opnieuw) — de aanroeper pauzeert alleen wie nog niet gepauzeerd is.
+/// - De leider speelt en de volger staat stil (gepauzeerd met de leider): verder. Ook bij een onbekende plek; de
+///   aanroeper hervat alleen wie hij zelf pauzeerde.
+///
+/// **Waarom (12-12-2026).** De KEF speelde via de pc mee met de Move. De pc spoelde hem bij, en 6 ms later kwam de pauze:
+/// zijn klok mat opnieuw, het besluit was "niets", en toen de Move vijf seconden later weer speelde, had de KEF nooit
+/// gepauzeerd (cast.log 11:45:33, daarna "+8037 ms ernaast").
 /// - Allebei aan het spelen, en de volger zit meer dan [kVolgMarge] naast `leider + vertraging`: spoelen naar die plek
 ///   plus [voorsprongMs], want daar is de leider tegen de tijd dat de volger weer speelt. Niet vaker dan
 ///   [kVolgPogingen] keer per nummer, niet binnen [kVolgRust] na de vorige keer, en niet als de leider nog minder dan
@@ -83,9 +89,9 @@ enum VolgStap { niets, pauze, verder, spoel }
   int? leiderRestMs,
 }) {
   const niets = (stap: VolgStap.niets, doelMs: 0);
-  if (leider == null || volger == null) return niets;
-  if (!leider.speelt) return volger.speelt ? (stap: VolgStap.pauze, doelMs: 0) : niets;
-  if (!volger.speelt) return (stap: VolgStap.verder, doelMs: 0);
+  if (leider == null) return niets;
+  if (!leider.speelt) return volger == null || volger.speelt ? (stap: VolgStap.pauze, doelMs: 0) : niets;
+  if (volger == null || !volger.speelt) return (stap: VolgStap.verder, doelMs: 0);
   final doel = leider.positieMs + vertragingMs;
   if ((volger.positieMs - doel).abs() <= kVolgMarge) return niets;
   if (pogingen >= kVolgPogingen || sindsSpoelenMs < kVolgRust) return niets;
