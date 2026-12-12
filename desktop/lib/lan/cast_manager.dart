@@ -646,9 +646,7 @@ class CastManager {
     final s = _sessies[gekozen];
     if (s != null && s.radio != null) return gekozen;
     if (s != null && s.queue.isNotEmpty) {
-      final plek = s.klok?.plekNu?.positieMs ??
-          (s.positie?.inMilliseconds ?? 0) +
-              ((s.speelt ?? true) && s.gezienOp != null ? DateTime.now().millisecondsSinceEpoch - s.gezienOp! : 0);
+      final plek = s.klok?.plekNu?.positieMs ?? _kaartPlekMs(s);
       _log?.line('samen: ${_renderers[beste]?.name ?? beste} leidt en neemt over van ${s.renderer.name} (op $plek ms)');
       await play(beste, s.queue, s.index, alsZone: true, vanafMs: plek, geschud: s.geschud);
     }
@@ -968,6 +966,16 @@ class CastManager {
   }
 
   /// Onthoud wat de speaker zei, en meld het als het iets nieuws is.
+  /// Waar de kaart speaker [s] nu ziet: de plek van de laatste melding, en speelde hij, de tijd sindsdien erbij (niet
+  /// voorbij het einde). Zo rekent ook een toestel de tijd op de kaart verder. Voor een pauze en een overname
+  /// ([leiderVoor]), als er geen klok is die het preciezer weet.
+  int _kaartPlekMs(_Session s) {
+    final ms = (s.positie?.inMilliseconds ?? 0) +
+        ((s.speelt ?? true) && s.gezienOp != null ? DateTime.now().millisecondsSinceEpoch - s.gezienOp! : 0);
+    final duur = s.duur?.inMilliseconds ?? 0;
+    return ms < 0 ? 0 : (duur > 0 && ms > duur ? duur : ms);
+  }
+
   void _zag(_Session s, {Duration? positie, Duration? duur, bool? speelt}) {
     final nu = DateTime.now().millisecondsSinceEpoch;
     final speeltWas = s.speelt;
@@ -1677,6 +1685,10 @@ class CastManager {
     if (id == null || track == null) return;
     // Een nummer dat opent, speelt: geen pauze meer om te onthouden ([_Session.gepauzeerd]).
     session.gepauzeerd = false;
+    // En de lengte is die van dit nummer; wat de speaker zelf meldt, volgt bij de volgende blik. Anders toonde de kaart
+    // de lengte van het vorige nummer tot er iets anders gebeurde (12-12-2026, 3.9.801: "Case Of The Ex", 236 s, stond
+    // na de wissel op 225 s), en rekende wie meespeelt het einde met de verkeerde lengte uit.
+    session.duur = track.duration;
     // Een nieuw nummer op de speaker: meteen in de zonelijst. Begint hij op een plek (een overdracht), dan op die plek:
     // anders toont de kaart 0:00 tot het spoelen ([spoelEerst]) — 12-12-2026, de proef las daar "op 0 s, bron 34 s".
     if (session.zagIndex != session.index) _zag(session, positie: Duration(milliseconds: session.startPlekMs ?? 0));
@@ -1727,7 +1739,9 @@ class CastManager {
     // Hij kreeg het nummer en speelt het. Stond de kaart nog op "stil" (de laatste blik zag het vorige nummer eindigen,
     // of een pauze), dan nu "speelt": de eerste [startGrace] kijkt de pc niet, en zo zei de kaart 8,5 s "stil" op 0:00
     // terwijl de KEF allang speelde (12-12-2026, reeks Z; kef_kaart_na_wissel_test.dart).
-    if (session.speelt == false) _zag(session, speelt: true);
+    // Behalve als je intussen op pauze drukte (hierboven stond [_Session.gepauzeerd] nog uit): dan blijft het "stil",
+    // en houdt [_houdPauze] de speaker op pauze (12-12-2026: een pauze precies op de wissel, en de kaart zei 9 s "speelt").
+    if (session.speelt == false && !session.gepauzeerd) _zag(session, speelt: true);
 
     // Hand the renderer the next one straight away, so the gap between two songs is the
     // speaker's own and not a round trip through here.
@@ -2201,10 +2215,15 @@ class CastManager {
           _log?.line('pauze: stond al stil (${stand.state})');
         }
         if (sessie != null) {
-          final ms = plek?.positieMs ?? sessie.positie?.inMilliseconds ?? 0;
+          // De plek zoals de kaart hem zag ([_kaartPlekMs]): de laatste blik alleen is tot 5 s oud, en in de eerste 8 s
+          // van een nummer nog 0:00, want dan kijkt de pc niet ([startGrace]).
+          final ms = plek?.positieMs ?? _kaartPlekMs(sessie);
           sessie
             ..gepauzeerd = true
             ..gepauzeerdOpMs = ms;
+          // En de kaart weet het meteen. Anders zei hij "speelt", met een tijd die doorliep, tot de pc weer keek: 1 s
+          // bij een KEF, 5 s bij een Sonos, en 6,9 s bij een pauze vlak na "volgende" (12-12-2026, kef_pauze_meet.js).
+          _zag(sessie, speelt: false, positie: Duration(milliseconds: ms));
           _meldStil(sessie, ms);
           _houdPauze(renderer, () => identical(_sessies[renderer.id], sessie) && sessie.gepauzeerd);
         }
