@@ -120,6 +120,39 @@ void main() {
     await t.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('"Hierheen" op de kaart van een groep waar dit toestel in meespeelt: via de pc, niet zelf overnemen',
+      (t) async {
+    // 12-12-2026, de proef op 3.9.798: zelf overnemen telt niet zolang dit toestel volgt (VerderLuisteren.meldNu, inGroep),
+    // dus de leider speelde door en dit toestel speelde mee: er gebeurde niets. De pc haalt het eerst uit de groep
+    // (LanServer._uitGroep) en laat het dan overnemen.
+    final bron = _Bron();
+    final v = VerderLuisteren(bron, klok: () => _nu);
+    final l = _lijst();
+    final zones = [for (final z in l['zones'] as List) Map<String, dynamic>.from(z as Map)];
+    zones[1]['groep'] = ['dev:pc-THUIS', 'dev:gsm-1'];
+    final lijst = ZoneLijst(hier: 'dev:gsm-1', klok: () => _nu)..zet({'nu': _nu, 'zones': zones});
+    final gehaald = <String>[];
+    lijst.haalStand = (zone) async {
+      gehaald.add(zone);
+      return null;
+    };
+    final verplaatst = <String>[];
+    lijst.verplaats = (van, naar) async {
+      verplaatst.add('$van → $naar');
+      return null;
+    };
+    await t.pumpWidget(_app(lijst, v));
+    await t.tap(find.byKey(const ValueKey('zone-kies')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.byKey(const ValueKey('zone-verder-dev:pc-THUIS')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(verplaatst, ['dev:pc-THUIS → dev:gsm-1'], reason: 'de pc haalt dit toestel uit de groep en laat het overnemen');
+    expect(gehaald, isEmpty, reason: 'niet zelf de stand halen en overnemen');
+    expect(bron.gespeeld, isEmpty);
+    await t.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('verplaatst: vijf seconden "Verplaatst naar …", dan "Speelt niets"; lang gepauzeerd telt als niets',
       (t) async {
     // Saber, 23-10-2026: "als ik ze verplaats blijft op de andere ook, om den duur weet ik niet meer welke speelt".

@@ -708,6 +708,103 @@ void main() {
       await sub.cancel();
     });
 
+    // 12-12-2026, de proef op 3.9.798: de pc speelde mee met de Move ("Sonos Move + Pc"), en de muziek ging van de Move naar
+    // de pc. Er gebeurde niets: een volger meldt geen overname en staat niet apart in de lijst, dus de pc bleef volgen en de
+    // Move bleef spelen ("het doel speelt na 10 s niet"). Op de pc staat "Hierheen" op precies die kaart.
+    group('overnemen door een toestel dat in een groep meespeelt', () {
+      Future<({List<Map<String, dynamic>> Function() cmds, StreamSubscription<SseEvent> sub})> gsm() async {
+        final events = <SseEvent>[];
+        final sub = c.zoneStroom(toestel: 'gsm-1', naam: 'Galaxy').listen(events.add);
+        for (var i = 0; i < 50 && server.zones.bereikbareToestellen().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        return (
+          cmds: () => [
+                for (final e in events.where((e) => e.event == 'cmd')) jsonDecode(e.data) as Map<String, dynamic>,
+              ],
+          sub: sub,
+        );
+      }
+
+      void ipadSpeelt() => server.state.applyOps([
+            {
+              'type': 'progress', 'trackId': 'id-7', 'positionMs': 10000, 'queue': ['id-7'], 'index': 0, 'playing': true,
+              'at': DateTime.now().millisecondsSinceEpoch,
+            }
+          ], deviceId: 'ipad-1', deviceName: 'iPad');
+
+      Future<void> tot(bool Function() klaar) async {
+        for (var i = 0; i < 300 && !klaar(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+
+      test('DE KERN: van de leider naar zijn volger: eerst los (en blijven spelen), dan overnemen; daarna stopt de bron',
+          () async {
+        final g = await gsm();
+        ipadSpeelt();
+        await c.ask('/api/zone/cmd', {'zone': 'dev:ipad-1', 'cmd': 'groepeer', 'leden': ['dev:gsm-1']});
+        expect(server.zones.leiderVan('gsm-1'), 'ipad-1');
+        expect(server.zones.lijst().map((z) => z.id), isNot(contains('dev:gsm-1')), reason: 'een volger staat niet apart');
+
+        final r = await server.zoneOverdracht('dev:ipad-1', 'dev:gsm-1', wie: 'toets');
+        expect(r.status, 200);
+        await tot(() => g.cmds().any((m) => m['cmd'] == 'neemOver'));
+        final cmds = g.cmds();
+        final los = cmds.indexWhere((m) => m['cmd'] == 'samenStop');
+        final over = cmds.indexWhere((m) => m['cmd'] == 'neemOver');
+        expect(los, isNonNegative, reason: 'de volger hoort dat hij niet meer meespeelt');
+        expect(cmds[los]['houdSpelen'], isTrue, reason: 'en speelt door: hij neemt net over');
+        expect(los, lessThan(over), reason: 'eerst los, dan overnemen: anders telt zijn overname niet');
+        expect(server.zones.leiderVan('gsm-1'), isNull);
+        expect(server.zones.toestelGroepen, isEmpty, reason: 'de leider had alleen hem');
+        expect(server.zones.lijst().map((z) => z.id), contains('dev:gsm-1'));
+
+        // De gsm speelt: dan stopt de bron, zoals bij elke overdracht.
+        server.state.applyOps([
+          {
+            'type': 'progress', 'trackId': 'id-7', 'positionMs': 11000, 'queue': ['id-7'], 'index': 0, 'playing': true,
+            'at': DateTime.now().millisecondsSinceEpoch,
+          }
+        ], deviceId: 'gsm-1', deviceName: 'Galaxy');
+        await tot(() => server.zones.netVerplaatst('dev:ipad-1'));
+        expect(server.zones.netVerplaatst('dev:ipad-1'), isTrue, reason: 'de iPad stopt, de muziek is verhuisd');
+        await g.sub.cancel();
+      });
+
+      test('volgde hij een speaker: ook daar los, en de groep van de speaker gaat verder zonder hem', () async {
+        final g = await gsm();
+        ipadSpeelt();
+        final r0 = await c.ask('/api/zone/cmd', {'zone': 'spk:192.168.0.188', 'cmd': 'groepeer', 'leden': ['dev:gsm-1']});
+        expect(r0['leider'], 'spk:192.168.0.188');
+        expect(server.zones.leiderVan('gsm-1'), 'spk:192.168.0.188');
+        expect(server.cast.volgtKlok('192.168.0.188'), isTrue, reason: 'met een meespelend toestel volgt de pc zijn klok');
+
+        final r = await server.zoneOverdracht('dev:ipad-1', 'dev:gsm-1', wie: 'toets');
+        expect(r.status, 200);
+        await tot(() => g.cmds().any((m) => m['cmd'] == 'neemOver'));
+        final cmds = g.cmds();
+        final los = cmds.indexWhere((m) => m['cmd'] == 'samenStop');
+        expect(los, isNonNegative);
+        expect(cmds[los]['houdSpelen'], isTrue);
+        expect(los, lessThan(cmds.indexWhere((m) => m['cmd'] == 'neemOver')));
+        expect(server.zones.leiderVan('gsm-1'), isNull);
+        expect(server.zones.toestelGroepen.containsKey('spk:192.168.0.188'), isFalse);
+        expect(server.cast.volgtKlok('192.168.0.188'), isFalse, reason: 'niemand speelt nog mee: geen klok meer nodig');
+        await g.sub.cancel();
+      });
+
+      test('wie in geen groep zit, hoort niets extra: alleen de overname', () async {
+        final g = await gsm();
+        ipadSpeelt();
+        final r = await server.zoneOverdracht('dev:ipad-1', 'dev:gsm-1', wie: 'toets');
+        expect(r.status, 200);
+        await tot(() => g.cmds().any((m) => m['cmd'] == 'neemOver'));
+        expect(g.cmds().where((m) => m['cmd'] == 'samenStop'), isEmpty);
+        await g.sub.cancel();
+      });
+    });
+
     test('een radio die van een toestel naar een speaker gaat, gaat als radio mee — met het nummer als zaad', () async {
       // Saber, 24-10-2026: "ook radio functie, doorgeven naar zones". Tot nu toe ging alleen de rij mee, en die is bij
       // een radio alleen het spelende nummer: daarna was het stil.

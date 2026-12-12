@@ -356,6 +356,10 @@ class CastManager {
   /// Staat de radiosessie op [id] droog (de rij is op, de radio vult hem nog aan)?
   bool isDroog(String id) => _sessies[id]?.droog ?? false;
 
+  /// Volgt de pc de klok van speaker [id] omdat er toestellen meespelen ([volgKlok])?
+  @visibleForTesting
+  bool volgtKlok(String id) => _klokGewenst.contains(id);
+
   /// Toestellen spelen met speaker [id] mee ([aan]), of niet meer.
   void volgKlok(String id, bool aan) {
     if (aan) {
