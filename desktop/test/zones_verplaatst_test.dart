@@ -206,6 +206,19 @@ void main() {
       expect([for (var p = 1; p <= 4; p++) bronStopOpdracht(speaker: true, poging: p)], ['stop', 'pause', 'stop', 'pause']);
     });
 
+    // 12-12-2026, de proef op 3.9.798: "Stop" op de KEF en daarna "Verder": hij bleef stil, en de kaart was zijn nummer
+    // kwijt. De pc sloot de sessie: wachtrij en plek weg. De Move begon na "Verder" op 0:05. Op een toestel pauzeert
+    // "Stop" (zone_opdracht.dart), en de knop zegt "Stoppen — later verder spelen kan nog".
+    test('"Stop" op een speaker pauzeert hem, zoals een toestel; alleen een overdracht stopt hem echt', () {
+      expect(speakerStopOpdracht(van: 'Galaxy'), 'pause');
+      expect(speakerStopOpdracht(van: 'de pc'), 'pause');
+      expect(speakerStopOpdracht(van: 'overdracht'), 'stop', reason: 'de muziek speelt al ergens anders: A stopt helemaal');
+      final bron = File('lib/lan/server.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      expect(bron, contains("          case 'play' || 'pause' || 'next' || 'previous':\n            await cast.control(speaker, cmd);\n"));
+      expect(bron, contains("          case 'stop':\n            await cast.control(speaker, speakerStopOpdracht(van: van));\n"));
+      expect(bron, isNot(contains("case 'play' || 'pause' || 'stop'")), reason: 'de oude regel stuurde "stop" door');
+    });
+
     test('stil = de bron meldt het zelf; bij een speaker moet hij de opdracht ook aangenomen hebben', () {
       expect(bronIsStil(speaker: false, aangekomen: true, meldtStil: true), isTrue);
       expect(bronIsStil(speaker: false, aangekomen: true, meldtStil: false), isFalse, reason: 'speelt nog: opnieuw');

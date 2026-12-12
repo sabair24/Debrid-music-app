@@ -185,6 +185,16 @@ bool magOpThuisingang(InternetAddress bron) => toestelWeg(bron) != 'buiten';
 String bronStopOpdracht({required bool speaker, required int poging}) =>
     speaker ? (poging.isOdd ? 'stop' : 'pause') : 'verplaatst';
 
+/// Wat "Stop" op een speakerzone voor de speaker wordt. Een overdracht stopt hem echt: de muziek speelt al ergens anders
+/// (Saber, 23-10-2026: "A stopt helemaal"). Wie zelf op Stop tikt, pauzeert hem, zoals een toestel (zone_opdracht.dart):
+/// de zone telt als "Speelt niets" ([ZoneRegister.gestopt]), en later verder spelen kan nog, op dezelfde plek.
+///
+/// 12-12-2026, de proef op 3.9.798: "Stop" op de KEF en daarna "Verder" deed niets, en de kaart was het nummer kwijt. De
+/// pc sloot de sessie: wachtrij en plek waren weg. De Move begon na "Verder" op 0:05. De knop zegt nochtans "Stoppen —
+/// later verder spelen kan nog".
+@visibleForTesting
+String speakerStopOpdracht({required String van}) => van == 'overdracht' ? 'stop' : 'pause';
+
 /// Is de bron na een poging stil? Ze moet het zelf melden ([meldtStil]). Een speaker staat na 'stop' altijd als stil
 /// in de lijst — de pc sluit zijn sessie vóór hij het vraagt — dus daar telt ook of hij het aannam ([aangekomen]).
 @visibleForTesting
@@ -738,8 +748,10 @@ class LanServer {
       final speaker = zone.substring(4);
       try {
         switch (cmd) {
-          case 'play' || 'pause' || 'stop' || 'next' || 'previous':
+          case 'play' || 'pause' || 'next' || 'previous':
             await cast.control(speaker, cmd);
+          case 'stop':
+            await cast.control(speaker, speakerStopOpdracht(van: van));
           case 'seek':
             await cast.control(speaker, 'seek', value: ((op['ms'] as num?)?.toInt() ?? 0) ~/ 1000);
           case 'volume':
@@ -936,6 +948,8 @@ class LanServer {
         return (status: 409, antwoord: {'error': 'De speaker nam het niet aan: $e'});
       }
     } else {
+      // Eerst los uit een groep, en blijven spelen; dan pas overnemen ([_uitGroep]).
+      await _uitGroep(naar.substring(4));
       final r = await zoneOpdracht({'zone': naar, 'cmd': 'neemOver', 'stand': bron, 'id': 'over-${zones.nu}'},
           van: wie);
       if (r.status != 200) return r;
@@ -944,6 +958,22 @@ class LanServer {
     // missen ([_bronVerplaatst]).
     unawaited(_bronVerplaatst(van, naar, trackId));
     return (status: 200, antwoord: {'bezorgd': 1});
+  }
+
+  /// Een toestel dat de muziek overneemt, speelt niet meer mee in de groep waarin het volgde: het hoort `samenStop` en
+  /// speelt door, en de groep gaat verder zonder hem. Volgt het niemand, dan gebeurt er niets.
+  ///
+  /// **Waarom (12-12-2026, de proef op 3.9.798).** De pc speelde mee met de Move ("Sonos Move + Pc"), en de muziek ging
+  /// van de Move naar de pc: er gebeurde niets. Een volger meldt geen overname (`VerderLuisteren.meldNu`, inGroep) en
+  /// staat niet apart in de lijst, dus [_bronVerplaatst] zag het doel nooit spelen en de Move speelde door, met de pc
+  /// erbij. Op de pc staat "Hierheen" op precies die kaart. Eerst los, dan pas de overname: anders telt die niet.
+  Future<void> _uitGroep(String toestel) async {
+    final leider = zones.leiderVan(toestel);
+    if (leider == null) return;
+    zones.zetToestelGroep(leider, [...?zones.toestelGroepen[leider]]..remove(toestel));
+    if (leider.startsWith('spk:')) cast.volgKlok(leider.substring(4), zones.toestelGroepen.containsKey(leider));
+    _zoneLog.line('dev:$toestel neemt over: speelt niet meer mee met $leider');
+    await _naarToestel(toestel, {'cmd': 'samenStop', 'houdSpelen': true, 'id': 'los-${zones.nu}-$toestel'});
   }
 
   /// Een radio die net op [speaker] begon met [trackId]: naar [positieMs] zodra hij het speelt (hoogstens 15 s wachten).

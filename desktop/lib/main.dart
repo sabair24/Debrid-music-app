@@ -14146,7 +14146,11 @@ class _ZoneRij extends StatelessWidget {
           icoon: Icons.download_rounded,
           woord: 'Hierheen',
           uitleg: 'Hier verder spelen — ${zone.naam} stopt',
-          onPressed: () => zone.toestel != null ? _neemOverVan(context, zone) : _verplaatsHierheen(context, zone),
+          // Speelt dit toestel in die groep mee, dan via de pc: die haalt het eerst uit de groep (LanServer._uitGroep).
+          // Zelf overnemen telt niet zolang het volgt; dan speelde alles gewoon door (12-12-2026).
+          onPressed: () => zone.toestel != null && !zone.groep.contains(lijst.hier)
+              ? _neemOverVan(context, zone)
+              : _verplaatsHierheen(context, zone),
         ),
       // Overdragen naar een andere zone (stap 2.5): de muziek verhuist, deze zone stopt.
       if (elders && lijst.verplaats != null)
