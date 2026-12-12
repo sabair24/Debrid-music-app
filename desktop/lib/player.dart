@@ -4074,7 +4074,8 @@ class PlayerStore extends ChangeNotifier
       unawaited(_openCurrent());
       return;
     }
-    if (!playing) _player.playOrPause();
+    // [play], geen omschakelaar: zie [pauzeer].
+    if (!playing) unawaited(_player.play());
   }
 
   @override
@@ -4095,7 +4096,10 @@ class PlayerStore extends ChangeNotifier
       if (s.isPlaying) unawaited(s.playPause());
       return;
     }
-    if (playing) _player.playOrPause();
+    // [pause], geen omschakelaar ([Player.playOrPause]): [playing] komt pas later van libmpv. Twee pauzes in dezelfde
+    // beurt schakelden dus twee keer om, en dan speelde het gewoon door (12-12-2026: na een overdracht kreeg de tv de
+    // stand én "verplaatst" in één pakje; tv en pc namen het acht minuten lang om de tien seconden van elkaar over).
+    if (playing) unawaited(_player.pause());
   }
 
   @override
