@@ -3130,10 +3130,15 @@ Future<void> main([List<String> args = const []]) async {
       String? gemeldNummer;
       bool? gemeldSpeelt;
       var gemeldOp = DateTime(0);
+      // Na een herstart staat alleen de oude stand klaar, gepauzeerd ([Player.resumedPaused]). Dat is geen melding voor
+      // "waar je gebleven bent" (zie de pc hierboven), maar de pc moet wel één keer horen dat dit toestel nu stil staat:
+      // anders bleef zijn laatste "speelt" van vóór de herstart staan. 12-12-2026: de tv na een update twee minuten
+      // "Speelt · 5:16 / 3:44", terwijl er niets klonk. Alleen voor de zonelijst ('alleenZone').
+      var stilGemeld = false;
       player.onProgress = (track, position, playing, queue, index) {
         final c = library.remote;
-        // Zie de pc hierboven: een alleen teruggezette stand is geen melding.
-        if (c == null || player.resumedPaused) return;
+        final alleenStil = player.resumedPaused;
+        if (c == null || (alleenStil && stilGemeld)) return;
         final nu = DateTime.now();
         if (!standMelden(
             mobiel: !isTv && netStore.net == Netsoort.mobiel,
@@ -3147,7 +3152,8 @@ Future<void> main([List<String> args = const []]) async {
         gemeldNummer = track.path;
         gemeldSpeelt = playing;
         gemeldOp = nu;
-        final m = verder.meldNu(speelt: playing);
+        if (alleenStil) stilGemeld = true;
+        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing);
         final id = library.gedeeldId(track.path);
         if (id == null) return;
         final rij = [for (final t in queue) library.gedeeldId(t.path) ?? ''];
@@ -3188,6 +3194,12 @@ Future<void> main([List<String> args = const []]) async {
           verstuurdeRij = a['rijNodig'] == 1 ? null : (zonderRij ? verstuurdeRij : merk);
         }, onError: (Object _) => verstuurdeRij = null));
       };
+      // Zie [stilGemeld]: zodra de pc er is én de oude stand klaarstaat, die één keer melden.
+      void meldStilNaHerstart() {
+        if (!stilGemeld && player.resumedPaused && session.ready) player.meldStandNu();
+      }
+      player.addListener(meldStilNaHerstart);
+      session.addListener(meldStilNaHerstart);
       session.addListener(() {
         if (session.ready) unawaited(verder.kijkNu());
       });
