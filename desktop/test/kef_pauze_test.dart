@@ -45,6 +45,9 @@ class _Kef extends KefBediening {
   /// Zoals de Sonos Amp op 12-12-2026: "Pause" op een speaker die stilstaat, weigert hij (HTTP 500).
   bool weigertPauzeAlsStil = false;
   bool weigertAltijd = false;
+
+  /// Zoveel pauzes nog negeren (en gewoon doorspelen).
+  int negeerPauzes = 0;
   int spoeldeOpUs = -1 << 62;
   int pauzes = 0;
 
@@ -98,6 +101,10 @@ class _Kef extends KefBediening {
       return;
     }
     if (negeertPauzeNaSpoelen && nu() - spoeldeOpUs < 2000000) return;
+    if (negeerPauzes > 0) {
+      negeerPauzes--;
+      return;
+    }
     stilPlekUs = nu() - beginUs;
     stand = 'paused';
     gepauzeerdOp = nu();
@@ -297,6 +304,20 @@ void main() {
       cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
       fa.flushMicrotasks();
       expect(fout, isA<HttpException>());
+    });
+  });
+
+  test('negeert hij de pauze twee keer, dan een derde keer (en daarna niet meer)', () {
+    metKef((fa, cast, kef) {
+      kef.negeerPauzes = 2;
+      unawaited(cast.control(_ls50.id, 'pause'));
+      fa.elapse(const Duration(milliseconds: 2500));
+      expect(kef.stand, 'playing');
+      fa.elapse(const Duration(seconds: 2));
+      expect(kef.stand, 'paused', reason: 'de derde keer kwam aan');
+      expect(kef.pauzes, 3);
+      fa.elapse(const Duration(seconds: 20));
+      expect(kef.pauzes, 3);
     });
   });
 
