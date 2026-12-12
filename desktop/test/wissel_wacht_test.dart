@@ -132,10 +132,12 @@ void main() {
       fa.elapse(const Duration(milliseconds: 600));
       expect(v.wisselWacht(), Duration.zero, reason: 'de eerste keer weet hij het nog niet');
       wissel(fa, 'b', 250);
-      expect(v.wisselWachtVoor('spk:kef'), 200, reason: '0,8 × 250');
-      expect(log.last, contains('wachten bij een wissel 200 ms'));
-      // Volgende wissel: hij wachtte 200 ms, de KEF was nog 50 ms later.
-      expect(v.wisselWacht(), const Duration(milliseconds: 200));
+      // 0,8 × 250, op een ms na: de klok van de volger loopt ook in fakeAsync echt door (CI 12-12-2026: 199).
+      final eerst = v.wisselWachtVoor('spk:kef');
+      expect(eerst, closeTo(200, 2), reason: '0,8 × 250');
+      expect(log.last, contains('wachten bij een wissel $eerst ms'));
+      // Volgende wissel: hij wacht wat hij leerde (~200 ms), de KEF was nog 50 ms later.
+      expect(v.wisselWacht(), Duration(milliseconds: eerst));
       wissel(fa, 'c', 50);
       // 200 + 0,8 × 50 (op een ms na: de klok van de toets loopt een fractie mee).
       final na = v.wisselWachtVoor('spk:kef');
