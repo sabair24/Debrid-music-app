@@ -245,16 +245,22 @@ void main() {
     final p = File('lib/player.dart').readAsStringSync().replaceAll('\r\n', '\n');
     final n = p.indexOf('  Future<void> neemOver(List<Track> rij, int index, Duration positie,');
     final neem = p.substring(n, p.indexOf('\n  }\n', n));
-    expect(neem, contains('    final open = _openCurrent(spelen: spelen);\n    final mijn = _openTeller;\n    await open;\n'));
+    expect(
+        neem,
+        contains('    final open = _openCurrent(spelen: spelen, vanaf: positie > const Duration(seconds: 1) ? positie : Duration.zero);\n'
+            '    final mijn = _openTeller;\n    await open;\n'));
+    // 12-12-2026: meteen op de plek openen; spoelen alleen nog als dat niet lukte.
+    expect(neem, contains('      if (ernaast && (duration <= Duration.zero || positie < duration)) await _player.seek(positie);'));
     // 12-12-2026: een overname tijdens het klaarzetten — het einde van het klaarzetten pauzeerde haar.
     expect(neem, contains('    if (_openTeller != mijn) return;\n    if (!spelen && playing) await _player.pause();'));
-    expect(neem, contains('      if (_openTeller != mijn) return;\n      if (duration <= Duration.zero || positie < duration)'));
+    expect(neem, contains('      if (_openTeller != mijn) return;\n      // Normaal staat hij er al'));
     expect('if (_openTeller != mijn) return;'.allMatches(neem), hasLength(3));
-    final o = p.indexOf('  Future<void> _openCurrent({bool spelen = true}) async {');
+    final o = p.indexOf('  Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {');
     expect(o, greaterThan(0));
     final open = p.substring(o, p.indexOf('\n  }\n', o));
-    expect(open, contains('    await _player.open(Media(bron), play: spelen && wacht <= Duration.zero);\n'));
-    expect(open, startsWith('  Future<void> _openCurrent({bool spelen = true}) async {\n    _openTeller++;\n'),
+    expect(open, contains('    await _player.open(Media(bron, start: start), play: spelen && wacht <= Duration.zero);\n'));
+    expect(open, contains('    final start = vanaf > Duration.zero && !Groeistroom.isAdres(bron) && (lengte == null || vanaf < lengte'));
+    expect(open, startsWith('  Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {\n    _openTeller++;\n'),
         reason: 'elk openen telt, vóór de eerste await');
     expect(open, contains('    if (spelen && wacht > Duration.zero) {\n'));
     expect(open, contains('      return _openCurrent(spelen: spelen);\n'), reason: 'ook als hij doorschuift (alleen hier)');

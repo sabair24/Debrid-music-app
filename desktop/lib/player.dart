@@ -2962,7 +2962,9 @@ class PlayerStore extends ChangeNotifier
     // Opent er intussen iets anders, dan is dit voorbij: niet meer spoelen, en vooral niet pauzeren. 12-12-2026: de tv
     // volgde de pc en zette diens volgende nummer gepauzeerd klaar; 78 ms later kwam de overname (spelen), en het einde
     // van het klaarzetten pauzeerde wat de tv net overnam. Niemand speelde nog.
-    final open = _openCurrent(spelen: spelen);
+    // Meteen op de plek openen (12-12-2026): tot 3.9.798 opende hij spelend op 0:00 en spoelde hij pas als de duur er
+    // was. Gemeten: de eerste melding na een overname zei "speelt op 0,02 s", een halve seconde later pas de plek.
+    final open = _openCurrent(spelen: spelen, vanaf: positie > const Duration(seconds: 1) ? positie : Duration.zero);
     final mijn = _openTeller;
     await open;
     if (_openTeller != mijn) return;
@@ -2973,7 +2975,9 @@ class PlayerStore extends ChangeNotifier
         await Future<void>.delayed(const Duration(milliseconds: 75));
       }
       if (_openTeller != mijn) return;
-      if (duration <= Duration.zero || positie < duration) await _player.seek(positie);
+      // Normaal staat hij er al; alleen als het openen op de plek niet lukte (een groeistroom), nog spoelen.
+      final ernaast = (position - positie).abs() > const Duration(seconds: 2);
+      if (ernaast && (duration <= Duration.zero || positie < duration)) await _player.seek(positie);
     }
     if (_openTeller != mijn) return;
     if (!spelen && playing) await _player.pause();
@@ -3947,7 +3951,7 @@ class PlayerStore extends ChangeNotifier
   int _openTeller = 0;
 
   /// Open het nummer dat aan de beurt is; met [spelen] onwaar gepauzeerd ([neemOver] bij klaarzetten).
-  Future<void> _openCurrent({bool spelen = true}) async {
+  Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {
     _openTeller++;
     final t = current;
     if (t == null) return;
@@ -3997,7 +4001,14 @@ class PlayerStore extends ChangeNotifier
     final wacht = _natuurlijkeWissel ? (wisselWacht?.call() ?? Duration.zero) : Duration.zero;
     _natuurlijkeWissel = false;
     final gen = ++_wisselGen;
-    await _player.open(Media(bron), play: spelen && wacht <= Duration.zero);
+    // [vanaf]: een overname ([neemOver]) opent het bestand op de plek (mpv `start`, bij het uitladen weer `none`), zodat
+    // je niet eerst het begin hoort. Niet in een groeistroom (springen in een FLAC die nog binnenkomt, zie
+    // [Groeistroom.isAdres]), en niet voorbij het einde: dan zou hij meteen doorschuiven.
+    final lengte = t.duration;
+    final start = vanaf > Duration.zero && !Groeistroom.isAdres(bron) && (lengte == null || vanaf < lengte - const Duration(seconds: 1))
+        ? vanaf
+        : null;
+    await _player.open(Media(bron, start: start), play: spelen && wacht <= Duration.zero);
     if (spelen && wacht > Duration.zero) {
       _log?.line('WISSEL IN DE GROEP — ${t.title}: ${wacht.inMilliseconds} ms wachten op de leider');
       Timer(wacht, () {

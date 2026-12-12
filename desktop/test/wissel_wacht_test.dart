@@ -292,11 +292,11 @@ void main() {
     final einde = p.indexOf('      case NaHetEinde.volgende:');
     final rest = p.substring(einde, p.indexOf('\n  }\n', einde));
     expect(rest, contains('        if (!radioMode) _natuurlijkeWissel = true;\n        next();'));
-    final open = p.indexOf('  Future<void> _openCurrent({bool spelen = true}) async {');
+    final open = p.indexOf('  Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {');
     final lijf = p.substring(open, p.indexOf('\n  }\n', open));
     expect(lijf, contains('final wacht = _natuurlijkeWissel ? (wisselWacht?.call() ?? Duration.zero) : Duration.zero;'));
     expect(lijf, contains('    _natuurlijkeWissel = false;'));
-    expect(lijf, contains('await _player.open(Media(bron), play: spelen && wacht <= Duration.zero);'));
+    expect(lijf, contains('await _player.open(Media(bron, start: start), play: spelen && wacht <= Duration.zero);'));
     expect(lijf, contains('if (gen == _wisselGen && current?.path == t.path && !playing) unawaited(_player.play());'));
     final volgende = p.indexOf('  Future<void> next() async {');
     expect(p.substring(volgende, p.indexOf('\n  }\n', volgende)), contains('    _natuurlijkeWissel = false;'),
