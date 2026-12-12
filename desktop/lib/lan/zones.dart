@@ -1207,7 +1207,8 @@ const kZoneRijHoogstens = 50000;
 
 /// Wat een speaker speelt als melding zoals een toestel ze geeft (`PlaybackProgress`): om de muziek van
 /// een speaker naar een andere zone te verplaatsen. [nuMs] op de klok van de pc.
-Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required int nuMs}) {
+/// [geschud]: de rij op de speaker is geschud ([CastManager.isGeschud]); dan ook shuffle aan op het toestel dat overneemt.
+Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required int nuMs, bool geschud = false}) {
   final pos = s.speelt ? s.positieMs + (nuMs - s.opMs).clamp(0, 6 * 60 * 60 * 1000) : s.positieMs;
   return {
     'trackId': s.trackId ?? '',
@@ -1218,7 +1219,7 @@ Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required
     'updatedAt': nuMs,
     'deviceId': 'spk:${s.id}',
     'deviceName': s.naam,
-    'shuffle': false,
+    'shuffle': geschud,
     'repeat': 'off',
   };
 }

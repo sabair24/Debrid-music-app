@@ -638,7 +638,8 @@ class LanServer {
         var positie = (bron['positionMs'] as num?)?.toInt() ?? 0;
         if (bron['playing'] == true) positie += zones.nu - ((bron['updatedAt'] as num?)?.toInt() ?? zones.nu);
         try {
-          await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie);
+          // Geschud blijft geschud (12-12-2026: van de tv naar de Sonos en terug, en daarna stond shuffle uit).
+          await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true);
         } catch (e) {
           return (status: 409, antwoord: {'error': 'De speaker nam het niet aan: $e'});
         }
@@ -878,7 +879,9 @@ class LanServer {
       final id = van.substring(4);
       final stand = cast.laatsteStanden.where((s) => s.id == id).firstOrNull;
       final rij = cast.rijVan(id);
-      if (stand != null && rij != null) bron = speakerAlsStand(stand, rij.rij, nuMs: zones.nu);
+      if (stand != null && rij != null) {
+        bron = speakerAlsStand(stand, rij.rij, nuMs: zones.nu, geschud: cast.isGeschud(id));
+      }
     } else {
       bron = zones.standVan(van)?.toJson();
       // De plek zoals hij NU is, niet bij de laatste melding: een toestel meldt hoogstens om de vijf seconden (24-10-2026:
@@ -922,7 +925,8 @@ class LanServer {
           if (positie > 3000) unawaited(_spoelZodraHetSpeelt(speaker, trackId, positie));
         } else {
           // Spoelt pas als de speaker het nummer heeft (een Sonos negeert een Seek tijdens het laden).
-          await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie);
+          // Geschud blijft geschud (12-12-2026: van de tv naar de Sonos en terug, en daarna stond shuffle uit).
+          await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true);
         }
       } catch (e) {
         // Ook in het logboek: op het scherm staat het maar even (Saber, 22-10-2026: "een HTTP fout of zoiets ? ik kon
