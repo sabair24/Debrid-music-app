@@ -326,6 +326,7 @@ class LanSharing extends ChangeNotifier {
     int volume = -1,
     bool alleenZone = false,
     String versiePad = '',
+    String volgt = '',
   }) {
     final op = progressOp(trackPath, position, playing, queuePaths, index,
         shuffle: shuffle,
@@ -334,7 +335,8 @@ class LanSharing extends ChangeNotifier {
         radio: radio,
         volume: volume,
         alleenZone: alleenZone,
-        versiePad: versiePad);
+        versiePad: versiePad,
+        volgt: volgt);
     if (op == null) return;
     state.applyOps([op], deviceId: mijnId, deviceName: deviceName());
   }
@@ -356,6 +358,7 @@ class LanSharing extends ChangeNotifier {
     int volume = -1,
     bool alleenZone = false,
     String versiePad = '',
+    String volgt = '',
   }) {
     final id = _trackId(trackPath);
     if (id == null) return null;
@@ -375,6 +378,8 @@ class LanSharing extends ChangeNotifier {
       if (volume >= 0) 'volume': volume,
       // Alleen voor de zonelijst, niet voor "waar je gebleven bent" (zie [VerderLuisteren.meldNu]).
       if (alleenZone) 'alleenZone': true,
+      // Dit toestel volgt een ander ([PlaybackProgress.volgt]): het speelt zelf niets.
+      if (volgt.isNotEmpty) 'volgt': volgt,
       // De versie die klinkt (versies.dart), voor de kwaliteit op de zonekaart.
       if (versie != null) 'versie': versie,
       'at': DateTime.now().millisecondsSinceEpoch,

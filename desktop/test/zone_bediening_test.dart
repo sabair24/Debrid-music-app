@@ -680,7 +680,7 @@ void main() {
       expect(main, contains('opOpdracht: (op) => unawaited(zoneUitvoerder.voerUit(op)),'));
       expect(main, contains("'volume': player.volume.round(),"));
       expect(main,
-          contains("volume: player.volume.round(),\n          alleenZone: m.alleenZone,\n          versiePad: player.speelPad ?? '');"));
+          contains("volume: player.volume.round(),\n          alleenZone: m.alleenZone,\n          versiePad: player.speelPad ?? '',\n"));
       expect(main, contains("if (m.alleenZone) 'alleenZone': true,"));
       expect(main, contains('verplaatst: (_) => verder.isVerplaatst(),'));
       expect(lees('lib/settings.dart'), contains("'gekozen_zone': gekozenZone,"));

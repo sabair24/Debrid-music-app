@@ -6,6 +6,10 @@ import 'dart:math' show min;
 import '../schudvolgorde.dart'
     show kRondeEersteKeer, kSchudWeg, kortId, overslaanCijfer, overslaanDrukNa;
 
+/// Hoe lang de pc de laatste melding van een toestel onthoudt, ook over een herstart heen ([LanStateStore.perToestel]):
+/// zo lang als de zonelijst een toestel toont dat weg is (`kZoneTotEenDag`).
+const kToestelOnthouden = Duration(hours: 24);
+
 /// A playlist, as every device sees it.
 ///
 /// [deletedAt] is a tombstone rather than a removal: a device that was off when you deleted a
@@ -132,7 +136,13 @@ class PlaybackProgress {
     this.stroom,
     this.volgend = '',
     this.versie = '',
+    this.volgt = '',
   });
+
+  /// Dit toestel volgt een ander (verder_luisteren.dart, "na een overname volgen"): het toont de stand van [volgt], maar
+  /// speelt zelf niets. Leeg als het zijn eigen muziek meldt. Saber, 12-12-2026, over de Mac, de pc en de tv met
+  /// hetzelfde nummer en drie hoezen: "ik zie ze nog 3 maal ??? of is dit omdat ze alledrie actief zijn ??".
+  final String volgt;
 
   /// De versie die klinkt (versies.dart), als dat niet het nummer zelf is: haar id op de pc. Leeg zonder. Voor de
   /// kwaliteit op de zonekaart — anders stond daar "16/44.1" terwijl de vinylrip van 24/192 speelde (26-10-2026).
@@ -187,6 +197,7 @@ class PlaybackProgress {
         if (stroom != null) 'stroom': stroom,
         if (volgend.isNotEmpty) 'volgend': volgend,
         if (versie.isNotEmpty) 'versie': versie,
+        if (volgt.isNotEmpty) 'volgt': volgt,
       };
 
   static PlaybackProgress fromJson(Map<String, dynamic> m) => PlaybackProgress(
@@ -206,6 +217,7 @@ class PlaybackProgress {
         stroom: (m['stroom'] as Map?)?.cast<String, dynamic>(),
         volgend: '${m['volgend'] ?? ''}',
         versie: '${m['versie'] ?? ''}',
+        volgt: '${m['volgt'] ?? ''}',
       );
 }
 
@@ -331,9 +343,59 @@ class LanStateStore {
   /// Wat elk toestel het laatst meldde, per toestel-id — de zones (Saber, 21-10-2026: "als ik op de pc
   /// een liedje aan het spelen ben, dat de ander devices dit zien"). [progress] is alleen de laatste
   /// melding van wie dan ook; hier staat elk toestel apart, zodat de gsm ziet wat de pc speelt terwijl
-  /// de iPad ook iets speelt. Niet op schijf: na een herstart meldt elk spelend toestel binnen vijf
-  /// seconden opnieuw. Zie `zones.dart`.
+  /// de iPad ook iets speelt. Zie `zones.dart`.
+  ///
+  /// Op schijf ([bewaarToestellen], `toestellen.json`), het laatste etmaal ([kToestelOnthouden]). Eerst niet: "na een
+  /// herstart meldt elk spelend toestel binnen vijf seconden opnieuw" — maar een gepauzeerde gsm op de achtergrond meldt
+  /// niets, want Android sluit zijn internet af (zijn verbinding.log, 12-12-2026: "geenInternet", op wifi). Na elke
+  /// herstart van de pc was hij dus weg, en kon je pas overnemen als je de app op de gsm opende (Saber, 12-12-2026:
+  /// "de app op de gsm moet open staan voor ik kan overnemen op de Mac").
   final Map<String, PlaybackProgress> perToestel = {};
+
+  /// Waar [perToestel] staat: apart van [file], want de rij van een geschudde bibliotheek is groot en elke melding
+  /// verandert hem.
+  File get _toestellenBestand => File('${file.parent.path}${Platform.pathSeparator}toestellen.json');
+  Timer? _toestellenTimer;
+
+  /// Staat er een [bewaarToestellen] klaar (voor de toetsen)?
+  bool get toestellenStraks => _toestellenTimer != null;
+
+  void _bewaarToestellenStraks() {
+    _toestellenTimer?.cancel();
+    _toestellenTimer = Timer(const Duration(seconds: 10), bewaarToestellen);
+  }
+
+  /// [perToestel] naar schijf: alleen wat jonger is dan [kToestelOnthouden].
+  Future<void> bewaarToestellen() async {
+    _toestellenTimer?.cancel();
+    _toestellenTimer = null;
+    try {
+      final grens = DateTime.now().millisecondsSinceEpoch - kToestelOnthouden.inMilliseconds;
+      final m = {
+        for (final e in perToestel.entries)
+          if (e.key.isNotEmpty && e.value.updatedAt >= grens) e.key: e.value.toJson(),
+      };
+      await file.parent.create(recursive: true);
+      final tmp = File('${_toestellenBestand.path}.tmp');
+      await tmp.writeAsString(jsonEncode(m));
+      await tmp.rename(_toestellenBestand.path);
+    } catch (_) {}
+  }
+
+  /// Terug van schijf, bij het opstarten. Alles gepauzeerd: wat echt nog speelt, meldt zich binnen vijf seconden zelf.
+  Future<void> _laadToestellen() async {
+    try {
+      final f = _toestellenBestand;
+      if (!await f.exists()) return;
+      final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      final grens = DateTime.now().millisecondsSinceEpoch - kToestelOnthouden.inMilliseconds;
+      m.forEach((id, v) {
+        if (id.isEmpty || v is! Map || perToestel.containsKey(id)) return;
+        final p = PlaybackProgress.fromJson({...v.cast<String, dynamic>(), 'playing': false, 'overname': ''});
+        if (p.updatedAt >= grens) perToestel[id] = p;
+      });
+    } catch (_) {}
+  }
 
   final _zoneChanges = StreamController<String>.broadcast();
 
@@ -368,6 +430,7 @@ class LanStateStore {
   static const _tombstoneTtlMs = 30 * 24 * 60 * 60 * 1000;
 
   Future<void> load() async {
+    await _laadToestellen();
     try {
       if (!await file.exists()) return;
       final m = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
@@ -802,13 +865,17 @@ class LanStateStore {
             stroom: (op['stroom'] as Map?)?.cast<String, dynamic>(),
             volgend: '${op['volgend'] ?? ''}',
             versie: '${op['versie'] ?? ''}',
+            volgt: '${op['volgt'] ?? ''}',
           );
           // Per toestel eerst: ook een melding die achter de laatste van een ANDER toestel valt, is
           // voor zijn eigen zone nieuw. Alleen een oudere van hetzelfde toestel valt weg.
           final eerder = perToestel[deviceId];
           if (eerder == null || opPc >= eerder.updatedAt) {
             perToestel[deviceId] = melding;
-            if (deviceId.isNotEmpty) _zoneChanges.add(deviceId);
+            if (deviceId.isNotEmpty) {
+              _zoneChanges.add(deviceId);
+              _bewaarToestellenStraks();
+            }
           }
           // Nam dit toestel net over: de pc zegt het de bron zelf ([overnames]), want die kon het missen.
           if (melding.overname.isNotEmpty && melding.overname != deviceId) {
@@ -878,6 +945,7 @@ class LanStateStore {
 
   Future<void> dispose() async {
     await save();
+    await bewaarToestellen();
     await _changes.close();
     await _zoneChanges.close();
     await _overnames.close();
