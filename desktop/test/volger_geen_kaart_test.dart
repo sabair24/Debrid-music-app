@@ -70,6 +70,14 @@ void main() {
     expect(zone('dev:mac-1').playing, isTrue);
   });
 
+  test('een volger die toch hoorbaar speelt, krijgt wel zijn kaart (12-12-2026, de tv)', () {
+    reg.stroomOpen('tv-1', naam: 'Tv in woonkamer', soort: ZoneSoort.tv);
+    staat.applyOps([melding('whole', playing: true, volgt: 'pc-THUIS', alleenZone: true)],
+        deviceId: 'tv-1', deviceName: 'Tv in woonkamer');
+    expect(zone('dev:tv-1').trackId, 'whole');
+    expect(zone('dev:tv-1').playing, isTrue, reason: 'wat klinkt, mag niet onzichtbaar zijn');
+  });
+
   test('"volgt" gaat mee in de stand, ook over een herstart van de pc', () {
     final p = PlaybackProgress(trackId: 'a', volgt: 'tv-1');
     expect(PlaybackProgress.fromJson(p.toJson()).volgt, 'tv-1');

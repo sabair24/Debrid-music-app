@@ -1094,7 +1094,8 @@ class ZoneRegister {
     required PlaybackProgress? p,
   }) {
     // Een toestel dat een ander volgt ([PlaybackProgress.volgt]) speelt zelf niets: geen tweede kaart met hetzelfde nummer.
-    if (p == null || p.trackId.isEmpty || p.volgt.isNotEmpty) {
+    // Speelt het toch (nog) hoorbaar, dan wel: wat klinkt, mag niet onzichtbaar zijn (12-12-2026, de tv).
+    if (p == null || p.trackId.isEmpty || (p.volgt.isNotEmpty && !p.playing)) {
       return ZoneStaat(id: id, soort: soort, naam: naam, online: online);
     }
     final n = nummer?.call(p.trackId);

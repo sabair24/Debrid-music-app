@@ -26,7 +26,7 @@ import 'package:debridmusic/paths.dart';
 import 'package:debridmusic/settings.dart';
 
 Map<String, dynamic> _melding(String trackId,
-        {required int at, bool playing = true, String overname = '', bool alleenZone = false}) =>
+        {required int at, bool playing = true, String overname = '', bool alleenZone = false, String volgt = ''}) =>
     {
       'type': 'progress',
       'trackId': trackId,
@@ -37,6 +37,7 @@ Map<String, dynamic> _melding(String trackId,
       'at': at,
       if (overname.isNotEmpty) 'overname': overname,
       if (alleenZone) 'alleenZone': true,
+      if (volgt.isNotEmpty) 'volgt': volgt,
     };
 
 const _z = ZoneStaat(id: 'dev:gsm-1', soort: ZoneSoort.gsm, naam: 'Galaxy', online: true, trackId: 't1', opMs: 100000);
@@ -358,6 +359,32 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       expect(eigen, hasLength(1), reason: 'de tweede kwam aan, en de pc pauzeerde');
       expect(server.zones.lijst().firstWhere((z) => z.id == 'dev:$pc').playing, isFalse);
+    });
+
+    // 12-12-2026: de tv kreeg "verplaatst" over een lijn die net dood was. Zijn kaart stond toen al op "Speelt niets"
+    // (hij meldde `volgt`), dus de pc vroeg het niet opnieuw — en de tv speelde door. Nu telt zijn eigen melding.
+    test('DE KERN 12-12: zegt de kaart "stil" maar meldt de bron zelf nog "speelt", dan vraagt de pc het opnieuw', () async {
+      final eigen = <Map<String, dynamic>>[];
+      final pc = server.zones.pcId;
+      var keer = 0;
+      server.bijZoneOpdracht = (op) async {
+        eigen.add(op);
+        keer++;
+        // De eerste keer "komt hij niet aan": de bron speelt door, en meldt intussen `volgt` (zijn kaart: leeg).
+        // De tweede keer pauzeert hij echt.
+        server.state.applyOps([
+          _melding('t1', at: DateTime.now().millisecondsSinceEpoch, playing: keer == 1, alleenZone: true, volgt: 'ipad-1')
+        ], deviceId: pc, deviceName: 'THUIS');
+        return null;
+      };
+      final t = DateTime.now().millisecondsSinceEpoch;
+      server.state.applyOps([_melding('t1', at: t)], deviceId: pc, deviceName: 'THUIS');
+      server.zones.gezien('ipad-1', naam: 'iPad');
+      await meld('ipad-1', 'iPad', _melding('t1', at: t + 200, overname: pc));
+      await wachtOp(() => eigen.length >= 2);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(eigen, hasLength(2), reason: 'de eerste keer speelde hij door (al zei zijn kaart "stil"); de tweede keer niet');
+      expect(server.state.perToestel[pc]!.playing, isFalse);
     });
 
     test('speelt het doel (nog) niet, dan stopt de bron niet', () async {
