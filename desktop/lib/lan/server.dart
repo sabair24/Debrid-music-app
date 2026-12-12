@@ -185,6 +185,16 @@ bool magOpThuisingang(InternetAddress bron) => toestelWeg(bron) != 'buiten';
 String bronStopOpdracht({required bool speaker, required int poging}) =>
     speaker ? (poging.isOdd ? 'stop' : 'pause') : 'verplaatst';
 
+/// Wat "Stop" op een speakerzone voor de speaker wordt. Een overdracht stopt hem echt: de muziek speelt al ergens anders
+/// (Saber, 23-10-2026: "A stopt helemaal"). Wie zelf op Stop tikt, pauzeert hem, zoals een toestel (zone_opdracht.dart):
+/// de zone telt als "Speelt niets" ([ZoneRegister.gestopt]), en later verder spelen kan nog, op dezelfde plek.
+///
+/// 12-12-2026, de proef op 3.9.798: "Stop" op de KEF en daarna "Verder" deed niets, en de kaart was het nummer kwijt. De
+/// pc sloot de sessie: wachtrij en plek waren weg. De Move begon na "Verder" op 0:05. De knop zegt nochtans "Stoppen —
+/// later verder spelen kan nog".
+@visibleForTesting
+String speakerStopOpdracht({required String van}) => van == 'overdracht' ? 'stop' : 'pause';
+
 /// Is de bron na een poging stil? Ze moet het zelf melden ([meldtStil]). Een speaker staat na 'stop' altijd als stil
 /// in de lijst — de pc sluit zijn sessie vóór hij het vraagt — dus daar telt ook of hij het aannam ([aangekomen]).
 @visibleForTesting
@@ -738,8 +748,10 @@ class LanServer {
       final speaker = zone.substring(4);
       try {
         switch (cmd) {
-          case 'play' || 'pause' || 'stop' || 'next' || 'previous':
+          case 'play' || 'pause' || 'next' || 'previous':
             await cast.control(speaker, cmd);
+          case 'stop':
+            await cast.control(speaker, speakerStopOpdracht(van: van));
           case 'seek':
             await cast.control(speaker, 'seek', value: ((op['ms'] as num?)?.toInt() ?? 0) ~/ 1000);
           case 'volume':
