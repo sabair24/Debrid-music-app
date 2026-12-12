@@ -2959,15 +2959,23 @@ class PlayerStore extends ChangeNotifier
     // Dat klonk even (Saber, 03-12-2026: "komt op mac"), en de melding "speelt" telde als overname — zie
     // `VerderLuisteren._laadtGevolgd`.
     if (shuffle) bijHervatten?.call(_order, hoe: 'overgenomen', vanaf: plek, generatie: ++_schudGeneratie);
-    await _openCurrent(spelen: spelen);
+    // Opent er intussen iets anders, dan is dit voorbij: niet meer spoelen, en vooral niet pauzeren. 12-12-2026: de tv
+    // volgde de pc en zette diens volgende nummer gepauzeerd klaar; 78 ms later kwam de overname (spelen), en het einde
+    // van het klaarzetten pauzeerde wat de tv net overnam. Niemand speelde nog.
+    final open = _openCurrent(spelen: spelen);
+    final mijn = _openTeller;
+    await open;
+    if (_openTeller != mijn) return;
     if (positie > const Duration(seconds: 1)) {
       // Pas als libmpv het bestand kent (de duur is er), anders valt het zoeken stil weg — zie
       // [restore].
       for (var i = 0; i < 40 && duration <= Duration.zero; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 75));
       }
+      if (_openTeller != mijn) return;
       if (duration <= Duration.zero || positie < duration) await _player.seek(positie);
     }
+    if (_openTeller != mijn) return;
     if (!spelen && playing) await _player.pause();
     _saveQueue();
     notifyListeners();
@@ -3935,8 +3943,12 @@ class PlayerStore extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Hoe vaak er een nummer geopend werd ([_openCurrent]); zie [neemOver].
+  int _openTeller = 0;
+
   /// Open het nummer dat aan de beurt is; met [spelen] onwaar gepauzeerd ([neemOver] bij klaarzetten).
   Future<void> _openCurrent({bool spelen = true}) async {
+    _openTeller++;
     final t = current;
     if (t == null) return;
     // Op mobiele data alleen wat op dit toestel staat ([alleenHier]): een stroom van de pc slaat hij over, door naar het

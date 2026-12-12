@@ -48,6 +48,9 @@ class _Kef extends KefBediening {
 
   /// Zoveel pauzes nog negeren (en gewoon doorspelen).
   int negeerPauzes = 0;
+
+  /// Zoveel keer spoelen nog negeren (zoals een Sonos tijdens het laden).
+  int negeerSpoelen = 0;
   int spoeldeOpUs = -1 << 62;
   int pauzes = 0;
 
@@ -122,6 +125,10 @@ class _Kef extends KefBediening {
   @override
   Future<void> seek(Renderer r, Duration to) async {
     gespoeld.add(to.inSeconds);
+    if (negeerSpoelen > 0) {
+      negeerSpoelen--;
+      return;
+    }
     spoeldeOpUs = nu();
     beginUs = nu() - to.inMicroseconds;
   }
@@ -238,10 +245,10 @@ void main() {
         adresVoor: (_) async => '192.168.0.117',
         toeval: Random(1),
       )..kenSpeakersVoorToets([_ls50]);
-      // Een overdracht: beginnen op 100 s (de pc spoelt na het laden, na [CastManager.spoelNa]).
+      // Een overdracht: beginnen op 100 s (de pc spoelt na het laden, na [CastManager.spoelEerst]).
       unawaited(cast.play(_ls50.id, [ids[0], ids[1], ids[2]], 0, alsZone: true, vanafMs: 100000));
       fa.flushMicrotasks();
-      fa.elapse(const Duration(milliseconds: 3500));
+      fa.elapse(const Duration(milliseconds: 1600));
       expect(kef.gespoeld, isNotEmpty, reason: 'gespoeld naar de plek van de overdracht');
       // Eén seconde later: pauze. De KEF negeert hem.
       unawaited(cast.control(_ls50.id, 'pause'));
@@ -307,6 +314,18 @@ void main() {
     });
   });
 
+  test('speelt hij het geluid van de tv (HDMI), dan zegt de fout dat, en niet "antwoordt niet"', () {
+    metKef((fa, cast, kef) {
+      kef.weigertAltijd = true;
+      kef.uri = 'x-sonos-htastream:RINCON_X01400:spdif';
+      Object? fout;
+      cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
+      fa.flushMicrotasks();
+      expect(fout, isA<StateError>());
+      expect((fout! as StateError).message, contains('geluid van de tv'));
+    });
+  });
+
   test('negeert hij de pauze twee keer, dan een derde keer (en daarna niet meer)', () {
     metKef((fa, cast, kef) {
       kef.negeerPauzes = 2;
@@ -318,6 +337,70 @@ void main() {
       expect(kef.pauzes, 3);
       fa.elapse(const Duration(seconds: 20));
       expect(kef.pauzes, 3);
+    });
+  });
+
+  group('starten op een plek (overdracht naar een speaker)', () {
+    void startOp(int vanafMs, void Function(FakeAsync fa, CastManager cast, _Kef kef) doe, {int negeer = 0}) {
+      fakeAsync((fa) {
+        int nu() => _t + fa.elapsed.inMicroseconds;
+        final kef = _Kef(nu)..negeerSpoelen = negeer;
+        final cast = CastManager(
+          catalog: catalog,
+          token: 't',
+          port: 47820,
+          upnp: UpnpControlPoint(),
+          kef: kef,
+          startGrace: Duration.zero,
+          klokUs: nu,
+          adresVoor: (_) async => '192.168.0.117',
+          toeval: Random(1),
+        )..kenSpeakersVoorToets([_ls50]);
+        unawaited(cast.play(_ls50.id, [ids[0], ids[1], ids[2]], 0, alsZone: true, vanafMs: vanafMs));
+        fa.flushMicrotasks();
+        doe(fa, cast, kef);
+        cast.dispose();
+        fa.flushTimers(flushPeriodicTimers: false);
+      });
+    }
+
+    test('DE KERN 12-12: na 0,6 s op de plek — niet pas na 3 s (die hoorde je van het begin)', () {
+      startOp(100000, (fa, cast, kef) {
+        fa.elapse(const Duration(milliseconds: 700));
+        expect(kef.gespoeld, [101], reason: 'naar waar de bron nu is (100 s plus 0,6 s, op een seconde)');
+        final kaart = cast.laatsteStanden.firstWhere((s) => s.id == _ls50.id);
+        expect(kaart.positieMs, inInclusiveRange(100500, 102000), reason: 'de kaart weet het meteen');
+        fa.elapse(const Duration(seconds: 5));
+        expect(kef.gespoeld, [101], reason: 'hij stond er: niet nog eens');
+      });
+    });
+
+    test('negeert hij het spoelen (een Sonos tijdens het laden), dan ziet de pc dat en spoelt hij opnieuw', () {
+      startOp(100000, negeer: 1, (fa, cast, kef) {
+        fa.elapse(const Duration(milliseconds: 700));
+        expect(kef.gespoeld, hasLength(1));
+        fa.elapse(const Duration(milliseconds: 1300));
+        expect(kef.gespoeld, [101, 102], reason: 'nagekeken na 1,2 s: op 2 s in plaats van 102 s');
+        fa.elapse(const Duration(seconds: 10));
+        expect(kef.gespoeld, hasLength(2));
+      });
+    });
+
+    test('hoogstens drie keer', () {
+      startOp(100000, negeer: 99, (fa, cast, kef) {
+        fa.elapse(const Duration(seconds: 20));
+        expect(kef.gespoeld, hasLength(kSpoelPogingen));
+      });
+    });
+
+    test('spoelen op de speaker: de kaart staat meteen op de nieuwe plek', () {
+      startOp(0, (fa, cast, kef) {
+        fa.elapse(const Duration(seconds: 6));
+        unawaited(cast.control(_ls50.id, 'seek', value: 60));
+        fa.flushMicrotasks();
+        final kaart = cast.laatsteStanden.firstWhere((s) => s.id == _ls50.id);
+        expect(kaart.positieMs, 60000, reason: '12-12-2026: de KEF stond op 1:00, de kaart zei nog 0:06');
+      });
     });
   });
 

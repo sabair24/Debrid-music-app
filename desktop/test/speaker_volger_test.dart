@@ -76,6 +76,10 @@ class _NepCast extends CastBediening {
   final opdrachten = <String>[];
   String? uri;
   var plek = const Duration(seconds: 1);
+
+  /// Speelt hij (na openen of play), en hoeveel pauzes negeert hij nog (de KEF, vlak na het spoelen: 12-12-2026)?
+  var speelt = false;
+  var negeerPauzes = 0;
   var duur = const Duration(seconds: 200);
 
   @override
@@ -88,6 +92,7 @@ class _NepCast extends CastBediening {
       Duration? duration}) async {
     opdrachten.add('open $title');
     uri = url;
+    speelt = true;
   }
 
   /// Instappen op een plek: alleen opschrijven (de echte zou een verbinding met de Nest maken).
@@ -101,6 +106,7 @@ class _NepCast extends CastBediening {
       required Duration vanaf}) async {
     opdrachten.add('open $title vanaf ${(vanaf.inMilliseconds / 1000).round()} s');
     uri = url;
+    speelt = true;
   }
 
   @override
@@ -114,11 +120,29 @@ class _NepCast extends CastBediening {
       opdrachten.add('volgende $title');
 
   @override
-  Future<void> play(Renderer r) async => opdrachten.add('play');
+  Future<void> play(Renderer r) async {
+    opdrachten.add('play');
+    speelt = true;
+  }
+
   @override
-  Future<void> pause(Renderer r) async => opdrachten.add('pause');
+  Future<void> pause(Renderer r) async {
+    opdrachten.add('pause');
+    if (negeerPauzes > 0) {
+      negeerPauzes--;
+      return;
+    }
+    speelt = false;
+  }
+
   @override
-  Future<void> stop(Renderer r) async => opdrachten.add('stop');
+  Future<void> stop(Renderer r) async {
+    opdrachten.add('stop');
+    speelt = false;
+  }
+
+  @override
+  Future<TransportState?> transportState(Renderer r) async => TransportState(speelt ? 'PLAYING' : 'PAUSED_PLAYBACK');
   @override
   Future<void> seek(Renderer r, Duration to) async => opdrachten.add('seek ${to.inMilliseconds}');
   @override
@@ -219,7 +243,7 @@ void main() {
       expect(besluit(leider: null, volger: (speelt: true, positieMs: 1)).stap, VolgStap.niets);
     });
 
-    test('DE KERN 12-12: de leider pauzeert terwijl de plek van de volger even onbekend is (net gespoeld) — toch pauze',
+    test('de leider pauzeert terwijl de plek van de volger even onbekend is (net gespoeld) — toch pauze',
         () {
       expect(besluit(leider: (speelt: false, positieMs: 61000), volger: null).stap, VolgStap.pauze,
           reason: 'de KEF speelde anders door terwijl de Move stil stond');
@@ -328,6 +352,44 @@ void main() {
       await cast.control(_kantoor.id, 'volume', value: 12);
       expect(nest.opdrachten.last, 'volume 12');
       expect(cast.laatsteStanden.firstWhere((s) => s.id == _kantoor.id).volume, 12);
+    });
+
+    test('DE KERN 12-12: negeert de volger de pauze (vlak na het bijspoelen), dan stuurt de pc ze opnieuw', () async {
+      cast.pauzeNakijken = const Duration(milliseconds: 20);
+      await cast.play(_amp.id, [ids[0], ids[1]], 0, alsZone: true);
+      await cast.groepeer(_amp.id, [_kantoor.id]);
+      await _tot(() => nest.speelt);
+      nest.negeerPauzes = 1;
+      await cast.control(_amp.id, 'pause');
+      await _tot(() => !nest.speelt);
+      expect(nest.speelt, isFalse, reason: 'de KEF speelde anders door terwijl de Move stil stond (12:48:09)');
+      expect(nest.opdrachten.where((o) => o == 'pause'), hasLength(2));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(nest.opdrachten.where((o) => o == 'pause'), hasLength(2), reason: 'kwam ze aan, dan niet nog eens');
+    });
+
+    test('een pauze die de volger blijft negeren: hoogstens drie keer opnieuw', () async {
+      cast.pauzeNakijken = const Duration(milliseconds: 10);
+      await cast.play(_amp.id, [ids[0], ids[1]], 0, alsZone: true);
+      await cast.groepeer(_amp.id, [_kantoor.id]);
+      await _tot(() => nest.speelt);
+      nest.negeerPauzes = 99;
+      await cast.control(_amp.id, 'pause');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(nest.opdrachten.where((o) => o == 'pause'), hasLength(4));
+    });
+
+    test('drukt iemand intussen op verder, dan geen pauze meer achteraan', () async {
+      cast.pauzeNakijken = const Duration(milliseconds: 40);
+      await cast.play(_amp.id, [ids[0], ids[1]], 0, alsZone: true);
+      await cast.groepeer(_amp.id, [_kantoor.id]);
+      await _tot(() => nest.speelt);
+      nest.negeerPauzes = 1;
+      await cast.control(_amp.id, 'pause');
+      await cast.control(_amp.id, 'play');
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(nest.opdrachten.where((o) => o == 'pause'), hasLength(1));
+      expect(nest.speelt, isTrue);
     });
 
     test('een volgend nummer: de Nest krijgt het, tenzij hij er zelf al naadloos heen ging', () async {

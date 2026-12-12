@@ -7,6 +7,7 @@
 /// drukt, en de pc pauzeert.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:debridmusic/models.dart';
@@ -47,6 +48,9 @@ Map<String, dynamic> _stand({
 class _Gsm implements VerderBron {
   bool speelt = true;
   int pauzes = 0;
+
+  /// Houdt het klaarzetten (`spelen: false`) vast tot deze klaar is: zo komt er een overname tussen.
+  Completer<void>? houdLaden;
   final geladen = <({List<String> rij, int index, Duration positie, bool spelen})>[];
 
   @override
@@ -61,6 +65,10 @@ class _Gsm implements VerderBron {
   Future<void> speel(List<Track> rij, int index, Duration positie,
       {required bool spelen, required bool shuffle, required RepeatMode herhaal, String? radioArtiest}) async {
     geladen.add((rij: [for (final t in rij) t.title.substring(7)], index: index, positie: positie, spelen: spelen));
+    if (!spelen && houdLaden != null) {
+      await houdLaden!.future;
+      return; // het einde van het klaarzetten: de echte speler kijkt of er intussen iets anders opende (player.dart)
+    }
     speelt = spelen;
   }
 
@@ -135,6 +143,39 @@ void main() {
     expect(v.meldNu(speelt: true), (overname: null, alleenZone: false), reason: 'één keer');
   });
 
+  test('DE KERN 12-12 (2): neemt de gsm over terwijl hij het volgende nummer klaarzet, dan geen volgen achteraf',
+      () async {
+    await v.opStand(_stand(op: nu, overname: 'gsm-1'));
+    nu += 70000;
+    expect(v.volgt, 'pc-THUIS');
+    final klaar = Completer<void>();
+    gsm.houdLaden = klaar;
+    final volgende = _stand(trackId: 'c', index: 2, op: nu, positie: 0);
+    final laden = v.opStand(volgende);
+    await Future<void>.delayed(Duration.zero);
+    expect(gsm.geladen.last.spelen, isFalse, reason: 'het klaarzetten loopt');
+    final telVoor = gevolgd;
+    await v.neemOver(aanbodUit(volgende, mijnId: 'gsm-1', nuMs: nu, ikSpeel: false, nummer: (id) => _bib[id]));
+    klaar.complete();
+    await laden;
+    expect(gsm.geladen.last.spelen, isTrue);
+    expect(gsm.speelt, isTrue, reason: 'de tv pauzeerde zo wat hij net overnam (12-12-2026, 13:11:44)');
+    expect(gevolgd, telVoor, reason: 'geen volgadministratie na een eigen overname');
+    expect(v.volgt, isNull);
+    expect(v.meldNu(speelt: true).overname, 'pc-THUIS', reason: 'de pc stopt');
+  });
+
+  test('DE KERN 12-12: volgt de gsm de pc en speelt hij in een groep mee, dan is dat geen overname', () async {
+    await v.opStand(_stand(op: nu, overname: 'gsm-1'));
+    nu += 70000;
+    expect(v.volgt, 'pc-THUIS');
+    expect(v.meldNu(speelt: true, inGroep: true), (overname: null, alleenZone: false),
+        reason: 'anders pauzeert de leider, en speelt alleen het lid (de Mac en de tv)');
+    expect(v.volgt, isNull, reason: 'in een groep volgt hij niemand meer na een overname');
+    expect(bewaard.last, isNull);
+    expect(v.meldNu(speelt: true), (overname: null, alleenZone: false), reason: 'ook daarna niet');
+  });
+
   test('afspelen terwijl de pc nog speelde: naar waar de pc nu is, niet waar hij was toen de gsm hem laadde', () async {
     await v.opStand(_stand(op: nu, overname: 'gsm-1'));
     nu += 60000;
@@ -185,7 +226,8 @@ void main() {
     expect(m, contains('    if (volgBestand.existsSync()) verder.volg(volgBestand.readAsStringSync().trim());'));
     expect(m, contains('    if (player.current?.path == t.path) player.seek(plek);'));
     expect(m, contains('  verder.bijGevolgd = player.vergeetOvergenomen;'));
-    expect('verder.meldNu(speelt: playing)'.allMatches(m), hasLength(2));
+    expect('verder.meldNu(speelt: playing, inGroep: samenVolger.volgt)'.allMatches(m), hasLength(2),
+        reason: 'ook wie in een groep meespeelt (de Mac, 12-12-2026)');
     final p = File('lib/player.dart').readAsStringSync().replaceAll('\r\n', '\n');
     final i = p.indexOf('  void vergeetOvergenomen() {');
     expect(p.substring(i, p.indexOf('\n  }\n', i)), contains('_overgenomenPad = null;'));

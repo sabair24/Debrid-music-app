@@ -169,6 +169,25 @@ void main() {
       expect([for (final l in reg.lijst().firstWhere((x) => x.id == 'spk:amp').leden) l.id], ['spk:amp', 'spk:move']);
     });
 
+    test('een speaker die een geschudde rij speelt, toont shuffle aan (12-12-2026: altijd uit)', () {
+      reg.speakerGeschud = (id) => id == 'move';
+      reg.zetSpeakers([
+        (id: 'move', naam: 'Sonos Move', trackId: 'x', index: 0, lengte: 1, speelt: true, positieMs: 0, duurMs: 0, opMs: nu, volume: 25, radio: ''),
+        (id: 'kef', naam: 'KEF', trackId: 'x', index: 0, lengte: 1, speelt: true, positieMs: 0, duurMs: 0, opMs: nu, volume: 30, radio: ''),
+      ], bekend: [
+        (id: 'move', naam: 'Sonos Move', sonos: true),
+        (id: 'kef', naam: 'KEF', sonos: false),
+      ], groepen: const []);
+      expect(reg.lijst().firstWhere((x) => x.id == 'spk:move').shuffle, isTrue);
+      expect(reg.lijst().firstWhere((x) => x.id == 'spk:kef').shuffle, isFalse);
+      expect(ZoneStaat.fromJson(reg.lijst().firstWhere((x) => x.id == 'spk:move').toJson()).shuffle, isTrue,
+          reason: 'zo gaat het naar de andere toestellen');
+      reg.zetSpeakers(const []);
+      // En de pc geeft het door: zonder deze regel staat het altijd uit, hoe goed de lijst ook is.
+      expect(File('lib/lan/server.dart').readAsStringSync().replaceAll('\r\n', '\n'),
+          contains('    zones.speakerRij = cast.rijVan;\n    zones.speakerGeschud = cast.isGeschud;\n'));
+    });
+
     test('"Stop": meteen "Speelt niets", tot de zone weer speelt', () {
       reg.stroomOpen('gsm-1', naam: 'Galaxy', soort: ZoneSoort.gsm);
       staat.applyOps([melding('a')], deviceId: 'gsm-1', deviceName: 'Galaxy');

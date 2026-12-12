@@ -2690,7 +2690,7 @@ Future<void> main([List<String> args = const []]) async {
       // Na een overname even alleen voor de zonelijst (zie [VerderLuisteren.meldNu]); en de eerste
       // melding na zelf overnemen zegt van welk toestel, zodat dat pauzeert. Volgt dit toestel een ander, dan is de
       // eerste spelende melding een overname terug.
-      final m = verder.meldNu(speelt: playing);
+      final m = verder.meldNu(speelt: playing, inGroep: samenVolger.volgt);
       sharing.reportProgress(track.path, position, playing, [for (final t in queue) t.path], index,
           shuffle: player.shuffle,
           herhaal: player.repeat.name,
@@ -3153,7 +3153,7 @@ Future<void> main([List<String> args = const []]) async {
         gemeldSpeelt = playing;
         gemeldOp = nu;
         if (alleenStil) stilGemeld = true;
-        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing);
+        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing, inGroep: samenVolger.volgt);
         final id = library.gedeeldId(track.path);
         if (id == null) return;
         final rij = [for (final t in queue) library.gedeeldId(t.path) ?? ''];
