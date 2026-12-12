@@ -70,9 +70,7 @@ enum VolgStap { niets, pauze, verder, spoel }
 /// - De leider speelt en de volger staat stil (gepauzeerd met de leider): verder. Ook bij een onbekende plek; de
 ///   aanroeper hervat alleen wie hij zelf pauzeerde.
 ///
-/// **Waarom (12-12-2026).** De KEF speelde via de pc mee met de Move. De pc spoelde hem bij, en 6 ms later kwam de pauze:
-/// zijn klok mat opnieuw, het besluit was "niets", en toen de Move vijf seconden later weer speelde, had de KEF nooit
-/// gepauzeerd (cast.log 11:45:33, daarna "+8037 ms ernaast").
+/// Dat de pauze ook echt aankomt (de KEF negeert er een vlak na het spoelen), kijkt cast_manager.dart na (`_houdPauze`).
 /// - Allebei aan het spelen, en de volger zit meer dan [kVolgMarge] naast `leider + vertraging`: spoelen naar die plek
 ///   plus [voorsprongMs], want daar is de leider tegen de tijd dat de volger weer speelt. Niet vaker dan
 ///   [kVolgPogingen] keer per nummer, niet binnen [kVolgRust] na de vorige keer, en niet als de leider nog minder dan

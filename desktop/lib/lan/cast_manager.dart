@@ -306,6 +306,10 @@ class CastManager {
   @visibleForTesting
   Duration volgElke = const Duration(milliseconds: 500);
 
+  /// Hoe lang na een pauze de pc nakijkt of ze aankwam ([_houdPauze]). Een toets zet hem korter.
+  @visibleForTesting
+  Duration pauzeNakijken = kPauzeNakijken;
+
   /// De schuif per volger (ms; positief = hij later), uit de zones. Zonder: 0.
   int Function(String speakerId)? volgVertraging;
 
@@ -847,6 +851,7 @@ class CastManager {
         case 'pause':
           v.gepauzeerd = true;
           await _voor(r).pause(r);
+          _houdPauze(r, () => identical(_volgers[r.id], v) && v.gepauzeerd);
         case 'play':
           if (!v.gepauzeerd) return;
           v.gepauzeerd = false;
@@ -1113,21 +1118,22 @@ class CastManager {
     unawaited(_haalVolume(session));
   }
 
-  /// Een pauze die niet aankwam: kijk na [kPauzeNakijken] of de speaker echt stilstaat, en zo niet, nog eens — hoogstens
-  /// drie keer. 12-12-2026: de KEF kreeg de pauze één seconde na het spoelen naar de plek van een overdracht, en speelde
-  /// gewoon door (cast.log 11:12:21, "kijk: PLAYING" om 11:12:25).
-  void _houdPauze(_Session s, Renderer r, [int poging = 1]) {
-    Timer(kPauzeNakijken, () async {
-      if (!identical(_sessies[r.id], s) || !s.gepauzeerd) return;
+  /// Een pauze die niet aankwam: kijk na [pauzeNakijken] of de speaker echt stilstaat, en zo niet, nog eens — hoogstens
+  /// drie keer, en alleen zolang [nogGepauzeerd]. 12-12-2026: de KEF kreeg de pauze één seconde na het spoelen naar de
+  /// plek van een overdracht, en speelde gewoon door (cast.log 11:12:21, "kijk: PLAYING" om 11:12:25). En als volger
+  /// van de Move, 25 ms na het bijspoelen (12:48:09): de Move stond vijf seconden stil, de KEF speelde door.
+  void _houdPauze(Renderer r, bool Function() nogGepauzeerd, [int poging = 1]) {
+    Timer(pauzeNakijken, () async {
+      if (!nogGepauzeerd()) return;
       final stand = await _voor(r).transportState(r).catchError((_) => null);
-      if (stand == null || !stand.isPlaying || !s.gepauzeerd) return;
-      _log?.line('pauze kwam niet aan (speelt nog): nog eens (poging ${poging + 1})');
+      if (stand == null || !stand.isPlaying || !nogGepauzeerd()) return;
+      _log?.line('pauze kwam niet aan bij ${r.name} (speelt nog): nog eens (poging ${poging + 1})');
       try {
         await _voor(r).pause(r);
       } catch (_) {
         // Dan de volgende keer.
       }
-      if (poging < 3) _houdPauze(s, r, poging + 1);
+      if (poging < 3) _houdPauze(r, nogGepauzeerd, poging + 1);
     });
   }
 
@@ -2133,7 +2139,16 @@ class CastManager {
           // Een speaker die al stilstaat (gestopt, of zonder nummer) weigert "Pause" (UPnP 701; de Sonos: HTTP 500). Dan is
           // hij al waar je hem wilde (12-12-2026: "Sonos Amp antwoordt niet" bij pauze op een lege Amp).
           final stand = await _voor(renderer).transportState(renderer).catchError((_) => null);
-          if (stand == null || stand.isPlaying) rethrow;
+          if (stand == null) rethrow;
+          if (stand.isPlaying) {
+            // Speelt hij het geluid van de tv (HDMI), dan valt er niets te pauzeren, en dat zeggen we zo — niet "antwoordt
+            // niet" (12-12-2026: de Amp speelde de tv, x-sonos-htastream).
+            final spoor = (await _voor(renderer).positionInfo(renderer).catchError((_) => null))?.trackUri ?? '';
+            if (spoor.startsWith('x-sonos-htastream:')) {
+              throw StateError('speelt het geluid van de tv, en dat kan niet gepauzeerd worden');
+            }
+            rethrow;
+          }
           _log?.line('pauze: stond al stil (${stand.state})');
         }
         if (sessie != null) {
@@ -2142,7 +2157,7 @@ class CastManager {
             ..gepauzeerd = true
             ..gepauzeerdOpMs = ms;
           _meldStil(sessie, ms);
-          _houdPauze(sessie, renderer);
+          _houdPauze(renderer, () => identical(_sessies[renderer.id], sessie) && sessie.gepauzeerd);
         }
       case 'stop':
         if (sessie != null) {

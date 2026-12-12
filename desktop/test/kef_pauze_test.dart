@@ -307,6 +307,18 @@ void main() {
     });
   });
 
+  test('speelt hij het geluid van de tv (HDMI), dan zegt de fout dat, en niet "antwoordt niet"', () {
+    metKef((fa, cast, kef) {
+      kef.weigertAltijd = true;
+      kef.uri = 'x-sonos-htastream:RINCON_X01400:spdif';
+      Object? fout;
+      cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
+      fa.flushMicrotasks();
+      expect(fout, isA<StateError>());
+      expect((fout! as StateError).message, contains('geluid van de tv'));
+    });
+  });
+
   test('negeert hij de pauze twee keer, dan een derde keer (en daarna niet meer)', () {
     metKef((fa, cast, kef) {
       kef.negeerPauzes = 2;
