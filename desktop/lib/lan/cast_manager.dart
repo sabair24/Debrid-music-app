@@ -1149,6 +1149,18 @@ class CastManager {
     });
   }
 
+  /// Na het opnieuw openen (een andere versie, de DSP, tussendoor klaar) weer op pauze, zoals je hem had, en dat ook
+  /// onthouden zoals een gewone pauze ([control] `pause`). Anders las de pc het "stopped" dat een KEF een paar seconden
+  /// later zelf meldt als het einde van het nummer, en speelde hij het volgende. En de kaart weet het meteen.
+  Future<void> _weerOpPauze(_Session s, int plekMs) async {
+    await _voor(s.renderer).pause(s.renderer);
+    s
+      ..gepauzeerd = true
+      ..gepauzeerdOpMs = plekMs;
+    _zag(s, speelt: false, positie: Duration(milliseconds: plekMs));
+    _houdPauze(s.renderer, () => identical(_sessies[s.renderer.id], s) && s.gepauzeerd);
+  }
+
   /// Na het opnieuw openen ([control] `play` na een pauze die stopte): straks naar [plekMs], zoals [_spoelNaStart].
   void _spoelStraksNaar(_Session s, int plekMs) {
     if (plekMs <= 3000) return;
@@ -1508,7 +1520,7 @@ class CastManager {
             s.hoogstePositie = Duration(milliseconds: td.positieMs);
             await _voor(s.renderer).seek(s.renderer, Duration(milliseconds: td.positieMs));
           }
-          if (!spelen) await _voor(s.renderer).pause(s.renderer);
+          if (!spelen) await _weerOpPauze(s, td.positieMs);
           _meldStil(s, td.positieMs);
         } catch (_) {/* dan speelt hij vanaf het begin van het nummer: niets kwijt */}
       });
@@ -1571,7 +1583,7 @@ class CastManager {
       try {
         s.hoogstePositie = Duration(milliseconds: doel);
         await _voor(s.renderer).seek(s.renderer, Duration(milliseconds: doel));
-        if (!speelde) await _voor(s.renderer).pause(s.renderer);
+        if (!speelde) await _weerOpPauze(s, doel);
         _meldStil(s, doel);
       } catch (_) {/* dan speelt hij vanaf het begin van het nummer: niets kwijt */}
     });
@@ -1712,6 +1724,10 @@ class CastManager {
     // dan zou de vorige lengte de eerstvolgende meting al als "teruggevallen" laten tellen.
     session.hoogstePositie = Duration.zero;
     _log?.line('open idx=${session.index}/${session.queue.length} ${_naam(id)}  (${_idVanUrl(url)})');
+    // Hij kreeg het nummer en speelt het. Stond de kaart nog op "stil" (de laatste blik zag het vorige nummer eindigen,
+    // of een pauze), dan nu "speelt": de eerste [startGrace] kijkt de pc niet, en zo zei de kaart 8,5 s "stil" op 0:00
+    // terwijl de KEF allang speelde (12-12-2026, reeks Z; kef_kaart_na_wissel_test.dart).
+    if (session.speelt == false) _zag(session, speelt: true);
 
     // Hand the renderer the next one straight away, so the gap between two songs is the
     // speaker's own and not a round trip through here.
@@ -2003,7 +2019,7 @@ class CastManager {
       try {
         s.hoogstePositie = Duration(milliseconds: doel);
         await _voor(s.renderer).seek(s.renderer, Duration(milliseconds: doel));
-        if (!speelde) await _voor(s.renderer).pause(s.renderer);
+        if (!speelde) await _weerOpPauze(s, doel);
         _meldStil(s, doel);
       } catch (_) {/* dan speelt hij vanaf het begin van het nummer: niets kwijt */}
     });
