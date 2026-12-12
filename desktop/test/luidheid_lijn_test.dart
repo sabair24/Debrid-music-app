@@ -384,10 +384,10 @@ void main() {
     final speler = File('lib/player.dart').readAsStringSync().replaceAll('\r\n', '\n');
 
     test('DE KERN: vóór elke open wordt de versterking vastgelegd onder het adres dat opent', () {
-      for (final kop in ['Future<void> _openCurrent({bool spelen = true}) async {', 'Future<void> _openRadioCurrent(', 'Future<void> restore(']) {
+      for (final kop in ['Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {', 'Future<void> _openRadioCurrent(', 'Future<void> restore(']) {
         final lijf = _lijf(speler, kop);
         final zet = lijf.indexOf('_zetLuidheid(');
-        final open = lijf.indexOf('_player.open(Media(bron)');
+        final open = lijf.indexOf('_player.open(Media(bron'); // ook `Media(bron, start: …)` (een overname op de plek)
         expect(zet, isNonNegative, reason: '$kop legt de versterking niet vast');
         expect(open, greaterThan(zet), reason: '$kop: vastleggen hoort vóór het openen');
         expect(lijf.substring(0, zet), contains('final bron = _bron('), reason: '_bron één keer, adres doorgeven');

@@ -364,6 +364,21 @@ void main() {
       });
     }
 
+    test('de kaart staat meteen op de plek, ook vóór het spoelen (niet 0:00)', () {
+      startOp(100000, (fa, cast, kef) {
+        final kaart = cast.laatsteStanden.firstWhere((s) => s.id == _ls50.id);
+        expect(kaart.positieMs, 100000);
+        expect(kef.gespoeld, isEmpty, reason: 'nog niet gespoeld');
+        fa.elapse(const Duration(seconds: 3));
+        expect(cast.laatsteStanden.firstWhere((s) => s.id == _ls50.id).positieMs, inInclusiveRange(100500, 104000),
+            reason: 'en daarna gewoon verder');
+        unawaited(cast.control(_ls50.id, 'next'));
+        fa.elapse(const Duration(milliseconds: 500));
+        expect(cast.laatsteStanden.firstWhere((s) => s.id == _ls50.id).positieMs, lessThan(3000),
+            reason: 'het volgende nummer begint gewoon bij 0, niet op de plek van de overdracht');
+      });
+    });
+
     test('DE KERN 12-12: na 0,6 s op de plek — niet pas na 3 s (die hoorde je van het begin)', () {
       startOp(100000, (fa, cast, kef) {
         fa.elapse(const Duration(milliseconds: 700));

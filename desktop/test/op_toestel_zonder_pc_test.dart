@@ -518,7 +518,7 @@ void main() {
     test('aangesloten: speler, vooruithalen, ophalen over mobiele data, en elke tik', () {
       String bron(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
       final speler = bron('lib/player.dart');
-      final open = speler.substring(speler.indexOf('  Future<void> _openCurrent({bool spelen = true}) async {'));
+      final open = speler.substring(speler.indexOf('  Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {'));
       expect(open.indexOf('if (alleenHier?.call() == true && mediaResolver(_speelPad(t.path)).startsWith(\'http\')) {'),
           lessThan(open.indexOf('    final bron = _bron(t.path);')));
       expect(speler, contains('    herkomst = herkomstVan?.call(url);\n'));
