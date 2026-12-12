@@ -284,6 +284,8 @@ class VerderLuisteren extends ChangeNotifier {
       } finally {
         _laadtGevolgd--;
       }
+      // Nam dit toestel intussen zelf over ([neemOver]), dan is dit klaarzetten voorbij (12-12-2026, de tv).
+      if (_volgt != x) return false;
       bijGevolgd?.call();
     } else if (!a.speelde && _gevolgdePauze != a.positie) {
       zetPlek?.call(a.nummer, a.positie);
@@ -445,8 +447,17 @@ class VerderLuisteren extends ChangeNotifier {
   /// Volgt dit toestel een ander ([volgt]), dan blijft een stille melding van hier alleen voor de zonelijst (de stand van
   /// wie gevolgd wordt, blijft "waar je bent"), en is de eerste spelende melding een overname: het andere toestel
   /// pauzeert, en het volgen is voorbij. Niet tijdens het klaarzetten zelf ([_laadtGevolgd]).
-  ({String? overname, bool alleenZone}) meldNu({bool speelt = false}) {
+  ///
+  /// Speelt dit toestel in een groep mee ([inGroep], samen.dart), dan is dat geen overname: het speelt met de leider
+  /// mee, en volgen na een overname is dan voorbij. 12-12-2026: de Mac volgde de tv, kwam in een groep met de tv, en
+  /// meldde bij het meespelen een overname van de tv — de tv pauzeerde, en de Mac speelde alleen.
+  ({String? overname, bool alleenZone}) meldNu({bool speelt = false, bool inGroep = false}) {
     if (_nu < _stilTot) return (overname: null, alleenZone: true);
+    if (inGroep) {
+      volg(null);
+      _overnameVan = null;
+      return (overname: null, alleenZone: false);
+    }
     final x = _volgt;
     if (x != null) {
       if (!speelt || _laadtGevolgd > 0) return (overname: null, alleenZone: true);

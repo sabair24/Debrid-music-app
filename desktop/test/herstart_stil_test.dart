@@ -59,7 +59,7 @@ void main() {
     expect(m, contains('        final alleenStil = player.resumedPaused;\n'
         '        if (c == null || (alleenStil && stilGemeld)) return;\n'));
     expect(m, contains('        if (alleenStil) stilGemeld = true;\n'
-        '        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing);\n'));
+        '        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing, inGroep: samenVolger.volgt);\n'));
     expect(m, contains('        if (!stilGemeld && player.resumedPaused && session.ready) player.meldStandNu();\n'));
     expect(m, contains('      player.addListener(meldStilNaHerstart);\n      session.addListener(meldStilNaHerstart);\n'));
     // De pc zelf blijft zwijgen over een teruggezette stand (zijn eigen zone kent hij).

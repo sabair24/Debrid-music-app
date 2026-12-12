@@ -272,7 +272,7 @@ void main() {
     final hoofd = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(hoofd, contains('      if (player.resumedPaused) return;\n'));
     // Een toestel meldt hem sinds 12-12-2026 één keer, maar alleen voor de zonelijst (herstart_stil_test.dart).
-    expect(hoofd, contains('        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing);\n'));
+    expect(hoofd, contains('        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing, inGroep: samenVolger.volgt);\n'));
   });
 
   group('de gedeelde staat op de pc', () {
