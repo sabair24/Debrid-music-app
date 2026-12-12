@@ -183,6 +183,9 @@ void main() {
       expect(ZoneStaat.fromJson(reg.lijst().firstWhere((x) => x.id == 'spk:move').toJson()).shuffle, isTrue,
           reason: 'zo gaat het naar de andere toestellen');
       reg.zetSpeakers(const []);
+      // En de pc geeft het door: zonder deze regel staat het altijd uit, hoe goed de lijst ook is.
+      expect(File('lib/lan/server.dart').readAsStringSync().replaceAll('\r\n', '\n'),
+          contains('    zones.speakerRij = cast.rijVan;\n    zones.speakerGeschud = cast.isGeschud;\n'));
     });
 
     test('"Stop": meteen "Speelt niets", tot de zone weer speelt', () {
