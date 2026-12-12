@@ -361,8 +361,9 @@ class LanStateStore {
   bool get toestellenStraks => _toestellenTimer != null;
 
   void _bewaarToestellenStraks() {
-    _toestellenTimer?.cancel();
-    _toestellenTimer = Timer(const Duration(seconds: 10), bewaarToestellen);
+    // Hoogstens om de tien seconden, en niet telkens opnieuw beginnen: een spelend toestel meldt zich om de paar
+    // seconden, en dan kwam het bestand er nooit (12-12-2026: de tv stond er na een kwartier spelen nog met 10:39:56).
+    _toestellenTimer ??= Timer(const Duration(seconds: 10), bewaarToestellen);
   }
 
   /// [perToestel] naar schijf: alleen wat jonger is dan [kToestelOnthouden].

@@ -268,10 +268,11 @@ void main() {
     });
   });
 
-  test('een alleen teruggezette stand wordt niet gemeld, op de pc en op een toestel', () {
-    final hoofd = File('lib/main.dart').readAsStringSync();
+  test('een alleen teruggezette stand wordt niet gemeld als "waar je gebleven bent", op de pc en op een toestel', () {
+    final hoofd = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(hoofd, contains('      if (player.resumedPaused) return;\n'));
-    expect(hoofd, contains('        if (c == null || player.resumedPaused) return;\n'));
+    // Een toestel meldt hem sinds 12-12-2026 één keer, maar alleen voor de zonelijst (herstart_stil_test.dart).
+    expect(hoofd, contains('        final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing);\n'));
   });
 
   group('de gedeelde staat op de pc', () {

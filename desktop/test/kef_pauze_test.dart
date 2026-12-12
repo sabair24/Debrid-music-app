@@ -39,6 +39,18 @@ class _Kef extends KefBediening {
   final gespoeld = <int>[];
   int verder = 0;
 
+  /// Zoals de KEF op 12-12-2026: een pauze vlak na het spoelen (binnen twee seconden) negeert hij.
+  bool negeertPauzeNaSpoelen = false;
+
+  /// Zoals de Sonos Amp op 12-12-2026: "Pause" op een speaker die stilstaat, weigert hij (HTTP 500).
+  bool weigertPauzeAlsStil = false;
+  bool weigertAltijd = false;
+
+  /// Zoveel pauzes nog negeren (en gewoon doorspelen).
+  int negeerPauzes = 0;
+  int spoeldeOpUs = -1 << 62;
+  int pauzes = 0;
+
   void _bij() {
     if (stand == 'paused' && gepauzeerdOp != null && nu() - gepauzeerdOp! >= gestoptNa) {
       stand = 'stopped';
@@ -81,8 +93,18 @@ class _Kef extends KefBediening {
 
   @override
   Future<void> pause(Renderer r) async {
+    pauzes++;
+    if (weigertAltijd) throw const HttpException('Speaker refused Pause (HTTP 500)');
     _bij();
-    if (stand != 'playing') return;
+    if (stand != 'playing') {
+      if (weigertPauzeAlsStil) throw const HttpException('Speaker refused Pause (HTTP 500)');
+      return;
+    }
+    if (negeertPauzeNaSpoelen && nu() - spoeldeOpUs < 2000000) return;
+    if (negeerPauzes > 0) {
+      negeerPauzes--;
+      return;
+    }
     stilPlekUs = nu() - beginUs;
     stand = 'paused';
     gepauzeerdOp = nu();
@@ -100,6 +122,7 @@ class _Kef extends KefBediening {
   @override
   Future<void> seek(Renderer r, Duration to) async {
     gespoeld.add(to.inSeconds);
+    spoeldeOpUs = nu();
     beginUs = nu() - to.inMicroseconds;
   }
 
@@ -196,6 +219,113 @@ void main() {
       expect(kef.geopend[1], kef.geopend[0], reason: 'hetzelfde nummer, niet het volgende');
       expect(kef.gespoeld, [30], reason: 'naar waar je pauzeerde');
       expect(kef.stand, 'playing');
+    });
+  });
+
+  test('DE KERN 12-12 (2): pauze vlak na het spoelen van een overdracht — de KEF negeert hem; de pc kijkt na en pauzeert opnieuw',
+      () {
+    fakeAsync((fa) {
+      int nu() => _t + fa.elapsed.inMicroseconds;
+      final kef = _Kef(nu)..negeertPauzeNaSpoelen = true;
+      final cast = CastManager(
+        catalog: catalog,
+        token: 't',
+        port: 47820,
+        upnp: UpnpControlPoint(),
+        kef: kef,
+        startGrace: Duration.zero,
+        klokUs: nu,
+        adresVoor: (_) async => '192.168.0.117',
+        toeval: Random(1),
+      )..kenSpeakersVoorToets([_ls50]);
+      // Een overdracht: beginnen op 100 s (de pc spoelt na het laden, na [CastManager.spoelNa]).
+      unawaited(cast.play(_ls50.id, [ids[0], ids[1], ids[2]], 0, alsZone: true, vanafMs: 100000));
+      fa.flushMicrotasks();
+      fa.elapse(const Duration(milliseconds: 3500));
+      expect(kef.gespoeld, isNotEmpty, reason: 'gespoeld naar de plek van de overdracht');
+      // Eén seconde later: pauze. De KEF negeert hem.
+      unawaited(cast.control(_ls50.id, 'pause'));
+      fa.elapse(const Duration(milliseconds: 500));
+      expect(kef.stand, 'playing', reason: 'zoals om 11:12:21: hij speelde gewoon door');
+      fa.elapse(const Duration(seconds: 3));
+      expect(kef.stand, 'paused', reason: 'na twee seconden nagekeken en opnieuw gepauzeerd');
+      expect(kef.pauzes, 2);
+      fa.elapse(const Duration(seconds: 60));
+      expect(kef.geopend, hasLength(1), reason: 'en daarna blijft het pauze (stopt hij zelf, dan geen volgend nummer)');
+      expect(kef.pauzes, 2);
+      cast.dispose();
+      fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
+  test('een geschudde rij blijft geschud op de speaker (shuffle_via_speaker_test.dart)', () {
+    fakeAsync((fa) {
+      int nu() => _t + fa.elapsed.inMicroseconds;
+      final cast = CastManager(
+        catalog: catalog,
+        token: 't',
+        port: 47820,
+        upnp: UpnpControlPoint(),
+        kef: _Kef(nu),
+        startGrace: Duration.zero,
+        klokUs: nu,
+        adresVoor: (_) async => '192.168.0.117',
+        toeval: Random(1),
+      )..kenSpeakersVoorToets([_ls50]);
+      expect(cast.isGeschud(_ls50.id), isFalse);
+      unawaited(cast.play(_ls50.id, [ids[2], ids[0], ids[1]], 0, alsZone: true, geschud: true));
+      fa.elapse(const Duration(seconds: 5));
+      expect(cast.isGeschud(_ls50.id), isTrue);
+      unawaited(cast.play(_ls50.id, [ids[0], ids[1], ids[2]], 0, alsZone: true));
+      fa.elapse(const Duration(seconds: 5));
+      expect(cast.isGeschud(_ls50.id), isFalse);
+      cast.dispose();
+      fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
+  test('pauze op een speaker die al stilstaat (en "Pause" dan weigert), is geen fout', () {
+    metKef((fa, cast, kef) {
+      unawaited(cast.control(_ls50.id, 'stop'));
+      fa.flushMicrotasks();
+      kef.weigertPauzeAlsStil = true;
+      Object? fout;
+      cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
+      fa.flushMicrotasks();
+      expect(fout, isNull, reason: 'hij stond al stil: dat is wat pauze wilde');
+    });
+  });
+
+  test('maar weigert een spelende speaker de pauze, dan hoort de vrager dat', () {
+    metKef((fa, cast, kef) {
+      expect(kef.stand, 'playing');
+      kef.weigertAltijd = true;
+      Object? fout;
+      cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
+      fa.flushMicrotasks();
+      expect(fout, isA<HttpException>());
+    });
+  });
+
+  test('negeert hij de pauze twee keer, dan een derde keer (en daarna niet meer)', () {
+    metKef((fa, cast, kef) {
+      kef.negeerPauzes = 2;
+      unawaited(cast.control(_ls50.id, 'pause'));
+      fa.elapse(const Duration(milliseconds: 2500));
+      expect(kef.stand, 'playing');
+      fa.elapse(const Duration(seconds: 2));
+      expect(kef.stand, 'paused', reason: 'de derde keer kwam aan');
+      expect(kef.pauzes, 3);
+      fa.elapse(const Duration(seconds: 20));
+      expect(kef.pauzes, 3);
+    });
+  });
+
+  test('een pauze die wel aankwam, stuurt de pc niet opnieuw', () {
+    metKef((fa, cast, kef) {
+      unawaited(cast.control(_ls50.id, 'pause'));
+      fa.elapse(const Duration(seconds: 10));
+      expect(kef.pauzes, 1);
     });
   });
 

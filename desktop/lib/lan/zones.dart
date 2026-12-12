@@ -1094,7 +1094,8 @@ class ZoneRegister {
     required PlaybackProgress? p,
   }) {
     // Een toestel dat een ander volgt ([PlaybackProgress.volgt]) speelt zelf niets: geen tweede kaart met hetzelfde nummer.
-    if (p == null || p.trackId.isEmpty || p.volgt.isNotEmpty) {
+    // Speelt het toch (nog) hoorbaar, dan wel: wat klinkt, mag niet onzichtbaar zijn (12-12-2026, de tv).
+    if (p == null || p.trackId.isEmpty || (p.volgt.isNotEmpty && !p.playing)) {
       return ZoneStaat(id: id, soort: soort, naam: naam, online: online);
     }
     final n = nummer?.call(p.trackId);
@@ -1206,7 +1207,8 @@ const kZoneRijHoogstens = 50000;
 
 /// Wat een speaker speelt als melding zoals een toestel ze geeft (`PlaybackProgress`): om de muziek van
 /// een speaker naar een andere zone te verplaatsen. [nuMs] op de klok van de pc.
-Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required int nuMs}) {
+/// [geschud]: de rij op de speaker is geschud ([CastManager.isGeschud]); dan ook shuffle aan op het toestel dat overneemt.
+Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required int nuMs, bool geschud = false}) {
   final pos = s.speelt ? s.positieMs + (nuMs - s.opMs).clamp(0, 6 * 60 * 60 * 1000) : s.positieMs;
   return {
     'trackId': s.trackId ?? '',
@@ -1217,7 +1219,7 @@ Map<String, dynamic> speakerAlsStand(SpeakerStand s, List<String> rij, {required
     'updatedAt': nuMs,
     'deviceId': 'spk:${s.id}',
     'deviceName': s.naam,
-    'shuffle': false,
+    'shuffle': geschud,
     'repeat': 'off',
   };
 }
