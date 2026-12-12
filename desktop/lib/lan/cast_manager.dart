@@ -1101,6 +1101,7 @@ class CastManager {
     _sessies[renderer.id] = session;
     final spoelen = vanafMs > 3000;
     session.aanloop = spoelen;
+    if (spoelen) session.startPlekMs = vanafMs;
     _zetKlok(session);
     bijStand?.call();
     _bewaarSessies();
@@ -1660,8 +1661,10 @@ class CastManager {
     if (id == null || track == null) return;
     // Een nummer dat opent, speelt: geen pauze meer om te onthouden ([_Session.gepauzeerd]).
     session.gepauzeerd = false;
-    // Een nieuw nummer op de speaker: meteen in de zonelijst.
-    if (session.zagIndex != session.index) _zag(session, positie: Duration.zero);
+    // Een nieuw nummer op de speaker: meteen in de zonelijst. Begint hij op een plek (een overdracht), dan op die plek:
+    // anders toont de kaart 0:00 tot het spoelen ([spoelEerst]) — 12-12-2026, de proef las daar "op 0 s, bron 34 s".
+    if (session.zagIndex != session.index) _zag(session, positie: Duration(milliseconds: session.startPlekMs ?? 0));
+    session.startPlekMs = null;
     // En wie meespeelt, wacht op het begin ervan.
     _meldStil(session, 0);
 
@@ -2545,6 +2548,9 @@ class _Session {
 
   /// Nog aan het laden en spoelen (zie [CastManager.play] met `vanafMs`): nog geen anker.
   bool aanloop = false;
+
+  /// Waar [CastManager.play] met `vanafMs` begint (ms): voor de kaart bij het openen, daarna weer null.
+  int? startPlekMs;
 
   /// Jij pauzeerde ([CastManager.control] `pause`), en sindsdien opende er niets: een "stopped" van de speaker is dan geen
   /// einde van het nummer. Een KEF zet zichzelf een paar seconden na een pauze op "stopped", zonder nummer.
