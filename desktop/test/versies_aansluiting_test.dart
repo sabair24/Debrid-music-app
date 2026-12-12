@@ -58,7 +58,8 @@ void main() {
     expect(weigerVanBuiten('/api/versie', 'POST'), isNull);
     final cast = _bron('lib/lan/cast_manager.dart');
     expect(cast, contains('    final id = anker == null ? null : _speelId(session, session.index, anker);'));
-    expect(cast, contains('    final nextId = volgend == null ? null : _speelId(session, session.index + 1, volgend);'));
+    // Het volgende nummer op zijn plek in de rij: met herhalen kan dat hetzelfde zijn, of het eerste (12-12-2026).
+    expect(cast, contains('    final nextId = volgend == null ? null : _speelId(session, naar!, volgend);'));
     expect(cast, contains('    final ids = [for (final id in trackIds) speelVersie?.call(id) ?? id];'));
     final zone = _bron('lib/zone_opdracht.dart');
     expect(zone, contains("        case 'versie':"));

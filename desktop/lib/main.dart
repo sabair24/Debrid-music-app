@@ -3155,15 +3155,18 @@ Future<void> main([List<String> args = const []]) async {
         if (alleenStil) stilGemeld = true;
         final m = alleenStil ? (overname: null, alleenZone: true) : verder.meldNu(speelt: playing, inGroep: samenVolger.volgt);
         final id = library.gedeeldId(track.path);
-        if (id == null) return;
-        final rij = [for (final t in queue) library.gedeeldId(t.path) ?? ''];
+        // Een nummer zonder id op de pc (een online radionummer, een los adres) kan niet in de gedeelde stand. Staat het
+        // stil buiten de radio (de radio ging elders verder), dan wel "speelt niets", alleen voor de eigen zone. 12-12-2026,
+        // reeks W: de Mac stond na de overname nog als "speelt" in de lijst, terwijl hij stilstond.
+        if (id == null && (playing || player.radioMode)) return;
+        final rij = id == null ? const <String>[] : [for (final t in queue) library.gedeeldId(t.path) ?? ''];
         final merk = rijMerk(rij);
         final zonderRij = pcKentRijApart && merk == verstuurdeRij;
         unawaited(c.ask('/api/state/ops', {
           'ops': [
             {
               'type': 'progress',
-              'trackId': id,
+              'trackId': id ?? '',
               'positionMs': position.inMilliseconds,
               if (!zonderRij) 'queue': rij,
               'queueMerk': merk,
@@ -3182,7 +3185,7 @@ Future<void> main([List<String> args = const []]) async {
               if (m.overname != null) 'overname': m.overname,
               if (player.radioMode) 'radio': {'artiest': radio.zaadArtiest ?? '', 'naam': radio.naam},
               // Na een overname alleen voor de zonelijst (zie [VerderLuisteren.meldNu]).
-              if (m.alleenZone) 'alleenZone': true,
+              if (m.alleenZone || id == null) 'alleenZone': true,
               // Volgt dit toestel een ander, dan speelt het zelf niets ([PlaybackProgress.volgt]): geen eigen kaart.
               if (m.alleenZone && verder.volgt != null) 'volgt': verder.volgt,
             }
@@ -25473,6 +25476,12 @@ Future<void> startRadio(BuildContext context, String artist,
   keuring.elkeLengte = _elkeLengte(zaadNu);
   unawaited(zaadStijl.then((z) => keuring.elkeLengte = _elkeLengte(z), onError: (Object _) => false));
   if (!context.mounted) return;
+  // Kwam er intussen een nieuwere start (een tweede tik, een overname), dan is die de laatste, en geeft deze op — vóór
+  // hij de radio start. 12-12-2026, reeks W: een oudere, tragere start kwam als laatste binnen en overschreef de nieuwe.
+  if (beurt != _afstemBeurt) {
+    log.line('radio van $artist: een nieuwere start kwam ervoor, deze geeft op');
+    return;
+  }
   final plan = _radioplan(recs, lib,
       zaadArtiest: artist, zaad: zaad, zaadTitel: zaadTitel, elkeLengte: keuring.elkeLengte);
   // De voorstellen van Deezer ook op sfeer laten keuren — zie [_Radiokeuring.vraagSfeer]. Meteen, zodat

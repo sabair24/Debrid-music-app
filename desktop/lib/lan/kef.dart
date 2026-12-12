@@ -313,6 +313,10 @@ class KefBediening extends UpnpControlPoint {
       String? artUrl,
       Duration? duration}) async {}
 
+  /// Er staat nooit iets klaar ([setNextUrl]).
+  @override
+  Future<void> wisVolgende(Renderer renderer) async {}
+
   @override
   Future<void> play(Renderer r) => _api(r).verder();
 

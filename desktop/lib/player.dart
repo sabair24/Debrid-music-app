@@ -645,6 +645,24 @@ int? vervangInRij(List<RadioItem> rij, int index, RadioItem oud, RadioItem? nieu
   return (rij: rij, index: rij.isEmpty ? 0 : plek.clamp(0, rij.length - 1));
 }
 
+/// Wat een speler meldt als zijn rij niet bewaard wordt ([PlayerStore._saveProgress]). In de radio is dat de radiorij
+/// ([radioMelding]). Daarbuiten is het de rij zoals ze staat: na een radio die elders verder ging het nummer dat hier
+/// klonk ([PlayerStore.verlaatRadio]), na een los adres ([PlayerStore.playUrl]) dat adres. Bij een lege rij het nummer
+/// zelf.
+///
+/// **Waarom (12-12-2026, reeks W van de zoneproef).** Buiten de radio meldde zo'n speler niets. Wie de radio liet gaan
+/// (naar de pc, naar een speaker), meldde ook zijn pauze niet. De Mac stond daarna in de zonelijst als "speelt, radio
+/// Usher", en de pc vroeg hem vier keer om te stoppen terwijl hij al stilstond.
+({List<Track> rij, int index}) meldingZonderBewaren(Track nummer,
+    {required bool radio,
+    List<RadioItem> radioRij = const [],
+    int radioIndex = 0,
+    List<Track> rij = const [],
+    int index = 0}) {
+  final m = radio ? radioMelding(radioRij, radioIndex) : (rij: rij, index: index);
+  return m.rij.isEmpty ? (rij: [nummer], index: 0) : m;
+}
+
 /// Andersom: de plek in de radio van het [plek]-de gemelde nummer ([radioMelding]), of -1.
 int radioPlekUitMelding(List<RadioItem> radio, int plek) {
   var n = 0;
@@ -3605,9 +3623,19 @@ class PlayerStore extends ChangeNotifier
   @override
   Future<void> verlaatRadio() async {
     if (!radioMode) return;
+    // Het nummer dat hier klonk blijft staan, als rij van één (12-12-2026, reeks W). Zonder dit stond hier daarna de rij
+    // van vóór de radio: de spelerbalk toonde een oud nummer, en een melding ging over dat oude nummer.
+    final klonk = current;
     _verlaatRadio();
+    if (klonk != null) {
+      _original = [klonk];
+      _order = [klonk];
+      _index = 0;
+    }
     if (playing) await _player.pause();
     notifyListeners();
+    // Ook als hij al stilstond: dan komt er geen pauzesignaal van mpv, en zonder melding bleef de zone op "speelt".
+    unawaited(_saveProgress(force: true));
   }
 
   void _verlaatRadio() {
@@ -4507,14 +4535,15 @@ class PlayerStore extends ChangeNotifier
       // Een radio wordt niet bewaard (hij is niet te herstellen), maar wel gemeld: "Hier verder
       // luisteren" neemt ook een radio over (Saber, 17-10-2026) — rond het nummer dat nu speelt. En de rij van
       // de radio, voor wie deze zone op een ander toestel bekijkt (20-11-2026, zie [radioMelding]).
-      if (!radioMode) return;
+      // Buiten de radio ook, na een radio die elders verder ging of een los adres ([meldingZonderBewaren], 12-12-2026).
       final nu = DateTime.now();
       if (!force && nu.difference(_lastPosSave).inSeconds < 5) return;
       _lastPosSave = nu;
       final t = current;
       if (t != null) {
-        final m = radioMelding(_radio, _radioIndex);
-        onProgress?.call(t, positieNauwkeurig, playing, m.rij.isEmpty ? [t] : m.rij, m.index);
+        final m = meldingZonderBewaren(t,
+            radio: radioMode, radioRij: _radio, radioIndex: _radioIndex, rij: _order, index: _index);
+        onProgress?.call(t, positieNauwkeurig, playing, m.rij, m.index);
       }
       return;
     }

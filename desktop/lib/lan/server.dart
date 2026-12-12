@@ -279,6 +279,7 @@ class LanServer {
         zones.zetSpeakers(cast.laatsteStanden, bekend: cast.bekendeSpeakers, groepen: cast.speakerGroepen);
     zones.speakerRij = cast.rijVan;
     zones.speakerGeschud = cast.isGeschud;
+    zones.speakerHerhaal = cast.herhaalVan;
     zones.versieOpSpeaker = cast.versieVan;
     // Zet de pc voor deze speaker om (een Sonos neemt tot 48 kHz)? Dezelfde som als bij het sturen ([castGrenzen]).
     zones.omzettingOpSpeaker = (speaker, trackId) {
@@ -650,7 +651,9 @@ class LanServer {
         if (bron['playing'] == true) positie += zones.nu - ((bron['updatedAt'] as num?)?.toInt() ?? zones.nu);
         try {
           // Geschud blijft geschud (12-12-2026: van de tv naar de Sonos en terug, en daarna stond shuffle uit).
-          await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true);
+          // En herhalen ook (12-12-2026, reeks X: van de pc met "alles herhalen" naar de KEF, en daar stond het uit).
+          await cast.play(speaker, ids, plek,
+              alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true, herhaal: '${bron['repeat'] ?? 'off'}');
         } catch (e) {
           return (status: 409, antwoord: {'error': 'De speaker nam het niet aan: $e'});
         }
@@ -756,6 +759,9 @@ class LanServer {
             await cast.control(speaker, 'seek', value: ((op['ms'] as num?)?.toInt() ?? 0) ~/ 1000);
           case 'volume':
             await cast.control(speaker, 'volume', value: (op['waarde'] as num?)?.toInt() ?? 50);
+          // Herhalen op een speaker (Saber, 12-12-2026): tot dan "Dat kan nog niet op een speaker".
+          case 'repeat':
+            await cast.zetHerhaal(speaker, '${op['stand'] ?? 'off'}');
           case 'speel':
             final ids = [for (final x in (op['ids'] as List? ?? const [])) '$x'];
             if (ids.isEmpty) return (status: 400, antwoord: {'error': 'Geen nummers.'});
@@ -893,7 +899,8 @@ class LanServer {
       final stand = cast.laatsteStanden.where((s) => s.id == id).firstOrNull;
       final rij = cast.rijVan(id);
       if (stand != null && rij != null) {
-        bron = speakerAlsStand(stand, rij.rij, nuMs: zones.nu, geschud: cast.isGeschud(id));
+        bron = speakerAlsStand(stand, rij.rij,
+            nuMs: zones.nu, geschud: cast.isGeschud(id), herhaal: cast.herhaalVan(id));
       }
     } else {
       bron = zones.standVan(van)?.toJson();
@@ -939,7 +946,9 @@ class LanServer {
         } else {
           // Spoelt pas als de speaker het nummer heeft (een Sonos negeert een Seek tijdens het laden).
           // Geschud blijft geschud (12-12-2026: van de tv naar de Sonos en terug, en daarna stond shuffle uit).
-          await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true);
+          // En herhalen ook (12-12-2026, reeks X: van de pc met "alles herhalen" naar de KEF, en daar stond het uit).
+          await cast.play(speaker, ids, plek,
+              alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true, herhaal: '${bron['repeat'] ?? 'off'}');
         }
       } catch (e) {
         // Ook in het logboek: op het scherm staat het maar even (Saber, 22-10-2026: "een HTTP fout of zoiets ? ik kon

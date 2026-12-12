@@ -34,11 +34,11 @@ void main() {
   test('de overdracht geeft het door: naar een speaker (twee wegen) en van een speaker', () {
     final srv = File('lib/lan/server.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(
-        "await cast.play(speaker, ids, plek, alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true);"
+        "alsZone: true, vanafMs: positie, geschud: bron['shuffle'] == true, herhaal: '\${bron['repeat'] ?? 'off'}');"
             .allMatches(srv),
         hasLength(2),
         reason: 'de overdracht naar een speaker, en een toestel dat samen met een Sonos gaat spelen');
-    expect(srv, contains('bron = speakerAlsStand(stand, rij.rij, nuMs: zones.nu, geschud: cast.isGeschud(id));'));
+    expect(srv, contains('nuMs: zones.nu, geschud: cast.isGeschud(id), herhaal: cast.herhaalVan(id));'));
     final cast = File('lib/lan/cast_manager.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(cast, contains('  bool isGeschud(String id) => _sessies[id]?.geschud ?? false;\n'));
     expect(cast, contains('    session.geschud = geschud;\n'));

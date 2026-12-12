@@ -127,6 +127,19 @@ Future<String?> probeShield(String host, {int port = ShieldTarget.port}) async {
   return (ja: false, reden: 'geen positie, pas ${gespeeld.inSeconds}s van ${lengte.inSeconds}s gespeeld');
 }
 
+/// Herhalen zoals het over de lijn gaat ('off', 'all', 'one'), uit wat er binnenkwam: al het andere is uit.
+String herhaalStand(Object? s) => s == 'one' || s == 'all' ? s as String : 'off';
+
+/// De plek die na [index] speelt in een rij van [lengte], zoals een toestel verdergaat (`PlayerStore.next`, en zones.dart
+/// `volgendInRij`): bij 'one' dezelfde, aan het eind bij 'all' weer de eerste, anders null. Een [radio] herhaalt niet:
+/// die vult zelf aan.
+int? volgendeIndex(int index, int lengte, {String herhaal = 'off', bool radio = false}) {
+  if (lengte <= 0 || index < 0 || index >= lengte) return null;
+  if (!radio && herhaal == 'one') return index;
+  if (index + 1 < lengte) return index + 1;
+  return !radio && herhaal == 'all' ? 0 : null;
+}
+
 /// [id] achteraan [rij] zetten als het daar nog komt, na het volgende nummer (vanaf [index] + 2). Null als er niets
 /// verschoof.
 ///
@@ -481,6 +494,44 @@ class CastManager {
   /// Is de rij op speaker [id] geschud (gestart met shuffle, of overgedragen van een zone met shuffle aan)?
   bool isGeschud(String id) => _sessies[id]?.geschud ?? false;
 
+  /// Herhalen per speaker ('off', 'all', 'one'), zoals de herhaalknop van een toestel: het blijft staan bij een nieuwe
+  /// rij, tot iemand het omzet ([zetHerhaal]) of een overdracht het meegeeft ([play]). Saber, 12-12-2026: "1 ja" op
+  /// herhalen voor de KEF en de Move — tot dan zei een speaker "Dat kan nog niet op een speaker", en liet een overdracht
+  /// het vallen (reeks X: van de pc met "alles herhalen" naar de KEF, en daar stond het uit).
+  final Map<String, String> _herhaal = {};
+
+  /// Wat speaker [id] herhaalt: 'off', 'all' of 'one'.
+  String herhaalVan(String id) => _herhaal[id] ?? 'off';
+
+  /// Herhalen op speaker [deviceId] omzetten ('off', 'all' of 'one'). Wat de speaker straks zelf speelt, hangt ervan af
+  /// (hetzelfde nummer, het eerste na het laatste, of niets): dat zet [_armNext] opnieuw klaar.
+  Future<void> zetHerhaal(String deviceId, String stand) async {
+    final h = herhaalStand(stand);
+    _herhaal[deviceId] = h;
+    final s = _sessies[deviceId];
+    _log?.line('herhalen op ${s?.renderer.name ?? _namen[deviceId] ?? deviceId}: $h');
+    bijStand?.call();
+    if (s == null) return;
+    _bewaarSessies();
+    await _armNext(s);
+  }
+
+  /// De plek die na het huidige nummer van [s] speelt ([volgendeIndex]), of null. Tussendoor (een kopie beluisteren)
+  /// speelt één nummer en wacht dan op je keuze: daar geen herhalen.
+  int? _volgendeIndex(_Session s) => volgendeIndex(s.index, s.queue.length,
+      herhaal: _tussendoor.containsKey(s.renderer.id) ? 'off' : herhaalVan(s.renderer.id), radio: s.radio != null);
+
+  /// [s] naar plek [naar] in zijn rij. Is dat het nummer dat al speelde (herhalen), dan begint het opnieuw: een nieuwe
+  /// beurt ([_Session.beurt]), zodat wie meespeelt mee opnieuw begint ([_zag], [_volgerBijNummer]) en het einde nog eens
+  /// bewaakt wordt ([_eindInZicht]).
+  void _naar(_Session s, int naar) {
+    if (naar == s.index) {
+      s.beurt++;
+      s.eindVoor = -1;
+    }
+    s.index = naar;
+  }
+
   List<SpeakerStand> get laatsteStanden => [
         for (final sessie in _sessies.values) _standVan(sessie),
         // Wie via de pc meespeelt, staat in de groep van zijn leider (zones.dart): hier alleen voor zijn eigen volume.
@@ -648,7 +699,7 @@ class CastManager {
     if (s != null && s.queue.isNotEmpty) {
       final plek = s.klok?.plekNu?.positieMs ?? _kaartPlekMs(s);
       _log?.line('samen: ${_renderers[beste]?.name ?? beste} leidt en neemt over van ${s.renderer.name} (op $plek ms)');
-      await play(beste, s.queue, s.index, alsZone: true, vanafMs: plek, geschud: s.geschud);
+      await play(beste, s.queue, s.index, alsZone: true, vanafMs: plek, geschud: s.geschud, herhaal: herhaalVan(gekozen));
     }
     return beste;
   }
@@ -747,19 +798,31 @@ class CastManager {
     final id = s == null ? null : _huidigId(s);
     final track = id == null ? null : catalog.track(id);
     final nu = _klokUs();
-    if (s == null || id == null || track == null || v.trackId == id || v.bezig || nu < v.opnieuwNaUs) return;
+    if (s == null || id == null || track == null || (v.trackId == id && v.beurt == s.beurt) || v.bezig) return;
+    if (nu < v.opnieuwNaUs) return;
     v.bezig = true;
     final r = v.renderer;
     var vanaf = 0;
+    // Hetzelfde nummer, opnieuw (de leider herhaalt): dan zegt zijn adres niet of hij al opnieuw begon.
+    final opnieuw = v.trackId == id;
     try {
       final pos = await _voor(r).positionInfo(r).catchError((Object _) => null);
-      if (_idVanUrl(pos?.trackUri) == id) {
+      var zelf = _idVanUrl(pos?.trackUri) == id;
+      var stil = false;
+      if (zelf && opnieuw) {
+        // Een Sonos die hetzelfde nummer klaar had, begon zelf opnieuw: hij speelt, vooraan. Een KEF kent geen volgende:
+        // die staat aan het eind stil, en moet het opnieuw krijgen — meteen, op zijn eigen einde wachten hoeft dan niet.
+        final st = await _voor(r).transportState(r).catchError((Object _) => null);
+        zelf = st != null && st.isPlaying && (pos?.position ?? Duration.zero) < const Duration(seconds: 5);
+        stil = st?.isStopped ?? false;
+      }
+      if (zelf) {
         _log?.line('samen: ${r.name} ging zelf door naar ${_naam(id)}');
       } else {
         // Ook als hij er precies op of voorbij staat: dan zit hij in de overgang. Gezien 01-11-2026 (3.9.694): Hal stond op
         // 248,18 van 248,18 s, de pc wachtte niet (rest 0) en laadde het volgende opnieuw — Hal 1,4 s te laat.
         final rest = (pos?.duration ?? Duration.zero) - (pos?.position ?? Duration.zero);
-        if (pos?.position != null && pos!.duration > Duration.zero && rest < const Duration(seconds: 3)) {
+        if (!stil && pos?.position != null && pos!.duration > Duration.zero && rest < const Duration(seconds: 3)) {
           // Tot zijn eigen eind plus 0,6 s (wie zelf doorgaat, doet dat binnen ~50 ms van de leider: hij loopt gelijk).
           // Gaat hij dan nog niet zelf door, dan doet hij het niet: Hal bleef
           // met de omgezette "Bad" eindeloos op 248,19 van 248,19 s staan, terwijl het volgende in zijn rij stond.
@@ -811,6 +874,7 @@ class CastManager {
       }
       v.wachtTotUs = null;
       v.trackId = id;
+      v.beurt = s.beurt;
       v.pogingen = 0;
       v.gepauzeerd = false;
       // Niet leren van het instappen: Hal negeerde de beginplek (3.9.698: "vanaf 1220 ms", toch vanaf 0), de pc nam die
@@ -833,12 +897,15 @@ class CastManager {
   /// afstand die de pc net instelde over de overgang heen staan.
   Future<void> _volgerKlaarzetten(_Volger v, _Session s) async {
     if (v.trackId == null || v.trackId != _huidigId(s)) return;
-    final volgend = s.queue.elementAtOrNull(s.index + 1);
-    final id = volgend == null ? null : _speelId(s, s.index + 1, volgend);
+    final naar = _volgendeIndex(s);
+    final volgend = naar == null ? null : s.queue.elementAtOrNull(naar);
+    final id = volgend == null ? null : _speelId(s, naar!, volgend);
     final t = id == null ? null : catalog.track(id);
     if (id == null || t == null) return;
-    // Eén keer per paar: de cast zet het volgende ook klaar na zijn eigen [_armNext], vaak op hetzelfde moment.
-    final paar = '${v.trackId}>$id';
+    // Eén keer per paar: de cast zet het volgende ook klaar na zijn eigen [_armNext], vaak op hetzelfde moment. Per beurt
+    // van de VOLGER: bij één nummer herhalen is het paar telkens hetzelfde, en de leider kan al aan zijn nieuwe beurt
+    // beginnen terwijl de volger nog speelt wat hij de vorige keer klaarkreeg — dat is dan nog niet opgebruikt.
+    final paar = '${v.trackId}>$id#${v.beurt}';
     if (v.klaarPaar == paar) return;
     v.klaarPaar = paar;
     final r = v.renderer;
@@ -908,7 +975,7 @@ class CastManager {
     for (final v in _volgers.values.toList()) {
       final s = _sessies[v.leider];
       if (v.bezig || s == null) continue;
-      if (v.trackId != _huidigId(s)) {
+      if (v.trackId != _huidigId(s) || v.beurt != s.beurt) {
         unawaited(_volgerBijNummer(v));
         continue;
       }
@@ -988,17 +1055,20 @@ class CastManager {
     if (duur != null && duur > Duration.zero) s.duur = duur;
     if (speelt != null) s.speelt = speelt;
     s.gezienOp = nu;
-    if (speeltWas != s.speelt || s.zagIndex != s.index || gesprongen) {
-      if (s.zagIndex != s.index && s.alsZone) {
+    // Een ander nummer, of hetzelfde opnieuw (herhalen: [_Session.beurt]).
+    final nieuw = s.zagIndex != s.index || s.zagBeurt != s.beurt;
+    if (speeltWas != s.speelt || nieuw || gesprongen) {
+      if (nieuw && s.alsZone) {
         final id = s.queue.elementAtOrNull(s.index);
         if (id != null) bijGeopend?.call(id, s.renderer.id);
       }
-      if (s.zagIndex != s.index) {
+      if (nieuw) {
         for (final v in _volgersVan(s.renderer.id)) {
           unawaited(_volgerBijNummer(v));
         }
       }
       s.zagIndex = s.index;
+      s.zagBeurt = s.beurt;
       bijStand?.call();
       _meldRadio(s);
     }
@@ -1079,8 +1149,11 @@ class CastManager {
   ///
   /// [radio]: een radio van de pc speelt hier (`speaker_radio.dart`), met deze naam. Zo'n sessie blijft open
   /// als de rij op is ([_Session.droog]) — de radio vult hem aan — en meldt wat er gebeurt ([radioGebeurtenis]).
+  ///
+  /// [herhaal]: 'off', 'all' of 'one', van de zone waar de muziek vandaan komt (een overdracht). Null: wat de speaker al
+  /// herhaalde, blijft staan ([herhaalVan]), zoals de herhaalknop van een toestel bij een nieuwe rij.
   Future<void> play(String deviceId, List<String> trackIds, int index,
-      {bool alsZone = false, int vanafMs = 0, String? radio, bool geschud = false}) async {
+      {bool alsZone = false, int vanafMs = 0, String? radio, bool geschud = false, String? herhaal}) async {
     if (trackIds.isEmpty) throw ArgumentError('nothing to play');
     _tussendoor.remove(deviceId);
     // Wie via de pc meespeelde en nu zelf iets krijgt, speelt niet meer mee.
@@ -1099,8 +1172,9 @@ class CastManager {
     }
 
     final renderer = await _renderer(deviceId);
+    if (herhaal != null) _herhaal[renderer.id] = herhaalStand(herhaal);
     _log?.line('── start op ${renderer.name}: ${trackIds.length} nummers, vanaf $index'
-        '${alsZone ? ' (zone)' : ''} ──');
+        '${alsZone ? ' (zone)' : ''}${herhaalVan(renderer.id) != 'off' ? ', herhalen: ${herhaalVan(renderer.id)}' : ''} ──');
     final oud = _sessies[renderer.id];
     if (oud != null) _sluit(oud, melden: false);
     final session = _Session(
@@ -1261,13 +1335,21 @@ class CastManager {
     if (pad == null) return;
     final vinger = [
       for (final s in _sessies.values)
-        '${s.renderer.id}|${s.index}|${s.queue.length}|${s.queue.isEmpty ? '' : s.queue.last}|${s.alsZone}',
+        '${s.renderer.id}|${s.index}|${s.queue.length}|${s.queue.isEmpty ? '' : s.queue.last}|${s.alsZone}'
+            '|${herhaalVan(s.renderer.id)}',
     ].join(';');
     if (vinger == _bewaardAls) return;
     _bewaardAls = vinger;
     final tekst = jsonEncode([
       for (final s in _sessies.values)
-        {'id': s.renderer.id, 'naam': s.renderer.name, 'rij': s.queue, 'plek': s.index, 'zone': s.alsZone, if (s.geschud) 'geschud': true},
+        {
+          'id': s.renderer.id,
+          'naam': s.renderer.name,
+          'rij': s.queue,
+          'plek': s.index,
+          'zone': s.alsZone,
+          if (herhaalVan(s.renderer.id) != 'off') 'herhaal': herhaalVan(s.renderer.id),
+          if (s.geschud) 'geschud': true},
     ]);
     _bewaarRij = _bewaarRij.then((_) async {
       try {
@@ -1321,6 +1403,7 @@ class CastManager {
         continue;
       }
       final s = _Session(renderer: r, queue: rij, index: plek, alsZone: e['zone'] == true)..geschud = e['geschud'] == true;
+      if (e['herhaal'] != null) _herhaal[r.id] = herhaalStand(e['herhaal']);
       s.currentUrl = pos?.trackUri;
       // Meteen geloven wat hij meldt: hij speelt al lang, er is geen aanloop om af te wachten.
       s.startedAt = DateTime.now().subtract(startGrace);
@@ -1691,7 +1774,9 @@ class CastManager {
     session.duur = track.duration;
     // Een nieuw nummer op de speaker: meteen in de zonelijst. Begint hij op een plek (een overdracht), dan op die plek:
     // anders toont de kaart 0:00 tot het spoelen ([spoelEerst]) — 12-12-2026, de proef las daar "op 0 s, bron 34 s".
-    if (session.zagIndex != session.index) _zag(session, positie: Duration(milliseconds: session.startPlekMs ?? 0));
+    if (session.zagIndex != session.index || session.zagBeurt != session.beurt) {
+      _zag(session, positie: Duration(milliseconds: session.startPlekMs ?? 0));
+    }
     session.startPlekMs = null;
     // En wie meespeelt, wacht op het begin ervan.
     _meldStil(session, 0);
@@ -1754,10 +1839,25 @@ class CastManager {
   /// melden. Hem terugzien in TrackURI is NODIG om de overgang te zien, maar niet genoeg: een Sonos
   /// meldt hem al zodra hij hem ontvangt. Wat de overgang bewijst staat in [_echtGewisseld].
   Future<void> _armNext(_Session session) async {
-    final volgend = session.queue.elementAtOrNull(session.index + 1);
-    final nextId = volgend == null ? null : _speelId(session, session.index + 1, volgend);
+    // Met herhalen: bij één nummer hetzelfde nummer, aan het eind bij alles het eerste ([_volgendeIndex]).
+    final naar = _volgendeIndex(session);
+    final volgend = naar == null ? null : session.queue.elementAtOrNull(naar);
+    final nextId = volgend == null ? null : _speelId(session, naar!, volgend);
     final nextTrack = nextId == null ? null : catalog.track(nextId);
-    if (nextId == null || nextTrack == null) return;
+    if (nextId == null || nextTrack == null) {
+      // Er komt niets meer, maar de speaker had nog iets klaar (herhalen ging uit op het laatste nummer, of het volgende
+      // ging weg): weghalen. Anders speelt hij het toch, en staat de zone op een ander nummer dan er klinkt.
+      if (session.nextUrl != null) {
+        session.nextUrl = null;
+        try {
+          await _voor(session.renderer).wisVolgende(session.renderer);
+          _log?.line('    niets meer na dit nummer: wat klaarstond is weg');
+        } catch (e) {
+          _log?.line('    wat klaarstond weghalen lukte niet: $e');
+        }
+      }
+      return;
+    }
     final nextUrl = await _streamUrlFor(
         nextId, nextTrack.ext, session.renderer, nextTrack.sampleRate, nextTrack.bitsPerSample);
     await _voor(session.renderer).setNextUrl(
@@ -1819,6 +1919,9 @@ class CastManager {
     final top = session.hoogstePositie;
     if (positie != null && positie > top) session.hoogstePositie = positie;
     if (trackUri == null) return false;
+    // Een KEF krijgt nooit een volgend nummer vooraf (setNextUrl doet daar niets): hij gaat dus nooit zelf door. Bij één
+    // nummer herhalen staat hetzelfde adres "klaar", en een KEF die aan het eind stilstaat, leek dan zelf opnieuw begonnen.
+    if (isKef(session.renderer)) return false;
     // Niet binnen de genadeperiode na het openen van een nummer, en dat is niet overdreven
     // voorzichtigheid maar een gemeten fout. Sonos neemt de "volgende"-URL op in zijn EIGEN wachtrij en
     // meldt hem daarna al in TrackURI, terwijl hij nog aan het huidige nummer bezig is. Eén druk op
@@ -1833,11 +1936,12 @@ class CastManager {
     if (DateTime.now().difference(session.startedAt) < startGrace) return false;
     final volgende = session.nextUrl;
     if (volgende == null || trackUri != volgende) return false;
-    if (session.index + 1 >= session.queue.length) return false;
+    // Met herhalen: hetzelfde nummer (één), of het eerste na het laatste (alles).
+    final naar = _volgendeIndex(session);
+    if (naar == null) return false;
     if (!_echtGewisseld(session, positie, top)) return false;
-    _log?.line('volgt speaker: ${session.index} → ${session.index + 1}  '
-        '${_naam(session.queue.elementAtOrNull(session.index + 1))}');
-    session.index++;
+    _log?.line('volgt speaker: ${session.index} → $naar  ${_naam(session.queue.elementAtOrNull(naar))}');
+    _naar(session, naar);
     session.startedAt = DateTime.now();
     session.currentUrl = volgende;
     session.nextUrl = null;
@@ -2135,7 +2239,9 @@ class CastManager {
         _zag(session, speelt: false);
         return;
       }
-      if (session.index + 1 >= session.queue.length) {
+      // Met herhalen: hetzelfde nummer opnieuw (één), of na het laatste het eerste (alles).
+      final naar = _volgendeIndex(session);
+      if (naar == null) {
         if (session.radio != null) {
           // Een radio houdt open: de radio vult de rij aan ([voegToe]), en dan speelt het volgende meteen.
           if (!session.droog) {
@@ -2150,7 +2256,8 @@ class CastManager {
         _sluit(session);
         return;
       }
-      session.index++;
+      final was = session.index;
+      _naar(session, naar);
       try {
         await _openCurrent(session);
       } catch (e) {
@@ -2158,9 +2265,9 @@ class CastManager {
         // refuses the track (a busy Sonos answers "Transition not available" with an HTTP 500) lost
         // that song silently and the next tick took the one after it. Put the queue back where it
         // was and let the next tick try the same track again.
-        session.index--;
+        session.index = was;
         session.startedAt = DateTime.now();
-        debugPrint('cast: kon ${session.queue.elementAtOrNull(session.index + 1)} niet openen: $e');
+        debugPrint('cast: kon ${session.queue.elementAtOrNull(naar)} niet openen: $e');
       }
     } finally {
       session.advancing = false;
@@ -2234,8 +2341,14 @@ class CastManager {
         }
         await _voor(renderer).stop(renderer);
       case 'next':
-        if (sessie != null && sessie.index + 1 < sessie.queue.length) {
-          sessie.index++;
+        // Eén verder, ook als je één nummer herhaalt (zoals op een toestel: volgende is volgende); aan het eind bij alles
+        // herhalen weer het eerste.
+        final naar = sessie == null
+            ? null
+            : volgendeIndex(sessie.index, sessie.queue.length,
+                herhaal: herhaalVan(renderer.id) == 'all' ? 'all' : 'off', radio: sessie.radio != null);
+        if (sessie != null && naar != null) {
+          _naar(sessie, naar);
           await _openCurrent(sessie);
         } else if (sessie != null && sessie.radio != null) {
           // Het laatste nummer van een radio: de radio moet nu iets nieuws geven ([wilVerder]).
@@ -2471,8 +2584,9 @@ class _Volger {
   /// Het renderer-id van de leider.
   final String leider;
 
-  /// Het nummer (de versie) dat hij van ons speelt, of null.
+  /// Het nummer (de versie) dat hij van ons speelt, of null; en welke beurt van de leider ([_Session.beurt]).
   String? trackId;
+  int beurt = 0;
 
   /// Zijn eigen plek, zoals die van de leider ([SpeakerKlok]).
   SpeakerKlok? klok;
@@ -2536,6 +2650,11 @@ class _Session {
   /// hij al liep — één keer per nummer.
   Timer? eindTik;
   int eindVoor = -1;
+
+  /// Hoe vaak het huidige nummer opnieuw begon (herhalen, [CastManager._naar]): de plek in de rij blijft dan dezelfde,
+  /// en toch moet wie meespeelt mee opnieuw beginnen. [zagBeurt]: wat [CastManager._zag] het laatst zag.
+  int beurt = 0;
+  int zagBeurt = 0;
 
   /// Het volume van de speaker (0–100), als hij het meldt.
   int? volume;
