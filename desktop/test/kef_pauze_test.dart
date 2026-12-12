@@ -41,6 +41,10 @@ class _Kef extends KefBediening {
 
   /// Zoals de KEF op 12-12-2026: een pauze vlak na het spoelen (binnen twee seconden) negeert hij.
   bool negeertPauzeNaSpoelen = false;
+
+  /// Zoals de Sonos Amp op 12-12-2026: "Pause" op een speaker die stilstaat, weigert hij (HTTP 500).
+  bool weigertPauzeAlsStil = false;
+  bool weigertAltijd = false;
   int spoeldeOpUs = -1 << 62;
   int pauzes = 0;
 
@@ -87,8 +91,12 @@ class _Kef extends KefBediening {
   @override
   Future<void> pause(Renderer r) async {
     pauzes++;
+    if (weigertAltijd) throw const HttpException('Speaker refused Pause (HTTP 500)');
     _bij();
-    if (stand != 'playing') return;
+    if (stand != 'playing') {
+      if (weigertPauzeAlsStil) throw const HttpException('Speaker refused Pause (HTTP 500)');
+      return;
+    }
     if (negeertPauzeNaSpoelen && nu() - spoeldeOpUs < 2000000) return;
     stilPlekUs = nu() - beginUs;
     stand = 'paused';
@@ -266,6 +274,29 @@ void main() {
       expect(cast.isGeschud(_ls50.id), isFalse);
       cast.dispose();
       fa.flushTimers(flushPeriodicTimers: false);
+    });
+  });
+
+  test('pauze op een speaker die al stilstaat (en "Pause" dan weigert), is geen fout', () {
+    metKef((fa, cast, kef) {
+      unawaited(cast.control(_ls50.id, 'stop'));
+      fa.flushMicrotasks();
+      kef.weigertPauzeAlsStil = true;
+      Object? fout;
+      cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
+      fa.flushMicrotasks();
+      expect(fout, isNull, reason: 'hij stond al stil: dat is wat pauze wilde');
+    });
+  });
+
+  test('maar weigert een spelende speaker de pauze, dan hoort de vrager dat', () {
+    metKef((fa, cast, kef) {
+      expect(kef.stand, 'playing');
+      kef.weigertAltijd = true;
+      Object? fout;
+      cast.control(_ls50.id, 'pause').catchError((Object e) => fout = e);
+      fa.flushMicrotasks();
+      expect(fout, isA<HttpException>());
     });
   });
 

@@ -2127,7 +2127,15 @@ class CastManager {
         sessie?.klok?.verstoord();
       case 'pause':
         final plek = sessie?.klok?.plekNu;
-        await _voor(renderer).pause(renderer);
+        try {
+          await _voor(renderer).pause(renderer);
+        } catch (e) {
+          // Een speaker die al stilstaat (gestopt, of zonder nummer) weigert "Pause" (UPnP 701; de Sonos: HTTP 500). Dan is
+          // hij al waar je hem wilde (12-12-2026: "Sonos Amp antwoordt niet" bij pauze op een lege Amp).
+          final stand = await _voor(renderer).transportState(renderer).catchError((_) => null);
+          if (stand == null || stand.isPlaying) rethrow;
+          _log?.line('pauze: stond al stil (${stand.state})');
+        }
         if (sessie != null) {
           final ms = plek?.positieMs ?? sessie.positie?.inMilliseconds ?? 0;
           sessie
