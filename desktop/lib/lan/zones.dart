@@ -1014,6 +1014,7 @@ class ZoneRegister {
         via: pcNaam,
         volume: s.volume,
         radio: s.radio,
+        shuffle: speakerGeschud?.call(s.id) ?? false,
       ));
     }
     final actief = {for (final s in _speakers) s.id};
@@ -1157,6 +1158,9 @@ class ZoneRegister {
   /// De wachtrij van een speaker die de pc stuurt (ids en de plek van het spelende nummer), of null.
   /// Gezet door de server, uit `CastManager.rijVan`.
   ({List<String> rij, int index})? Function(String speakerId)? speakerRij;
+
+  /// Speelt speaker [speakerId] een geschudde rij? Voor de shuffle op zijn kaart (12-12-2026: die stond altijd uit).
+  bool Function(String speakerId)? speakerGeschud;
 
   /// Een venster op de wachtrij van een zone, rond het spelende nummer: [voor] ervoor en [na] erna. Een
   /// geschudde bibliotheek is dertigduizend ids; die horen niet bij elk nieuw nummer over mobiele data.

@@ -210,6 +210,8 @@ class CastManager {
     @visibleForTesting this.startGrace = const Duration(seconds: 8),
     @visibleForTesting int Function()? klokUs,
     @visibleForTesting this.spoelNa = const Duration(seconds: 3),
+    @visibleForTesting this.spoelEerst = const Duration(milliseconds: 600),
+    @visibleForTesting this.spoelNakijken = const Duration(milliseconds: 1200),
     @visibleForTesting Future<String?> Function(String host)? adresVoor,
     @visibleForTesting this.toeval,
     @visibleForTesting KefBediening? kef,
@@ -237,8 +239,13 @@ class CastManager {
   /// Het toeval van de speakerklok (een toets geeft een vast zaad).
   final Random? toeval;
 
-  /// Hoe lang na het starten [play] met `vanafMs` spoelt: een Sonos negeert een Seek tijdens het laden.
+  /// Hoe lang na het terugzetten (tussendoor, een andere versie, verder na een pauze die stopte) de pc spoelt: een Sonos
+  /// negeert een Seek tijdens het laden.
   final Duration spoelNa;
+
+  /// Hoe lang na het starten [play] met `vanafMs` de pc de eerste keer spoelt, en hoe lang daarna hij nakijkt of de
+  /// speaker er staat ([_spoelNaStart]).
+  final Duration spoelEerst, spoelNakijken;
 
   final LanCatalog catalog;
   final UpnpControlPoint _upnp;
@@ -1109,7 +1116,7 @@ class CastManager {
     }
     if (spoelen) {
       final begon = _klokUs();
-      Timer(spoelNa, () => unawaited(_spoelNaStart(session, vanafMs, begon)));
+      Timer(spoelEerst, () => unawaited(_spoelNaStart(session, vanafMs, begon)));
     }
     // The renderer plays one track; something has to notice it ended and send the next.
     // Een KEF zet geen volgend nummer klaar (naadloos): hij stopt, en dan opent de cast het volgende. Elke
@@ -1157,19 +1164,38 @@ class CastManager {
     });
   }
 
-  Future<void> _spoelNaStart(_Session s, int vanafMs, int begonUs) async {
+  /// Na een start met `vanafMs` ([play]): naar waar de bron nu is, en nakijken of hij er staat — anders nog eens,
+  /// hoogstens [kSpoelPogingen] keer.
+  ///
+  /// **Waarom zo vroeg (12-12-2026).** Tot 3.9.798 spoelde de pc vast 3 s na het starten, omdat een Sonos een Seek
+  /// tijdens het laden negeert. Die drie seconden van het begin van het nummer hoorde je bij elke overdracht naar een
+  /// speaker. Gemeten op de Move: 113 ms na de overdracht al PLAYING (0:00:00), en om +3,15 s pas gespoeld. Nu na
+  /// [spoelEerst]; negeert hij het, dan ziet het nakijken dat, en spoelt de pc opnieuw.
+  Future<void> _spoelNaStart(_Session s, int vanafMs, int begonUs, [int poging = 1]) async {
     if (!identical(_sessies[s.renderer.id], s)) return;
+    int bronNuMs() => vanafMs + (_klokUs() - begonUs) ~/ 1000;
     // Waar de bron nu is, op een halve seconde afgerond (de Sonos spoelt op hele seconden).
-    final doel = (vanafMs + (_klokUs() - begonUs) ~/ 1000 + 500) ~/ 1000;
+    final doel = (bronNuMs() + 500) ~/ 1000;
     try {
       s.hoogstePositie = Duration(seconds: doel);
       await _voor(s.renderer).seek(s.renderer, Duration(seconds: doel));
-      _log?.line('gespoeld naar ${doel}s (na het laden)');
+      _log?.line('gespoeld naar ${doel}s (na het laden${poging > 1 ? ', poging $poging' : ''})');
     } catch (_) {
       // Dan speelt hij vanaf het begin; wie meespeelt, volgt hem daar.
     } finally {
       s.aanloop = false;
       _meldStil(s, doel * 1000);
+      // Ook de kaart meteen: anders toont ze tot het volgende kijken de plek van vóór het spoelen.
+      _zag(s, positie: Duration(seconds: doel));
+    }
+    if (poging >= kSpoelPogingen) return;
+    await Future<void>.delayed(spoelNakijken);
+    if (!identical(_sessies[s.renderer.id], s)) return;
+    final p = await _voor(s.renderer).positionInfo(s.renderer).catchError((_) => null);
+    final plek = p?.position?.inMilliseconds;
+    if (plek != null && (plek - bronNuMs()).abs() > kSpoelMarge) {
+      _log?.line('stond na het spoelen op ${plek ~/ 1000}s in plaats van ${bronNuMs() ~/ 1000}s: nog eens');
+      await _spoelNaStart(s, vanafMs, begonUs, poging + 1);
     }
   }
 
@@ -2199,7 +2225,12 @@ class CastManager {
         // van een nummer dat afliep: allebei valt de positie terug. Zo verzet slepen de meetlat mee.
         sessie?.hoogstePositie = Duration(seconds: value ?? 0);
         await _voor(renderer).seek(renderer, Duration(seconds: value ?? 0));
-        if (sessie != null) _meldStil(sessie, (value ?? 0) * 1000);
+        if (sessie != null) {
+          _meldStil(sessie, (value ?? 0) * 1000);
+          // Ook de kaart meteen, niet pas bij het volgende kijken (tot 10 s later: 12-12-2026, de KEF stond op 1:00 en
+          // de kaart zei nog 0:06).
+          _zag(sessie, positie: Duration(seconds: value ?? 0));
+        }
       default:
         throw ArgumentError('unknown action: $action');
     }
@@ -2432,6 +2463,11 @@ class _Volger {
 
 /// Hoe lang na een pauze de pc nakijkt of de speaker echt stilstaat ([CastManager._houdPauze]).
 const kPauzeNakijken = Duration(seconds: 2);
+
+/// Hoe vaak de pc na een start met `vanafMs` spoelt ([CastManager._spoelNaStart]), en hoever de speaker daarna naast de
+/// bron mag staan (ms).
+const kSpoelPogingen = 3;
+const kSpoelMarge = 2500;
 
 class _Session {
   _Session({required this.renderer, required this.queue, required this.index, this.alsZone = false});

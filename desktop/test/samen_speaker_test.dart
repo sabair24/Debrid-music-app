@@ -388,16 +388,19 @@ void main() {
         final m = maak(fa);
         unawaited(m.cast.play(_move.id, [ids[0]], 0, alsZone: true, vanafMs: 60000));
         fa.flushMicrotasks();
-        for (var i = 0; i < 29; i++) {
+        // Laden, en na 0,6 s spoelen ([CastManager.spoelEerst]).
+        for (var i = 0; i < 5; i++) {
           fa.elapse(const Duration(milliseconds: 100));
           // Ook wie er zelf om vraagt (een volger die opnieuw verbindt), krijgt niets.
           expect(m.cast.ankerVan(_move.id), isNull, reason: 'na ${i * 100 + 100} ms');
         }
         expect(m.ankers, isEmpty, reason: 'hij laadt nog (en speelt vanaf 0): wie meespeelt, speelt door');
         fa.elapse(const Duration(milliseconds: 200));
-        expect(m.sonos.opdrachten, contains('seek 63'));
+        expect(m.sonos.opdrachten, contains('seek 61'), reason: '60 s plus 0,6 s, op een hele seconde');
         expect(m.ankers.first['speelt'], isFalse);
-        expect(m.ankers.first['positieMs'], 63000);
+        expect(m.ankers.first['positieMs'], 61000);
+        fa.elapse(const Duration(seconds: 2));
+        expect(m.sonos.opdrachten.where((o) => o.startsWith('seek')), hasLength(1), reason: 'nagekeken: hij stond er');
         fa.elapse(const Duration(seconds: 7));
         expect(m.ankers.last['speelt'], isTrue);
         expect(fout(m.ankers.last, m.sonos, m.nuMs()).abs(), lessThan(10));
@@ -484,7 +487,7 @@ void main() {
         // Sonos-instellingen op KEF-gegevens tot 252 ms ernaast).
         expect(cast.klokProfielVoorToets(_ls50.id), (houdMs: 1150, korrelMs: 48, gericht: false));
         fa.elapse(const Duration(seconds: 3, milliseconds: 100));
-        expect(kef.bediening, ['spoel 190000'], reason: 'spoelen in ms, na het laden');
+        expect(kef.bediening, ['spoel 188000'], reason: 'spoelen in ms, na het laden (187 s plus 0,6 s)');
         fa.elapse(const Duration(seconds: 3));
         // Op zijn eigen klokje, binnen ~30 ms — en niet één keer ernaast: met de Sonos-instellingen (hele
         // seconden) op KEF-gegevens lag het ware begin in 36 % van de metingen buiten het venster, tot 252 ms.
