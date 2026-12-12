@@ -10,6 +10,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:debridmusic/lan/state_store.dart';
@@ -83,6 +84,22 @@ void main() {
     expect(na.perToestel['ipad-1']?.trackId, 'y');
     expect(na.perToestel['ipad-1']?.playing, isTrue);
     await na.dispose();
+  });
+
+  test('een toestel dat om de paar seconden meldt, komt toch binnen tien seconden op schijf (12-12-2026)', () {
+    // Elke melding zette de wachttijd opnieuw op tien seconden: een spelende tv (melding om de vijf seconden) kwam er
+    // nooit op. Nu begint de wachttijd bij de eerste melding, en de volgende schuiven hem niet op.
+    fakeAsync((fa) {
+      final w = winkel();
+      for (var s = 0; s < 9; s += 3) {
+        w.applyOps([melding('b', playing: true)], deviceId: 'tv-1', deviceName: 'Tv');
+        fa.elapse(const Duration(seconds: 3));
+      }
+      expect(w.toestellenStraks, isTrue, reason: 'na 9 s nog niet');
+      w.applyOps([melding('b', playing: true)], deviceId: 'tv-1', deviceName: 'Tv');
+      fa.elapse(const Duration(seconds: 1));
+      expect(w.toestellenStraks, isFalse, reason: 'na 10 s weggeschreven, ook al bleef de tv melden');
+    });
   });
 
   test('ouder dan een etmaal komt niet terug, en een kapot bestand houdt het opstarten niet tegen', () async {
