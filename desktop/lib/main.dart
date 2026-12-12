@@ -1896,7 +1896,10 @@ Future<void> main([List<String> args = const []]) async {
   player.overslaanVan = speelstanden.overslaanFactorVan;
   player.bijOvergeslagen = (t) => unawaited(speelstanden.overgeslagen(t));
   player.bijRondeOm = (lijst) {
-    if (isAlles(lijst.length, bibliotheek: library.tracks.length, hier: offline.aantal)) {
+    // Tegen de mix ([LibraryStore.mixTracks]): "Shuffle alles" schudt je bibliotheek zonder de verzamelingen. Tegen alle
+    // nummers (met de verzamelingen) bleef Saber's "Shuffle alles" op de pc op 12-12-2026 (2074 nummers) onder de 90 %:
+    // geen "alles", het logboek zweeg, en de ronde begon nooit opnieuw.
+    if (isAlles(lijst.length, bibliotheek: library.mixTracks.length, hier: offline.aantal)) {
       unawaited(speelstanden.nieuweRonde());
     }
   };
@@ -2263,7 +2266,8 @@ Future<void> main([List<String> args = const []]) async {
     }
     final schudLog = SchudLogboek(
         schrijf: schrijf,
-        bibliotheek: () => library.tracks.length,
+        // De mix, zoals "Shuffle alles" hem schudt (zie [bijRondeOm] hierboven): anders zweeg het logboek bij verzamelingen.
+        bibliotheek: () => library.mixTracks.length,
         hierStaat: () => offline.aantal,
         speelstand: (t) => player.speelstandVan?.call(t),
         alAanDeBeurt: (t) => player.alAanDeBeurt?.call(t),
