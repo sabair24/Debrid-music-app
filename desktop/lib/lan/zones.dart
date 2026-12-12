@@ -1093,7 +1093,10 @@ class ZoneRegister {
     required bool online,
     required PlaybackProgress? p,
   }) {
-    if (p == null || p.trackId.isEmpty) return ZoneStaat(id: id, soort: soort, naam: naam, online: online);
+    // Een toestel dat een ander volgt ([PlaybackProgress.volgt]) speelt zelf niets: geen tweede kaart met hetzelfde nummer.
+    if (p == null || p.trackId.isEmpty || p.volgt.isNotEmpty) {
+      return ZoneStaat(id: id, soort: soort, naam: naam, online: online);
+    }
     final n = nummer?.call(p.trackId);
     final radio = '${p.radio?['naam'] ?? ''}';
     final bron = _bronVoor(id, p.queue, radio);

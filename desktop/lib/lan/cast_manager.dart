@@ -1110,6 +1110,26 @@ class CastManager {
     unawaited(_haalVolume(session));
   }
 
+  /// Na het opnieuw openen ([control] `play` na een pauze die stopte): straks naar [plekMs], zoals [_spoelNaStart].
+  void _spoelStraksNaar(_Session s, int plekMs) {
+    if (plekMs <= 3000) return;
+    s.aanloop = true;
+    Timer(spoelNa, () async {
+      if (!identical(_sessies[s.renderer.id], s)) return;
+      final doel = Duration(seconds: plekMs ~/ 1000);
+      try {
+        s.hoogstePositie = doel;
+        await _voor(s.renderer).seek(s.renderer, doel);
+        _log?.line('gespoeld naar ${doel.inSeconds}s (verder na een pauze)');
+      } catch (_) {
+        // Dan speelt hij vanaf het begin van het nummer.
+      } finally {
+        s.aanloop = false;
+        _meldStil(s, doel.inMilliseconds);
+      }
+    });
+  }
+
   Future<void> _spoelNaStart(_Session s, int vanafMs, int begonUs) async {
     if (!identical(_sessies[s.renderer.id], s)) return;
     // Waar de bron nu is, op een halve seconde afgerond (de Sonos spoelt op hele seconden).
@@ -1585,6 +1605,8 @@ class CastManager {
     final id = anker == null ? null : _speelId(session, session.index, anker);
     final track = id == null ? null : catalog.track(id);
     if (id == null || track == null) return;
+    // Een nummer dat opent, speelt: geen pauze meer om te onthouden ([_Session.gepauzeerd]).
+    session.gepauzeerd = false;
     // Een nieuw nummer op de speaker: meteen in de zonelijst.
     if (session.zagIndex != session.index) _zag(session, positie: Duration.zero);
     // En wie meespeelt, wacht op het begin ervan.
@@ -2011,6 +2033,13 @@ class CastManager {
           'uri=${_idVanUrl(pos?.trackUri) ?? '-'} nu=${_idVanUrl(session.currentUrl) ?? '-'} '
           'volgende=${_idVanUrl(session.nextUrl) ?? '-'}');
       if (state == null || !state.isStopped) return;
+      // Jij pauzeerde ([_Session.gepauzeerd]): een KEF zet zichzelf dan na een paar seconden op "stopped", zonder nummer.
+      // Dat is geen einde. Doorschuiven speelde het volgende nummer — vier keer na elkaar, telkens na een pauze (cast.log
+      // 08-12-2026, 19:49–19:50; Saber, 12-12-2026: "die bleef maar hervatten terwijl ik op pauze/stop klikte").
+      if (session.gepauzeerd) {
+        _zag(session, speelt: false);
+        return;
+      }
       // Tussendoor ([tussendoor]): de kopie is uit, en dan wacht hij op je keuze — niet sluiten, niet doorschuiven.
       if (_tussendoor.containsKey(session.renderer.id)) {
         _zag(session, speelt: false);
@@ -2061,12 +2090,30 @@ class CastManager {
     if (sessie != null && (action == 'next' || action == 'previous' || action == 'stop')) _zonderTussendoor(sessie);
     switch (action) {
       case 'play':
+        if (sessie != null && sessie.gepauzeerd) {
+          sessie.gepauzeerd = false;
+          final stand = await _voor(renderer).transportState(renderer).catchError((_) => null);
+          if (stand != null && stand.isStopped) {
+            // Het nummer is weg (de KEF stopte zelf na de pauze): opnieuw openen, en terug naar waar je pauzeerde.
+            final plek = sessie.gepauzeerdOpMs;
+            _log?.line('verder na een pauze die stopte: opnieuw openen, naar ${plek ~/ 1000}s');
+            await _openCurrent(sessie);
+            _spoelStraksNaar(sessie, plek);
+            break;
+          }
+        }
         await _voor(renderer).play(renderer);
         sessie?.klok?.verstoord();
       case 'pause':
         final plek = sessie?.klok?.plekNu;
         await _voor(renderer).pause(renderer);
-        if (sessie != null) _meldStil(sessie, plek?.positieMs ?? sessie.positie?.inMilliseconds ?? 0);
+        if (sessie != null) {
+          final ms = plek?.positieMs ?? sessie.positie?.inMilliseconds ?? 0;
+          sessie
+            ..gepauzeerd = true
+            ..gepauzeerdOpMs = ms;
+          _meldStil(sessie, ms);
+        }
       case 'stop':
         if (sessie != null) {
           _meldStil(sessie, sessie.klok?.plekNu?.positieMs ?? 0);
@@ -2414,6 +2461,13 @@ class _Session {
 
   /// Nog aan het laden en spoelen (zie [CastManager.play] met `vanafMs`): nog geen anker.
   bool aanloop = false;
+
+  /// Jij pauzeerde ([CastManager.control] `pause`), en sindsdien opende er niets: een "stopped" van de speaker is dan geen
+  /// einde van het nummer. Een KEF zet zichzelf een paar seconden na een pauze op "stopped", zonder nummer.
+  bool gepauzeerd = false;
+
+  /// Waar je pauzeerde (ms): daar gaat "verder" heen als de speaker het nummer intussen kwijt is.
+  int gepauzeerdOpMs = 0;
 
   /// Een radio van de pc (`speaker_radio.dart`): zijn naam. Null bij een gewone wachtrij.
   String? radio;

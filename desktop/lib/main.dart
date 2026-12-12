@@ -2698,7 +2698,9 @@ Future<void> main([List<String> args = const []]) async {
           radio: player.radioMode ? {'artiest': radio.zaadArtiest ?? '', 'naam': radio.naam} : null,
           volume: player.volume.round(),
           alleenZone: m.alleenZone,
-          versiePad: player.speelPad ?? '');
+          versiePad: player.speelPad ?? '',
+          // Volgt de pc een ander toestel, dan speelt hij zelf niets ([PlaybackProgress.volgt]).
+          volgt: m.alleenZone ? verder.volgt ?? '' : '');
     };
     // De zones van de pc staan in zijn eigen server; die kan opnieuw opgezet worden (andere poort,
     // andere instellingen), dan de nieuwe volgen.
@@ -3175,6 +3177,8 @@ Future<void> main([List<String> args = const []]) async {
               if (player.radioMode) 'radio': {'artiest': radio.zaadArtiest ?? '', 'naam': radio.naam},
               // Na een overname alleen voor de zonelijst (zie [VerderLuisteren.meldNu]).
               if (m.alleenZone) 'alleenZone': true,
+              // Volgt dit toestel een ander, dan speelt het zelf niets ([PlaybackProgress.volgt]): geen eigen kaart.
+              if (m.alleenZone && verder.volgt != null) 'volgt': verder.volgt,
             }
           ],
           'deviceId': ik!.id,
