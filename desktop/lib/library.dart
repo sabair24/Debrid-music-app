@@ -5008,7 +5008,12 @@ class LibraryStore extends ChangeNotifier {
     }
     final plaatWissel = <Album>[];
     albums = map.entries.map((e) {
-      final single = e.key.startsWith('single::');
+      // Geen albumlabel = een eigen single ([_groupKeyZonderVerzameling]) — ook in een verzameling, waar de sleutel met
+      // `v:<naam>|` begint ([_groupKey]). Hier stond `e.key.startsWith('single::')`, en sinds de verzamelingen
+      // (21-11-2026) werd zo'n los nummer daar een ALBUM ZONDER NAAM: op een toestel vielen twee losse nummers van
+      // één artiest samen tot één album "", en "Metadata corrigeren" gaf "Aanpassen mislukte: Geen album
+      // opgegeven." (Saber, 13-12-2026, Ben E. King — "Stand By Me" in "Soul classics"; die dag 39 zulke albums).
+      final single = e.value.first.album.isEmpty;
       final ts = single ? e.value : _dedupeTracks(e.value);
       ts.sort((a, b) => a.trackNo.compareTo(b.trackNo));
       final main = splitFeatured(ts.first.artist, ts.first.title).main;
