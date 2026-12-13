@@ -21439,6 +21439,11 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
           if (!nooitOpRadio(t.title) && artiesten.contains(artiestSleutel(t.artist))) t
       ],
       keurEigen: (p) => keuring.keur(p, eigen: true),
+      // Ook de eigen nummers van de genoemde artiesten eerst langs het model, en geen oordeel is nee (Saber,
+      // 13-12-2026: "ik had kerst gevraagd en begon met 2 liedjes die totaal niets te maken hadden"). Zie
+      // [Radiobijvuller.ankersOpSfeer].
+      sfeerVoorReserve: ai == null ? null : (plekken) => keuring.sfeerJa(plekken, laag: 'zin'),
+      ankersOpSfeer: true,
       vraagSfeer: ai == null ? null : (plekken) => keuring.vraagSfeer(plekken, onderweg: true),
       // Ontdekken onderweg: wat Last.fm vergelijkbaar vindt met wat net speelde (zie [kLastfmPerRonde]).
       lastfmVan: lastfmSleutelZin.isEmpty
@@ -21472,8 +21477,13 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
         bijStart: (s) {
           gestart = s;
           radio.eigenVanZaad = () => [
+                // Van de genoemde artiesten alleen wat het model goedkeurde: anders kwam "In Your Eyes" hier alsnog
+                // binnen. Zonder model zoals altijd.
                 for (final t in radioEigen(lib, verz, verzStore))
-                  if (!nooitOpRadio(t.title) && genoemd.contains(artiestSleutel(t.artist))) t
+                  if (!nooitOpRadio(t.title) &&
+                      genoemd.contains(artiestSleutel(t.artist)) &&
+                      (ai == null || bijvuller.sfeerGoedgekeurd(t.path)))
+                    t
               ];
           // "Vanzelf op genre", ook hier: hoort deze radio waarschijnlijk bij een verzameling, of is het genre zeldzaam
           // in je bibliotheek, dan stelt het radiopaneel apart houden voor.
@@ -21930,6 +21940,11 @@ Future<void> toonRadioOverzicht(BuildContext context, RadioSessie sessie) async 
     unawaited(downloads.vergeetWens(g.artiest, g.titel).catchError((_) {}));
   }
   if (paden.isEmpty) {
+    // Niets weg te gooien ("Toch houden" op wat weg zou gaan), en wat blijft gaat tóch naar zijn bestemming. Hier stond
+    // alleen vergeten en terug: de kerstradio van 13-12-2026 hield zijn nummers apart in "Kerstmuziek", Slade ging via
+    // "Toch houden" mee — en er verhuisde niets, terwijl de notitie wel weg was. Saber: "en men kerst verezameling is
+    // leeg ? had nochtans doorgegeven apart bijhouden".
+    kortGemeld(plan.blijft.length, await verhuisGehouden(plan.blijft));
     await radio.vergeetOpenstaand();
     return;
   }
@@ -26005,14 +26020,17 @@ class _Radiokeuring {
   /// time-out. Dan komt er uit die laag niets — anders dan bij [vraagSfeer], waar "geen oordeel" doorlaten betekent.
   /// Want de familie alleen is te grof: "dans" omvat downtempo en trip hop, en zo kwamen Enya en Massive Attack in een
   /// Freak Out-radio (08-10-2026). Wat het model goedkeurt, onthoudt [keur] als "ja".
-  Future<List<Radioplek>?> sfeerJa(List<Radioplek> kandidaten) async {
+  ///
+  /// [laag]: wie het vraagt, voor het logboek — de familielaag, of een radio uit een zin over de eigen nummers van de
+  /// genoemde artiesten (`Radiobijvuller.ankersOpSfeer`).
+  Future<List<Radioplek>?> sfeerJa(List<Radioplek> kandidaten, {String laag = 'familie'}) async {
     final m = model;
     if (m == null || kandidaten.isEmpty) return null;
     final b = budget;
     if (b != null) {
       final mag = b.sfeer();
       if (!mag.mag) {
-        log.line('radio-reserve (familie): geen sfeervraag — ${mag.waarom}');
+        log.line('radio-reserve ($laag): geen sfeervraag — ${mag.waarom}');
         return null;
       }
     }
@@ -26029,7 +26047,7 @@ class _Radiokeuring {
       }
       return ja;
     } catch (e) {
-      log.line('radio-reserve (familie): het model gaf geen oordeel — $e; niets uit deze laag');
+      log.line('radio-reserve ($laag): het model gaf geen oordeel — $e; niets uit deze laag');
       return null;
     }
   }

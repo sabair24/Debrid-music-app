@@ -103,6 +103,7 @@ class Radiobijvuller {
     this.reserveKandidaten,
     this.familieKandidaten,
     this.sfeerVoorReserve,
+    this.ankersOpSfeer = false,
     this.model,
     this.lastfmVan,
     this.vraagSfeer,
@@ -139,6 +140,17 @@ class Radiobijvuller {
   /// gevraagd kon worden: dan komt er uit de familielaag niets (fout = nee). Null als functie: geen model.
   final Future<List<Radioplek>?> Function(List<Radioplek> plekken)? sfeerVoorReserve;
 
+  /// Ook de eerste laag van de reserve — de eigen nummers van de ankers — eerst langs het model ([sfeerVoorReserve]),
+  /// met fout = nee. Voor een radio uit een zin.
+  ///
+  /// **Waarom (Saber, 13-12-2026: "ik had kerst gevraagd en begon met 2 liedjes die totaal niets te maken hadden").**
+  /// Een zin noemt artiesten, geen nummers: bij "kerstmuziek" ook Kylie Minogue en Kelly Clarkson, om hun kerstplaat.
+  /// De reserve nam van elk een eigen nummer — "In Your Eyes", "Behind These Hazel Eyes" — en bij de start is de rij
+  /// leeg, dus die klonken eerst. Een zin heeft geen zaadnummer, geen familie en meestal geen jaren: de keuring had
+  /// niets om nee op te zeggen. Dezelfde ochtend gemeten: het model gooit precies die twee eruit, en laat elk
+  /// kerstnummer staan — ook "Santa Baby" en "Underneath the Tree" van dezelfde artiesten.
+  final bool ankersOpSfeer;
+
   /// Het model, als er een sleutel is: een vervolglijst als de buurt niets nieuws gaf. Null: zoals voorheen.
   final Radiomodel? model;
 
@@ -164,6 +176,22 @@ class Radiobijvuller {
   DateTime? _opSinds;
   bool _reserveBezig = false;
   final Set<String> _reserveGeprobeerd = {};
+
+  /// Wat het model goedkeurde en nog niet in de reserve kwam — zie [ankersOpSfeer]. Eén vraag geeft er meestal meer
+  /// dan nodig; de rest wacht hier op de volgende keer, in plaats van een nieuwe vraag.
+  final List<Radioplek> _sfeerGoed = [];
+
+  /// Elk bestand dat het model voor deze radio goedkeurde, ook wat al speelde — voor het vangnet ([sfeerGoedgekeurd]).
+  final Set<String> _sfeerGoedPaden = {};
+
+  /// Wanneer de eerste laag het model het laatst vroeg: de eerste keer meteen, daarna hoogstens één vraag per
+  /// [kFamilieRust].
+  DateTime? _ankerVraagOp;
+
+  /// Keurde het model het eigen nummer op [pad] goed voor deze radio ([ankersOpSfeer])? Het vangnet van een radio uit
+  /// een zin (`eigenVanZaad` in main.dart) neemt van de genoemde artiesten alleen dat — anders kwam "In Your Eyes" daar
+  /// alsnog binnen.
+  bool sfeerGoedgekeurd(String pad) => _sfeerGoedPaden.contains(pad);
 
   static String _sleutel(String artiest, String titel) => '${artiestSleutel(artiest)}|${basisTitel(titel)}';
 
@@ -498,6 +526,11 @@ class Radiobijvuller {
               !ankerBezet.contains(artiestSleutel(t.artist)))
             t
       ]..shuffle(_toeval);
+      if (ankersOpSfeer && sfeerVoorReserve != null) {
+        final erbij = await _ankersOpSfeer(sessie, nodig, kandidaten, al, perArtiest, ankerSleutels, ankerBezet);
+        if (erbij < nodig) await _familieLaag(sessie, nodig - erbij, al, perArtiest, sleutels);
+        return;
+      }
       var erbij = 0, geprobeerd = 0;
       for (final t in kandidaten) {
         // Vier keer zoveel proberen als nodig: elke vraag van de keuring staat in de rij van Discogs.
@@ -533,6 +566,94 @@ class Radiobijvuller {
     } finally {
       _reserveBezig = false;
     }
+  }
+
+  /// De eerste laag van de reserve langs het model — zie [ankersOpSfeer]. Eerst wat al goedgekeurd klaarligt; is dat
+  /// niet genoeg, dan één vraag over hoogstens [kFamilieVraag] nieuwe [kandidaten], om en om per artiest. Alle nummers
+  /// van een artiest mogen in die vraag, niet één: anders vindt hij "Santa Baby" nooit tussen dertig andere van Kylie.
+  /// Geen oordeel is nee. Geeft terug hoeveel er in de reserve kwamen.
+  Future<int> _ankersOpSfeer(int sessie, int nodig, List<Track> kandidaten, Set<String> al, Map<String, int> perArtiest,
+      Set<String> ankerSleutels, Set<String> ankerBezet) async {
+    int plafond(String a) => ankerSleutels.contains(a) ? kReserveAnker : kReservePerArtiest;
+    var erbij = 0;
+    // Uit wat klaarligt, met de grenzen van nu: een artiest die vol zit of net klonk wacht, de rest gaat langs de
+    // keuring.
+    Future<bool> neem() async {
+      for (final p in [..._sfeerGoed]) {
+        if (erbij >= nodig) break;
+        if (sessie != radio.sessie || !radio.loopt) return false;
+        final a = artiestSleutel(p.artiest);
+        if (al.contains(_sleutel(p.artiest, p.titel))) {
+          _sfeerGoed.remove(p);
+          continue;
+        }
+        if (ankerBezet.contains(a) || (perArtiest[a] ?? 0) >= plafond(a)) continue;
+        _sfeerGoed.remove(p);
+        var mag = true;
+        final k = keurEigen;
+        if (k != null) {
+          try {
+            mag = await k(p);
+          } catch (_) {/* geen nee */}
+        }
+        if (!mag) continue;
+        final n = radio.voegReserveBij(sessie, [p]);
+        erbij += n;
+        if (n > 0) {
+          perArtiest[a] = (perArtiest[a] ?? 0) + 1;
+          al.add(_sleutel(p.artiest, p.titel));
+        }
+      }
+      return true;
+    }
+
+    if (!await neem() || erbij >= nodig) return erbij;
+    final op = _ankerVraagOp;
+    if (op != null && _klok().difference(op) < kFamilieRust) return erbij;
+    final perArtiestKandidaten = <String, List<Track>>{};
+    for (final t in kandidaten) {
+      (perArtiestKandidaten[artiestSleutel(t.artist)] ??= []).add(t);
+    }
+    final vraag = <Radioplek>[];
+    for (var i = 0; vraag.length < kFamilieVraag; i++) {
+      var nogIets = false;
+      for (final lijst in perArtiestKandidaten.values) {
+        if (i >= lijst.length) continue;
+        nogIets = true;
+        final t = lijst[i];
+        vraag.add(Radioplek(
+          artiest: t.artist,
+          titel: t.title,
+          seconden: t.duration?.inSeconds,
+          eigen: t,
+          bron: 'reserve',
+          reserve: true,
+        ));
+        if (vraag.length >= kFamilieVraag) break;
+      }
+      if (!nogIets) break;
+    }
+    if (vraag.isEmpty) return erbij;
+    _ankerVraagOp = _klok();
+    for (final p in vraag) {
+      _reserveGeprobeerd.add(p.eigen!.path);
+    }
+    final ja = await sfeerVoorReserve!(vraag);
+    if (sessie != radio.sessie || !radio.loopt) return erbij;
+    if (ja == null) {
+      spoor?.call('radio-reserve (zin): ${vraag.length} gevraagd, geen sfeeroordeel — niets van de genoemde artiesten');
+      return erbij;
+    }
+    for (final p in ja) {
+      final t = p.eigen;
+      if (t != null) _sfeerGoedPaden.add(t.path);
+    }
+    _sfeerGoed.addAll(ja);
+    final voor = erbij;
+    await neem();
+    spoor?.call('radio-reserve (zin): ${ja.length} van ${vraag.length} passen op sfeer → ${erbij - voor} erbij, '
+        '${_sfeerGoed.length} wachten');
+    return erbij;
   }
 
   /// Wanneer de familielaag het laatst het model vroeg — hoogstens één vraag per [kFamilieRust].

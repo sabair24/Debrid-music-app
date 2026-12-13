@@ -502,7 +502,7 @@ void main() {
       // Fout = nee: de familielaag vraagt het model zelf, en een fout of een vol budget geeft null.
       final keuring = m.substring(m.indexOf('Future<List<Radioplek>?> sfeerJa('));
       final lijf = keuring.substring(0, keuring.indexOf('\n  }\n'));
-      expect(lijf, contains("log.line('radio-reserve (familie): geen sfeervraag — \${mag.waarom}');\n        return null;"));
+      expect(lijf, contains("log.line('radio-reserve (\$laag): geen sfeervraag — \${mag.waarom}');\n        return null;"));
       expect(lijf, endsWith("niets uit deze laag');\n      return null;\n    }"), reason: 'ook bij een fout');
     });
   });
@@ -590,6 +590,168 @@ void main() {
       await b.vulReserve(r.sessie, 6);
       expect(r.plan.where((p) => p.reserve), isEmpty);
       r.stop();
+    });
+  });
+
+  // Saber, 13-12-2026, over zijn kerstradio: "ik had kerst gevraagd en begon met 2 liedjes die totaal niets te maken
+  // hadden". Een zin noemt artiesten, geen nummers: bij "kerstmuziek" ook Kylie Minogue en Kelly Clarkson, om hun
+  // kerstplaat. De reserve nam van elk een eigen nummer ("In Your Eyes", "Behind These Hazel Eyes"), en bij de start is
+  // de rij leeg — dus die klonken eerst. Een zin heeft geen zaadnummer, geen familie en meestal geen jaren: de keuring
+  // had niets om nee op te zeggen. Dezelfde ochtend gemeten: het model gooit precies die twee eruit, en laat elk
+  // kerstnummer staan — ook "Santa Baby" en "Underneath the Tree" van dezelfde artiesten.
+  group('de reserve van een radio uit een zin', () {
+    const kerst = {'Santa Baby', 'Underneath the Tree', 'All I Want for Christmas Is You'};
+    final eigen = [
+      _t('Kylie Minogue', 'In Your Eyes'),
+      _t('Kylie Minogue', 'Santa Baby'),
+      _t('Kelly Clarkson', 'Behind These Hazel Eyes'),
+      _t('Kelly Clarkson', 'Underneath the Tree'),
+      _t('Mariah Carey', 'We Belong Together'),
+      _t('Mariah Carey', 'All I Want for Christmas Is You'),
+    ];
+    const ankers = ['Kylie Minogue', 'Kelly Clarkson', 'Mariah Carey'];
+
+    test('DE KERN: de eigen nummers van de genoemde artiesten eerst langs het model — alleen wat past komt erin',
+        () async {
+      final r = await radio();
+      final gevraagd = <List<String>>[];
+      final b = Radiobijvuller(
+        radio: r,
+        deezer: _Deezer().als,
+        ankers: ankers,
+        metVerwant: false,
+        maakPlan: _plan,
+        reserveKandidaten: (_) => eigen,
+        sfeerVoorReserve: (plekken) async {
+          gevraagd.add([for (final p in plekken) p.titel]);
+          return [for (final p in plekken) if (kerst.contains(p.titel)) p];
+        },
+        ankersOpSfeer: true,
+        toeval: Random(1),
+      );
+      await b.vulReserve(r.sessie, 2);
+      expect(gevraagd, hasLength(1), reason: 'één vraag');
+      expect(gevraagd.single.toSet(), {for (final t in eigen) t.title},
+          reason: 'alle nummers van de ankers in die ene vraag, niet één per artiest: anders vindt hij Santa Baby '
+              'nooit');
+      final reserve = [for (final p in r.plan.where((p) => p.reserve)) p.titel];
+      expect(reserve, hasLength(2));
+      expect(reserve.every(kerst.contains), isTrue, reason: 'geen In Your Eyes, geen Behind These Hazel Eyes');
+      expect(b.sfeerGoedgekeurd(eigen[1].path), isTrue);
+      expect(b.sfeerGoedgekeurd(eigen[0].path), isFalse, reason: 'het vangnet neemt alleen wat het model goedkeurde');
+      r.stop();
+    });
+
+    test('DE VAL: geen oordeel van het model is nee — dan niets van de ankers, en niets gekeurd', () async {
+      final r = await radio();
+      var gekeurd = 0;
+      final b = Radiobijvuller(
+        radio: r,
+        deezer: _Deezer().als,
+        ankers: ankers,
+        metVerwant: false,
+        maakPlan: _plan,
+        reserveKandidaten: (_) => eigen,
+        sfeerVoorReserve: (_) async => null,
+        keurEigen: (p) async {
+          gekeurd++;
+          return true;
+        },
+        ankersOpSfeer: true,
+      );
+      await b.vulReserve(r.sessie, 2);
+      expect(r.plan.where((p) => p.reserve), isEmpty);
+      expect(gekeurd, 0);
+      expect(b.sfeerGoedgekeurd(eigen[1].path), isFalse);
+      r.stop();
+    });
+
+    test('wat het model goedkeurde en nog niet nodig was, wacht: de volgende keer zonder nieuwe vraag', () async {
+      final r = await radio();
+      var vragen = 0;
+      final b = Radiobijvuller(
+        radio: r,
+        deezer: _Deezer().als,
+        ankers: ankers,
+        metVerwant: false,
+        maakPlan: _plan,
+        reserveKandidaten: (_) => eigen,
+        sfeerVoorReserve: (plekken) async {
+          vragen++;
+          return [for (final p in plekken) if (kerst.contains(p.titel)) p];
+        },
+        ankersOpSfeer: true,
+        toeval: Random(5),
+      );
+      await b.vulReserve(r.sessie, 2);
+      expect(r.plan.where((p) => p.reserve), hasLength(2));
+      // De reserve speelde: de artiesten zijn weer vrij, en er is er één nodig.
+      for (final p in r.plan.where((p) => p.reserve)) {
+        p.voorbijOp = -100;
+      }
+      await b.vulReserve(r.sessie, 1);
+      expect(vragen, 1, reason: 'het derde kerstnummer lag al klaar');
+      expect({for (final p in r.plan.where((p) => p.reserve)) p.titel}, kerst);
+      r.stop();
+    });
+
+    test('de keuring blijft gelden, ook na een ja van het model', () async {
+      final r = await radio();
+      final b = Radiobijvuller(
+        radio: r,
+        deezer: _Deezer().als,
+        ankers: ankers,
+        metVerwant: false,
+        maakPlan: _plan,
+        reserveKandidaten: (_) => eigen,
+        sfeerVoorReserve: (plekken) async => [for (final p in plekken) if (kerst.contains(p.titel)) p],
+        keurEigen: (p) async => p.titel != 'Santa Baby',
+        ankersOpSfeer: true,
+      );
+      await b.vulReserve(r.sessie, 3);
+      expect({for (final p in r.plan.where((p) => p.reserve)) p.titel},
+          {'Underneath the Tree', 'All I Want for Christmas Is You'});
+      r.stop();
+    });
+
+    test('hoogstens één nieuwe vraag per tien minuten', () async {
+      final r = await radio();
+      var nu = DateTime(2026, 12, 13, 9);
+      var vragen = 0;
+      final b = Radiobijvuller(
+        radio: r,
+        deezer: _Deezer().als,
+        ankers: ankers,
+        metVerwant: false,
+        maakPlan: _plan,
+        reserveKandidaten: (_) => [for (var i = 0; i < 30; i++) _t('Artiest $i', 'Nummer $i')],
+        sfeerVoorReserve: (plekken) async {
+          vragen++;
+          expect(plekken.length, lessThanOrEqualTo(kFamilieVraag));
+          return const [];
+        },
+        ankersOpSfeer: true,
+        klok: () => nu,
+      );
+      await b.vulReserve(r.sessie, 2);
+      await b.vulReserve(r.sessie, 2);
+      expect(vragen, 1, reason: 'het model zei overal nee: niet meteen opnieuw vragen');
+      nu = nu.add(kFamilieRust + const Duration(seconds: 1));
+      await b.vulReserve(r.sessie, 2);
+      expect(vragen, 2, reason: 'na tien minuten de rest');
+      r.stop();
+    });
+
+    test('aangesloten: de zin-radio vraagt het model, en zijn vangnet neemt alleen wat het goedkeurde', () {
+      final m = File('lib/main.dart').readAsStringSync();
+      final zin = m.substring(m.indexOf('    final lastfmSleutelZin = '), m.indexOf('    final sessie = gestart;'));
+      expect(
+          zin,
+          contains("      sfeerVoorReserve: ai == null ? null : (plekken) => keuring.sfeerJa(plekken, laag: 'zin'),"
+              '\n      ankersOpSfeer: true,\n'));
+      expect(zin, contains('if (!nooitOpRadio(t.title) &&\n'
+          '                      genoemd.contains(artiestSleutel(t.artist)) &&\n'
+          '                      (ai == null || bijvuller.sfeerGoedgekeurd(t.path)))\n'));
     });
   });
 
