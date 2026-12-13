@@ -12,6 +12,7 @@ import 'package:debridmusic/lan/ids.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/main.dart' show radioEigen;
 import 'package:debridmusic/models.dart';
+import 'package:debridmusic/organize.dart' show artistKey, normKey;
 import 'package:debridmusic/verzameling.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -108,6 +109,42 @@ void main() {
         ..rebuildAlbums();
       expect(identical(lib.mixTracks, lib.tracks), isTrue);
       expect(identical(lib.mixAlbums, lib.albums), isTrue);
+    });
+
+    test('DE KERN (13-12-2026): een los nummer zonder albumlabel blijft in een verzameling een single', () {
+      // Saber, op de gsm: "Metadata corrigeren" bij Ben E. King — "Stand By Me", zonder albumlabel, in "Soul
+      // classics". Toepassen gaf "Aanpassen mislukte: Geen album opgegeven." Buiten een verzameling is zo'n nummer
+      // een single met zijn eigen titel; in een verzameling werd het een ALBUM ZONDER NAAM, want de sleutel begint
+      // daar met `v:<naam>|` en de herkenning keek alleen naar `single::` vooraan. Het venster wiste dan de scans van
+      // album "" — en dat weigert de pc. Op 13-12 stonden er 39 zulke albums in de catalogus, allemaal in een
+      // verzameling.
+      LibraryStore metLos() => LibraryStore()
+        ..tracks.addAll([
+          _t(r'D:\m\DebridMusic Downloads\Verzamelingen\Soul classics\Singles\Ben E. King\Stand By Me.flac',
+              artiest: 'Ben E. King', album: '', titel: 'Stand By Me'),
+          _t(r'D:\m\DebridMusic Downloads\Verzamelingen\Soul classics\Singles\Ben E. King\Spanish Harlem.flac',
+              artiest: 'Ben E. King', album: '', titel: 'Spanish Harlem'),
+          _t(r"D:\m\DebridMusic Downloads\Verzamelingen\Soul classics\Ben E. King\Don't Play That Song\01.flac",
+              artiest: 'Ben E. King', album: "Don't Play That Song!", titel: 'Ecstasy'),
+          _t(r'D:\m\DebridMusic Downloads\Singles\Ben E. King\Amor.flac',
+              artiest: 'Ben E. King', album: '', titel: 'Amor'),
+        ])
+        ..rebuildAlbums();
+      final lib = metLos();
+      final soul = lib.albumsIn('Soul classics');
+      expect(soul.where((a) => a.title.isEmpty), isEmpty, reason: 'geen album zonder naam');
+      expect({for (final a in soul.where((a) => a.isSingle)) a.title}, {'Stand By Me', 'Spanish Harlem'},
+          reason: 'elk los nummer zijn eigen single, zoals in je gewone bibliotheek');
+      expect(soul.singleWhere((a) => !a.isSingle).title, "Don't Play That Song!",
+          reason: 'een echt album blijft een album');
+      final amor = lib.albums.singleWhere((a) => a.verzameling == null);
+      expect((amor.title, amor.isSingle), ('Amor', true), reason: 'buiten een verzameling zoals altijd');
+      // Zoals de catalogus het id maakt (catalog.dart): twee losse nummers van één artiest in één verzameling vielen op
+      // een toestel samen tot één album "" — en een correctie op dat id raakte er maar één.
+      final ids = {
+        for (final a in soul) albumIdFor(artistKey(a.artist), normKey(a.title), a.edition, verzameling: a.verzameling)
+      };
+      expect(ids, hasLength(3));
     });
 
     test('een radio vult uit de mix, of uit zijn verzameling', () {
