@@ -41,7 +41,23 @@ int mojibakeHersteld = 0;
 ///
 /// Een gewone accentletter valt bij de tweede voorwaarde af: "café" wordt E9 als losse byte, en dat
 /// is geen geldige UTF-8-reeks, dus de tekst blijft ongemoeid.
+///
+/// **Ook twee keer verminkt.** Enrique Iglesias, 13-12-2026: "IÃ¢â‚¬â„¢m Your Man" — de ’ twee keer als
+/// cp1252 gelezen. Eén stap terug gaf "Iâ€™m Your Man", en dat bleef zo op de gsm staan. Nu laag voor laag, en
+/// elke laag moet dezelfde drie voorwaarden halen; hoogstens drie, want meer is nooit gezien.
 String unmojibake(String s) {
+  var nu = s;
+  for (var laag = 0; laag < 3; laag++) {
+    final terug = _eenLaagTerug(nu);
+    if (terug == nu) break;
+    nu = terug;
+  }
+  if (nu != s) mojibakeHersteld++;
+  return nu;
+}
+
+/// Eén laag verminking terug, of [s] zelf als dat niet zeker kan — zie [unmojibake].
+String _eenLaagTerug(String s) {
   var verdacht = false;
   final bytes = <int>[];
   for (final r in s.runes) {
@@ -62,7 +78,6 @@ String unmojibake(String s) {
   try {
     final terug = utf8.decode(bytes); // niet toegeeflijk: half geldig is niet geldig
     if (terug.runes.length >= s.runes.length) return s;
-    mojibakeHersteld++;
     return terug;
   } catch (_) {
     return s;
