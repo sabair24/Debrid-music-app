@@ -23714,7 +23714,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
       // heeft er na de marges minder. Op een breed scherm staat hij gewoon op ware grootte.
       //
       // Naast elkaar op een tv gaat omhoog vanaf deze rij naar de hoes ([_omhoogNaarHoes]).
-      Focus(
+      //
+      // Op één lijn: op de tv stonden Wachtrij, Speaker, DSP en Meer 13 punten hoger dan vorige, afspelen en volgende,
+      // omdat hun onderschrift ruimte onder de knop houdt ([TvEenLijn]; Saber, 14-12-2026: "verlaag de laatste 4
+      // iconen zodat ze op gelijke hoogte zijn").
+      TvEenLijn(
+      child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
         onKeyEvent: (_, e) => _omhoogNaarHoes(e),
@@ -23838,6 +23843,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             ),
           ],
         ],
+      ),
       ),
       ),
       ),
