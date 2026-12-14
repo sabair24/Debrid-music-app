@@ -22,6 +22,14 @@ void main() {
       expect(unmojibake('Iâ€™m Your Man'), 'I’m Your Man');
     });
 
+    test('twee keer verminkt (13-12-2026): IÃ¢â‚¬â„¢m Your Man van Enrique Iglesias', () {
+      // Saber zag dit op de gsm bij Enrique (1999): de ’ was twee keer als cp1252 gelezen en stond zo in
+      // corrections.json. Eén laag terug gaf "Iâ€™m Your Man" — nog altijd stuk.
+      expect(unmojibake('IÃ¢â‚¬â„¢m Your Man'), 'I’m Your Man');
+      expect(unmojibake('YouÃ¢â‚¬â„¢re My #1'), 'You’re My #1');
+      expect(mojibakeHersteld, 2, reason: 'één per titel, niet per laag');
+    });
+
     test('een sterretje uit COWBOY CARTER', () {
       expect(unmojibake('SWEET â˜… HONEY'), 'SWEET ★ HONEY');
     });

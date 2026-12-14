@@ -2990,11 +2990,25 @@ class LibraryStore extends ChangeNotifier {
         _corrections[e.key] = v.map((k, val) => MapEntry(k.toString(), val.toString()));
       }
       final samengevoegd = _voegHoofdletterDubbelsSamen();
+      // Verminkte tekst in een correctie meteen rechtzetten — zie [_tekstUitCorrectie]. Op 13-12-2026 stond hier
+      // "IÃ¢â‚¬â„¢m Your Man" (Enrique Iglesias), en de reparatie keek alleen naar de tags.
+      var rechtgezet = 0;
+      for (final c in _corrections.values) {
+        for (final veld in const ['title', 'artist', 'album']) {
+          final v = c[veld];
+          if (v == null) continue;
+          final goed = unmojibake(v);
+          if (goed == v) continue;
+          c[veld] = goed;
+          rechtgezet++;
+        }
+      }
+      if (rechtgezet > 0) debugPrint('corrections.json: $rechtgezet verminkte tekst(en) rechtgezet');
       _correctionsUnreadable = false;
       // Ook wegschrijven, anders staat de dubbele regel er bij de volgende start gewoon weer en is
       // hij alleen in het geheugen opgeruimd. Ná het vrijgeven van [_correctionsUnreadable], want
-      // [_saveCorrections] weigert te schrijven zolang die vlag staat — en terecht.
-      if (samengevoegd) await _saveCorrections();
+      // [_saveCorrections] weigert te schrijven zolang die vlag staat — en terecht. Een rechtgezette tekst net zo.
+      if (samengevoegd || rechtgezet > 0) await _saveCorrections();
     } catch (e) {
       // The file is there and unreadable. Say so, and refuse to write over it — see
       // [_correctionsUnreadable]. Swallowing this is what turned one bad read into total loss: the
@@ -3283,9 +3297,9 @@ class LibraryStore extends ChangeNotifier {
     if (c == null) return t;
     return Track(
       path: t.path,
-      title: c['title'] ?? t.title,
-      artist: c['artist'] ?? t.artist,
-      album: c.containsKey('album') ? c['album']! : t.album,
+      title: _tekstUitCorrectie(c['title']) ?? t.title,
+      artist: _tekstUitCorrectie(c['artist']) ?? t.artist,
+      album: c.containsKey('album') ? _tekstUitCorrectie(c['album'])! : t.album,
       // A number taken from an official pressing. The tags are what these override: a ripper that
       // wrote two number sixes and left a track blank is exactly the case this exists for.
       trackNo: int.tryParse(c['trackNo'] ?? '') ?? t.trackNo,
@@ -3301,6 +3315,14 @@ class LibraryStore extends ChangeNotifier {
       verzameling: t.verzameling,
     );
   }
+
+  /// Tekst uit een correctie, met verminking rechtgezet ([unmojibake]) — net als de tags bij het inlezen.
+  ///
+  /// Een correctie is de hoogste voorrang die een titel kan hebben, dus verminkte tekst daarin stond overal: op de gsm
+  /// stond "IÃ¢â‚¬â„¢m Your Man" terwijl het bestand gewoon "I’m Your Man" zei (Enrique Iglesias,
+  /// 13-12-2026). Wat bij het laden al rechtgezet is ([loadCorrections]) komt hier ongewijzigd door; dit vangt wat er
+  /// tijdens een sessie bij komt.
+  static String? _tekstUitCorrectie(String? v) => v == null ? null : unmojibake(v);
 
   /// Apply a manual correction to [target] (artist/album for an album, title for a
   /// single) and optionally a user-picked cover. Persisted + reflected immediately.

@@ -61,6 +61,23 @@ void main() {
     return dest.path;
   }
 
+  test('een verminkte titel in corrections.json wordt bij het laden rechtgezet, en zo bewaard', () async {
+    // Enrique Iglesias — Enrique (1999), 13-12-2026: "IÃ¢â‚¬â„¢m Your Man" stond zo in corrections.json en
+    // de app toonde het letterlijk. De reparatie keek alleen naar de tags in het bestand, en dat bestand was goed.
+    await writeCorrections({
+      gonePath2: {'trackNo': '5', 'title': 'IÃ¢â‚¬â„¢m Your Man'},
+      gonePath: {'artist': 'Beyoncé', 'album': 'Lemonade'},
+    });
+    final lib = store();
+    await lib.loadCorrections();
+    expect(lib.correctionForTest(gonePath2)?['title'], 'I’m Your Man');
+    expect(lib.correctionForTest(gonePath)?['artist'], 'Beyoncé', reason: 'een echte accentletter blijft staan');
+    final opSchijf = readCorrections();
+    expect((opSchijf[gonePath2] as Map)['title'], 'I’m Your Man', reason: 'één keer rechtgezet, ook op schijf');
+    expect((opSchijf[gonePath2] as Map)['trackNo'], '5');
+    expect((opSchijf[gonePath] as Map)['artist'], 'Beyoncé');
+  });
+
   group('a drive that is not there', () {
     test('loading keeps every correction and writes nothing back', () async {
       await writeCorrections({
