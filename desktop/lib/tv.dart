@@ -551,9 +551,35 @@ class TvLabelled extends StatefulWidget {
 class _TvLabelledState extends State<TvLabelled> {
   bool _focused = false;
 
+  /// De hoogte van het onderschrift, in geschaalde punten: zie de opmerking bij het onderschrift hieronder.
+  static double _hoogte(BuildContext context) => (MediaQuery.textScalerOf(context).scale(16) * 1.1).ceilToDouble() + 2;
+
   @override
   Widget build(BuildContext context) {
     if (!isTv) return widget.child;
+    final hoogte = _hoogte(context);
+    // In een rij op één lijn ([TvEenLijn]) de helft van de plaats boven de knop en de helft eronder: dan staat het
+    // icoon in het midden van zijn vak, en dus op de lijn van de knoppen zonder onderschrift ernaast. Het onderschrift
+    // hangt een half onderschrift onder het vak uit; die ruimte houdt de rij vrij.
+    final opEenLijn = context.dependOnInheritedWidgetOfExactType<_OpEenLijn>() != null;
+    if (opEenLijn) {
+      return Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (v) => v == _focused ? null : setState(() => _focused = v),
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: hoogte / 2),
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.topCenter,
+            children: [
+              widget.child,
+              if (_focused) Positioned(bottom: -hoogte, child: _onderschrift(hoogte)),
+            ],
+          ),
+        ),
+      );
+    }
     return Focus(
       // Watching, not taking: the button inside is what holds the highlight. A Focus that could
       // take it itself would add a second stop in front of every icon.
@@ -573,7 +599,7 @@ class _TvLabelledState extends State<TvLabelled> {
             children: [
               widget.child,
               // De hoogte blijft gereserveerd, zichtbaar of niet: anders verspringt de rij in hoogte.
-              SizedBox(height: (MediaQuery.textScalerOf(context).scale(16) * 1.1).ceilToDouble() + 2),
+              SizedBox(height: hoogte),
             ],
           ),
           // 16, not the 11 it started at: this label exists BECAUSE a tooltip cannot be read from a
@@ -584,24 +610,56 @@ class _TvLabelledState extends State<TvLabelled> {
           // 16 × 1,35 × 1,1 is bijna 24 punten tekst in een vak van 20. Een Text met ellipsis knipt
           // dan af, precies onder de grondlijn -- "Wachtrij" werd "Wachtrii", en elk onderschrift met
           // een g, j, p of y verloor zijn staart. Gezien op 11-09-2026.
-          if (_focused)
-            Positioned(
-              bottom: 0,
-              child: SizedBox(
-                height: (MediaQuery.textScalerOf(context).scale(16) * 1.1).ceilToDouble() + 2,
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  // Paars, zoals de letters van elke geselecteerde knop op een tv (16-10-2026).
-                  style: TextStyle(fontSize: 16, height: 1.1, color: kAccent),
-                ),
-              ),
-            ),
+          if (_focused) Positioned(bottom: 0, child: _onderschrift(hoogte)),
         ],
       ),
     );
   }
+
+  Widget _onderschrift(double hoogte) => SizedBox(
+        height: hoogte,
+        child: Text(
+          widget.label,
+          maxLines: 1,
+          softWrap: false,
+          // Paars, zoals de letters van elke geselecteerde knop op een tv (16-10-2026).
+          style: TextStyle(fontSize: 16, height: 1.1, color: kAccent),
+        ),
+      );
+}
+
+/// Een rij knoppen waarin die met een onderschrift ([TvLabelled]) op dezelfde lijn staan als die zonder.
+///
+/// Saber, 14-12-2026, met een foto van de Shield: "Er zit een hoogte verschil in de iconen op de shield, moeten mooi
+/// op dezelfde hoogte verlaag de laatste 4 iconen zodat ze op gelijke hoogte zijn". [TvLabelled] houdt onder zijn knop
+/// plaats vrij voor het onderschrift, en een [Row] zet elk kind in het midden van zijn eigen hoogte. In Nu speelt
+/// stonden Wachtrij, Speaker, DSP en Meer daardoor een half onderschrift hoger dan vorige, afspelen en volgende: 13
+/// punten op de Shield.
+///
+/// Hierbinnen houdt een [TvLabelled] de helft van die plaats boven zijn knop en de helft eronder, zodat het icoon op de
+/// lijn staat. De rij zelf blijft even hoog, dus vorige, afspelen en volgende blijven waar ze stonden; de onderste
+/// helft van het onderschrift komt in de ruimte die dit eronder vrijhoudt. Buiten een tv is dit het kind zelf.
+class TvEenLijn extends StatelessWidget {
+  const TvEenLijn({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isTv) return child;
+    return Padding(
+      padding: EdgeInsets.only(bottom: _TvLabelledState._hoogte(context) / 2),
+      child: _OpEenLijn(child: child),
+    );
+  }
+}
+
+/// Zegt een [TvLabelled] dat hij in een rij op één lijn staat ([TvEenLijn]).
+class _OpEenLijn extends InheritedWidget {
+  const _OpEenLijn({required super.child});
+
+  @override
+  bool updateShouldNotify(_OpEenLijn oldWidget) => false;
 }
 
 /// A [Pressable] on a television and nothing at all anywhere else.
