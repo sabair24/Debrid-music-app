@@ -181,7 +181,7 @@ void main() {
 
     test('de knop staat op Nu speelt, voor de radio hier en die van een zone, en draait niet om', () {
       final m = _bron('lib/main.dart');
-      expect(m, contains('      if (t != null) _HoudenKnop(track: t, naast: zij),'));
+      expect(m, contains('      if (t != null) _HoudenKnop(track: t, naast: zij, krap: gestapeld || isTv),'));
       expect(m, contains("        houd = () => zone.radioOordeel('houden');"));
       expect(m, contains('      houd = () => radioHoudenVast(oordelen, lib, dm, t);'));
       expect(m, contains('  if (oordelen.vanTrack(t) == Oordeel.omhoog) return;\n  await radioHouden(oordelen, lib, dm, t);'));

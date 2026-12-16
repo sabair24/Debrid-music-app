@@ -288,6 +288,8 @@ import 'ui/maten.dart';
 import 'ui/paginawas.dart';
 import 'ui/plaattegel.dart';
 import 'ui/skelet.dart';
+import 'ui/logo_midden.dart';
+import 'ui/speelkolom.dart';
 import 'ui/speelvlak.dart';
 import 'ui/stijl.dart';
 import 'ui/tegel.dart';
@@ -12672,6 +12674,12 @@ class ArtiestRondjes extends StatelessWidget {
 
   static const int kHoogstens = 4;
 
+  /// Hoe breed [aantal] rondjes samen zijn: een derde over elkaar, zoals bij Tidal. Genoeg om bij elkaar te horen, en
+  /// elk gezicht blijft te zien.
+  static double breed(int aantal, double maat) =>
+      aantal <= 0 ? 0 : maat + ((aantal > kHoogstens ? kHoogstens : aantal) - 1) * maat * _stap;
+  static const double _stap = .7;
+
   @override
   Widget build(BuildContext context) {
     final n = [
@@ -12679,10 +12687,9 @@ class ArtiestRondjes extends StatelessWidget {
         if (naam.trim().isNotEmpty) naam,
     ].take(kHoogstens).toList();
     if (n.isEmpty) return const SizedBox.shrink();
-    // Een derde over elkaar, zoals bij Tidal: genoeg om bij elkaar te horen, en elk gezicht blijft te zien.
-    final stap = maat * .7;
+    final stap = maat * _stap;
     return SizedBox(
-      width: maat + (n.length - 1) * stap,
+      width: breed(n.length, maat),
       height: maat,
       child: Stack(clipBehavior: Clip.none, children: [
         // Van achter naar voor: de eerste artiest ligt bovenop.
@@ -12992,6 +12999,10 @@ class ArtistLine extends StatefulWidget {
   /// bij komt — zie [gastenNaastKop] — en niets als dat niemand is. Null = iedereen, zoals overal.
   final List<String>? alNoemd;
 
+  /// Wat er achter de namen hoort (de kwaliteit) en bij plaatsgebrek mee naar de volgende regel zakt; alleen samen met
+  /// [omvouwen]. Anders drukt het de namen weg: op een tv bleef er naast drie foto's "Christina Ag…" over.
+  final List<Widget> achter;
+
   const ArtistLine({
     super.key,
     required this.artist,
@@ -13002,6 +13013,7 @@ class ArtistLine extends StatefulWidget {
     this.rondjes = false,
     this.eersteRondje,
     this.alNoemd,
+    this.achter = const [],
   });
 
   @override
@@ -13053,14 +13065,14 @@ class _ArtistLineState extends State<ArtistLine> {
               children: [Text('met ', style: widget.style), Flexible(child: gasten)],
             );
     }
-    final regel = ArtistNames(names: namen, style: widget.style, omvouwen: widget.omvouwen);
+    final regel = ArtistNames(names: namen, style: widget.style, omvouwen: widget.omvouwen, achter: widget.achter);
     if (!widget.rondjes || namen.every((n) => n.trim().isEmpty)) return regel;
     // Dezelfde namen als de regel ernaast, ook de gasten die pas na het opzoeken binnenkomen: één lijst,
     // zodat een rondje nooit een andere artiest is dan de naam ernaast.
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ArtiestRondjes(namen: namen, maat: isTv ? 22 : 28, eerste: widget.eersteRondje),
+        ArtiestRondjes(namen: namen, maat: isTv ? kNaamFotoTv : kNaamFoto, eerste: widget.eersteRondje),
         const SizedBox(width: 10),
         Flexible(child: regel),
       ],
@@ -13113,11 +13125,15 @@ class ArtistNames extends StatefulWidget {
   /// de artiestenrij van dat scherm.
   final bool omvouwen;
 
+  /// Zie [ArtistLine.achter].
+  final List<Widget> achter;
+
   const ArtistNames({
     super.key,
     required this.names,
     required this.style,
     this.omvouwen = false,
+    this.achter = const [],
   });
 
   @override
@@ -13176,13 +13192,19 @@ class _ArtistNamesState extends State<ArtistNames> {
         return Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            for (var i = 0; i < names.length; i++) ...[
-              if (i > 0) _punt(),
+            for (var i = 0; i < names.length; i++)
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxBreedte),
-                child: _naam(names[i]),
+                // De punt hoort bij de naam ervóór: zo begint een volgende regel met een naam.
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: _naam(names[i])),
+                  if (i < names.length - 1)
+                    _punt()
+                  else if (widget.achter.isNotEmpty)
+                    const SizedBox(width: kRuimte8),
+                ]),
               ),
-            ],
+            ...widget.achter,
           ],
         );
       });
@@ -13579,10 +13601,12 @@ class PlayerBar extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+            child: _BalkMidden(
               children: [
-                Row(
+                // Op de tv: Wachtrij, Speaker en Zones op de lijn van de rest, zoals in Nu speelt (zie [TvEenLijn]).
+                TvEenLijn(
+                  uitsteek: 6,
+                  child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     // Shuffle and repeat are the two you reach for least, and on a phone the row
@@ -13642,6 +13666,7 @@ class PlayerBar extends StatelessWidget {
                     // de Shield: daar een paneel van rechts ([toonZonePaneelTv]).
                     const ZoneKiesKnop(alsIcoon: true),
                   ],
+                  ),
                 ),
                 Row(
                   children: [
@@ -13683,6 +13708,32 @@ class PlayerBar extends StatelessWidget {
     );
   }
 
+}
+
+/// Het midden van de spelerbalk: de knoppen met de tijdrij eronder, samen in het midden van de hoogte.
+///
+/// Op een tv is dat 21 punten meer dan er boven de overscanrand vrij is: onder de knoppen ligt plaats voor een
+/// onderschrift, en de letters staan er op 1,35. De tijdrij hangt daarom in die rand, en dat past op de televisie van
+/// Saber. Dat was al zo, maar dan als een kolom die "overliep"; nu staat het hier, en is de balk te toetsen
+/// (tv_balk_een_lijn_test.dart).
+class _BalkMidden extends StatelessWidget {
+  const _BalkMidden({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isTv) return Column(mainAxisAlignment: MainAxisAlignment.center, children: children);
+    return LayoutBuilder(
+      builder: (_, c) => OverflowBox(
+        alignment: Alignment.topCenter,
+        minHeight: c.maxHeight,
+        maxHeight: double.infinity,
+        child: Column(
+            mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: children),
+      ),
+    );
+  }
 }
 
 /// Het icoon van een soort zone.
@@ -21076,8 +21127,15 @@ Widget _compactBar(BuildContext context, _Transport x, double bottomInset, {bool
   );
 }
 
-/// Hoe groot de ronde foto naast de kop van Nu speelt is.
-const double kKopFoto = 38;
+/// Hoe groot de ronde artiestfoto op Nu speelt is: naast de kop (gsm en iPad staand), en vóór de naam als de hoes
+/// ernaast staat (pc, Mac, iPad en gsm liggend; de tv apart, want daar staan de letters op 1,35).
+///
+/// Saber, 15-12-2026: "ik wil ook de foto van de artiest overal een beetje groter". Drie maten getekend per toestel;
+/// op 16-12-2026 gekozen: "1 nog groter". Het waren 38, 28 en 22.
+const double kKopFoto = 64, kNaamFoto = 52, kNaamFotoTv = 42;
+
+/// Tussen de foto('s) en de kop.
+const double _kopFotoGat = 10;
 
 /// De kop van Nu speelt met de ronde foto links ervan (Saber, 19-10-2026: "1 maal boven de naam, met
 /// ronde foto links ervan"). Alleen gestapeld; naast elkaar staat de kop zoals hij stond.
@@ -21088,7 +21146,7 @@ Widget kopMetFoto(bool gestapeld, List<String> namen, Widget kop) => !gestapeld 
         mainAxisSize: MainAxisSize.min,
         children: [
           ArtiestRondjes(namen: namen, maat: kKopFoto),
-          const SizedBox(width: 10),
+          const SizedBox(width: _kopFotoGat),
           Flexible(child: kop),
         ],
       );
@@ -22313,6 +22371,13 @@ bool _radioOpGekozenZone(BuildContext context, {bool luister = true}) {
   return radio.loopt && uit is SpeakerRadio && uit.speeltOpZone(zone.zoneId);
 }
 
+/// Staat er op Nu speelt een radio aan: die van dit toestel, of van de gekozen zone? Dezelfde vraag als bij "Radio
+/// afsluiten" ([_RadioAfsluitknop]).
+bool _radioErbij(BuildContext context) {
+  final zone = _misschien<GekozenZone>(context, luister: true)?.opAfstand;
+  return zone == null ? context.watch<RadioBesturing>().loopt : zone.radioMode;
+}
+
 /// De duimen op het speelscherm ([_RadioOordeel]).
 ///
 /// **Twee paar sinds 21-10-2026.** "Past in deze radio?" bij elk nummer, ook je eigen — een oordeel over de
@@ -22354,10 +22419,14 @@ String? _radioRegel(BuildContext context, Speelbron p) {
 /// Voor de radio van dit toestel ([RadioBesturing.doorDezeRadio]) en voor die van een ander toestel als zone
 /// ([ZoneSpeler.radioOordeel] 'houden'); of het spelende nummer daar op proef is, zegt de pc (`/api/radio/opproef`).
 class _HoudenKnop extends StatefulWidget {
-  const _HoudenKnop({required this.track, required this.naast});
+  const _HoudenKnop({required this.track, required this.naast, this.krap = false});
 
   final Track track;
   final bool naast;
+
+  /// Het antwoord ("Staat nu in je bibliotheek") in de lege ruimte boven de afspeelbalk in plaats van op een eigen
+  /// regel: in de staande indeling en op een tv is er geen hoogte over.
+  final bool krap;
 
   @override
   State<_HoudenKnop> createState() => _HoudenKnopState();
@@ -22466,6 +22535,20 @@ class _HoudenKnopState extends State<_HoudenKnop> with SingleTickerProviderState
         }
       };
     }
+    final antwoord = AnimatedOpacity(
+      opacity: gehouden ? 1 : 0,
+      duration: const Duration(milliseconds: 400),
+      child: AnimatedSlide(
+        offset: gehouden ? Offset.zero : const Offset(0, -0.4),
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOut,
+        child: Padding(
+          padding: EdgeInsets.only(top: widget.krap ? 2 : 6),
+          child: Text(doel == null ? 'Staat nu in je bibliotheek' : 'Komt in “$doel” als je de radio afsluit',
+              style: TextStyle(fontSize: 12, color: _accent2)),
+        ),
+      ),
+    );
     return Padding(
       key: const ValueKey('np-houden'),
       padding: const EdgeInsets.only(top: 2, bottom: 12),
@@ -22497,20 +22580,18 @@ class _HoudenKnopState extends State<_HoudenKnop> with SingleTickerProviderState
                 icon: Icon(Icons.collections_bookmark_outlined, size: 18, color: doel == null ? _muted : _accent2),
               ),
           ]),
-          AnimatedOpacity(
-            opacity: gehouden ? 1 : 0,
-            duration: const Duration(milliseconds: 400),
-            child: AnimatedSlide(
-              offset: gehouden ? Offset.zero : const Offset(0, -0.4),
-              duration: const Duration(milliseconds: 400),
-              curve: Curves.easeOut,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(doel == null ? 'Staat nu in je bibliotheek' : 'Komt in “$doel” als je de radio afsluit',
-                    style: TextStyle(fontSize: 12, color: _accent2)),
+          if (widget.krap)
+            SizedBox(
+              height: 0,
+              child: OverflowBox(
+                alignment: widget.naast ? Alignment.topLeft : Alignment.topCenter,
+                minWidth: 0,
+                maxHeight: double.infinity,
+                child: antwoord,
               ),
-            ),
-          ),
+            )
+          else
+            antwoord,
         ],
       ),
     );
@@ -22518,16 +22599,23 @@ class _HoudenKnopState extends State<_HoudenKnop> with SingleTickerProviderState
 }
 
 class _RadioOordeel extends StatelessWidget {
-  const _RadioOordeel({required this.track, required this.naast});
+  const _RadioOordeel({required this.track, required this.naast, required this.gestapeld});
 
   final Track? track;
-  final bool naast;
+
+  /// Naast de hoes (links uitgelijnd), of eronder ([gestapeld]: dan staan de twee vragen naast elkaar).
+  final bool naast, gestapeld;
+
+  /// De duimen: kleiner op een gsm staand, waar de hoogte op is (zie [DuimGroepen]).
+  static double duimMaat(BuildContext context, {required bool gestapeld}) => gestapeld && isCompact(context) ? 48 : 62;
 
   @override
   Widget build(BuildContext context) {
     // Een speaker met de radio van de pc, gekozen op een ander toestel: dezelfde knoppen, via de pc.
     final zone = _misschien<GekozenZone>(context, luister: true)?.opAfstand;
-    if (zone != null && !isTv && !_radioOpGekozenZone(context)) return _ZoneRadioOordeel(zone: zone, naast: naast);
+    if (zone != null && !isTv && !_radioOpGekozenZone(context)) {
+      return _ZoneRadioOordeel(zone: zone, naast: naast, gestapeld: gestapeld);
+    }
     // Een zone op afstand gekozen: dit gaat over dit toestel, niet over wat je nu ziet (zones, 21-10-2026) — behalve
     // als daar de radio van dit toestel speelt ([_radioHier]).
     if (!_radioHier(context)) return const SizedBox.shrink();
@@ -22541,63 +22629,51 @@ class _RadioOordeel extends StatelessWidget {
     final past = sfeer.oordeel(artiest: t.artist, titel: t.title, zaad: radio.sfeerZaad, familie: radio.familie);
     final oordelen = context.watch<Oordelen>();
     final nu = oordelen.vanTrack(t);
-    Widget kop(String tekst) => Text(tekst,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: kUitgezet));
-    final uitlijning = naast ? MainAxisAlignment.start : MainAxisAlignment.center;
-    return Padding(
-      padding: const EdgeInsets.only(top: kRuimte16, bottom: kRuimte8),
-      child: Column(
-        crossAxisAlignment: naast ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-        children: [
-          kop('Past in deze radio?'),
-          const SizedBox(height: kRuimte8),
-          Row(
-            mainAxisAlignment: uitlijning,
-            children: [
-              Duim(
-                kant: Duimkant.omlaag,
-                aan: past == Sfeeroordeel.pastNiet,
-                gedempt: past == Sfeeroordeel.past,
-                bijschrift: 'Past niet',
-                opTik: () => unawaited(_pastNietInRadio(context, t)),
-              ),
-              const SizedBox(width: kRuimte24),
-              Duim(
-                kant: Duimkant.omhoog,
-                aan: past == Sfeeroordeel.past,
-                gedempt: past == Sfeeroordeel.pastNiet,
-                bijschrift: 'Past',
-                opTik: () => unawaited(_pastInRadio(context, t)),
-              ),
-            ],
+    return DuimGroepen(
+      links: naast,
+      naastElkaar: gestapeld,
+      maat: duimMaat(context, gestapeld: gestapeld),
+      groepen: [
+        DuimGroep(
+          vraag: 'Past in deze radio?',
+          omlaag: (maat) => Duim(
+            kant: Duimkant.omlaag,
+            maat: maat,
+            aan: past == Sfeeroordeel.pastNiet,
+            gedempt: past == Sfeeroordeel.past,
+            bijschrift: 'Past niet',
+            opTik: () => unawaited(_pastNietInRadio(context, t)),
           ),
-          if (gehaald) ...[
-            const SizedBox(height: kRuimte16),
-            kop('Houden of weg?'),
-            const SizedBox(height: kRuimte8),
-            Row(
-              mainAxisAlignment: uitlijning,
-              children: [
-                Duim(
-                  kant: Duimkant.omlaag,
-                  aan: false,
-                  gedempt: nu == Oordeel.omhoog,
-                  bijschrift: 'Weg, ook van je pc',
-                  opTik: () => unawaited(_duimOmlaag(context, t)),
-                ),
-                const SizedBox(width: kRuimte24),
-                Duim(
-                  kant: Duimkant.omhoog,
-                  aan: nu == Oordeel.omhoog,
-                  gedempt: nu == Oordeel.omlaag,
-                  bijschrift: 'Houden',
-                  opTik: () => unawaited(_duimOmhoogRadio(context, t)),
-                ),
-              ],
+          omhoog: (maat) => Duim(
+            kant: Duimkant.omhoog,
+            maat: maat,
+            aan: past == Sfeeroordeel.past,
+            gedempt: past == Sfeeroordeel.pastNiet,
+            bijschrift: 'Past',
+            opTik: () => unawaited(_pastInRadio(context, t)),
+          ),
+        ),
+        if (gehaald)
+          DuimGroep(
+            vraag: 'Houden of weg?',
+            omlaag: (maat) => Duim(
+              kant: Duimkant.omlaag,
+              maat: maat,
+              aan: false,
+              gedempt: nu == Oordeel.omhoog,
+              bijschrift: 'Weg, ook van je pc',
+              opTik: () => unawaited(_duimOmlaag(context, t)),
             ),
-          ],
-        ],
-      ),
+            omhoog: (maat) => Duim(
+              kant: Duimkant.omhoog,
+              maat: maat,
+              aan: nu == Oordeel.omhoog,
+              gedempt: nu == Oordeel.omlaag,
+              bijschrift: 'Houden',
+              opTik: () => unawaited(_duimOmhoogRadio(context, t)),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -22606,10 +22682,10 @@ class _RadioOordeel extends StatelessWidget {
 /// 23-10-2026): de stand komt uit de zone ([ZoneStaat.radioPast] en verder), een tik gaat als opdracht naar de pc
 /// ([ZoneSpeler.radioOordeel]), en die doet wat de knoppen op zijn eigen scherm doen ([bedienSpeakerRadio]).
 class _ZoneRadioOordeel extends StatelessWidget {
-  const _ZoneRadioOordeel({required this.zone, required this.naast});
+  const _ZoneRadioOordeel({required this.zone, required this.naast, required this.gestapeld});
 
   final ZoneSpeler zone;
-  final bool naast;
+  final bool naast, gestapeld;
 
   @override
   Widget build(BuildContext context) {
@@ -22627,64 +22703,52 @@ class _ZoneRadioOordeel extends StatelessWidget {
           }
         }
 
-        Widget kop(String tekst) => Text(tekst,
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: kUitgezet));
-        final uitlijning = naast ? MainAxisAlignment.start : MainAxisAlignment.center;
-        return Padding(
-          padding: const EdgeInsets.only(top: kRuimte16, bottom: kRuimte8),
-          child: Column(
-            crossAxisAlignment: naast ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-            children: [
-              kop('Past in deze radio?'),
-              const SizedBox(height: kRuimte8),
-              Row(
-                mainAxisAlignment: uitlijning,
-                children: [
-                  Duim(
-                    kant: Duimkant.omlaag,
-                    aan: z.radioPast == 'pastNiet',
-                    gedempt: z.radioPast == 'past',
-                    bijschrift: 'Past niet',
-                    opTik: () => unawaited(
-                        tik('pastNiet', '$naam past niet in deze radio. Het komt niet meer in radio\'s als deze.')),
-                  ),
-                  const SizedBox(width: kRuimte24),
-                  Duim(
-                    kant: Duimkant.omhoog,
-                    aan: z.radioPast == 'past',
-                    gedempt: z.radioPast == 'pastNiet',
-                    bijschrift: 'Past',
-                    opTik: () => unawaited(
-                        tik('past', z.radioPast == 'past' ? 'Niet meer onthouden.' : 'Onthouden: past in deze radio.')),
-                  ),
-                ],
+        return DuimGroepen(
+          links: naast,
+          naastElkaar: gestapeld,
+          maat: _RadioOordeel.duimMaat(context, gestapeld: gestapeld),
+          groepen: [
+            DuimGroep(
+              vraag: 'Past in deze radio?',
+              omlaag: (maat) => Duim(
+                kant: Duimkant.omlaag,
+                maat: maat,
+                aan: z.radioPast == 'pastNiet',
+                gedempt: z.radioPast == 'past',
+                bijschrift: 'Past niet',
+                opTik: () => unawaited(
+                    tik('pastNiet', '$naam past niet in deze radio. Het komt niet meer in radio\'s als deze.')),
               ),
-              if (z.radioGehaald) ...[
-                const SizedBox(height: kRuimte16),
-                kop('Houden of weg?'),
-                const SizedBox(height: kRuimte8),
-                Row(
-                  mainAxisAlignment: uitlijning,
-                  children: [
-                    Duim(
-                      kant: Duimkant.omlaag,
-                      aan: false,
-                      gedempt: z.radioHouden,
-                      bijschrift: 'Weg, ook van je pc',
-                      opTik: () => unawaited(tik('weg', '$naam gaat naar de prullenbak van je pc.')),
-                    ),
-                    const SizedBox(width: kRuimte24),
-                    Duim(
-                      kant: Duimkant.omhoog,
-                      aan: z.radioHouden,
-                      bijschrift: 'Houden',
-                      opTik: () => unawaited(tik('houden', null)),
-                    ),
-                  ],
+              omhoog: (maat) => Duim(
+                kant: Duimkant.omhoog,
+                maat: maat,
+                aan: z.radioPast == 'past',
+                gedempt: z.radioPast == 'pastNiet',
+                bijschrift: 'Past',
+                opTik: () => unawaited(
+                    tik('past', z.radioPast == 'past' ? 'Niet meer onthouden.' : 'Onthouden: past in deze radio.')),
+              ),
+            ),
+            if (z.radioGehaald)
+              DuimGroep(
+                vraag: 'Houden of weg?',
+                omlaag: (maat) => Duim(
+                  kant: Duimkant.omlaag,
+                  maat: maat,
+                  aan: false,
+                  gedempt: z.radioHouden,
+                  bijschrift: 'Weg, ook van je pc',
+                  opTik: () => unawaited(tik('weg', '$naam gaat naar de prullenbak van je pc.')),
                 ),
-              ],
-            ],
-          ),
+                omhoog: (maat) => Duim(
+                  kant: Duimkant.omhoog,
+                  maat: maat,
+                  aan: z.radioHouden,
+                  bijschrift: 'Houden',
+                  opTik: () => unawaited(tik('houden', null)),
+                ),
+              ),
+          ],
         );
       },
     );
@@ -22818,10 +22882,14 @@ Future<String> radioPast(RadioBesturing radio, RadioSfeer sfeer, Track t) async 
 /// manier om hem te verlaten iets ánders aanklikken, en dan komt het overzicht van wat er opgehaald
 /// is als een verrassing bovenop waar je net op drukte.
 class _RadioAfsluitknop extends StatelessWidget {
-  const _RadioAfsluitknop();
+  const _RadioAfsluitknop({this.krap = false});
+
+  /// Vlak onder de knoppenrij, en niet hoger dan nodig: zie [hoesBijRadio].
+  final bool krap;
 
   @override
   Widget build(BuildContext context) {
+    final tik = krap ? MaterialTapTargetSize.shrinkWrap : null;
     // Een zone op afstand gekozen: dit gaat over dit toestel, niet over wat je nu ziet (zones, 21-10-2026) — behalve een
     // radio daar: die sluit je hier af, vanaf elk toestel, en het overzicht komt dan hier (speakerradio v2 en Saber,
     // 23-10-2026: "waar ik 'Radio afsluiten' tik").
@@ -22832,13 +22900,13 @@ class _RadioAfsluitknop extends StatelessWidget {
         builder: (context, _) => !zone.radioMode
             ? const SizedBox.shrink()
             : Padding(
-                padding: const EdgeInsets.only(top: kRuimte12),
+                padding: EdgeInsets.only(top: krap ? 0 : kRuimte12),
                 child: Center(
                   child: TextButton.icon(
                     onPressed: () => unawaited(zone.radioStop()),
                     icon: const Icon(Icons.close_rounded, size: 15),
                     label: const Text('Radio afsluiten'),
-                    style: TextButton.styleFrom(foregroundColor: _muted),
+                    style: TextButton.styleFrom(foregroundColor: _muted, tapTargetSize: tik),
                   ),
                 ),
               ),
@@ -22850,7 +22918,7 @@ class _RadioAfsluitknop extends StatelessWidget {
     // Een radio uit een zin die zijn genoemde aantal gespeeld heeft: hier gaat hij verder.
     final gaDoor = radio.aantalOp && (p.radioDroog || p.wilVerder);
     return Padding(
-      padding: const EdgeInsets.only(top: kRuimte12),
+      padding: EdgeInsets.only(top: krap ? 0 : kRuimte12),
       child: Center(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -22860,7 +22928,7 @@ class _RadioAfsluitknop extends StatelessWidget {
                 onPressed: radio.gaDoor,
                 icon: const Icon(Icons.play_arrow_rounded, size: 16),
                 label: const Text('Ga door'),
-                style: TextButton.styleFrom(foregroundColor: _accent),
+                style: TextButton.styleFrom(foregroundColor: _accent, tapTargetSize: tik),
               ),
               const SizedBox(width: kRuimte8),
             ],
@@ -22868,7 +22936,7 @@ class _RadioAfsluitknop extends StatelessWidget {
               onPressed: () => radioAfsluiten(radio, context.read<PlayerStore>()),
               icon: const Icon(Icons.close_rounded, size: 15),
               label: const Text('Radio afsluiten'),
-              style: TextButton.styleFrom(foregroundColor: _muted),
+              style: TextButton.styleFrom(foregroundColor: _muted, tapTargetSize: tik),
             ),
           ],
         ),
@@ -23148,6 +23216,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
     // Gestapeld (gsm, iPad staand, een smal pc-venster) en geen tv: daar staat de artiest één keer,
     // bovenaan met zijn foto, en de kwaliteit boven de afspeelbalk (Saber, 19-10-2026).
     final gestapeld = !zij && !isTv;
+    // Met een radio aan komen er daar twee vragen met duimen, "Houden" en "Radio afsluiten" bij (Saber, 16-12-2026: op
+    // de gsm vielen ze onder de rand). Dan is de hoes kleiner ([hoesBijRadio]), en is er op een gsm minder lucht
+    // ertussen.
+    final radioErbij = gestapeld && _radioErbij(context);
+    final krap = radioErbij && isCompact(context);
     // Hoe breed het wachtrijpaneel nu is (schuivend tussen 0 en [kNuSpeeltWachtrij]); de hoes rekent
     // met wat er naast het paneel overblijft.
     // De zones staan in hetzelfde vak als de wachtrij, als hun paneel open is (Saber, 23-10-2026); één van de twee.
@@ -23165,7 +23238,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             reisfactor: discTravelFactor(context))
         : dwars
             ? hoesLiggend(bruikbaar: bruikbaar)
-            : _sleeve(context);
+            : radioErbij
+                ? hoesBijRadio(bruikbaar: bruikbaar, compact: isCompact(context), gewoon: _sleeve(context))
+                : _sleeve(context);
     final hoesMaat = stapelAan ? hoesMaatVol / (1 + kStapelBoven) : hoesMaatVol;
     final kolom = naast
         ? (isTv ? kSpeelKolomTv : kSpeelKolom)
@@ -23449,6 +23524,37 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             builder: (_, x, k) => Transform.translate(offset: Offset(x + (stapelAan ? hoesMaat * kStapelLinks : 0), 0), child: k),
             child: kind,
           );
+    final fotoNamen = kopFotoNamen(artiestVanPlaat);
+    final fotoBreed = ArtiestRondjes.breed(fotoNamen.length, kKopFoto) + _kopFotoGat;
+    final bovenHoes = <Widget>[
+      // Dwars niet: op 384 punten hoog is er voor een logo boven de hoes geen plaats.
+      if (!dwars && artiestVanPlaat.trim().isNotEmpty) ...[
+        metDeHoes(kopMetFoto(
+          gestapeld,
+          fotoNamen,
+          ArtiestKop(
+            naam: artiestVanPlaat,
+            // Zelfde regel als [artiestVanPlaat], voor het volgende nummer.
+            volgende: volgendAlbum?.artist ?? volgendNummer?.artist,
+            // Met de foto ernaast staan logo en naam links tegen de foto; het geheel staat in het midden.
+            gecentreerd: !zij && !gestapeld,
+            // Naast elkaar de breedte van de HOES, niet die van de tekstkolom ernaast: dan
+            // staat de kop netjes boven de plaat waar hij over gaat. De loopruimte van de cd
+            // zit in het blok maar niet onder de hoes zelf. Gestapeld gaat de foto ervan af.
+            // Allemaal: bij drie artiesten ging er maar één af, en liep de kop op de gsm van rand tot rand.
+            breedte: zij ? hoesMaat : dialogWidth(context, 540) - (gestapeld ? fotoBreed : 0),
+            naastFoto: gestapeld,
+          ),
+        )),
+        const SizedBox(height: 14),
+      ],
+      // Gestapeld (gsm en iPad staand) staat de plaatnaam BOVEN de hoes, onder de artiest: eronder
+      // komt de spiegeling (Saber, 19-10-2026, "plaatnaam boven de hoes").
+      if (!zij && albumNaam.isNotEmpty) ...[
+        SizedBox(width: dialogWidth(context, 540), child: _albumRegel(context, albumNaam, al)),
+        const SizedBox(height: 12),
+      ],
+    ];
     // Naast elkaar op een tv wél, zoals op pc en Mac: daar is de hoogte er (Saber, 23-10-2026).
     final hoesKolom = isTv && !naast
         ? hoesOfStapel
@@ -23457,31 +23563,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             crossAxisAlignment:
                 zij ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             children: [
-              // Dwars niet: op 384 punten hoog is er voor een logo boven de hoes geen plaats.
-              if (!dwars && artiestVanPlaat.trim().isNotEmpty) ...[
-                metDeHoes(kopMetFoto(
-                  gestapeld,
-                  kopFotoNamen(artiestVanPlaat),
-                  ArtiestKop(
-                    naam: artiestVanPlaat,
-                    // Zelfde regel als [artiestVanPlaat], voor het volgende nummer.
-                    volgende: volgendAlbum?.artist ?? volgendNummer?.artist,
-                    // Met de foto ernaast staan logo en naam links tegen de foto; het geheel staat in het midden.
-                    gecentreerd: !zij && !gestapeld,
-                    // Naast elkaar de breedte van de HOES, niet die van de tekstkolom ernaast: dan
-                    // staat de kop netjes boven de plaat waar hij over gaat. De loopruimte van de cd
-                    // zit in het blok maar niet onder de hoes zelf. Gestapeld gaat de foto ervan af.
-                    breedte: zij ? hoesMaat : dialogWidth(context, 540) - (gestapeld ? kKopFoto + 10 : 0),
-                  ),
-                )),
-                const SizedBox(height: 14),
-              ],
-              // Gestapeld (gsm en iPad staand) staat de plaatnaam BOVEN de hoes, onder de artiest: eronder
-              // komt de spiegeling (Saber, 19-10-2026, "plaatnaam boven de hoes").
-              if (!zij && albumNaam.isNotEmpty) ...[
-                SizedBox(width: dialogWidth(context, 540), child: _albumRegel(context, albumNaam, al)),
-                const SizedBox(height: 12),
-              ],
+              ...bovenHoes,
               hoesOfStapel,
               if (zij && albumNaam.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -23498,6 +23580,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
     // Alles onder de hoes: titel, artiest, spoelbalk, transport, speakervolume. Als lijst en
     // niet als widget, zodat hij in de gestapelde indeling gewoon in de kolom valt en naast
     // elkaar in de kolom ernaast — zonder een tussenlaag die de hoogte anders zou verdelen.
+    //
+    // In een smalle kolom naast de hoes (tv, gsm liggend) lopen kwaliteit en echtheid met de namen mee
+    // ([ArtistLine.achter]).
+    final merkenMee = !gestapeld && merkEigenRegel(kolom: kolom, tv: isTv && !naast);
+    const naNaam = EdgeInsets.only(right: kRuimte8);
     final onder = <Widget>[
       // Op een tv naast elkaar bovenaan de kolom: "Speelt op: … ▾", zoals bovenaan Nu speelt op pc en Mac. Opent het
       // zonepaneel van rechts; omhoog vanaf de artiest komt de markering er.
@@ -23549,10 +23636,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                   rondjes: !gestapeld,
                   eersteRondje: gestapeld ? null : _eersteRondje,
                   alNoemd: gestapeld ? kopNamen : null,
+                  achter: !merkenMee
+                      ? const []
+                      : [
+                          _echtheidMerk(_klinktAls(context, t), marge: naNaam),
+                          _soortMerk(_klinktAls(context, t), marge: naNaam),
+                          if (t.sizeBytes > 0)
+                            isTv
+                                ? _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t)), marge: naNaam)
+                                : _kwaliteitKnop(context, p, t, cast, marge: naNaam),
+                        ],
                 ),
           // Van wat er KLINKT (versies.dart): gezien op de Shield (26-10-2026) stond er "cd · 16/44.1" terwijl de vinylrip
           // van 24/192 speelde.
-          echtheid: gestapeld || t == null
+          echtheid: gestapeld || merkenMee || t == null
               ? null
               : Row(
                   mainAxisSize: MainAxisSize.min,
@@ -23562,7 +23659,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           // er geen enkele manier om te zien dát dat gebeurde. Gestapeld staat hij boven de afspeelbalk.
           // Naast elkaar ook een knop naar het kwaliteitsblad met de versies (pc, Mac, iPad liggend); op een tv niet — daar
           // geen extra halte in de rij, en de versies staan onder omhoog/omlaag op de hoes en onder Meer.
-          kwaliteit: !gestapeld && t != null && t.sizeBytes > 0
+          kwaliteit: !gestapeld && !merkenMee && t != null && t.sizeBytes > 0
               ? (isTv ? _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t))) : _kwaliteitKnop(context, p, t, cast))
               : null,
           merk: gestapeld || t == null ? null : _luidheidMerk(context, p, t, cast),
@@ -23611,7 +23708,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
       // Gestapeld: kwaliteit en volume in het midden, vlak boven de afspeelbalk (Saber, 19-10-2026:
       // "de kwaliteit gecentreerd boven de afspeelbalk").
       if (gestapeld && t != null) ...[
-        const SizedBox(height: 22),
+        SizedBox(height: krap ? 8 : 22),
         SizedBox(
           key: const ValueKey('np-kwaliteitsregel'),
           width: kolom,
@@ -23633,7 +23730,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
       ] else
         SizedBox(height: isTv ? 14 : 26),
       // "Houden" bij een radionummer op proef (20-11-2026) — zie [_HoudenKnop].
-      if (t != null) _HoudenKnop(track: t, naast: zij),
+      if (t != null) _HoudenKnop(track: t, naast: zij, krap: gestapeld || isTv),
       SizedBox(
         width: kolom,
         child: Row(
@@ -23709,7 +23806,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
         );
       }),
       // De duimen. Alleen bij een nummer dat DEZE radio heeft opgehaald — zie [_RadioOordeel].
-      _RadioOordeel(track: t, naast: zij),
+      _RadioOordeel(track: t, naast: zij, gestapeld: gestapeld),
       // Krimpen als het niet past: met de wachtrijknop erbij is de rij ~400 punten, en een telefoon
       // heeft er na de marges minder. Op een breed scherm staat hij gewoon op ware grootte.
       //
@@ -23856,6 +23953,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           padding: const EdgeInsets.only(top: 6),
           child: SizedBox(
             width: dialogWidth(context, 320),
+            // Zachter en Harder op de lijn van de balk ertussen, zoals de rij erboven.
+            child: TvEenLijn(
+            uitsteek: 13,
             child: Row(
               children: [
                 // The slider is ExcludeFocus on a television — left and right would be
@@ -23911,6 +24011,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                 ),
               ],
             ),
+            ),
           ),
         ),
       // Een zone op afstand gekozen: het volume van de app daar (Saber, 21-10-2026: "volume van de app").
@@ -23925,7 +24026,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
       // hem een radio maakt. Zonder deze knop is de enige manier om hem te verlaten iets ánders
       // aanklikken, en dan komt het overzicht van wat er opgehaald is als een verrassing bovenop
       // waar je net op drukte.
-      const _RadioAfsluitknop(),
+      _RadioAfsluitknop(krap: gestapeld || isTv),
     ];
 
     return Scaffold(
@@ -24152,16 +24253,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                       ),
                     ),
                   )
-                else ...[
-                  const Spacer(),
-                  hoesKolom,
-                  SizedBox(height: isTv ? 16 : 30),
-                  ...onder,
+                else if (gestapeld)
                   // Gestapeld alles een stuk naar boven (Saber, 19-10-2026: "daar hebben we nog vrij
                   // ruimte, pas op niet teveel"): op de gsm een vijfde van de vrije hoogte boven, de rest
                   // eronder — op het voorbeeld de kop 20 punten hoger, de bediening 40. Op een groter
-                  // scherm minder ver. Spacers en geen vaste maat: dit blok heeft geen schuifvangnet.
-                  Spacer(flex: !gestapeld ? 1 : (isCompact(context) ? 4 : 2)),
+                  // scherm minder ver. Wat er niet past, gaat van de hoes af: zie [SpeelKolom].
+                  Expanded(
+                    child: SpeelKolom(
+                      boven: Column(mainAxisSize: MainAxisSize.min, children: bovenHoes),
+                      hoes: hoesOfStapel,
+                      onder: Column(mainAxisSize: MainAxisSize.min, children: onder),
+                      gat: krap ? 14 : 30,
+                      deelBoven: isCompact(context) ? 1 / 5 : 1 / 3,
+                    ),
+                  )
+                else ...[
+                  const Spacer(),
+                  hoesKolom,
+                  const SizedBox(height: 16),
+                  ...onder,
+                  const Spacer(),
                 ],
               ],
             ),
@@ -30087,7 +30198,7 @@ Widget _soulseekHeader(
   );
 }
 
-Widget _qualityBadge(Quality q) {
+Widget _qualityBadge(Quality q, {EdgeInsets marge = const EdgeInsets.symmetric(horizontal: 8)}) {
   Color fg, bg, border;
   switch (q.tier) {
     case QTier.hires: // hi-res lossless (24-bit / >48kHz / DSD) — gold
@@ -30112,7 +30223,7 @@ Widget _qualityBadge(Quality q) {
       break;
   }
   return Container(
-    margin: const EdgeInsets.symmetric(horizontal: 8),
+    margin: marge,
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6), border: Border.all(color: border)),
     child: Text(q.label, style: TextStyle(color: fg, fontSize: 10.5, fontWeight: FontWeight.w600)),
@@ -30868,7 +30979,9 @@ Widget _luidheidMerk(BuildContext context, Speelbron p, Track t, SpeakerTarget c
 /// versie (versies.dart) heeft haar eigen.
 ///
 /// Ernaast waar het vandaan komt ([HerkomstTeken]): thuis, via internet, of van dit toestel.
-Widget _kwaliteitKnop(BuildContext context, Speelbron p, Track t, SpeakerTarget cast) => Row(
+Widget _kwaliteitKnop(BuildContext context, Speelbron p, Track t, SpeakerTarget cast,
+        {EdgeInsets marge = const EdgeInsets.symmetric(horizontal: 8)}) =>
+    Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Pressable(
@@ -30876,7 +30989,7 @@ Widget _kwaliteitKnop(BuildContext context, Speelbron p, Track t, SpeakerTarget 
           onPressed: () => _toonKwaliteitBlad(context, p, t, cast),
           borderRadius: BorderRadius.circular(6),
           scaleOnFocus: false,
-          child: _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t))),
+          child: _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t)), marge: marge),
         ),
         _herkomst(context, p, metWoord: true),
       ],
@@ -36148,10 +36261,15 @@ class ArtiestKop extends StatefulWidget {
     this.hoogte = 64,
     this.breedte = 320,
     this.gecentreerd = true,
+    this.naastFoto = false,
     this.volgende,
   });
 
   final String naam;
+
+  /// Staat de ronde foto ernaast? Dan gaat het logo op de hoogte van die foto: op wat je ervan ZIET, niet op het
+  /// bestand (Saber, 16-12-2026). Zie [meetLogoMidden].
+  final bool naastFoto;
 
   /// De artiest van het VOLGENDE nummer: zijn logo wordt alvast opgehaald en op deze maat
   /// gedecodeerd, zodat het er bij de wissel in hetzelfde beeld staat. Zie
@@ -36184,11 +36302,18 @@ class _ArtiestKopState extends State<ArtiestKop> {
     _zetVolgendeKlaar();
   }
 
+  /// Het midden van [logo] meten, als er een foto naast staat. Vóór het logo getoond wordt: anders verspringt het.
+  Future<void> _meet(Uint8List? logo) async {
+    if (widget.naastFoto && logo != null) await meetLogoMidden(logo);
+  }
+
   @override
   void didUpdateWidget(ArtiestKop oud) {
     super.didUpdateWidget(oud);
     if (oud.naam != widget.naam) {
       setState(() => _logo = _uitGeheugen());
+      _laad();
+    } else if (oud.naastFoto != widget.naastFoto) {
       _laad();
     }
     _zetVolgendeKlaar();
@@ -36198,9 +36323,12 @@ class _ArtiestKopState extends State<ArtiestKop> {
     final naam = widget.naam;
     if (naam.trim().isEmpty) return;
     final art = await CoverEnricher(context.read<AppSettings>()).artistArt(naam);
+    final logo = art?.logoBytes;
+    final gemeten = logo == null || !widget.naastFoto || logoMidden(logo) != null;
+    if (!gemeten) await _meet(logo);
     if (!mounted || naam != widget.naam) return;
     // Hetzelfde object als wat er al staat: niets te doen, en dus niets opnieuw te decoderen.
-    if (!identical(art?.logoBytes, _logo)) setState(() => _logo = art?.logoBytes);
+    if (!gemeten || !identical(logo, _logo)) setState(() => _logo = logo);
   }
 
   /// Welke volgende artiest er al klaargezet is.
@@ -36217,6 +36345,7 @@ class _ArtiestKopState extends State<ArtiestKop> {
     unawaited(() async {
       try {
         final logo = (await verrijker.artistArt(v))?.logoBytes;
+        await _meet(logo);
         if (logo != null && mounted) {
           await precacheImage(ResizeImage(MemoryImage(logo), height: hoogte), context);
         }
@@ -36224,13 +36353,43 @@ class _ArtiestKopState extends State<ArtiestKop> {
     }());
   }
 
-  Widget _alsTekst() => Text(
-        widget.naam,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        textAlign: widget.gecentreerd ? TextAlign.center : TextAlign.left,
-        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.3),
-      );
+  /// Van groot naar klein, met hoeveel regels er hoogstens in de kop passen. "Elton John, Tim Rice, Hans Zimmer" met
+  /// drie foto's ervoor paste op 22 niet meer: dan liever kleinere letters dan een naam die wegvalt.
+  static const _letters = [(22.0, 2), (20.0, 2), (18.0, 3), (16.5, 3), (15.0, 4)];
+
+  Widget _alsTekst() => LayoutBuilder(builder: (context, c) {
+        // Kleiner dan gewoon: de regels ook dichter op elkaar, anders wordt de kop toch hoger dan de foto.
+        TextStyle stijl(double maat) => TextStyle(
+            fontSize: maat, fontWeight: FontWeight.w800, letterSpacing: -.3, height: maat < 22 ? 1.2 : null);
+        // Meer dan één artiest: afbreken tussen de namen, niet erin ("Elton John, Tim / Rice, Hans Zimmer").
+        final namen = kopFotoNamen(widget.naam);
+        final naam = namen.length < 2
+            ? widget.naam
+            : namen.fold(widget.naam, (tekst, n) => tekst.replaceFirst(n, n.replaceAll(' ', '\u00a0')));
+        final gewoon = DefaultTextStyle.of(context).style;
+        var (maat, regels) = _letters.last;
+        for (final (m, r) in _letters) {
+          final p = TextPainter(
+            text: TextSpan(text: naam, style: gewoon.merge(stijl(m))),
+            maxLines: r,
+            textDirection: TextDirection.ltr,
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout(maxWidth: c.maxWidth);
+          final past = !p.didExceedMaxLines;
+          p.dispose();
+          if (past) {
+            (maat, regels) = (m, r);
+            break;
+          }
+        }
+        return Text(
+          naam,
+          maxLines: regels,
+          overflow: TextOverflow.ellipsis,
+          textAlign: widget.gecentreerd ? TextAlign.center : TextAlign.left,
+          style: stijl(maat),
+        );
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -36246,17 +36405,20 @@ class _ArtiestKopState extends State<ArtiestKop> {
             ? _alsTekst()
             : ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: widget.hoogte),
-                child: Image.memory(
-                  logo,
-                  fit: BoxFit.contain,
-                  // Zelfde wenk als bij de artiestenkop, en hier telt hij dubbel: dit staat op het
-                  // speelscherm, dat bij elk nieuw album opnieuw opgebouwd wordt.
-                  cacheHeight: decodeWidth(widget.hoogte),
-                  // Bij een ander logo blijft het vorige staan tot het nieuwe gedecodeerd is.
-                  gaplessPlayback: true,
-                  alignment: widget.gecentreerd ? Alignment.center : Alignment.centerLeft,
-                  // Een kapot of half binnengehaald bestand mag geen leeg gat geven; dan de naam.
-                  errorBuilder: (_, __, ___) => _alsTekst(),
+                child: FractionalTranslation(
+                  translation: Offset(0, widget.naastFoto ? .5 - (logoMidden(logo) ?? .5) : 0),
+                  child: Image.memory(
+                    logo,
+                    fit: BoxFit.contain,
+                    // Zelfde wenk als bij de artiestenkop, en hier telt hij dubbel: dit staat op het
+                    // speelscherm, dat bij elk nieuw album opnieuw opgebouwd wordt.
+                    cacheHeight: decodeWidth(widget.hoogte),
+                    // Bij een ander logo blijft het vorige staan tot het nieuwe gedecodeerd is.
+                    gaplessPlayback: true,
+                    alignment: widget.gecentreerd ? Alignment.center : Alignment.centerLeft,
+                    // Een kapot of half binnengehaald bestand mag geen leeg gat geven; dan de naam.
+                    errorBuilder: (_, __, ___) => _alsTekst(),
+                  ),
                 ),
               ),
       ),

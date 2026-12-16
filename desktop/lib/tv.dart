@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -561,14 +562,14 @@ class _TvLabelledState extends State<TvLabelled> {
     // In een rij op één lijn ([TvEenLijn]) de helft van de plaats boven de knop en de helft eronder: dan staat het
     // icoon in het midden van zijn vak, en dus op de lijn van de knoppen zonder onderschrift ernaast. Het onderschrift
     // hangt een half onderschrift onder het vak uit; die ruimte houdt de rij vrij.
-    final opEenLijn = context.dependOnInheritedWidgetOfExactType<_OpEenLijn>() != null;
-    if (opEenLijn) {
+    final lijn = context.dependOnInheritedWidgetOfExactType<_OpEenLijn>();
+    if (lijn != null) {
       return Focus(
         canRequestFocus: false,
         skipTraversal: true,
         onFocusChange: (v) => v == _focused ? null : setState(() => _focused = v),
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: hoogte / 2),
+          padding: EdgeInsets.symmetric(vertical: lijn.uitsteek ?? hoogte / 2),
           child: Stack(
             clipBehavior: Clip.none,
             alignment: Alignment.topCenter,
@@ -639,27 +640,39 @@ class _TvLabelledState extends State<TvLabelled> {
 /// Hierbinnen houdt een [TvLabelled] de helft van die plaats boven zijn knop en de helft eronder, zodat het icoon op de
 /// lijn staat. De rij zelf blijft even hoog, dus vorige, afspelen en volgende blijven waar ze stonden; de onderste
 /// helft van het onderschrift komt in de ruimte die dit eronder vrijhoudt. Buiten een tv is dit het kind zelf.
+///
+/// **[uitsteek], voor een rij zonder die ruimte** (de spelerbalk en het volume van een speaker, 16-12-2026). Zoveel
+/// punten mag het onderschrift over wat eronder staat hangen, en zoveel zakken de iconen. Het geheel blijft dan precies
+/// even hoog als de rij zonder [TvEenLijn], dus wat eronder staat verschuift niet. In de spelerbalk 6: onder de rij
+/// staat de tijdrij, en de bovenste 6 punten daarvan zijn leeg.
 class TvEenLijn extends StatelessWidget {
-  const TvEenLijn({super.key, required this.child});
+  const TvEenLijn({super.key, required this.child, this.uitsteek});
 
   final Widget child;
+  final double? uitsteek;
 
   @override
   Widget build(BuildContext context) {
     if (!isTv) return child;
+    final hoogte = _TvLabelledState._hoogte(context);
+    // Nooit meer dan een half onderschrift: dan staan de iconen al in het midden. Staan de letters van de tv kleiner,
+    // dan is dat minder dan [uitsteek].
+    final u = uitsteek == null ? null : math.min(uitsteek!, hoogte / 2);
     return Padding(
-      padding: EdgeInsets.only(bottom: _TvLabelledState._hoogte(context) / 2),
-      child: _OpEenLijn(child: child),
+      padding: EdgeInsets.only(bottom: u == null ? hoogte / 2 : hoogte - 2 * u),
+      child: _OpEenLijn(uitsteek: u, child: child),
     );
   }
 }
 
 /// Zegt een [TvLabelled] dat hij in een rij op één lijn staat ([TvEenLijn]).
 class _OpEenLijn extends InheritedWidget {
-  const _OpEenLijn({required super.child});
+  const _OpEenLijn({required super.child, this.uitsteek});
+
+  final double? uitsteek;
 
   @override
-  bool updateShouldNotify(_OpEenLijn oldWidget) => false;
+  bool updateShouldNotify(_OpEenLijn oldWidget) => uitsteek != oldWidget.uitsteek;
 }
 
 /// A [Pressable] on a television and nothing at all anywhere else.

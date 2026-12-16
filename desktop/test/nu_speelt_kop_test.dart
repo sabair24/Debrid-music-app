@@ -155,14 +155,15 @@ void main() {
     });
 
     test('de kop met de foto, de naam onder de titel alleen bij gasten', () {
-      expect(bron, contains('metDeHoes(kopMetFoto(\n                  gestapeld,\n                  kopFotoNamen(artiestVanPlaat),'));
+      expect(bron, contains('final fotoNamen = kopFotoNamen(artiestVanPlaat);'));
+      expect(bron, matches(RegExp(r'metDeHoes\(kopMetFoto\(\s*gestapeld,\s*fotoNamen,')));
       expect(bron, contains('alNoemd: gestapeld ? kopNamen : null,'));
       expect(bron, contains('final kopNamen = artiestVanPlaat.trim().isEmpty ? const <String>[] : [...kopFotoNamen(artiestVanPlaat), artiestVanPlaat];'));
     });
 
     test('kwaliteit en volume uit de naamrij, naar boven de afspeelbalk', () {
       // Sinds 26-10-2026 (versies): de kwaliteit van wat klinkt, en naast elkaar een knop (niet op een tv).
-      expect(bron, contains('          kwaliteit: !gestapeld && t != null && t.sizeBytes > 0\n'
+      expect(bron, contains('          kwaliteit: !gestapeld && !merkenMee && t != null && t.sizeBytes > 0\n'
           '              ? (isTv ? _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t))) : _kwaliteitKnop(context, p, t, cast))\n'));
       expect(bron, contains('merk: gestapeld || t == null ? null : _luidheidMerk(context, p, t, cast),'));
       final regel = bron.indexOf("key: const ValueKey('np-kwaliteitsregel'),");
@@ -174,7 +175,8 @@ void main() {
     });
 
     test('alles een stuk hoger: minder ruimte boven dan eronder', () {
-      expect(bron, contains('Spacer(flex: !gestapeld ? 1 : (isCompact(context) ? 4 : 2)),'));
+      // Op het echte scherm nagemeten in nu_speelt_radio_past_test.dart.
+      expect(bron, contains('deelBoven: isCompact(context) ? 1 / 5 : 1 / 3,'));
     });
   });
 }
