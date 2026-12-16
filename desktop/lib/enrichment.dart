@@ -1975,7 +1975,11 @@ class CoverEnricher {
       return (jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true))['artists'] as List?) ?? const <dynamic>[];
     }();
     _audioDbZoeken[sleutel] = z;
-    z.lijst.then((_) => z.klaar = true, onError: (Object _) {
+    // Een blok en `then<void>`: de pijlvorm maakte hier een Future<bool>, en dan kan `onError` niets teruggeven. Zweeg
+    // TheAudioDB, dan gooide dit een tweede fout die niemand opving (gezien in een toets, 15-12-2026).
+    z.lijst.then<void>((_) {
+      z.klaar = true;
+    }, onError: (Object _) {
       // Een fout wordt niet onthouden: de volgende vraag probeert het opnieuw.
       if (identical(_audioDbZoeken[sleutel], z)) _audioDbZoeken.remove(sleutel);
     });

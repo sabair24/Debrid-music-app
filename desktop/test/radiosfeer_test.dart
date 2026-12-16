@@ -186,10 +186,10 @@ void main() {
     final m = File('lib/main.dart').readAsStringSync();
     final knop = m.substring(m.indexOf('class _RadioOordeel extends StatelessWidget {'));
     final bouw = knop.substring(0, knop.indexOf('\n}\n'));
-    expect(bouw, contains("kop('Past in deze radio?')"));
-    expect(bouw.indexOf("kop('Past in deze radio?')"), lessThan(bouw.indexOf('if (gehaald) ...[')),
+    expect(bouw, contains("vraag: 'Past in deze radio?'"));
+    expect(bouw, contains('        if (gehaald)\n          DuimGroep(\n            vraag: \'Houden of weg?\','));
+    expect(bouw.indexOf("vraag: 'Past in deze radio?'"), lessThan(bouw.indexOf('if (gehaald)')),
         reason: 'past/past niet bij elk nummer; houden/weg alleen bij wat de radio haalde');
-    expect(bouw, contains("kop('Houden of weg?')"));
     expect(m, contains('radio.sfeer = radioSfeer;'));
     expect(m, contains("radioSfeer.vanServer(\n              (s['radioSfeer'] as Map?)"));
     expect(m, contains('radioSfeer.duwOps = duw;'));

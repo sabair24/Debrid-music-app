@@ -22,6 +22,7 @@ library;
 import 'dart:ui' show Size;
 
 import 'maten.dart';
+import 'speelkolom.dart' show kHoesMinstens;
 
 /// De breedte van de kolom naast de hoes.
 ///
@@ -177,6 +178,22 @@ double hoesGestapeld({required Size scherm, required bool compact, required bool
   final kleinste = opBreedte < opHoogte ? opBreedte : opHoogte;
   return kleinste.clamp(140.0, compact ? 360.0 : 520.0);
 }
+
+/// De hoes in de gestapelde indeling met een radio aan: wat er overblijft naast alles wat een radio erbij zet (twee
+/// vragen met duimen, "Houden" en "Radio afsluiten").
+///
+/// Saber, 16-12-2026: die knoppen vielen op de gsm onder de rand. [SpeelKolom] laat de hoes nooit over ze heen groeien,
+/// maar rekent per nummer: dan was de hoes bij een eigen nummer (zonder "Houden") groter dan bij een opgehaald nummer,
+/// en versprong hij bij elke wissel. Daarom hier één maat voor de hele radio, met alles erop. [bruikbaar] is het scherm
+/// zonder de systeembalken, [gewoon] de hoes zonder radio.
+double hoesBijRadio({required Size bruikbaar, required bool compact, required double gewoon}) {
+  final over = bruikbaar.height - (compact ? kRadioErbijGsm : kRadioErbijBreed);
+  return (over < gewoon ? over : gewoon).clamp(kHoesMinstens, gewoon);
+}
+
+/// Alles op Nu speelt behalve de hoes, met een radio aan: van de knop "sluit" tot en met "Radio afsluiten". Gemeten
+/// (nu_speelt_radio_past_test.dart bewaakt dat het nog klopt).
+const double kRadioErbijGsm = 600, kRadioErbijBreed = 645;
 
 /// Wat het merk van gelijk volume onder de naamrij kost, als het een eigen regel krijgt (kLabel 11 pt
 /// met 3 punt boven en onder, plus 2 punt tussenruimte).

@@ -166,3 +166,79 @@ class _DuimState extends State<Duim> with SingleTickerProviderStateMixin {
     );
   }
 }
+
+/// Eén vraag met zijn twee duimen: "Past in deze radio?" of "Houden of weg?".
+class DuimGroep {
+  const DuimGroep({required this.vraag, required this.omlaag, required this.omhoog});
+
+  final String vraag;
+  final Duim Function(double maat) omlaag, omhoog;
+}
+
+/// De vragen van de radio op Nu speelt, onder elkaar of naast elkaar.
+///
+/// **Naast elkaar in de staande indeling (Saber, 16-12-2026).** Onder elkaar kostten twee vragen daar 256 punten, en
+/// dan vielen de afspeelknop en "Radio afsluiten" onder de rand van het scherm. Naast elkaar is het ook even hoog met
+/// één vraag als met twee, en dan verspringt de hoes niet tussen een opgehaald nummer en een eigen nummer.
+class DuimGroepen extends StatelessWidget {
+  const DuimGroepen({super.key, required this.groepen, required this.links, this.naastElkaar = false, this.maat = 62});
+
+  final List<DuimGroep> groepen;
+
+  /// Links uitgelijnd (naast de hoes) of in het midden.
+  final bool links;
+  final bool naastElkaar;
+  final double maat;
+
+  Widget _groep(DuimGroep g, {required MainAxisAlignment uitlijning, required double tussen}) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: links ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        children: [
+          Text(g.vraag,
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: kUitgezet)),
+          const SizedBox(height: kRuimte8),
+          Row(
+            mainAxisSize: naastElkaar ? MainAxisSize.min : MainAxisSize.max,
+            mainAxisAlignment: uitlijning,
+            children: [g.omlaag(maat), SizedBox(width: tussen), g.omhoog(maat)],
+          ),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final uitlijning = links ? MainAxisAlignment.start : MainAxisAlignment.center;
+    if (!naastElkaar) {
+      return Padding(
+        padding: const EdgeInsets.only(top: kRuimte16, bottom: kRuimte8),
+        child: Column(
+          crossAxisAlignment: links ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          children: [
+            for (final (i, g) in groepen.indexed) ...[
+              if (i > 0) const SizedBox(height: kRuimte16),
+              _groep(g, uitlijning: uitlijning, tussen: kRuimte24),
+            ],
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: kRuimte8, bottom: kRuimte8),
+      // Krimpen als de letters van het toestel groot staan: liever wat kleiner dan over de rand.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (i, g) in groepen.indexed) ...[
+              // Genoeg ertussen om twee vragen te zien en geen rij van vier duimen.
+              if (i > 0) SizedBox(width: maat < 60 ? kRuimte24 : kRuimte32 + kRuimte8),
+              _groep(g, uitlijning: uitlijning, tussen: kRuimte12),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -258,7 +258,10 @@ void main() {
       expect(lijf, contains(s));
     }
     expect(m, contains('final zin = await radioPastNiet(context.read<RadioBesturing>(), context.read<RadioSfeer>(), t);'));
-    expect(m, contains('if (zone != null && !isTv && !_radioOpGekozenZone(context)) return _ZoneRadioOordeel(zone: zone, naast: naast);'));
+    expect(
+        m,
+        contains('if (zone != null && !isTv && !_radioOpGekozenZone(context)) {\n'
+            '      return _ZoneRadioOordeel(zone: zone, naast: naast, gestapeld: gestapeld);'));
     expect(m, contains('onPressed: () => unawaited(zone.radioStop()),'));
     expect(m, contains("final s = p.radioVanDePc ? p.zone?.radioStatus ?? '' : '';"));
   });

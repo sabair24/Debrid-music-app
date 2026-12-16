@@ -49,7 +49,7 @@ void main() {
     });
 
     test('het speelscherm: "Past in deze radio?" en "Houden of weg?" ook op de speaker', () {
-      final oordeel = _stuk(main, 'class _RadioOordeel extends StatelessWidget {', "kop('Past in deze radio?')");
+      final oordeel = _stuk(main, 'class _RadioOordeel extends StatelessWidget {', "vraag: 'Past in deze radio?'");
       expect(oordeel, contains('if (!_radioHier(context)) return const SizedBox.shrink();'));
       expect(oordeel, isNot(contains('?.opAfstand != null) return const SizedBox.shrink();')),
           reason: 'dat verborg ze bij elke gekozen zone, ook de KEF met de radio van de pc');
