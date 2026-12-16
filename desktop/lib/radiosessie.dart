@@ -16,6 +16,8 @@
 ///    radio is een manier om muziek te PROBEREN, en wat je niet hebt aangewezen heb je niet gekozen.
 library;
 
+import 'dart:math' as math;
+
 import 'kerst.dart';
 import 'oordelen.dart';
 
@@ -184,10 +186,16 @@ Opruimplan opruimplan({
 /// op de tv. Op de Mac sloot de eerste radio af, het overzicht gooide zijn proefnummers weg — en Louis Armstrong, "Can
 /// Anyone Explain?", stond nog in de rij van de tv: 404, overgeslagen, en twee minuten later nog eens. Wat er al
 /// gespeeld is (vóór [index]) mag weg; wat nog komt niet.
-bool staatNogInEenRij(String sleutel, Iterable<({List<String> rij, int index})> rijen) {
+///
+/// Met [vooruit] alleen het spelende en de eerste zoveel erna. De kerstwachter (kerstwacht.dart) vraagt het zo: in een
+/// geschudde bibliotheek staat alles nog te komen, en dan verhuisde er nooit iets (gemeten op 16-12-2026: een rij van
+/// 2041 nummers hield drie kerstnummers vast).
+bool staatNogInEenRij(String sleutel, Iterable<({List<String> rij, int index})> rijen, {int? vooruit}) {
   if (sleutel.isEmpty) return false;
   for (final r in rijen) {
-    for (var i = r.index < 0 ? 0 : r.index; i < r.rij.length; i++) {
+    final van = r.index < 0 ? 0 : r.index;
+    final tot = vooruit == null ? r.rij.length : math.min(r.rij.length, van + 1 + vooruit);
+    for (var i = van; i < tot; i++) {
       if (r.rij[i] == sleutel) return true;
     }
   }

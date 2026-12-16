@@ -166,6 +166,9 @@ int? plekNaWeghalen(int lengte, int index, bool Function(int i) blijft, {bool ro
     if (n == null) continue;
     fresh[t.path] = n;
     if (!t.sameDisplayAs(n)) changed = true;
+    // Of het bestand staat ergens anders: verhuisd naar een verzameling ([LibraryStore.trackByPath]). Alleen op de pc;
+    // op een toestel is het pad een stroomadres met het id erin, en dat verandert niet.
+    if (t.path != n.path && !t.path.startsWith('http')) changed = true;
   }
   if (!changed) return null;
   return (

@@ -1633,7 +1633,7 @@ Future<void> main([List<String> args = const []]) async {
   unawaited(player.kiesUitgang(dsp.uitgang, exclusief: exclusiefNu()));
   // Wat nog in een rij staat, gooit het opruimen na een radio niet weg (radiosessie.dart, [staatNogInEenRij]): de rij van
   // de eigen speler, en op de pc ook wat elk toestel het afgelopen uur als zijn rij meldde.
-  library.inEenRij = (pad) {
+  library.inEenRij = (pad, {vooruit}) {
     String sleutel(String p) => library.gedeeldId(p) ?? p;
     final eigen = player.radioMode
         ? radioMelding(player.radioQueue, player.radioIndex)
@@ -1644,7 +1644,7 @@ Future<void> main([List<String> args = const []]) async {
       if (mode.owner)
         for (final s in sharing.state.perToestel.values)
           if (nu - s.updatedAt < const Duration(hours: 1).inMilliseconds) (rij: s.queue, index: s.index),
-    ]);
+    ], vooruit: vooruit);
   };
   // De verzamelingen (verzameling.dart, verzamelingen.dart; 21-11-2026): dezelfde weg als de afspeellijsten. Hier al,
   // want het hartje van een album volgt een verhuizing naar een verzameling ([Favorieten.volgTegels]).
@@ -3845,7 +3845,7 @@ Future<void> main([List<String> args = const []]) async {
         bezig: () => library.scanning,
         nogNiet: (t) =>
             radio.inNotitie(t.path) ||
-            (library.inEenRij?.call(t.path) ?? false) ||
+            (library.inEenRij?.call(t.path, vooruit: kKerstVooruit) ?? false) ||
             (sharing.server?.state.radioOpProefIds.contains(library.gedeeldId(t.path)) ?? false),
         bestand: File('$appDir${Platform.pathSeparator}kerst.json'),
         log: downloads.logRegel,

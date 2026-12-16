@@ -1478,7 +1478,26 @@ class LibraryStore extends ChangeNotifier {
       // Een versie (versies.dart): geen nummer van de bibliotheek, maar de speler vraagt hier wel naar zijn luidheid.
       (isRemote
           ? _versieTracksVanPc[path] ?? _versieTracksVanPc[normaliseerPcPad(path)]
-          : (_versieTracks.isEmpty ? null : _versieTracks[_padSleutel(path)]));
+          : (_versieTracks.isEmpty ? null : _versieTracks[_padSleutel(path)])) ??
+      _verhuisd(path);
+
+  /// Waar het bestand op [path] nu staat, als het naar een verzameling verhuisde, er weer uit, of van de ene naar de
+  /// andere ([naarVerzameling]) — op de pc.
+  ///
+  /// Een rij onthoudt paden, ook over een herstart heen. Zonder dit was een nummer dat verhuisde terwijl het in een rij
+  /// stond, daar "het bestand staat er niet meer" — terwijl het dezelfde opname is, met hetzelfde id (16-12-2026).
+  Track? _verhuisd(String path) {
+    if (isRemote || rootPath.isEmpty || path.startsWith('http')) return null;
+    final rel = relPathOf(path, rootPath);
+    if (!rel.contains('/')) return null; // niet van onder de muziekwortel
+    Track? op(String r) => _trackByPath['$rootPath/$r'.replaceAll('/', Platform.pathSeparator)];
+    final gewoon = op(relZonderVerzameling(rel));
+    if (gewoon != null) return gewoon;
+    for (final naam in verzamelingNamen) {
+      if (op(relInVerzameling(rel, naam)) case final t?) return t;
+    }
+    return null;
+  }
 
   /// Bumped whenever a track's TEXT changes — its title, artist, album or numbering.
   ///
@@ -2768,7 +2787,10 @@ class LibraryStore extends ChangeNotifier {
 
   /// Staat dit bestand nog als spelend of komend nummer in een rij? Ingehangen vanuit main.dart: de eigen speler, en op de
   /// pc ook de rij die elk toestel meldt. Zie [removeTracks] (`behoudInEenRij`) en [staatNogInEenRij].
-  bool Function(String pad)? inEenRij;
+  ///
+  /// Met `vooruit` alleen wat speelt en de eerste zoveel erna: een geschudde bibliotheek staat in haar geheel in een
+  /// rij.
+  bool Function(String pad, {int? vooruit})? inEenRij;
   bool heeftPrullenbak = pb.heeftPrullenbak;
 
   /// Nummers op [paden] verhuizen naar verzameling [naam] (verzameling.dart) — of, met [naam] null, terug naar je gewone
@@ -2837,6 +2859,8 @@ class LibraryStore extends ChangeNotifier {
       } catch (_) {/* de muziek staat goed; een achtergebleven hoes is geen ramp */}
     }
     await saveCorrectionsNow();
+    // Een lopende rij volgt naar de nieuwe plek ([PlayerStore.refreshTracks] kijkt alleen als dit getal verandert).
+    _bumpMeta();
     await scan();
     return (verhuisd: verhuisd, bezet: bezet);
   }

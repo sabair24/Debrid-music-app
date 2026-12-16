@@ -11,8 +11,9 @@
 /// over.
 ///
 /// **Nooit onder iets vandaan.** Een vers bestand krijgt [kKerstRust] (er wordt dan nog aan getagd, en een betere
-/// versie kan nog landen), en wat [nogNiet] zegt — het speelt, het staat in een rij, het is op proef bij een radio —
-/// wacht op een volgende ronde.
+/// versie kan nog landen), en wat [nogNiet] zegt — het speelt of komt zo ([kKerstVooruit]), het is op proef bij een
+/// radio — wacht op een volgende ronde. Wat verderop in een rij staat, verhuist wel: de rij volgt het
+/// (`LibraryStore.trackByPath`).
 library;
 
 import 'dart:async';
@@ -28,6 +29,9 @@ const Duration kKerstRust = Duration(minutes: 10);
 /// Hoe vaak de wachter kijkt, en hoe lang na het opstarten voor het eerst.
 const Duration kKerstElke = Duration(minutes: 5);
 const Duration kKerstStart = Duration(minutes: 3);
+
+/// Zoveel nummers na het spelende blijven liggen: die opent een speler misschien net terwijl het bestand verhuist.
+const int kKerstVooruit = 10;
 
 /// Lukte het niet (het bestand stond open), dan pas na zoveel opnieuw.
 const Duration kKerstOpnieuw = Duration(minutes: 30);

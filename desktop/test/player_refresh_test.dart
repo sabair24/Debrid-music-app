@@ -114,6 +114,26 @@ void main() {
     });
   });
 
+  group('een bestand dat verhuisde (naar een verzameling, 16-12-2026)', () {
+    Track? verhuisd(String path) {
+      final t = {for (final x in queue) x.path: x}[path];
+      return t == null || t.path != b.path
+          ? t
+          : Track(path: '/m/Verzamelingen/Kerst/2.flac', title: t.title, artist: t.artist, album: t.album);
+    }
+
+    test('DE KERN: de rij volgt naar de nieuwe plek, op dezelfde plaats in de schudvolgorde', () {
+      final next = remapQueue(queue, [c, b, a], verhuisd)!;
+      expect(next.order.map((t) => t.path), [c.path, '/m/Verzamelingen/Kerst/2.flac', a.path]);
+      expect(next.original.map((t) => t.path), [a.path, '/m/Verzamelingen/Kerst/2.flac', c.path]);
+    });
+
+    test('op een toestel is een ander adres van dezelfde stroom geen verhuizing', () {
+      final s = _t('http://192.168.0.10:47820/api/stream/x.flac');
+      expect(remapQueue([s], [s], (_) => _t('http://debridmusic.pc:47820/api/stream/x.flac')), isNull);
+    });
+  });
+
   group('a track the library cannot answer for', () {
     test('keeps what it had rather than blanking', () {
       // Mid-regroup, or a radio stream with no library entry at all.
