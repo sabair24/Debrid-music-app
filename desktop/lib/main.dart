@@ -197,6 +197,8 @@ import 'paths.dart';
 import 'fotoblik_bestand.dart';
 import 'musicbrainz.dart';
 import 'navigatie.dart';
+import 'kerst.dart';
+import 'kerstwacht.dart';
 import 'klinkt_als.dart';
 import 'ui/itemmenu.dart';
 import 'offline.dart';
@@ -1647,6 +1649,7 @@ Future<void> main([List<String> args = const []]) async {
   // De verzamelingen (verzameling.dart, verzamelingen.dart; 21-11-2026): dezelfde weg als de afspeellijsten. Hier al,
   // want het hartje van een album volgt een verhuizing naar een verzameling ([Favorieten.volgTegels]).
   final verzamelingen = Verzamelingen();
+  kerstBestemming = () => kerstVerzamelingUit(alleVerzamelingNamen(library, verzamelingen));
   // De voorstellen van Claude voor verzamelingen en correcties (verzamelvoorstellen.dart): op de pc op schijf, op een
   // toestel van de pc.
   final verzamelvoorstellen = Verzamelvoorstellen(
@@ -3830,6 +3833,23 @@ Future<void> main([List<String> args = const []]) async {
               '${kJachtStart.inMinutes} min, hoogstens $kJachtZoekPerVijfMinuten zoekopdrachten per 5 min, '
               '$kJachtZoekTijdensRadio tijdens een radio)'),
           onError: (Object e) => startLog.line('blijvende jacht: MISLUKT: $e')));
+      // Kerstnummers naar je kerstverzameling, waar ze ook landden (kerstwacht.dart; Saber, 16-12-2026).
+      Kerstwacht(
+        nummers: () => library.tracks,
+        idVan: (t) => library.gedeeldId(t.path),
+        verzamelingen: () => alleVerzamelingNamen(library, verzamelingen),
+        verhuis: (paden, naam) async {
+          await verzamelingen.maak(naam);
+          return library.naarVerzameling(paden, naam);
+        },
+        bezig: () => library.scanning,
+        nogNiet: (t) =>
+            radio.inNotitie(t.path) ||
+            (library.inEenRij?.call(t.path) ?? false) ||
+            (sharing.server?.state.radioOpProefIds.contains(library.gedeeldId(t.path)) ?? false),
+        bestand: File('$appDir${Platform.pathSeparator}kerst.json'),
+        log: downloads.logRegel,
+      ).start();
       // _dubbel: na 30 dagen naar de prullenbak (Saber, 27-10-2026). Een kwartier na het opstarten, daarna elke dag.
       if (heeftPrullenbak) {
         final gezien = DubbelGeheugen('$appDir${Platform.pathSeparator}dubbel_gezien.json');
@@ -19721,7 +19741,7 @@ IconData verzamelingIcoon(String naam) {
   if (heeft(['hardcore', 'gabber', 'techno', 'trance', 'house', 'dance', 'rave'])) return Icons.bolt_rounded;
   if (heeft(['reggae', 'dancehall', 'ska'])) return Icons.wb_sunny_rounded;
   if (heeft(['chanson', 'frans', 'french', 'variété'])) return Icons.local_florist_rounded;
-  if (heeft(['kerst', 'christmas', 'xmas'])) return Icons.ac_unit_rounded;
+  if (isKerstVerzameling(naam)) return Icons.ac_unit_rounded;
   if (heeft(['rock', 'metal', 'punk'])) return Icons.electric_bolt_rounded;
   return Icons.collections_bookmark_rounded;
 }
@@ -21467,6 +21487,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       stijlboek: _gedeeldStijlboek(cfg),
       zaadStijl: Future.value((familie: familie, jaar: null)),
       log: log,
+      kerst: [widget.ctl.text, o.naam, o.genre].any(zinVraagtKerst) || isKerstVerzameling(verz),
     )
       ..model = ai
       ..budget = viaPc ? null : _modelbudget
@@ -21491,7 +21512,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       ankers: o.zaadArtiesten,
       metVerwant: false,
       maakPlan: (recs) => _radioplan(recs, lib,
-          al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller), bron: 'buren'),
+          al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
+          bron: 'buren',
+          kerst: keuring.kerst),
       reserveKandidaten: (artiesten) => [
         for (final t in radioEigen(lib, verz, verzStore))
           if (!nooitOpRadio(t.title) && artiesten.contains(artiestSleutel(t.artist))) t
@@ -21512,13 +21535,15 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               rec: rec,
               spoor: log.line,
               maakPlan: (recs) => _radioplan(recs, lib,
-                  al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller), bron: 'lastfm')),
+                  al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
+                  bron: 'lastfm',
+                  kerst: keuring.kerst)),
       spoor: log.line,
     );
     log.line('radio uit een zin "${o.naam}": ${o.zaadArtiesten.length} artiesten, '
         '${o.aantalGenoemd ? 'stopt bij ${o.aantal}' : 'geen aantal genoemd, vult door'}'
         '${verz == null ? '' : ', binnen de verzameling "$verz"'}');
-    final plan = _radioplan(nummers, lib);
+    final plan = _radioplan(nummers, lib, kerst: keuring.kerst);
     keuring.vraagSfeer(plan);
     // Eigen nummers pas na de keuring, zoals bij [startRadio]; wat gehaald moet worden keurt de haal zelf.
     final halen = [for (final p in plan) if (p.eigen == null) p];
@@ -21918,7 +21943,10 @@ Future<void> toonRadioOverzicht(BuildContext context, RadioSessie sessie) async 
                         _overzichtKop('Deze blijven', kHouden, plan.blijft.length),
                         for (final g in plan.blijft)
                           _overzichtRegel(g, null,
-                              naar: sessie.doelen.containsKey(g.pad) ? (sessie.doelVan(g) ?? 'je bibliotheek') : null),
+                              // Ook een kerstnummer uit een gewone radio: dat gaat ergens anders heen dan de rest.
+                              naar: sessie.doelen.containsKey(g.pad) || sessie.doelVan(g) != sessie.verzameling
+                                  ? (sessie.doelVan(g) ?? 'je bibliotheek')
+                                  : null),
                       ],
                       if (plan.weg.isNotEmpty) ...[
                         if (plan.blijft.isNotEmpty) const SizedBox(height: kRuimte16),
@@ -25253,7 +25281,8 @@ List<Radioplek> _radioplan(List<RecTrack> recs, LibraryStore lib,
     Iterable<String> al = const [],
     Set<String> weert = const {},
     String bron = 'start',
-    bool elkeLengte = false}) {
+    bool elkeLengte = false,
+    required bool kerst}) {
   // Op het liedje en niet op de hele titel — zie [eigenSleutel]: op de hele titel haalde de radio
   // Haddaway "What Is Love" drie keer, omdat je hem als "(Single Version)" had en niet als "(7" Mix)".
   final index = _radioIndexVoor(lib);
@@ -25291,6 +25320,9 @@ List<Radioplek> _radioplan(List<RecTrack> recs, LibraryStore lib,
     for (final r in recs)
       if (r.title.trim().isNotEmpty &&
           r.artist.trim().isNotEmpty &&
+          // Kerst alleen in een kerstradio (kerst.dart). Hier en niet pas in de keuring: wat je van de zaadartiest al
+          // hebt, gaat zonder keuring in de rij, en de radio-index kijkt ook in je verzamelingen.
+          kerstPast(r.title, album: r.album, kerst: kerst) &&
           !weert.contains(artiestSleutel(r.artist)) &&
           (zaadNaam == null || !isZaadlied(r.artist, r.title, zaadArtiest: zaadWie, zaadTitel: zaadNaam)))
         r
@@ -25532,6 +25564,8 @@ Future<void> startRadio(BuildContext context, String artist,
       stijlboek: stijlboek,
       zaadStijl: zaadStijl,
       log: log,
+      kerst: isKerstVerzameling(verz) ||
+          (zaadTitel != null && isKerstnummer(zaadTitel, album: zaad?.album, genre: zaad?.genre)),
       // "Past / past niet" van radio's als deze, op het moment van vragen.
       voorbeelden: (s) =>
           radio.sfeer?.voorbeelden(zaad: radio.sfeerZaad, familie: radio.familie, soort: s) ?? const []);
@@ -25615,7 +25649,7 @@ Future<void> startRadio(BuildContext context, String artist,
     return;
   }
   final plan = _radioplan(recs, lib,
-      zaadArtiest: artist, zaad: zaad, zaadTitel: zaadTitel, elkeLengte: keuring.elkeLengte);
+      zaadArtiest: artist, zaad: zaad, zaadTitel: zaadTitel, elkeLengte: keuring.elkeLengte, kerst: keuring.kerst);
   // De voorstellen van Deezer ook op sfeer laten keuren — zie [_Radiokeuring.vraagSfeer]. Meteen, zodat
   // het antwoord er is voordat de eerste haal begint.
   keuring.vraagSfeer(plan);
@@ -25636,7 +25670,7 @@ Future<void> startRadio(BuildContext context, String artist,
         zaadTitel: zaadTitel,
         al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
         weert: steedsGeweigerd(radio.plan),
-        elkeLengte: keuring.elkeLengte,
+        elkeLengte: keuring.elkeLengte, kerst: keuring.kerst,
         bron: 'buren'),
     keurEigen: (p) => keuring.keur(p, eigen: true),
     reserveKandidaten: (artiesten) => _reserveUit(lib, artiesten, verzameling: verz, koppel: verzStore),
@@ -25662,7 +25696,7 @@ Future<void> startRadio(BuildContext context, String artist,
                 zaadTitel: zaadTitel,
                 al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
                 weert: steedsGeweigerd(radio.plan),
-                elkeLengte: keuring.elkeLengte,
+                elkeLengte: keuring.elkeLengte, kerst: keuring.kerst,
                 bron: 'lastfm')),
     // Met een sleutel: ook de buurt op sfeer, en een vervolglijst van het model als de buurt niets nieuws
     // meer geeft — binnen het budget (uitlevering 2 van het radioplan, zie `modelbudget.dart`).
@@ -25706,7 +25740,7 @@ Future<void> startRadio(BuildContext context, String artist,
                 zaadTitel: zaadTitel,
                 al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
                 weert: steedsGeweigerd(radio.plan),
-                elkeLengte: keuring.elkeLengte,
+                elkeLengte: keuring.elkeLengte, kerst: keuring.kerst,
                 bron: 'model');
             // Langs de sfeervraag met tempo, zoals de startlijst — vóór ze in het plan komen.
             keuring.vraagSfeer(vanModel, onderweg: true, gekozen: true);
@@ -25807,7 +25841,7 @@ Future<void> startRadio(BuildContext context, String artist,
               zaadTitel: zaadTitel,
               al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
               weert: steedsGeweigerd(radio.plan),
-              elkeLengte: keuring.elkeLengte,
+              elkeLengte: keuring.elkeLengte, kerst: keuring.kerst,
               bron: 'lastfm');
           keuring.vraagSfeer(vanLastfm);
           _voegGekeurdBij(radio, sessie, _afstemBeurt, keuring, vanLastfm);
@@ -25863,7 +25897,7 @@ Future<void> startRadio(BuildContext context, String artist,
               zaadTitel: zaadTitel,
               al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
               weert: steedsGeweigerd(radio.plan),
-              elkeLengte: keuring.elkeLengte);
+              elkeLengte: keuring.elkeLengte, kerst: keuring.kerst);
           // Ook wat het model zelf koos, langs de sfeervraag — met het gemeten tempo erbij. Gemeten op 22-10-2026,
           // radio vanaf Petra: de lijst zette er trage ballads tussen (Benny Neyman, Borsato), ondanks de regel;
           // met het tempo erbij weerde de sfeervraag Benny Neyman (94 BPM tegen 142). Zie `tempo.dart`.
@@ -25898,8 +25932,13 @@ class _Radiokeuring {
     required this.stijlboek,
     required this.zaadStijl,
     required this.log,
+    required this.kerst,
     this.voorbeelden = _geenVoorbeelden,
   });
+
+  /// Gaat deze radio over kerst: het zaadnummer, je zin of de verzameling waar hij uit komt? Alleen dan mag er een
+  /// kerstnummer in (Saber, 16-12-2026: "dit wil ik niet horen in de zomer"). Zie kerst.dart.
+  final bool kerst;
 
   /// Wat in radio's als deze wel of niet paste — zie `RadioSfeer.voorbeelden`. Gaat mee in de sfeervraag.
   final List<({String artiest, String titel})> Function(Sfeeroordeel soort) voorbeelden;
@@ -25969,6 +26008,11 @@ class _Radiokeuring {
   /// En eerst de SFEER, als het model die gaf — zie [vraagSfeer]. Zegt het model nee, dan hoeft
   /// Discogs niet gevraagd, en die rij is de krapste.
   Future<bool> keur(Radioplek p, {bool eigen = false}) async {
+    if (!p.zaad && !kerstPast(p.titel, album: p.album, kerst: kerst)) {
+      log.line('radio-keuring "${p.artiest} — ${p.titel}": NEE — een kerstnummer, en dit is geen kerstradio');
+      p.weer = Weerreden.sfeer;
+      return false;
+    }
     if (artiestSleutel(p.artiest) == artiestSleutel(artiest)) return true;
     final sfeer = _sfeer[_k(p.artiest, p.titel)];
     final vanModel = _vanModel.contains(_k(p.artiest, p.titel));
@@ -26375,7 +26419,7 @@ Future<void> stemRadioAf(BuildContext context, Radiosmaak smaak) async {
       zaad: zaad,
       zaadTitel: keuring?.zaadTitel,
       al: blijft,
-      elkeLengte: keuring?.elkeLengte ?? false);
+      elkeLengte: keuring?.elkeLengte ?? false, kerst: keuring?.kerst ?? false);
   // Ook na het afstemmen de nieuwe voorstellen van Deezer op sfeer — zie [_Radiokeuring.vraagSfeer].
   keuring?.vraagSfeer(nieuw);
   final zelf = artiestSleutel(artist);
@@ -26408,7 +26452,7 @@ Future<void> stemRadioAf(BuildContext context, Radiosmaak smaak) async {
             zaadTitel: keuring?.zaadTitel,
             al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
             weert: steedsGeweigerd(radio.plan),
-            elkeLengte: keuring?.elkeLengte ?? false));
+            elkeLengte: keuring?.elkeLengte ?? false, kerst: keuring?.kerst ?? false));
   } catch (_) {/* de Deezer-helft staat er al; dit is een toegift */}
 }
 

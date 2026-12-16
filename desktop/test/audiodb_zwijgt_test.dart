@@ -1,6 +1,6 @@
 /// TheAudioDB die niet antwoordt, mag geen tweede fout geven die niemand opvangt. `then((_) => klaar = true, onError:
-/// …)` maakt een `Future<bool>`, en dan moet onError een bool teruggeven: deed het dat niet, dan gooide de afhandeling
-/// van de fout zelf een fout, buiten elk vangnet (gezien op 15-12-2026 bij het tekenen van Nu speelt).
+/// …)` maakt een Future van een bool, en dan moet onError een bool teruggeven: deed het dat niet, dan gooide de
+/// afhandeling van de fout zelf een fout, buiten elk vangnet (gezien op 15-12-2026 bij het tekenen van Nu speelt).
 library;
 
 import 'dart:async';

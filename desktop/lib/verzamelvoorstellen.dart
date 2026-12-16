@@ -15,6 +15,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'kerst.dart';
 import 'verzamelvraag.dart';
 
 /// Een nummer uit je bibliotheek zoals de voorstellen het zien. [single]: een los nummer, geen deel van een album — alleen
@@ -225,10 +226,14 @@ List<VraagArtiest> vraagArtiesten(List<BibNummer> nummers, List<String> Function
   final voorstellen = <VerzamelAiVoorstel>[];
   for (final (i, v) in antwoord.verzamelingen.indexed) {
     final lijst = <VoorgesteldNummer>[];
+    // Het model noemt artiesten, en ziet maar [kTitelsPerArtiest] titels van elk: zo kwam "Holly Jolly Christmas" van
+    // Bublé in "Vocal jazz". Kerst hoort alleen in een kerstverzameling (kerst.dart).
+    final kerst = isKerstVerzameling(v.naam);
     for (final a in v.artiesten) {
       final niet = {for (final x in a.nietDeze) t(x)};
       for (final n in per[vraagSleutel(a.artiest)] ?? const <BibNummer>[]) {
         if (niet.contains(t(n.titel))) continue;
+        if (!kerst && isKerstnummer(n.titel, genre: n.genre)) continue;
         lijst.add(VoorgesteldNummer(
             id: n.id, artiest: n.artiest, titel: n.titel, twijfel: a.twijfel, opmerking: a.opmerking));
       }
