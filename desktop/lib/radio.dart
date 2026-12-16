@@ -907,6 +907,11 @@ class RadioBesturing extends ChangeNotifier {
           if (!(gehouden?.call(g.pad) ?? false)) g,
       ];
 
+  /// Staat dit bestand nog in de notitie van een radio — de lopende, of die op je beslissing wacht? Ook wat je al
+  /// hield: de notitie zoekt het op zijn pad, dus het verhuist pas als het overzicht klaar is (kerstwacht.dart).
+  bool inNotitie(String pad) =>
+      [...?_lopend?.gehaald, ...?openstaand?.gehaald].any((g) => g.pad == pad);
+
   /// Hield je dit bestand al (👍 of favoriet)? Ingehangen vanuit main.dart. Strenger dan [houdt]: een nummer dat de
   /// bibliotheek hier (nog) niet kent, is níet gehouden — op een toestel staat een verse landing er pas na even.
   bool Function(String pad)? gehouden;

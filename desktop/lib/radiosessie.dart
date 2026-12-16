@@ -16,6 +16,7 @@
 ///    radio is een manier om muziek te PROBEREN, en wat je niet hebt aangewezen heb je niet gekozen.
 library;
 
+import 'kerst.dart';
 import 'oordelen.dart';
 
 /// Eén nummer dat deze radio heeft opgehaald.
@@ -88,9 +89,13 @@ class RadioSessie {
   final Map<String, String> doelen;
 
   /// Waar [g] naartoe gaat als je het houdt: een verzameling, of null voor je gewone bibliotheek.
+  ///
+  /// Een kerstnummer altijd naar je kerstverzameling (kerst.dart), ook uit een radio voor "Vocal jazz" — behalve als je
+  /// bij Houden zelf iets koos.
   String? doelVan(Gehaald g) {
     final d = doelen[g.pad];
     if (d != null) return d.isEmpty ? null : d;
+    if (!isKerstVerzameling(verzameling) && isKerstnummer(g.titel)) return kerstBestemming();
     return verzameling;
   }
 

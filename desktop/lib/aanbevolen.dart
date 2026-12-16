@@ -24,6 +24,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'kerst.dart' show isKerstnummer;
 import 'nieuwe_releases.dart' show EigenArtiest, relevantie;
 import 'organize.dart' show artistKey, versionMarkers;
 import 'recommend.dart' show RecTrack;
@@ -113,7 +114,7 @@ bool goedOmTeOntdekken(RecTrack t, {DateTime? nu}) {
   if (_geenNummer.hasMatch(t.title)) return false;
   final d = nu ?? DateTime.now();
   final kerst = (d.month == 11 && d.day >= 15) || d.month == 12;
-  if (!kerst && _kerst.hasMatch(t.title)) return false;
+  if (!kerst && isKerstnummer(t.title, album: t.album)) return false;
   return t.seconds == 0 || t.seconds >= 90;
 }
 
@@ -123,7 +124,6 @@ final _versieTussenHaakjes = RegExp(
     r'karaoke|cover|tribute|sped|slowed|reverb|nightcore|from the|soundtrack)\b',
     caseSensitive: false);
 final _geenNummer = RegExp(r'^\s*(intro|outro|interlude|skit)\b', caseSensitive: false);
-final _kerst = RegExp(r'\b(christmas|xmas|kerst\w*|noël|noel)\b', caseSensitive: false);
 
 /// De nummers: per kandidaat (in volgorde van score) zijn bekendste geschikte nummers, hoogstens
 /// [perArtiest], om de beurt — eerst één van elke kandidaat, dan een tweede — tot [max].

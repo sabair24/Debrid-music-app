@@ -140,6 +140,31 @@ void main() {
     await uitlopen(tester);
   });
 
+  testWidgets('een kerstnummer uit een radio voor Vocal jazz gaat naar Kerstmuziek, en het scherm zegt dat vooraf',
+      (tester) async {
+    // Saber, 16-12-2026: "Ja als het kerst is altijd naar kerst ongeacht, wat dit wil ik niet horen in de zomer haha".
+    final buble = File('${map.path}${Platform.pathSeparator}Michael Bublé - Feeling Good.flac')..writeAsBytesSync([1]);
+    sessie = RadioSessie(naam: 'Michael Bublé', begonnenMs: 0, verzameling: 'Vocal jazz', gehaald: [
+      Gehaald(pad: buble.path, artiest: 'Michael Bublé', titel: 'Feeling Good', id: 'buble', bytes: 1),
+      Gehaald(pad: andy.path, artiest: 'Andy Williams', titel: 'Happy Holidays', id: 'andy', bytes: 1),
+      Gehaald(pad: slade.path, artiest: 'Slade', titel: 'Coz I Luv You', id: 'slade', bytes: 1),
+    ]);
+    radio.openstaand = sessie;
+    expect(radio.inNotitie(andy.path), isTrue, reason: 'de kerstwachter blijft eraf tot je beslist hebt');
+    await open(tester, {'andy': 'up', 'buble': 'up'});
+    expect(find.textContaining('Kerstmuziek'), findsOneWidget);
+    await tester.tap(find.text('Toch houden'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Afsluiten'));
+    await tester.pumpAndSettle();
+    expect({for (final v in lib.verhuisd) v.naam: v.paden}, {
+      'Vocal jazz': unorderedEquals([buble.path, slade.path]),
+      'Kerstmuziek': [andy.path],
+    });
+    expect(radio.inNotitie(andy.path), isFalse);
+    await uitlopen(tester);
+  });
+
   testWidgets('"Later beslissen" verhuist niets en laat het overzicht staan', (tester) async {
     await open(tester, {'andy': 'up'});
     await tester.tap(find.text('Later beslissen'));
