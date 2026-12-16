@@ -35,6 +35,16 @@ void main() {
       expect(staatNogInEenRij('', [(rij: [''], index: 0)]), isFalse, reason: 'een nummer zonder id is geen treffer');
       expect(staatNogInEenRij('a', [(rij: ['a'], index: -1)]), isTrue, reason: 'nog niets gespeeld: alles komt nog');
     });
+
+    test('met vooruit alleen wat speelt en zo komt: een geschudde bibliotheek houdt niet alles vast', () {
+      final rijen = [(rij: [for (var i = 0; i < 2041; i++) 'n$i'], index: 34)];
+      expect(staatNogInEenRij('n1856', rijen), isTrue);
+      expect(staatNogInEenRij('n1856', rijen, vooruit: 10), isFalse);
+      expect(staatNogInEenRij('n34', rijen, vooruit: 10), isTrue, reason: 'speelt nu');
+      expect(staatNogInEenRij('n44', rijen, vooruit: 10), isTrue);
+      expect(staatNogInEenRij('n45', rijen, vooruit: 10), isFalse);
+      expect(staatNogInEenRij('b', [(rij: ['a', 'b'], index: -1)], vooruit: 10), isTrue, reason: 'een korte rij');
+    });
   });
 
   group('de bibliotheek', () {
@@ -62,7 +72,7 @@ void main() {
     test('DE KERN: wat nog in een rij staat blijft staan, de rest gaat naar de prullenbak', () async {
       final louis = File('${wortel.path}${Platform.pathSeparator}Can Anyone Explain.flac')..writeAsStringSync('x');
       final chet = File('${wortel.path}${Platform.pathSeparator}Time After Time.flac')..writeAsStringSync('x');
-      final lib = bibliotheek([louis, chet])..inEenRij = (p) => p == louis.path;
+      final lib = bibliotheek([louis, chet])..inEenRij = (p, {vooruit}) => p == louis.path;
       final weg = await lib.removeTracks([louis.path, chet.path],
           fromDisk: true, naarPrullenbak: true, behoudInEenRij: true);
       expect(weg, 1);
@@ -73,7 +83,7 @@ void main() {
 
     test('zonder de vraag (gewoon verwijderen) gaat alles weg, ook wat in een rij staat', () async {
       final a = File('${wortel.path}${Platform.pathSeparator}a.flac')..writeAsStringSync('x');
-      final lib = bibliotheek([a])..inEenRij = (_) => true;
+      final lib = bibliotheek([a])..inEenRij = (_, {vooruit}) => true;
       expect(await lib.removeTracks([a.path], fromDisk: true, naarPrullenbak: true), 1);
       expect(a.existsSync(), isFalse, reason: 'wie zelf verwijdert, bedoelt het');
     });
@@ -92,7 +102,7 @@ void main() {
 
     test('de pc kijkt naar zijn eigen rij én naar de rij die elk toestel het afgelopen uur meldde', () {
       final m = _bron('lib/main.dart');
-      final haak = m.substring(m.indexOf('  library.inEenRij = (pad) {'));
+      final haak = m.substring(m.indexOf('  library.inEenRij = (pad, {vooruit}) {'));
       final tot = haak.substring(0, haak.indexOf('  };'));
       expect(tot, contains('? radioMelding(player.radioQueue, player.radioIndex)'), reason: 'bij een radio: de radiorij');
       expect(tot, contains('for (final s in sharing.state.perToestel.values)'));

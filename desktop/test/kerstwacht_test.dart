@@ -198,13 +198,21 @@ void main() {
     expect(nieuw.existsSync(), isTrue);
     expect(oud.existsSync(), isFalse);
     expect(trackIdFor(nieuw.path, wortel), trackIdFor(oud.path, wortel));
+    // Een rij van vóór de verhuizing kent het oude pad nog, ook na een herstart (resume_queue.json).
+    final rev = lib.metaRev;
+    expect(lib.trackByPath(oud.path)?.path, nieuw.path);
+    await lib.naarVerzameling([nieuw.path], null);
+    expect(lib.metaRev, greaterThan(rev), reason: 'anders slaat de speler zijn ronde over');
+    expect(lib.trackByPath(nieuw.path)?.path, oud.path, reason: 'en terug');
+    expect(lib.trackByPath(oud.path.replaceAll('Last', 'First')), isNull);
   });
 
   test('aangesloten op de pc: niet onder een radio, een rij of een proef vandaan', () {
     final m = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     final stuk = m.substring(m.indexOf('      Kerstwacht(\n'), m.indexOf("log: downloads.logRegel,\n      ).start();"));
     expect(stuk, contains('radio.inNotitie(t.path)'));
-    expect(stuk, contains('library.inEenRij?.call(t.path)'));
+    expect(stuk, contains('library.inEenRij?.call(t.path, vooruit: kKerstVooruit)'));
+    expect(m, contains('    ], vooruit: vooruit);'));
     expect(stuk, contains('radioOpProefIds.contains(library.gedeeldId(t.path))'));
     expect(stuk, contains('await verzamelingen.maak(naam);'));
     final voor = m.substring(0, m.indexOf('      Kerstwacht(\n'));
