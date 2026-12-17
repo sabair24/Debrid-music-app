@@ -448,18 +448,36 @@ class CatalogService {
     final data = (j?['data'] as List?) ?? const [];
     final seen = <String>{};
     return data
-        .map((t) => CatalogTrackHit(
-              (t['title'] ?? '') as String,
-              (t['artist']?['name'] ?? '') as String,
-              (t['album']?['cover_medium'] ?? t['album']?['cover']) as String?,
-              album: t['album']?['title'] as String?,
-              seconden: (t['duration'] as num?)?.toInt(),
-              artistId: (t['artist']?['id'] as num?)?.toInt(),
-              artistPicture: (t['artist']?['picture_big'] ?? t['artist']?['picture_medium']) as String?,
-              preview: t['preview'] is String && (t['preview'] as String).startsWith('http') ? t['preview'] as String : null,
-            ))
+        .map(_treffer)
         .where((h) => h.title.isNotEmpty && seen.add('${h.artist.toLowerCase()}|${h.title.toLowerCase()}'))
         .toList();
+  }
+
+  CatalogTrackHit _treffer(dynamic t) => CatalogTrackHit(
+        (t['title'] ?? '') as String,
+        (t['artist']?['name'] ?? '') as String,
+        (t['album']?['cover_medium'] ?? t['album']?['cover']) as String?,
+        album: t['album']?['title'] as String?,
+        seconden: (t['duration'] as num?)?.toInt(),
+        artistId: (t['artist']?['id'] as num?)?.toInt(),
+        artistPicture: (t['artist']?['picture_big'] ?? t['artist']?['picture_medium']) as String?,
+        preview: t['preview'] is String && (t['preview'] as String).startsWith('http') ? t['preview'] as String : null,
+      );
+
+  /// Alles wat Deezer op [q] geeft, met dubbels en bekendheid erbij — voor de versies van een nummer
+  /// (nummer_versies.dart).
+  ///
+  /// [searchTracks] houdt van elke naam er één: goed voor een zoeklijst, maar "Alane" van Wes staat er acht keer onder
+  /// dezelfde naam, telkens een andere mix. Null als Deezer niet antwoordde. De losse vraag en niet `artist:"…"
+  /// track:"…"`: die gaf op 16-12-2026 bij Wes, Faithless, Cher en Madonna niets terug.
+  Future<List<({CatalogTrackHit hit, int rang})>?> zoekVersies(String q, {int limit = 100}) async {
+    final j = await _get('$_base/search?q=${Uri.encodeComponent(q)}&limit=$limit');
+    final data = j?['data'];
+    if (data is! List) return null;
+    return [
+      for (final t in data)
+        if (t is Map && '${t['title'] ?? ''}'.isNotEmpty) (hit: _treffer(t), rang: (t['rank'] as num?)?.toInt() ?? 0)
+    ];
   }
 
   /// Everyone credited on a track, main artist first.

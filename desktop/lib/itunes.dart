@@ -83,7 +83,8 @@ class ItunesZoeker {
   }
 
   /// De liedjes voor [vraag], of null als Apple niet (bruikbaar) antwoordde.
-  Future<List<RecTrack>?> zoek(String vraag) async {
+  /// [aantal]: hoogstens 200; voor de versies van een nummer zijn het er honderd (nummer_versies.dart).
+  Future<List<RecTrack>?> zoek(String vraag, {int aantal = 15}) async {
     final klaar = Completer<void>();
     final vorige = _beurt;
     _beurt = klaar.future;
@@ -101,7 +102,7 @@ class ItunesZoeker {
       final u = Uri.https('itunes.apple.com', '/search', {
         'term': vraag,
         'entity': 'song',
-        'limit': '15',
+        'limit': '$aantal',
         'country': land,
       });
       final r = await (_client ?? http.Client()).get(u).timeout(const Duration(seconds: 10));

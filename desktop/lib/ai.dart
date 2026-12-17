@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 
 import 'aanbevelingplan.dart';
 import 'ontdekvraag.dart';
+import 'opdracht.dart';
 import 'radiobuurt.dart';
 import 'radiolijst.dart';
 import 'radiosmaak.dart';
@@ -150,6 +151,17 @@ class AiService {
   final http.Client _http;
 
   bool get beschikbaar => sleutelVan().trim().isNotEmpty;
+
+  /// Eén zin als opdracht, het ruwe antwoord van het goedkope model — voor `leesOpdracht` (opdracht.dart). Een toestel
+  /// krijgt het zo door van de pc, en leest het zelf.
+  Future<Object?> vraagOpdracht(String zin) async {
+    final sleutel = sleutelVan().trim();
+    if (sleutel.isEmpty) throw const AiFout('Vul eerst je Anthropic-sleutel in bij Instellingen.');
+    if (zin.trim().isEmpty) throw const AiFout('Typ eerst wat je wil.');
+    final uit = jsonUitAntwoord(await _verstuur(opdrachtBody(zin), sleutel, werkruimteVan().trim()));
+    if (uit == null) throw const AiFout('Ik kon het antwoord niet lezen. Probeer het nog eens.');
+    return uit;
+  }
 
   /// Een beschrijving in het Nederlands. Gooit [AiFout] met een leesbare reden; zie [vertaalBody].
   Future<String> vertaalNaarNederlands(String tekst) async {
