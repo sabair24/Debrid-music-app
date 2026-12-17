@@ -375,33 +375,23 @@ void main() {
       final radio = File('lib/radio.dart').readAsStringSync();
       expect(radio, contains('losVanDeRadio: los,'));
       final m = File('lib/main.dart').readAsStringSync();
-      expect(m, contains('.haal(plek, vroeg: vroeg, zoekBeter: true, los: true)'));
+      expect(m, contains('.haal(plek, vroeg: vroeg, zoekBeter: true, los: true, bijStop: bijStop)'));
       final rh = File('lib/lan/radiohaler.dart').readAsStringSync();
       expect(rh, contains("if (h.stand != 'onderweg' || h.los) continue;"));
-      expect(rh, contains('losVanDeRadio: luistertMee'));
+      expect(rh, contains('final tik = luistertMee || zoekBeter;'));
+      expect(rh, contains('losVanDeRadio: tik'));
     });
 
-    test('ging de groei nooit open, dan neemt de volgende ronde over, en speelt het gelande nummer', () {
+    // Wat een tik doet, staat in tik_speelt_test.dart (het echte [NieuwSpeler.speelNummer]). Hier alleen waar "open" op
+    // let, en dat een stroom via de pc zijn groei bij de speler aanmeldt voordat hij speelt.
+    test('een stroom telt pas als open met een duur, niet op playing; en de speler kent de groei van de pc eerst', () {
       final m = File('lib/main.dart').readAsStringSync();
-      final s = m.substring(m.indexOf('  Future<bool> speelNummer(BuildContext context,'));
-      expect(s, contains('if (klinkt && opende(elders?.pad)) return;'),
-          reason: 'niet op playing: dat blijft na een mislukte opening waar');
-      expect(s, contains('bool opende(String? adres) => adres != null && speler.current?.path == adres && speler.duration > Duration.zero;'));
-      final landen = s.substring(s.indexOf('final klinkendAdres = vroeg?.adres ?? elders?.pad;'));
-      expect(landen, contains('if (klinkendAdres != null && klinkt && opende(klinkendAdres)) {'));
-      expect(landen.indexOf('speler.playQueue([t, ...daarna], 0);'), lessThan(landen.indexOf('} else if (magNog()) {')),
-          reason: 'nooit geopend: het gelande nummer spelen, niet stil een regel vervangen');
-    });
-
-    test('▶ op een toestel: laten klinken zodra de pc het meldt, en na het landen je eigen nummer', () {
-      final m = File('lib/main.dart').readAsStringSync();
-      final s = m.substring(m.indexOf('  Future<bool> speelNummer(BuildContext context,'));
-      expect(s, contains('? await bron.haal(plek, zoekBeter: true, klinkt: vervangt ? klinktOpPc : null)'),
-          reason: 'hierna of achteraan: op de achtergrond, niet al laten klinken');
-      expect(s, contains('speler.groeitElders(g.pad, g);'));
-      expect(s, contains("speler.playUrl(g.pad, title: titel, artist: artiest, album: album ?? '');"));
-      expect(s, contains('elders?.geborgen = t.path;'));
-      expect(s, contains('speler.wordtLokaal(klinkendAdres, t);'));
+      final s = m.substring(m.indexOf('  Future<bool?> speelNummer(BuildContext context,'));
+      expect(s, contains('bool opende() => staatEr() && speler.duration > Duration.zero;'),
+          reason: 'playing blijft na een mislukte opening waar');
+      final meld = s.substring(s.indexOf('        void klinktOpPc(String groeiId) {'));
+      expect(meld.indexOf('speler.groeitElders(g.pad, g);'), lessThan(meld.indexOf('laatKlinken(g.pad);')));
+      expect(s, contains('elders?.geborgen = t?.path;'));
     });
 
     test('de doorgever laat /groei/ door, zonder hem tegen het eerste antwoord te houden', () {

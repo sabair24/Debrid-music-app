@@ -408,7 +408,8 @@ void main() {
   group('aangesloten', () {
     test('"Manuele radio" naast elke radio in de menu\'s, en altijd op dit toestel', () {
       final m = _bron('lib/main.dart');
-      expect("MenuRegel(Icons.radio_outlined, 'Manuele radio',".allMatches(m).length, 8);
+      expect("MenuRegel(Icons.radio_outlined, 'Manuele radio',".allMatches(m).length, 9,
+          reason: 'sinds 17-12-2026 ook bij lang drukken in de zoekbalk');
       expect(m, contains('final afstand = hier || manueel ? null : _misschien<GekozenZone>(context)?.opAfstand;'));
       expect(m, contains('      manueel: manueel,\n      verzameling: verz,\n      bijStart: (s) {'));
     });

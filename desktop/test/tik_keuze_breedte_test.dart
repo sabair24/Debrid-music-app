@@ -4,6 +4,7 @@
 import 'dart:io';
 
 import 'package:debridmusic/main.dart';
+import 'package:debridmusic/onderweg.dart' show TikKeuze;
 import 'package:debridmusic/settings.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -74,6 +74,9 @@ import 'radiostijl.dart'
         sfeerBeslistFamilie;
 import 'radiovoorraad.dart' show Haalstand, RadioKeuringLater, RadioLaterOpnieuw, Weerreden;
 import 'radioplan.dart';
+import 'album_haal.dart';
+import 'onderweg.dart';
+import 'ui/onderweg_strook.dart';
 import 'oordelen.dart';
 import 'prullenbak.dart' show heeftPrullenbak, naarPrullenbak;
 import 'radiosessie.dart';
@@ -4481,6 +4484,9 @@ Color balkOpGlas(int? was) =>
 /// zoals het is op pc en gsm").
 Color balkOpTvLicht(int? was) => Color.alphaBlend(balkKleur(was).withValues(alpha: kGlasDekking), kAchtergrond);
 
+@visibleForTesting
+Onderweg get onderwegVanDeApp => _StartCache.nieuwSpeler.onderweg;
+
 /// De pagina's met de glazen balken eroverheen, of gewoon de pagina's.
 ///
 /// De pagina's krijgen de hoogte van de balken als extra `MediaQuery.padding.bottom`, en dat al
@@ -4494,9 +4500,17 @@ Widget metGlasBalken(BuildContext context,
   return Stack(
     children: [
       Positioned.fill(
-        child: MediaQuery(
-          data: mq.copyWith(padding: mq.padding.copyWith(bottom: mq.padding.bottom + hoogte)),
+        // Komt er een aangetikt nummer aan, dan staat er een strook boven de speler ([OnderwegStrook]).
+        child: ListenableBuilder(
+          listenable: _StartCache.nieuwSpeler.onderweg,
           child: pagina,
+          builder: (_, kind) {
+            final strook = _StartCache.nieuwSpeler.onderweg.wachtend.isEmpty ? 0.0 : strookHoogte;
+            return MediaQuery(
+              data: mq.copyWith(padding: mq.padding.copyWith(bottom: mq.padding.bottom + hoogte + strook)),
+              child: kind!,
+            );
+          },
         ),
       ),
       Positioned(left: 0, right: 0, bottom: 0, child: balken),
@@ -5220,6 +5234,11 @@ class _HomeShellState extends State<HomeShell> {
           kiesSuggestie(context, s, van, beeld);
         },
         opZoek: _zoekOnlineMet,
+        knop: suggestieKnop,
+        opLang: (s, bij) {
+          _bibStuur.sluit();
+          toonSuggestieMenu(context, s, bij: bij);
+        },
         zoekTekst: (t) => 'Zoek online op “$t”',
         opRecent: (t) {
           _searchCtl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
@@ -5357,6 +5376,13 @@ class _HomeShellState extends State<HomeShell> {
             opZoek: (t) {
               zoekRecent.voegToe(t);
               Navigator.pop(ctx, t.trim());
+            },
+            // De dialoog blijft open na ⬇: je kan er nog een halen.
+            knop: (_, s) => suggestieKnop(context, s),
+            opLang: (s, _) {
+              zoekRecent.voegToe(ctl.text);
+              Navigator.pop(ctx);
+              toonSuggestieMenu(context, s);
             },
             zoekTekst: (t) => 'Zoek in je bibliotheek op “$t”',
             opRecent: (t) => ctl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length)),
@@ -13489,8 +13515,29 @@ class PlayerBar extends StatelessWidget {
     return _bouw(context);
   }
 
+  /// De balk, met erboven de strook van een aangetikt nummer dat nog binnenkomt. Die hoort bij elke vorm van de balk:
+  /// gsm, pc, iPad en tv.
   Widget _bouw(BuildContext context) {
     final x = _Transport(context);
+    final was = x.player.wasKleur;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      OnderwegStrook(
+        onderweg: _StartCache.nieuwSpeler.onderweg,
+        kleur: opGlas
+            ? balkOpGlas(was)
+            : isTv && Thema.licht
+                ? balkOpTvLicht(was)
+                : balkKleur(was),
+        rand: isCompact(context)
+            ? const EdgeInsets.only(left: 12, right: 4)
+            : EdgeInsets.only(left: 18 + tvOverscan.left, right: 12 + tvOverscan.right),
+        hoes: (n, maat) => _netCover(n.hoesUrl, size: maat, radius: 5),
+      ),
+      _balk(context, x),
+    ]);
+  }
+
+  Widget _balk(BuildContext context, _Transport x) {
     final p = x.player;
     final t = x.track;
     // Under the home indicator on an iPad: the bar's colour runs to the bottom edge, its contents
@@ -15791,9 +15838,6 @@ bool get _menuOpHouden => isTv || _isTouch;
 ///
 /// [bij] is waar de muis stond bij een rechtsklik; zonder muispositie hangt het menu aan het
 /// aangewezen ding zelf.
-/// Wat een tik op een nummer doet als er al een wachtrij is — zie [speelGetikt] en [AppSettings.tikKeuze].
-enum TikKeuze { vragen, vervang, nu, hierna, achteraan }
-
 TikKeuze tikKeuzeUit(String naam) =>
     TikKeuze.values.firstWhere((k) => k.name == naam, orElse: () => TikKeuze.vragen);
 
@@ -15937,29 +15981,37 @@ Future<void> speelGetikt(BuildContext context, List<Track> lijst, int index, {Ui
 }
 
 /// Een tik (of ▶) op een nummer dat je nog niet hebt — een nieuwe release, "Bekend, nog niet van jou", een
-/// zoektreffer. Hetzelfde menu als [speelGetikt], en het halen loopt op de achtergrond: bij hierna,
-/// achteraan of nu-met-de-rest speelt wat er speelt gewoon door, en het nummer gaat de rij in zodra het
-/// er is ([NieuwSpeler.speelNummer]).
+/// zoektreffer. Hetzelfde menu als [speelGetikt], en in dezelfde zone; wat er speelt gaat door tot het nummer kan
+/// klinken ([NieuwSpeler.speelNummer]).
 ///
 /// **Waarom (Saber, 22-10-2026).** *"liedjes die ik nog niet heb, wil ik ook kunnen klikken en als volgende
 /// spelen kiezen … en dan kan het liedje als downloaden op de achtergrond … of als ik zeg nu spelen maar de
-/// wachtrij laten staan."* Altijd op dit toestel, zoals ▶ dat al deed: het halen hoort bij deze speler.
+/// wachtrij laten staan."*
+///
+/// [keuze]: al bekend, dus geen menu — een tik in de zoekbalk is altijd "nu, met de rest erachter" (Saber, 17-12-2026:
+/// "Meteen spelen"), en lang drukken geeft er het menu.
 Future<void> speelGetiktNieuw(BuildContext context,
-    {required String artiest, required String titel, int? seconden, String? sleutelVan, String? album, String? hoes}) async {
-  final speler = context.read<PlayerStore>();
+    {required String artiest,
+    required String titel,
+    int? seconden,
+    String? sleutelVan,
+    String? album,
+    String? hoes,
+    TikKeuze? keuze}) async {
   final instellingen = context.read<AppSettings>();
-  var keuze = TikKeuze.vervang;
+  final rij = _TikDoel(context).rijNu;
+  var k = keuze ?? TikKeuze.vervang;
   var gevraagd = false;
-  if (tikVraagtIets(speelt: speler.current != null, radio: speler.radioMode, lengte: speler.queueTracks.length)) {
-    keuze = tikKeuzeUit(instellingen.tikKeuze);
-    gevraagd = keuze == TikKeuze.vragen;
+  if (keuze == null && tikVraagtIets(speelt: rij.speelt, radio: rij.radio, lengte: rij.lengte)) {
+    k = tikKeuzeUit(instellingen.tikKeuze);
+    gevraagd = k == TikKeuze.vragen;
     if (gevraagd) {
       final gekozen = await _kiesTikKeuze(context, titel: titel, artiest: artiest);
       if (gekozen == null || !context.mounted) return; // weggetikt: niets
-      keuze = gekozen;
+      k = gekozen;
     }
   }
-  final k = keuze;
+  final vast = k;
   await _StartCache.nieuwSpeler.speelNummer(context,
       artiest: artiest,
       titel: titel,
@@ -15967,8 +16019,83 @@ Future<void> speelGetiktNieuw(BuildContext context,
       sleutelVan: sleutelVan,
       album: album,
       hoesUrl: hoes,
-      keuze: k,
-      altijdZo: gevraagd ? () => _altijdZo(instellingen, k) : null);
+      keuze: vast,
+      altijdZo: gevraagd ? () => _altijdZo(instellingen, vast) : null);
+}
+
+/// Waar een aangetikt nummer gaat klinken: in de zone die gekozen was toen je tikte, of op dit toestel (Saber,
+/// 17-12-2026: "In de gekozen zone"). Kies je intussen een andere zone, dan blijft dit waar het is.
+class _TikDoel {
+  _TikDoel(BuildContext context)
+      : speler = context.read<PlayerStore>(),
+        _gekozen = _misschien<GekozenZone>(context) {
+    // Zonder pc op dit toestel: een zone bereik je alleen via de pc.
+    final zonderPc =
+        pcWeg(context.read<LibraryStore>(), verbinding: _misschien<ClientSession>(context)?.verbinding);
+    zoneId = zonderPc ? null : _gekozen?.opAfstand?.zoneId;
+  }
+
+  final PlayerStore speler;
+  final GekozenZone? _gekozen;
+
+  /// De zone op afstand, of null: dit toestel.
+  late final String? zoneId;
+  ZoneSpeler? _eigen;
+
+  bool get hier => zoneId == null;
+
+  ZoneSpeler? get _zone {
+    final id = zoneId, g = _gekozen;
+    if (id == null || g == null) return null;
+    final nu = g.opAfstand;
+    if (nu != null && nu.zoneId == id) return nu;
+    return _eigen ??= g.maak(id);
+  }
+
+  Rijbediening get rij => _zone ?? speler;
+
+  /// De naam van de zone, of null op dit toestel.
+  String? get naam => _zone?.zone?.naam;
+
+  /// Wat er nu in de rij staat, voor de vraag bij een tik ([tikVraagtIets]).
+  ({bool speelt, bool radio, int lengte}) get rijNu {
+    final z = _zone;
+    return z != null
+        ? (speelt: z.current != null, radio: z.radioMode, lengte: z.zone?.lengte ?? 0)
+        : (speelt: speler.current != null, radio: speler.radioMode, lengte: speler.queueTracks.length);
+  }
+
+  Speelstand stand() {
+    final z = _zone;
+    final Speelbron b = z ?? speler;
+    return (
+      speelt: b.speeltErgens,
+      uitgespeeld: z == null && speler.radioMode
+          ? speler.radioDroog
+          : rijUitgespeeld(
+              heeftNummer: b.current != null,
+              speelt: b.speeltErgens,
+              heeftVolgend: b.hasNext,
+              plek: b.positieErgens,
+              duur: b.duurErgens),
+      keuzes: z != null ? _gekozen!.lijst.keuzesIn(z.zoneId) : speler.keuzes,
+    );
+  }
+
+  /// Mag het hier al klinken terwijl het nog binnenkomt? Een zone, een speaker en een groep krijgen hun muziek van de
+  /// pc, en die kan alleen een heel bestand geven.
+  bool get magVroeg {
+    if (!hier || speler.naarSpeaker) return false;
+    final l = _gekozen?.lijst;
+    return l == null || !l.zones.any((z) => z.groep.contains(l.hier));
+  }
+
+  void klaar() {
+    final e = _eigen;
+    _eigen = null;
+    // Even wachten: de opdracht is misschien nog onderweg.
+    if (e != null) Timer(const Duration(seconds: 3), e.dispose);
+  }
 }
 
 /// De vaste keuze voor een tik op een nummer, in Instellingen — zie [speelGetikt].
@@ -25917,8 +26044,143 @@ Widget suggestieBeeld(BuildContext context, Suggestie s, double maat) {
   return _netCover(s.beeldUrl, size: maat, radius: 7, circle: rond);
 }
 
+/// De platen die je met ⬇ in de zoekbalk haalt. Loopt door als de lijst dicht is.
+final albumHalen = AlbumHalen();
+
+/// De knop rechts bij een suggestie (Saber, 17-12-2026): ⬇ haalt zonder te spelen, met een ring zolang het binnenkomt
+/// en een vinkje als het er is. Bij een artiest een pijltje.
+Widget suggestieKnop(BuildContext context, Suggestie s) {
+  if (s.soort == SuggestieSoort.artiest) return SuggestieKnop.open(tv: isTv);
+  if (s.eigen) return SuggestieKnop(stand: HaalStand.klaar, tv: isTv);
+  final dm = context.read<DownloadManager>();
+  final lib = context.read<LibraryStore>();
+  final speler = _StartCache.nieuwSpeler;
+  return ListenableBuilder(
+    listenable: Listenable.merge([dm, lib, speler, speler.onderweg, albumHalen]),
+    builder: (_, __) {
+      if (s.onlineAlbum case final h?) {
+        final staat = albumHalen.staat(h.album.id, (sleutel) {
+          final j = dm.jobByKey(sleutel);
+          return (status: j?.status, deel: j?.progress ?? 0);
+        });
+        return SuggestieKnop(
+            stand: staat.stand,
+            deel: staat.deel,
+            tv: isTv,
+            opHaal: () => unawaited(_haalSuggestieAlbum(context, h)),
+            opStop: () => albumHalen.stop(h.album.id));
+      }
+      final t = s.onlineNummer;
+      if (t == null) return SuggestieKnop.open(tv: isTv);
+      final sleutel = zoekSleutelVoor(t.artist, t.title);
+      final job = dm.jobByKey(sleutel);
+      final stand = lib.ownedTrack(t.artist, t.title) != null ? HaalStand.klaar : haalStandVan(job?.status);
+      // Al aangetikt om te luisteren: hetzelfde nummer komt al binnen. Stoppen doe je in de strook.
+      if (stand != HaalStand.klaar && stand != HaalStand.bezig && speler.bezigMet(t.artist, t.title)) {
+        return SuggestieKnop(stand: HaalStand.bezig, deel: speler.deelVan(t.artist, t.title), tv: isTv);
+      }
+      return SuggestieKnop(
+          stand: stand,
+          deel: job?.progress,
+          tv: isTv,
+          opHaal: () => unawaited(haalTrefferBesteBron(context, t, sleutel: sleutel)),
+          opStop: job == null ? null : () => dm.cancelJob(job));
+    },
+  );
+}
+
+/// ⬇ bij een album: meteen alles wat je nog niet hebt, met Stop erbij.
+Future<void> _haalSuggestieAlbum(BuildContext context, CatalogAlbumHit h) async {
+  if (!context.read<SoulseekService>().available) {
+    _srcToast(context, 'Stel je Soulseek-login in (Instellingen).');
+    return;
+  }
+  final diensten = _opdrachtDiensten(context);
+  final melding = ScaffoldMessenger.maybeOf(context);
+  melding
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+        content: Text('“${h.album.title}” wordt gehaald'),
+        duration: kMeldingMetKnop,
+        persist: false,
+        action: SnackBarAction(label: 'Stop', onPressed: () => albumHalen.stop(h.album.id))));
+  final uit = await albumHalen.haal(h, diensten);
+  final zin = switch (uit) {
+    RegelStand.alInHuis => 'Alles van “${h.album.title}” heb je al.',
+    RegelStand.geenNet => 'Kon de nummers van “${h.album.title}” niet ophalen — probeer het zo nog eens.',
+    _ => null,
+  };
+  if (zin == null) return;
+  melding
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(zin)));
+}
+
+/// Het menu van een suggestie: lang drukken, rechts klikken, of OK vasthouden op de Shield. Wat je al hebt krijgt zijn
+/// gewone menu; een nummer dat je nog niet hebt de vier keuzes van een tik en "Alleen downloaden".
+void toonSuggestieMenu(BuildContext context, Suggestie s, {Offset? bij}) {
+  FocusManager.instance.primaryFocus?.unfocus();
+  List<MenuRegel> radio(String artiest, {String? titel, int? seconden}) => [
+        MenuRegel(Icons.radio_rounded, titel == null ? 'Radio van deze artiest' : 'Radio vanaf hier',
+            () => startRadio(context, artiest, titel: titel, seconden: seconden)),
+        MenuRegel(Icons.radio_outlined, 'Manuele radio',
+            () => startRadio(context, artiest, titel: titel, seconden: seconden, manueel: true)),
+      ];
+  final track = s.track, album = s.album, plaat = s.onlineAlbum, t = s.onlineNummer;
+  final ItemMenu? menu;
+  switch (s.soort) {
+    case SuggestieSoort.artiest:
+      menu = ItemMenu(titel: s.titel, ondertitel: s.onder, blokken: [
+        [
+          MenuRegel(Icons.person_rounded, 'Artiest openen',
+              () => kiesSuggestie(context, s, null, const SizedBox.shrink())),
+          ...radio(s.titel),
+        ],
+      ]);
+    case SuggestieSoort.album when s.eigen && album != null:
+      menu = _albumMenu(context, album);
+    case SuggestieSoort.album when plaat != null:
+      final rest = _netAlbumMenu(context, plaat.artist, plaat.album);
+      menu = ItemMenu(titel: rest.titel, ondertitel: rest.ondertitel, blokken: [
+        [MenuRegel(Icons.download_rounded, 'Album downloaden', () => unawaited(_haalSuggestieAlbum(context, plaat)))],
+        ...rest.blokken,
+      ]);
+    case SuggestieSoort.nummer when s.eigen && track != null:
+      menu = _nummerMenu(context, track);
+    case SuggestieSoort.nummer when t != null:
+      menu = ItemMenu(titel: t.title, ondertitel: t.artist, blokken: [
+        [
+          for (final k in const [TikKeuze.nu, TikKeuze.hierna, TikKeuze.achteraan, TikKeuze.vervang])
+            MenuRegel(tikKeuzeIcoon(k), tikKeuzeTekst(k), () => _speelSuggestie(context, t, k)),
+        ],
+        [
+          MenuRegel(
+              Icons.download_rounded,
+              'Alleen downloaden',
+              () => unawaited(
+                  haalTrefferBesteBron(context, t, sleutel: zoekSleutelVoor(t.artist, t.title)))),
+          if (!isTv)
+            MenuRegel(Icons.travel_explore_rounded, 'Bronnen kiezen',
+                () => _bronnenVenster(context, '${t.artist} — ${t.title}', t.query)),
+        ],
+        [
+          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist)),
+          ...radio(t.artist, titel: t.title, seconden: t.seconden),
+        ],
+      ]);
+    default:
+      menu = null;
+  }
+  if (menu != null) unawaited(_toonItemMenu(context, menu, bij: bij));
+}
+
+/// Een nummer uit de suggesties dat je nog niet hebt, laten klinken.
+void _speelSuggestie(BuildContext context, CatalogTrackHit t, TikKeuze keuze) => unawaited(speelGetiktNieuw(context,
+    artiest: t.artist, titel: t.title, seconden: t.seconden, album: t.album, hoes: t.cover, keuze: keuze));
+
 /// Een suggestie gekozen: een artiest of album opent zijn pagina en de foto vliegt mee, een nummer doet wat een tik overal doet
-/// (je instelling of het menu; wat je nog niet hebt, wordt op de achtergrond gehaald).
+/// (je instelling of het menu). Wat je nog niet hebt, speelt meteen zodra de eerste seconden er zijn, met de rest van
+/// je rij erachter (Saber, 17-12-2026: "Meteen spelen"); lang drukken geeft het menu ([toonSuggestieMenu]).
 void kiesSuggestie(BuildContext context, Suggestie s, Rect? van, Widget beeld) {
   FocusManager.instance.primaryFocus?.unfocus();
   String? hoesLabel;
@@ -25928,8 +26190,7 @@ void kiesSuggestie(BuildContext context, Suggestie s, Rect? van, Widget beeld) {
       if (s.eigen && album != null && track != null) {
         unawaited(speelGetikt(context, album.tracks, album.tracks.indexOf(track), cover: album.cover));
       } else if (online != null) {
-        unawaited(speelGetiktNieuw(context,
-            artiest: online.artist, titel: online.title, seconden: online.seconden, album: online.album, hoes: online.cover));
+        _speelSuggestie(context, online, TikKeuze.nu);
       }
       return;
     case SuggestieSoort.artiest:
@@ -28933,15 +29194,30 @@ class SpeelNuKnop extends StatelessWidget {
   }
 }
 
-class NieuwSpeler extends ChangeNotifier {
-  final _bezig = <String>{};
+/// Wat er met een aangetikt nummer bezig is ([NieuwSpeler]).
+class _Aangetikt {
+  _Aangetikt(this.doel);
+  _TikDoel doel;
+  late final OnderwegNummer nummer;
 
-  /// Elke tik telt; alleen de laatste mag de speler nog overnemen (zie [speelNummer]).
-  var _tikken = 0;
-  bool bezig(NieuwNummer n) => _bezig.contains(n.sleutel);
+  /// Het kan al klinken terwijl het binnenkomt: probeer het (nog eens). Null zolang het nog niet kan.
+  VoidCallback? laatKlinken;
+}
+
+class NieuwSpeler extends ChangeNotifier {
+  final _bezig = <String, _Aangetikt>{};
+
+  /// Wat er onderweg is, voor de strook boven de speler ([OnderwegStrook]).
+  final Onderweg onderweg;
+  NieuwSpeler({Onderweg? onderweg}) : onderweg = onderweg ?? Onderweg();
+
+  bool bezig(NieuwNummer n) => _bezig.containsKey(n.sleutel);
 
   /// Wordt dit nummer nu gehaald? Voor de ▶-knop naast een downloadknop ([SpeelNuKnop]).
-  bool bezigMet(String artiest, String titel) => _bezig.contains(_sleutelVan(artiest, titel));
+  bool bezigMet(String artiest, String titel) => _bezig.containsKey(_sleutelVan(artiest, titel));
+
+  /// Hoeveel er van dit nummer binnen is, van 0 tot 1; null als het nog zoekt of niet gehaald wordt.
+  double? deelVan(String artiest, String titel) => _bezig[_sleutelVan(artiest, titel)]?.nummer.deel;
   static String _sleutelVan(String artiest, String titel) => '${normKey(artiest)}|${normKey(titel)}';
 
   /// Een tik op een nieuw nummer: met een wachtrij eerst het keuzemenu ([speelGetiktNieuw]).
@@ -28988,15 +29264,21 @@ class NieuwSpeler extends ChangeNotifier {
     return null;
   }
 
-  /// Dit nummer nu laten klinken — van een nieuwe release, of van de ▶ naast een downloadknop.
+  /// Dit nummer laten klinken — van een tik in de zoekbalk, een nieuwe release, of de ▶ naast een downloadknop.
   ///
-  /// [keuze]: wat er met het nummer gebeurt zodra het er is — zie [speelGetiktNieuw]. Alleen [TikKeuze.vervang] (en
-  /// [TikKeuze.vragen], hetzelfde) laat het al klinken terwijl het binnenkomt; de andere wachten tot het geland is
-  /// en zetten het dan nu (met de rest erbij), hierna of achteraan.
+  /// [keuze]: wat er met het nummer gebeurt zodra het kan — zie [speelGetiktNieuw] en `landingVan` in onderweg.dart.
+  /// "Nu" en "vervangen" laten het al klinken terwijl het binnenkomt, als dit toestel zelf speelt
+  /// ([_TikDoel.magVroeg]).
+  ///
+  /// **Waarom (Saber, 17-12-2026):** *"merk dat dit vaak niet werkt of heel lang moet wachten, terwijl als ik apart ga
+  /// downloaden dan begint die bijna instant"*. Gemeten die dag: een tik op "Wes — Alane" stond 230 s stil in de
+  /// zoekgrens achter de radio, en landde na 4 min 20; dezelfde download met ⬇ duurde 17 s. En wat landde, speelde pas
+  /// als het hele bestand binnen was. Nu zoekt een tik met dezelfde voorrang als ⬇ ([PcRadiobron.tik], `losVanDeRadio`)
+  /// en klinkt het zodra de eerste seconden er zijn.
   ///
   /// [daarna]: wat er na dit nummer moet spelen, bij vervangen ("speel X" met een zin: de rest van je rij blijft).
-  /// Geeft terug of het nummer er kwam.
-  Future<bool> speelNummer(BuildContext context,
+  /// Geeft terug of het nummer er kwam; null als je op Stop drukte.
+  Future<bool?> speelNummer(BuildContext context,
       {required String artiest,
       required String titel,
       int? seconden,
@@ -29007,49 +29289,52 @@ class NieuwSpeler extends ChangeNotifier {
       List<Track> daarna = const [],
       VoidCallback? altijdZo}) async {
     final sleutel = sleutelVan ?? _sleutelVan(artiest, titel);
-    if (_bezig.contains(sleutel)) return true;
+    if (_bezig[sleutel] case final al?) {
+      // Nog eens aangetikt terwijl het gehaald wordt: de nieuwste keuze telt, in de zone die nu gekozen is.
+      if (!al.nummer.klinkt) {
+        al.doel.klaar();
+        al.doel = _TikDoel(context);
+        onderweg.opnieuw(al.nummer, keuze);
+        al.laatKlinken?.call();
+      }
+      return true;
+    }
     final lib = context.read<LibraryStore>();
     final speler = context.read<PlayerStore>();
-    // Vervangen: wat er nu speelt maakt plaats, en het mag al klinken terwijl het binnenkomt.
-    final vervangt = keuze == TikKeuze.vervang || keuze == TikKeuze.vragen;
-    // Hierna en achteraan zetten iets in de rij en nemen de speler niet over.
-    final zetInRij = keuze == TikKeuze.hierna || keuze == TikKeuze.achteraan;
-    // **De laatste tik wint.** Een haal kan een minuut duren; tikte je intussen een ander nummer aan, of
-    // ging je zelf iets anders spelen, dan neemt dit nummer de speler niet meer over — het komt gewoon in
-    // je bibliotheek. Gezien op de pc (20-10-2026): U2 landde na 69 s en onderbrak Angèle, die later
-    // aangetikt was en al speelde. Hierna of achteraan neemt de speler niet over en telt dus niet als tik.
-    final mijnTik = zetInRij ? _tikken : ++_tikken;
     final downloads = lib.remote == null ? context.read<DownloadManager>() : null;
-    // Wat deze tik zelf laat klinken (een groeistroom) telt niet als "zelf iets anders gekozen".
-    var keuzes = speler.keuzes;
-    bool magNog() => mijnTik == _tikken && speler.keuzes == keuzes;
     final online = context.read<OnlineService>();
     final instellingen = context.read<AppSettings>();
+    final net = _misschien<NetsoortStore>(context);
+    final opToestel = _misschien<OfflineStore>(context);
+    final aan = _Aangetikt(_TikDoel(context));
+    void zeg(String m) {
+      if (context.mounted) _srcToast(context, m);
+    }
+
     // Op mobiele data eerst op je gsm, dan spelen (Saber, 02-11-2026: "Eerst op je gsm, dan spelen"): het speelt dan van
-    // je gsm, en "vanzelf op dit toestel" haalt het niet nog eens. Dus ook niet al laten klinken terwijl de pc het haalt.
-    final opGsm = lib.remote != null && !isTv && _misschien<NetsoortStore>(context)?.net == Netsoort.mobiel
-        ? _misschien<OfflineStore>(context)
-        : null;
-    // Het gelande (of al aanwezige) nummer, zoals [keuze] het wil. Niet bij vervangen: daar beslist de staart
-    // hieronder, die ook weet of het al klinkt.
-    void zetNaarKeuze(Track t) {
-      switch (keuze) {
-        case TikKeuze.nu:
-          unawaited(speler.speelNuMetRest(t));
-        case TikKeuze.hierna:
-          speler.speelHierna([t]);
-        case TikKeuze.achteraan:
-          speler.zetAchteraan([t]);
-        case TikKeuze.vervang:
-        case TikKeuze.vragen:
-          speler.playQueue([t, ...daarna], 0);
+    // je gsm, en "vanzelf op dit toestel" haalt het niet nog eens. Speelt het in een zone thuis, dan hoeft dat niet.
+    OfflineStore? opGsm() =>
+        aan.doel.hier && lib.remote != null && !isTv && net?.net == Netsoort.mobiel ? opToestel : null;
+
+    // [t] staat in je bibliotheek: doe ermee wat [l] zegt, waar het moet klinken.
+    void zet(Track t, Landing l, TikKeuze k) {
+      final rij = aan.doel.rij;
+      switch (l) {
+        case Landing.nu:
+          unawaited(k == TikKeuze.nu ? rij.speelNuMetRest(t) : rij.playQueue([t, ...daarna], 0));
+        case Landing.hierna:
+          rij.speelHierna([t]);
+        case Landing.achteraan:
+          rij.zetAchteraan([t]);
+        case Landing.bibliotheek:
       }
     }
 
-    // De eerste melding draagt "Altijd zo" als de keuze net uit het menu kwam (zie [speelGetikt]).
-    void eerste(String m) {
+    // De melding bij het begin alleen met "Altijd zo", als de keuze net uit het menu kwam (zie [speelGetikt]); voor de
+    // rest staat het in de strook boven de speler.
+    void metAltijdZo(String m) {
       final az = altijdZo;
-      if (az == null) return _srcToast(context, m);
+      if (az == null) return;
       ScaffoldMessenger.maybeOf(context)
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
@@ -29061,9 +29346,20 @@ class NieuwSpeler extends ChangeNotifier {
 
     // Al binnen (eerder opgehaald, of je had hem al): meteen zoals gevraagd.
     final eigen = lib.ownedTrack(artiest, titel);
-    if (eigen != null) {
-      zetNaarKeuze(eigen);
-      if (!vervangt || altijdZo != null) eerste('"$titel" ${gelandTekst(keuze)}');
+    if (eigen != null && (opGsm()?.has(eigen.path) ?? true)) {
+      zet(
+          eigen,
+          switch (keuze) {
+            TikKeuze.hierna => Landing.hierna,
+            TikKeuze.achteraan => Landing.achteraan,
+            _ => Landing.nu,
+          },
+          keuze);
+      metAltijdZo('"$titel" ${gelandTekst(keuze)}');
+      if (altijdZo == null && (keuze == TikKeuze.hierna || keuze == TikKeuze.achteraan)) {
+        zeg('"$titel" ${gelandTekst(keuze)}');
+      }
+      aan.doel.klaar();
       return true;
     }
     // Op de pc haalt hij zelf, zoals de radio: Soulseek en de keuring van de radio.
@@ -29074,138 +29370,140 @@ class NieuwSpeler extends ChangeNotifier {
             library: lib,
             instellingen: instellingen,
             naLanding: (pad) => unawaited(_misschien<FactsWarmer>(context)?.voorrang(pad)))
-        : PcRadiobron(library: lib, clientOf: () => lib.remote);
-    _bezig.add(sleutel);
+        : PcRadiobron(
+            library: lib, clientOf: () => lib.remote, tik: true, peilritme: const Duration(seconds: 1));
+    final n = aan.nummer = onderweg.begin(
+        titel: titel,
+        artiest: artiest,
+        keuze: keuze,
+        stand: () => aan.doel.stand(),
+        hoesUrl: hoesUrl,
+        zoneNaam: () => aan.doel.naam);
+    _bezig[sleutel] = aan;
     notifyListeners();
+    bool vervangt() => n.keuze == TikKeuze.vervang || n.keuze == TikKeuze.vragen;
     // De hoes alvast halen, op 1200: zodra het klinkt staat hij er (zie [PlayerStore.toonStroomHoes]).
     final hoesF = hoesUrl == null || hoesUrl.isEmpty ? null : _hoesVan(hoesUrl);
     void toonHoes(String adres) => hoesF?.then((b) {
           if (b != null) speler.toonStroomHoes(adres, b);
         });
+    metAltijdZo('"$titel" wordt gehaald — ${naLandenTekst(keuze)}');
+    Groei? vroeg;
+    Timer? deelKlok;
+    var klaar = false;
+    // Het adres waarop het al klinkt terwijl het binnenkomt.
+    String? klinkend;
+    // Staat het nog in de speler, of ging je intussen verder?
+    bool staatEr() => klinkend != null && speler.current?.path == klinkend;
+    // Speelt de speler het echt — geopend, met een duur? Niet op `playing`: dat blijft na een mislukte opening
+    // gewoon waar (gemeten, Stargazing 20-10-2026).
+    bool opende() => staatEr() && speler.duration > Duration.zero;
+    // Laat [adres] klinken, als het nu mag. Klinkt een vorige ronde nog, dan niet onderbreken; ging die nooit open of
+    // viel hij stil (er kwam op de pc geen uploader meer), dan deze ronde.
+    void laatKlinken(String adres) {
+      if (klaar || n.gestopt || adres == klinkend || opende() || !aan.doel.magVroeg || opGsm() != null) return;
+      if (klinkend == null ? n.landing != Landing.nu : !staatEr()) return;
+      final dood = klinkend;
+      klinkend = adres;
+      if (vervangt()) {
+        speler.playUrl(adres, title: titel, artist: artiest, album: album ?? '');
+        speler.zetAchteraan(daarna);
+      } else {
+        unawaited(speler.speelStroomNuMetRest(adres, titel: titel, artiest: artiest, album: album ?? ''));
+      }
+      if (dood != null) speler.haalUitWachtrij(speler.queueTracks.indexWhere((t) => t.path == dood));
+      onderweg.klinkt(n);
+      toonHoes(adres);
+    }
+
     try {
-      // Met spelen-terwijl-het-binnenkomt: alleen Soulseek, en TorBox pas als Soulseek niets heeft (Saber,
-      // 20-10-2026: "ik zou in dit geval misschien enkel gebruik maken van soulseek"). Gemeten: de
-      // TorBox-stap vooraf kostte bij een misser ±3 s (een torrentzoektocht), en bij een treffer 5,8 s tot
-      // geluid — terwijl Soulseek met een vlotte uploader binnen een paar tellen klinkt.
-      if (!vervangt) {
-        // Op de achtergrond: wat er nu speelt, blijft spelen. TorBox vooraf slaat hij over — dat is een stroom
-        // die alleen nu kan klinken, geen nummer voor in de rij.
-        eerste('"$titel" wordt gehaald — ${naLandenTekst(keuze)}');
-      } else if (lib.remote == null && instellingen.vroegLuisteren) {
-        eerste('Zoeken op Soulseek: "$titel"…');
-      } else if (lib.remote == null) {
+      Track? t = eigen;
+      if (t == null && vervangt() && aan.doel.magVroeg && lib.remote == null && !instellingen.vroegLuisteren) {
         // Eerst wat TorBox al klaar heeft: dat speelt binnen seconden. Alleen torrents dus — en voor een
-        // single van drie dagen oud is er meestal nog geen. Gemeten op de pc (19-10-2026): een tik op
-        // "WALK ON WATER" van Timbaland zocht een minuut en speelde niets ("Geen bron gevonden"). Dan
-        // haalt de pc hem, net als de radio en net als voor de gsm, en blijft hij in je bibliotheek.
-        eerste('Bron voorbereiden voor $titel…');
+        // single van drie dagen oud is er meestal nog geen. Met spelen-terwijl-het-binnenkomt niet (Saber,
+        // 20-10-2026: "ik zou in dit geval misschien enkel gebruik maken van soulseek"): deze stap kostte bij een
+        // misser ±3 s, en bij een treffer 5,8 s tot geluid — terwijl Soulseek met een vlotte uploader eerder klinkt.
         final url = await online.resolveRadio(artiest, titel);
-        if (url != null) {
+        if (url != null && n.landing == Landing.nu && !n.gestopt) {
           speler.playUrl(url, title: titel, artist: artiest);
           speler.zetAchteraan(daarna);
           return true;
         }
-        if (context.mounted) _srcToast(context, 'Niet klaar bij TorBox — de pc haalt "$titel" op…');
-      } else {
-        eerste('Je pc haalt "$titel" op…');
       }
-      final fout = await bron.begin();
-      if (fout != null) {
-        if (context.mounted) _srcToast(context, fout);
-        return false;
-      }
-      // Al laten klinken terwijl hij binnenkomt (Saber, 20-10-2026) — zie `groeistroom.dart`. Alleen
-      // waar deze machine zelf haalt; de haal zegt wanneer het kan (kop gelezen en goedgekeurd, genoeg
-      // binnen om zonder haperen door te spelen).
-      final vroeg = bron is EigenRadiobron && instellingen.vroegLuisteren
-          ? await Groeistroom.gedeeld.nieuw('$artiest — $titel')
-          : null;
-      var klaar = false;
-      var klinkt = false;
-      // De groei ook als het niet meteen klinkt: dat is de snelle weg (wedloop, los van de radio, daarna een
-      // betere kopie), net als een haal van een toestel dat niet meeluistert (`radiohaler.dart`).
-      if (vroeg != null && vervangt) {
-        vroeg.zalKlinken();
-        unawaited(vroeg.speelbaar.then((kan) {
-          if (!kan || klaar || !magNog()) return;
-          klinkt = true;
-          speler.playUrl(vroeg.adres, title: titel, artist: artiest, album: album ?? '');
-          speler.zetAchteraan(daarna);
-          keuzes = speler.keuzes;
-          toonHoes(vroeg.adres);
-          if (context.mounted) _srcToast(context, '"$titel" speelt al terwijl hij binnenkomt');
-        }));
-      }
-      // Op een gsm, iPad of tv: de pc haalt met dezelfde snelle weg (wedloop, vroege start), en zegt wanneer
-      // het al te horen is — dan speelt het hier via de pc terwijl het daar binnenkomt (`GroeiOpPc`). Over
-      // wifi het origineel. Een oudere pc meldt niets; dan speelt het zoals vroeger pas na het landen.
-      GroeiOpPc? elders;
-      // Speelt de speler [adres] echt — geopend, met een duur?
-      bool opende(String? adres) => adres != null && speler.current?.path == adres && speler.duration > Duration.zero;
-      void klinktOpPc(String groeiId) {
-        if (klaar || opGsm != null || !magNog()) return;
-        // Klinkt een vorige ronde nog, dan niet onderbreken. Ging die nooit open of viel hij stil (de groei
-        // ging dicht, er kwam op de pc geen uploader meer), dan deze ronde. Niet op `playing`: dat blijft
-        // na een mislukte opening gewoon waar (gemeten, Stargazing 20-10-2026).
-        if (klinkt && opende(elders?.pad)) return;
-        final g = elders = GroeiOpPc(() => lib.remote, groeiId);
-        klinkt = true;
-        speler.groeitElders(g.pad, g);
-        speler.playUrl(g.pad, title: titel, artist: artiest, album: album ?? '');
-        speler.zetAchteraan(daarna);
-        keuzes = speler.keuzes;
-        toonHoes(g.pad);
-        if (context.mounted) _srcToast(context, '"$titel" speelt al terwijl je pc hem binnenhaalt');
-      }
-      try {
-        Track? t;
+      if (t == null) {
+        final fout = await bron.begin();
+        if (fout != null) {
+          zeg(fout);
+          return false;
+        }
+        // De groei ook als het niet al klinkt: dat is de snelle weg (wedloop, los van de radio, daarna een
+        // betere kopie), net als een haal van een toestel dat niet meeluistert (`radiohaler.dart`).
+        if (bron is EigenRadiobron) {
+          final g = vroeg = await Groeistroom.gedeeld.nieuw('$artiest — $titel');
+          if (instellingen.vroegLuisteren && aan.doel.magVroeg) {
+            if (keuze != TikKeuze.hierna && keuze != TikKeuze.achteraan) g.zalKlinken();
+            unawaited(g.speelbaar.then((kan) {
+              if (!kan) return;
+              aan.laatKlinken = () => laatKlinken(g.adres);
+              laatKlinken(g.adres);
+            }));
+          }
+        }
+        // De balk in de strook, en het moment waarop het toch al mag: je rij liep af terwijl dit nog binnenkwam.
+        deelKlok = Timer.periodic(const Duration(milliseconds: 500), (_) {
+          if (vroeg?.voortgang case final d?) onderweg.zetDeel(n, d);
+          aan.laatKlinken?.call();
+        });
+        // Op een gsm, iPad of tv: de pc haalt met dezelfde snelle weg (wedloop, vroege start), en zegt wanneer
+        // het al te horen is — dan speelt het hier via de pc terwijl het daar binnenkomt (`GroeiOpPc`). Over
+        // wifi het origineel. Een oudere pc meldt niets; dan speelt het zoals vroeger pas na het landen.
+        GroeiOpPc? elders;
+        void klinktOpPc(String groeiId) {
+          if (klaar || opende()) return;
+          final g = elders = GroeiOpPc(() => lib.remote, groeiId);
+          speler.groeitElders(g.pad, g);
+          aan.laatKlinken = () => laatKlinken(g.pad);
+          laatKlinken(g.pad);
+        }
+
         // De radio probeert drie uploaders en gaat dan naar het volgende nummer; hier vroeg je dít
         // nummer. Dus tot drie rondes, en elke ronde slaat de uploaders over die al mislukten
         // (`_radioNietBij` in online.dart): tot negen. Gemeten op de pc (19-10-2026): "Babylon" van
         // Taylor Swift, 171 van 249 treffers goed, drie afgebroken overdrachten, en er speelde niets.
-        for (var ronde = 0; ronde < kNieuwHaalRondes && t == null; ronde++) {
+        for (var ronde = 0; ronde < kNieuwHaalRondes && t == null && !n.gestopt; ronde++) {
           final plek = Radioplek(artiest: artiest, titel: titel, seconden: seconden, album: album);
+          void bijStop(void Function() stop) => onderweg.zetStop(n, stop);
           try {
             // [zoekBeter]: eerst de snelste FLAC, daarna een betere (Saber, 20-10-2026).
-            t = vroeg != null
-                ? await (bron as EigenRadiobron).haal(plek, vroeg: vroeg, zoekBeter: true, los: true)
-                : bron is PcRadiobron
-                    ? await bron.haal(plek, zoekBeter: true, klinkt: vervangt ? klinktOpPc : null)
-                    : await bron.haal(plek);
+            t = bron is EigenRadiobron
+                ? await bron.haal(plek, vroeg: vroeg, zoekBeter: true, los: true, bijStop: bijStop)
+                : await (bron as PcRadiobron).haal(plek,
+                    zoekBeter: true,
+                    klinkt: aan.doel.magVroeg && opGsm() == null ? klinktOpPc : null,
+                    bijStop: bijStop,
+                    voortgang: (d) => onderweg.zetDeel(n, d));
           } on AlVanJou catch (e) {
             t = e.nummer;
           }
           // Niets wat dit nummer is (niet: alle uploaders faalden): nog eens zoeken levert hetzelfde op.
-          final dm = downloads;
-          if (t == null && dm != null && dm.vondGeenKandidaat(artiest, titel)) break;
+          if (t == null && (downloads?.vondGeenKandidaat(artiest, titel) ?? false)) break;
         }
         klaar = true;
+        elders?.geborgen = t?.path;
+        if (t == null && n.gestopt) return null;
         // Soulseek had niets: dan alsnog wat TorBox klaar heeft (alleen met de proef aan, want anders is
         // TorBox hierboven al gevraagd).
-        if (t == null && vroeg != null && vervangt && magNog()) {
-          final url = await online.resolveRadio(artiest, titel);
-          if (url != null && magNog()) {
+        if (t == null && vroeg != null && instellingen.vroegLuisteren && vervangt() && aan.doel.magVroeg) {
+          final url = n.landing == Landing.nu ? await online.resolveRadio(artiest, titel) : null;
+          if (url != null && n.landing == Landing.nu) {
             speler.playUrl(url, title: titel, artist: artiest);
             speler.zetAchteraan(daarna);
             return true;
           }
         }
         if (t == null) {
-          if (context.mounted) {
-            _srcToast(context, '"$titel" nergens gevonden — lang drukken voor de bronnen.');
-          }
+          zeg('"$titel" nergens gevonden — lang drukken voor de bronnen.');
           return false;
-        }
-        if (opGsm != null) {
-          final pad = t.path;
-          if (context.mounted) _srcToast(context, '"$titel" komt eerst op je gsm (mobiele data)…');
-          unawaited(toestelRedenen.voegToe([pad], kRedenZelf));
-          if (!await opGsm.haalEnWacht(libraryPath: pad, title: t.title, artist: t.artist, album: t.album)) {
-            if (context.mounted) {
-              _srcToast(context, '"$titel" staat in je bibliotheek, maar kwam niet op je gsm — op wifi speelt hij van je pc');
-            }
-            return true;
-          }
         }
         // De achterkant en de cd alvast, uit de gratis bronnen en met de sleutel die Nu speelt en de tegels
         // gebruiken ([albumArtVooruit]): dan staan ze klaar als je Nu speelt opent, en opent het intussen,
@@ -29224,45 +29522,55 @@ class NieuwSpeler extends ChangeNotifier {
                   jaar: v.jaar)
               .then((_) {}, onError: (_) {}));
         }
-        final klinkendAdres = vroeg?.adres ?? elders?.pad;
-        if (!vervangt) {
-          // Nu met de rest erbij neemt de speler over, dus alleen als je intussen niets anders koos; hierna en
-          // achteraan zetten het er gewoon bij.
-          if (zetInRij || magNog()) {
-            zetNaarKeuze(t);
-            if (context.mounted) _srcToast(context, '"$titel" is er — ${gelandTekst(keuze)}');
-          } else if (context.mounted) {
-            _srcToast(context, '"$titel" staat nu in je bibliotheek');
-          }
-        } else if (klinkendAdres != null && klinkt && opende(klinkendAdres)) {
-          // Het klinkt al: niets opnieuw openen. In de rij wordt het je eigen nummer (hoes, kwaliteit,
-          // duimen); mpv speelt door uit het geheugen van de groeistroom. Koos je intussen iets anders,
-          // dan blijft dat spelen.
-          elders?.geborgen = t.path;
-          speler.wordtLokaal(klinkendAdres, t);
-        } else if (klinkendAdres != null && klinkt && speler.current?.path == klinkendAdres) {
-          // Het zou klinken, maar ging nooit open (de groei was al dicht): dan nu het gelande nummer, in
-          // plaats van een regel in de rij te vervangen terwijl er niets speelt (Stargazing, 20-10-2026).
-          speler.playQueue([t, ...daarna], 0);
-        } else if (magNog()) {
-          speler.playQueue([t, ...daarna], 0);
-        } else if (context.mounted) {
-          _srcToast(context, '"$titel" staat nu in je bibliotheek');
-        }
-        return true;
-      } on RadioLaterOpnieuw catch (e) {
-        if (context.mounted) _srcToast(context, 'Nu even niet: ${e.waarom}');
-        return false;
-      } finally {
-        klaar = true;
-        // Niets geland: wie nog op een volgende uploader wacht, hoort dat er geen komt.
-        if (vroeg != null && vroeg.geborgen == null) vroeg.opgegeven();
-        bron.einde();
       }
+      if (klinkend case final adres?) {
+        // Het klinkt al: niets opnieuw openen. In de rij wordt het je eigen nummer (hoes, kwaliteit,
+        // duimen); mpv speelt door uit het geheugen van de groeistroom. Koos je intussen iets anders,
+        // dan blijft dat spelen.
+        final gingNietOpen = staatEr() && !opende();
+        speler.wordtLokaal(adres, t);
+        // Het zou klinken, maar ging nooit open (de groei was al dicht): dan nu het gelande nummer, in
+        // plaats van een regel in de rij te vervangen terwijl er niets speelt (Stargazing, 20-10-2026).
+        if (gingNietOpen) unawaited(speler.springNaar(speler.currentIndex));
+        return true;
+      }
+      if (opGsm() case final gsm? when !gsm.has(t.path)) {
+        unawaited(toestelRedenen.voegToe([t.path], kRedenZelf));
+        if (!await gsm.haalEnWacht(libraryPath: t.path, title: t.title, artist: t.artist, album: t.album)) {
+          zeg('"$titel" staat in je bibliotheek, maar kwam niet op je gsm — op wifi speelt hij van je pc');
+          return true;
+        }
+      }
+      if (n.gestopt) return null;
+      final l = n.landing;
+      zet(t, l, n.keuze);
+      final waar = aan.doel.naam;
+      switch (l) {
+        // Je hoort het.
+        case Landing.nu:
+          if (waar != null) zeg('"$titel" speelt nu op $waar');
+        case Landing.hierna:
+          zeg('"$titel" is er — komt als volgende${waar == null ? '' : ' op $waar'}');
+        case Landing.achteraan:
+          zeg('"$titel" is er — ${gelandTekst(TikKeuze.achteraan)}${waar == null ? '' : ' van $waar'}');
+        case Landing.bibliotheek:
+          zeg('"$titel" staat nu in je bibliotheek');
+      }
+      return true;
+    } on RadioLaterOpnieuw catch (e) {
+      zeg('Nu even niet: ${e.waarom}');
+      return false;
     } catch (e) {
-      if (context.mounted) _srcToast(context, 'Kan niet afspelen: $e');
+      zeg('Kan niet afspelen: $e');
       return false;
     } finally {
+      klaar = true;
+      deelKlok?.cancel();
+      // Niets geland: wie nog op een volgende uploader wacht, hoort dat er geen komt.
+      if (vroeg case final g? when g.geborgen == null) g.opgegeven();
+      bron.einde();
+      onderweg.weg(n);
+      aan.doel.klaar();
       _bezig.remove(sleutel);
       notifyListeners();
     }
@@ -34226,6 +34534,11 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                   beeld: suggestieBeeld,
                   opKies: _kiesSuggestie,
                   opZoek: (_) => unawaited(_search()),
+                  knop: suggestieKnop,
+                  opLang: (s, bij) {
+                    _stuur.sluit();
+                    toonSuggestieMenu(context, s, bij: bij);
+                  },
                   zoekTekst: (t) => switch (_mode) {
                     ZoekTab.direct => 'Zoek direct op “$t”',
                     ZoekTab.tidal => 'Zoek in TIDAL op “$t”',

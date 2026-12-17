@@ -7,7 +7,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:debridmusic/main.dart' show TikKeuze, gelandTekst, naLandenTekst, tikKeuzeIcoon;
+import 'package:debridmusic/main.dart' show gelandTekst, naLandenTekst, tikKeuzeIcoon;
+import 'package:debridmusic/onderweg.dart' show TikKeuze;
 
 String _lees(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
@@ -49,11 +50,14 @@ void main() {
       final eigen = _stuk(main, 'Future<void> speelGetikt(BuildContext context, List<Track> lijst', '\n}\n');
       expect(eigen, contains('await _kiesTikKeuze(context, titel: t.title, artiest: t.artist);'));
       final nieuw = _stuk(main, 'Future<void> speelGetiktNieuw(BuildContext context,', '\n}\n');
-      expect(nieuw, contains('if (tikVraagtIets(speelt: speler.current != null, radio: speler.radioMode, lengte: speler.queueTracks.length)) {'),
+      expect(
+          nieuw,
+          contains(
+              'if (keuze == null && tikVraagtIets(speelt: rij.speelt, radio: rij.radio, lengte: rij.lengte)) {'),
           reason: 'zonder wachtrij gewoon spelen, zoals bij je eigen nummers');
-      expect(nieuw, contains('keuze = tikKeuzeUit(instellingen.tikKeuze);'), reason: 'de vaste keuze van dit toestel');
+      expect(nieuw, contains('k = tikKeuzeUit(instellingen.tikKeuze);'), reason: 'de vaste keuze van dit toestel');
       expect(nieuw, contains('await _kiesTikKeuze(context, titel: titel, artiest: artiest);'));
-      expect(nieuw, contains('altijdZo: gevraagd ? () => _altijdZo(instellingen, k) : null);'));
+      expect(nieuw, contains('altijdZo: gevraagd ? () => _altijdZo(instellingen, vast) : null);'));
     });
 
     test('▶, een nieuw nummer, en een regel van "Bekend, nog niet van jou" gaan langs het menu', () {
@@ -67,27 +71,14 @@ void main() {
       expect(menu, contains('_StartCache.nieuwSpeler.speelAls(context, n, k)'), reason: 'lang drukken: de vier keuzes meteen');
     });
 
-    test('hierna en achteraan nemen de speler niet over: geen tik, geen vroege stroom, geen TorBox-stroom', () {
-      final s = _stuk(main, '  Future<bool> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
-      expect(s, contains('final mijnTik = zetInRij ? _tikken : ++_tikken;'),
-          reason: 'anders stopt een nummer dat hierna komt de vorige tik ("de laatste tik wint")');
-      expect(s, contains('if (vroeg != null && vervangt) {\n        vroeg.zalKlinken();'));
-      expect(s, contains('klinkt: vervangt ? klinktOpPc : null'));
-      final begin = s.indexOf('if (!vervangt) {');
+    // Hierna, achteraan, nu en vervangen zelf: tik_speelt_test.dart, met het echte [NieuwSpeler.speelNummer].
+    test('TorBox vooraf alleen als het nummer nu alleen moet klinken', () {
+      final s = _stuk(main, '  Future<bool?> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
+      final begin = s.indexOf('if (t == null && vervangt() && aan.doel.magVroeg && lib.remote == null && '
+          '!instellingen.vroegLuisteren) {');
       expect(begin, greaterThan(0));
       expect(begin, lessThan(s.indexOf('final url = await online.resolveRadio(artiest, titel);')),
           reason: 'TorBox vooraf is een stroom die alleen nu kan klinken');
-    });
-
-    test('na het landen zoals gekozen; nu-met-de-rest alleen als je intussen niets anders koos', () {
-      final s = _stuk(main, '  Future<bool> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
-      final staart = _stuk(s, 'final klinkendAdres = vroeg?.adres ?? elders?.pad;', '} else if (klinkendAdres != null && klinkt');
-      expect(staart, contains('if (zetInRij || magNog()) {\n            zetNaarKeuze(t);'));
-      final zet = _stuk(s, '    void zetNaarKeuze(Track t) {', '\n    }\n');
-      expect(zet, contains('unawaited(speler.speelNuMetRest(t));'));
-      expect(zet, contains('speler.speelHierna([t]);'));
-      expect(zet, contains('speler.zetAchteraan([t]);'));
-      expect(s, contains('    if (eigen != null) {\n      zetNaarKeuze(eigen);'), reason: 'al binnen: meteen zoals gevraagd');
     });
 
     test('"Bekend, nog niet van jou" krijgt album en hoes van Deezer, voor de hoes en de cd tijdens het streamen', () {

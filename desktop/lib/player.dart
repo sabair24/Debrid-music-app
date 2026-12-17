@@ -2685,6 +2685,13 @@ class PlayerStore extends ChangeNotifier
         unawaited(_radioOverslaan('geen andere uploader', bestand: false));
         return;
       }
+      // Staat er nog een rij achter (een tik die "nu" speelt, met de rest erachter), dan gaat die verder.
+      if (_index < _order.length - 1) {
+        verderOmdat('geen andere bron voor een nummer dat nog binnenkwam');
+        _meldStilstand(null);
+        unawaited(next());
+        return;
+      }
       _meldStilstand('Geen andere bron gevonden voor dit nummer');
       return;
     }
@@ -2804,8 +2811,14 @@ class PlayerStore extends ChangeNotifier
         raak = true;
       }
     }
+    // Of als stroomregel in de lopende radio ([speelStroomNuMetRest]).
+    for (final it in List.of(_radio)) {
+      if (!it.isLocal && it.url == adres) wordtLokaalInRadio(it, t);
+    }
     if (raak) {
       _log?.line('GROEISTROOM in je bibliotheek: ${t.path}');
+      // De bewaarde rij droeg het adres van de stroom, en dat bestaat na een herstart niet meer.
+      unawaited(_saveQueue());
       notifyListeners();
     }
   }
@@ -4427,6 +4440,18 @@ class PlayerStore extends ChangeNotifier
     _zelfGekozen.add(t.path);
     _pas(voegInWachtrijVerplaatsend(_nu, [t], hierna: true));
     await springNaar(_index + 1);
+  }
+
+  /// Zoals [speelNuMetRest], voor een nummer dat nog binnenkomt: [adres] is een groeistroom (groeistroom.dart). Landt
+  /// het, dan maakt [wordtLokaal] er je eigen nummer van.
+  ///
+  /// In een radio een stroomregel, zoals de radio ze zelf inzet, en geen "eigen" nummer: dat heeft een bestand.
+  Future<void> speelStroomNuMetRest(String adres,
+      {required String titel, required String artiest, String album = ''}) async {
+    if (!radioMode) return speelNuMetRest(Track(path: adres, title: titel, artist: artiest, album: album));
+    final plek = (_radioIndex + 1).clamp(0, _radio.length);
+    _radio.insert(plek, RadioItem(artist: artiest, title: titel)..url = adres);
+    await springInRadio(plek);
   }
 
   /// Samen spelen (`samen.dart`): de leider kreeg een andere wachtrij (iets "hierna", verplaatst, weg).

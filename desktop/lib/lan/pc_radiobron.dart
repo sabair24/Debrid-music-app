@@ -105,7 +105,13 @@ class PcRadiobron implements Radiobron {
     this.peilritme = _peilritme,
     this.catalogusRitme = const Duration(seconds: 2),
     this.geduld = _geduld,
+    this.tik = false,
   });
+
+  /// Voor één aangetikt nummer, niet voor een radio: de pc leent dan zijn Soulseek-aanmelding niet uit, en er valt dus
+  /// ook niets te eindigen. "einde" breekt op de pc elke lopende radiohaal af, ook die van een ander toestel — en dat
+  /// deed elke tik (17-12-2026).
+  final bool tik;
 
   /// Zie [_geduld]; een toets zet hem korter.
   final Duration geduld;
@@ -134,9 +140,9 @@ class PcRadiobron implements Radiobron {
       return 'Je bent niet met je pc verbonden. Een radio haalt nummers op, en dat kan alleen je pc.';
     }
     try {
-      final a = await c.ask('/api/radio', {'op': 'begin'});
+      final a = await c.ask('/api/radio', {'op': 'begin', if (tik) 'tik': true});
       if (a['ok'] == true) {
-        _begonnen = true;
+        _begonnen = !tik;
         return null;
       }
       return (a['reden'] as String?) ?? 'Je pc kan nu geen nummers ophalen.';
@@ -184,13 +190,15 @@ class PcRadiobron implements Radiobron {
   /// pc) — met het nummer van die groei, één keer. Dan peilt dit ook vaker: iemand wacht op geluid.
   /// [bijStop]: het handvat om deze haal af te breken (de Soulseek-proef: de pc laat hem los). [alleen]: dit ene bestand.
   /// [proef]: de pc maakt altijd een groeistroom, ook als "al spelen terwijl het binnenkomt" daar uit staat.
+  /// [voortgang]: welk deel er op de pc binnen is (0 tot 1), bij elke peiling die het zegt.
   @override
   Future<Track?> haal(Radioplek plek,
       {bool zoekBeter = false,
       void Function(String groeiId)? klinkt,
       void Function(void Function() stop)? bijStop,
       SoulseekFile? alleen,
-      bool proef = false}) async {
+      bool proef = false,
+      void Function(double deel)? voortgang}) async {
     // Geen pc is geen mislukte plek maar een plek voor straks: op de sportschool valt de pc anderhalf
     // tot vijf minuten weg (zie `sportschool-pc-onbereikbaar`), en elke keer werd zo het plan
     // opgebrand — acht plekken per poging. Zie [RadioLaterOpnieuw].
@@ -251,6 +259,7 @@ class PcRadiobron implements Radiobron {
       }
       final stand = a['stand'];
       final groei = a['groei'];
+      if (a['deel'] case final num deel) voortgang?.call(deel.toDouble().clamp(0, 1));
       if (stand == 'onderweg' && !gemeld && groei is String && groei.isNotEmpty && klinkt != null) {
         gemeld = true;
         klinkt(groei);

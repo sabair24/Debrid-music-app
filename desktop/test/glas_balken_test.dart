@@ -3,7 +3,9 @@
 // ondermarge, boven de navigator, en elke lijst met een eigen marge telt die mee (onderOp).
 import 'dart:io';
 
-import 'package:debridmusic/main.dart' show kGlasBalkenHoogte, metGlasBalken, onderOp, balkOpGlas;
+import 'package:debridmusic/main.dart' show kGlasBalkenHoogte, metGlasBalken, onderOp, balkOpGlas, onderwegVanDeApp;
+import 'package:debridmusic/onderweg.dart';
+import 'package:debridmusic/ui/onderweg_strook.dart' show strookHoogte;
 import 'package:debridmusic/ui/glas.dart';
 import 'package:debridmusic/ui/vlak.dart' show balkKleur;
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +45,39 @@ void main() {
     expect(lijst.bottom, 32 + 24 + kGlasBalkenHoogte, reason: 'een lijst met een eigen marge telt hem mee');
     // De balken liggen onderaan, óver de pagina.
     expect(t.getRect(find.byType(Placeholder)).bottom, 800);
+  });
+
+  testWidgets('staat de strook "komt eraan" boven de speler, dan ligt het laatste van een lijst daar ook boven',
+      (t) async {
+    double? onder;
+    await t.pumpWidget(MediaQuery(
+      data: const MediaQueryData(size: Size(384, 800)),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Builder(
+          builder: (context) => metGlasBalken(
+            context,
+            glas: true,
+            balken: const SizedBox(height: 124),
+            pagina: Builder(builder: (context) {
+              onder = MediaQuery.paddingOf(context).bottom;
+              return const SizedBox.expand();
+            }),
+          ),
+        ),
+      ),
+    ));
+    expect(onder, kGlasBalkenHoogte);
+    final n = onderwegVanDeApp.begin(
+        titel: 'Alane',
+        artiest: 'Wes',
+        keuze: TikKeuze.hierna,
+        stand: () => (speelt: true, uitgespeeld: false, keuzes: 0));
+    await t.pump();
+    expect(onder, kGlasBalkenHoogte + strookHoogte);
+    onderwegVanDeApp.weg(n);
+    await t.pump();
+    expect(onder, kGlasBalkenHoogte);
   });
 
   testWidgets('zonder glas (tv, toetsenbord, breed scherm) verandert er niets', (t) async {

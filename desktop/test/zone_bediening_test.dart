@@ -251,6 +251,33 @@ void main() {
       });
     });
 
+    test('wat je in een zone zelf kiest telt, ook voor een volgende speler; pauze, volgende en volume niet', () async {
+      // Een aangetikt nummer dat nog gehaald wordt, moet weten of je in die zone intussen iets anders koos.
+      final lijst = _lijst([_pc()]);
+      ZoneSpeler maak() => ZoneSpeler(
+          lijst: lijst,
+          zoneId: 'dev:pc-THUIS',
+          nummer: _t,
+          idVan: (t) => t.title,
+          hoesVan: (_) => null,
+          stuur: (_) async => null);
+      final z = maak();
+      z.pauzeer();
+      await z.next();
+      expect(lijst.keuzesIn('dev:pc-THUIS'), 0);
+      await z.playQueue([_t('a'), _t('b')], 0);
+      await z.springNaar(1);
+      await z.speelNuMetRest(_t('c'));
+      await z.startRadio('Wes');
+      expect(lijst.keuzesIn('dev:pc-THUIS'), 4);
+      z.dispose();
+      final weer = maak();
+      await weer.shuffleAll([_t('a')]);
+      expect(lijst.keuzesIn('dev:pc-THUIS'), 5, reason: 'de teller hoort bij de zone, niet bij de speler');
+      expect(lijst.keuzesIn('spk:keuken'), 0);
+      weer.dispose();
+    });
+
     test('een trage pc: nooit twee volumes tegelijk onderweg, en de laatste stand komt aan', () {
       fakeAsync((fa) {
         final gestuurd = <Map<String, dynamic>>[];

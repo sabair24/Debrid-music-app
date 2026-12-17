@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../album_haal.dart' show HaalStand;
 import '../zoek_suggesties.dart';
 import 'glas.dart';
 import 'kleuren.dart';
@@ -99,6 +100,8 @@ class ZoekSuggesties extends StatefulWidget {
     required this.zoekTekst,
     required this.opRecent,
     required this.child,
+    this.knop,
+    this.opLang,
     this.tv = false,
     this.inline = false,
     this.klein = false,
@@ -115,6 +118,13 @@ class ZoekSuggesties extends StatefulWidget {
 
   /// Een rij gekozen. [van]: waar zijn beeld nu staat, voor [vliegBeeld]; [beeld]: dat beeld.
   final void Function(Suggestie s, Rect? van, Widget beeld) opKies;
+
+  /// De knop rechts in een rij ([SuggestieKnop]): ⬇ haalt zonder te spelen, en de lijst blijft open (Saber, 17-12-2026:
+  /// "Enkel ⬇ rechts"). Zonder [knop] een tekening: een vinkje bij wat je hebt, een pijl bij de rest.
+  final Widget Function(BuildContext context, Suggestie s)? knop;
+
+  /// Lang drukken, rechts klikken, of OK vasthouden op de Shield: het menu. [bij]: de plek van de muis.
+  final void Function(Suggestie s, Offset? bij)? opLang;
 
   /// De rij "Zoek … op": gewoon zoeken op wat er staat.
   final void Function(String tekst) opZoek;
@@ -510,6 +520,11 @@ class _ZoekSuggestiesState extends State<ZoekSuggesties> with SingleTickerProvid
         tekstVanZoek: widget.zoekTekst,
         bezig: r.zoek && widget.bron.onlineBezig,
         opTik: (van, beeld) => _kies(r, van, beeld),
+        knop: r.suggestie == null ? null : widget.knop,
+        opLang: switch ((r.suggestie, widget.opLang)) {
+          (final s?, final lang?) => (bij) => lang(s, bij),
+          _ => null,
+        },
         opWis: r.recent ? () => widget.recent.wis(r.tekst!) : null,
         terugNaarVeld: widget.tv && ik < 3 ? () => widget.focus.requestFocus() : null,
       );
@@ -579,6 +594,8 @@ class _Rij extends StatefulWidget {
     required this.tekstVanZoek,
     required this.bezig,
     required this.opTik,
+    this.knop,
+    this.opLang,
     this.focusNode,
     this.opWis,
     this.terugNaarVeld,
@@ -594,6 +611,8 @@ class _Rij extends StatefulWidget {
   final Widget Function(BuildContext, Suggestie, double) beeld;
   final String Function(String) tekstVanZoek;
   final void Function(Rect? van, Widget? beeld) opTik;
+  final Widget Function(BuildContext, Suggestie)? knop;
+  final void Function(Offset? bij)? opLang;
   final VoidCallback? opWis;
   final VoidCallback? terugNaarVeld;
 
@@ -659,11 +678,42 @@ class _RijState extends State<_Rij> with SingleTickerProviderStateMixin {
     return b.localToGlobal(Offset.zero) & b.size;
   }
 
+  /// OK op de Shield: los is kiezen, vasthouden is het menu. Zoals `Pressable` in tv.dart.
+  DateTime? _okNeer;
+  bool _okHerhaald = false;
+  KeyEventResult _ok(KeyEvent e, Widget? beeld) {
+    final lang = widget.opLang;
+    final k = e.logicalKey;
+    final ok = k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.gameButtonA ||
+        k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.numpadEnter;
+    if (!ok || !widget.tv || lang == null || !_focus) return KeyEventResult.ignored;
+    if (e is KeyDownEvent) {
+      _okNeer = DateTime.now();
+      _okHerhaald = false;
+    } else if (e is KeyRepeatEvent) {
+      _okHerhaald = true;
+    } else if (e is KeyUpEvent) {
+      final neer = _okNeer;
+      _okNeer = null;
+      if (neer == null) return KeyEventResult.ignored;
+      if (_okHerhaald || DateTime.now().difference(neer) >= const Duration(milliseconds: 500)) {
+        lang(null);
+      } else {
+        widget.opTik(_beeldPlek(), beeld);
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = widget.regel;
     final tv = widget.tv;
     final maat = tv ? 56.0 : 40.0;
+    // Naast de rij en niet erin: een tik op ⬇ is geen tik op het nummer.
+    Widget? knop;
     Widget? beeld;
     final Widget midden;
     Widget? rechts;
@@ -677,8 +727,12 @@ class _RijState extends State<_Rij> with SingleTickerProviderStateMixin {
         _Licht(s.titel, widget.getypt, stijl: titel, licht: licht),
         _Licht(s.onder, widget.getypt, stijl: onder, licht: licht),
       ]);
-      rechts = Icon(s.eigen ? Icons.check_circle_outline_rounded : Icons.download_rounded,
-          size: tv ? 20 : 17, color: s.eigen ? kAccent2 : kGedempt);
+      if (widget.knop case final maak?) {
+        knop = maak(context, s);
+      } else {
+        rechts = Icon(s.eigen ? Icons.check_circle_outline_rounded : Icons.download_rounded,
+            size: tv ? 20 : 17, color: s.eigen ? kAccent2 : kGedempt);
+      }
     } else if (r.zoek) {
       beeld = SizedBox(width: maat, height: tv ? maat : 28, child: Icon(Icons.travel_explore_rounded, size: tv ? 26 : 19, color: kAccent));
       midden = Text(widget.tekstVanZoek(r.tekst!),
@@ -714,6 +768,26 @@ class _RijState extends State<_Rij> with SingleTickerProviderStateMixin {
         if (rechts != null) ...[const SizedBox(width: 8), rechts],
       ]),
     );
+    Widget tik = InkWell(
+      focusNode: widget.focusNode,
+      // De pijltjes op een pc lopen vanuit het tekstveld; alleen op de Shield staat de focus zelf op een rij.
+      canRequestFocus: tv,
+      borderRadius: BorderRadius.circular(tv ? 14 : 12),
+      onFocusChange: (f) => setState(() => _focus = f),
+      onTap: () => widget.opTik(_beeldPlek(), beeld),
+      onLongPress: widget.opLang == null ? null : () => widget.opLang!(null),
+      onSecondaryTapUp: widget.opLang == null ? null : (d) => widget.opLang!(d.globalPosition),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(tv ? 14 : 12),
+          color: aangewezen ? kPaneelHoog.withValues(alpha: .86) : Colors.transparent,
+          border: tv && _focus ? Border.all(color: kTekst, width: 3) : null,
+        ),
+        child: inhoud,
+      ),
+    );
+    if (knop != null) tik = Row(children: [Expanded(child: tik), knop]);
     inhoud = Material(
       type: MaterialType.transparency,
       child: Focus(
@@ -724,25 +798,9 @@ class _RijState extends State<_Rij> with SingleTickerProviderStateMixin {
             widget.terugNaarVeld!();
             return KeyEventResult.handled;
           }
-          return KeyEventResult.ignored;
+          return _ok(e, beeld);
         },
-        child: InkWell(
-          focusNode: widget.focusNode,
-          // De pijltjes op een pc lopen vanuit het tekstveld; alleen op de Shield staat de focus zelf op een rij.
-          canRequestFocus: tv,
-          borderRadius: BorderRadius.circular(tv ? 14 : 12),
-          onFocusChange: (f) => setState(() => _focus = f),
-          onTap: () => widget.opTik(_beeldPlek(), beeld),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(tv ? 14 : 12),
-              color: aangewezen ? kPaneelHoog.withValues(alpha: .86) : Colors.transparent,
-              border: tv && _focus ? Border.all(color: kTekst, width: 3) : null,
-            ),
-            child: inhoud,
-          ),
-        ),
+        child: tik,
       ),
     );
     if (tv) inhoud = SizedBox(width: widget.tvBreed, child: AnimatedScale(scale: _focus ? 1.02 : 1, duration: const Duration(milliseconds: 120), child: inhoud));
@@ -760,6 +818,89 @@ class _RijState extends State<_Rij> with SingleTickerProviderStateMixin {
         );
       },
     );
+  }
+}
+
+/// De knop rechts in een rij: ⬇, een ring met ■ zolang het binnenkomt, en een vinkje als het er is. Bij een artiest een
+/// pijltje: daar valt niets te halen, alleen te openen.
+class SuggestieKnop extends StatefulWidget {
+  const SuggestieKnop({super.key, required HaalStand this.stand, this.deel, this.opHaal, this.opStop, this.tv = false});
+
+  /// Het pijltje van een artiest.
+  const SuggestieKnop.open({super.key, this.tv = false})
+      : stand = null,
+        deel = null,
+        opHaal = null,
+        opStop = null;
+
+  final HaalStand? stand;
+
+  /// Hoeveel er binnen is, van 0 tot 1. Null: nog aan het zoeken.
+  final double? deel;
+  final VoidCallback? opHaal, opStop;
+  final bool tv;
+
+  @override
+  State<SuggestieKnop> createState() => _SuggestieKnopState();
+}
+
+class _SuggestieKnopState extends State<SuggestieKnop> {
+  bool _focus = false;
+
+  Widget _ring(double maat) => SizedBox.square(
+        dimension: maat + 2,
+        child: Stack(alignment: Alignment.center, children: [
+          // Op een tv geen draaiende ring zolang het nog zoekt: die tekent 60 beelden per seconde.
+          Positioned.fill(
+            child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                value: (widget.deel ?? 0) > 0 ? widget.deel : (widget.tv ? 0 : null),
+                color: kAccent,
+                backgroundColor: kLijn),
+          ),
+          if (widget.opStop != null) Icon(Icons.stop_rounded, size: maat * .6, color: kTekst),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final tv = widget.tv;
+    final maat = tv ? 24.0 : 20.0;
+    final (Widget beeld, String tip, VoidCallback? doe) = switch (widget.stand) {
+      null => (Icon(Icons.chevron_right_rounded, size: maat, color: kGedempt), '', null),
+      HaalStand.halen => (
+          Icon(Icons.download_rounded, size: maat, color: kAccent),
+          'Alleen downloaden',
+          widget.opHaal
+        ),
+      HaalStand.later => (
+          Icon(Icons.update_rounded, size: maat, color: leesbaar(const Color(0xFFE0B341))),
+          'Nog niet gevonden — nu opnieuw proberen',
+          widget.opHaal
+        ),
+      HaalStand.klaar => (Icon(Icons.check_circle_rounded, size: maat, color: kAccent2), 'In je bibliotheek', null),
+      HaalStand.bezig => (_ring(maat), widget.opStop == null ? 'Komt eraan' : 'Stop', widget.opStop),
+    };
+    final knop = SizedBox.square(
+      dimension: tv ? 56 : 48,
+      child: doe == null
+          ? Center(child: beeld)
+          : InkWell(
+              canRequestFocus: tv,
+              customBorder: const CircleBorder(),
+              onFocusChange: (f) => setState(() => _focus = f),
+              onTap: doe,
+              child: Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: tv && _focus ? Border.all(color: kTekst, width: 3) : null,
+                ),
+                child: beeld,
+              ),
+            ),
+    );
+    return tip.isEmpty ? ExcludeSemantics(child: knop) : Tooltip(message: tip, child: knop);
   }
 }
 

@@ -212,4 +212,27 @@ void main() {
     final hervat = player.substring(player.indexOf('  Future<void> _hervatGroei('));
     expect(hervat, contains("unawaited(_radioOverslaan('geen andere uploader', bestand: false));"));
   });
+
+  test('een tik tijdens een radio: een stroomregel erna, die bij het landen je eigen nummer wordt', () {
+    final player = File('lib/player.dart').readAsStringSync();
+    final speel = player.substring(player.indexOf('  Future<void> speelStroomNuMetRest('));
+    final lijf = speel.substring(0, speel.indexOf('\n  }\n'));
+    expect(lijf, contains('if (!radioMode) return speelNuMetRest(Track(path: adres,'));
+    expect(lijf, contains('_radio.insert(plek, RadioItem(artist: artiest, title: titel)..url = adres);'),
+        reason: 'geen eigen nummer: dat heeft een bestand, en dit nog niet');
+    expect(lijf, contains('await springInRadio(plek);'));
+    final land = player.substring(player.indexOf('  void wordtLokaal(String adres, Track t) {'));
+    final landt = land.substring(0, land.indexOf('\n  }\n'));
+    expect(landt, contains('if (!it.isLocal && it.url == adres) wordtLokaalInRadio(it, t);'));
+    expect(landt, contains('unawaited(_saveQueue());'),
+        reason: 'anders bewaart de rij het adres van een stroom die na een herstart niet meer bestaat');
+  });
+
+  test('geen andere uploader voor een aangetikt nummer: de rij erachter gaat verder, hij blijft niet stil', () {
+    final player = File('lib/player.dart').readAsStringSync();
+    final hervat = player.substring(player.indexOf('  Future<void> _hervatGroei('));
+    final door = hervat.indexOf('if (_index < _order.length - 1) {');
+    expect(door, greaterThan(hervat.indexOf("_radioOverslaan('geen andere uploader'")));
+    expect(door, lessThan(hervat.indexOf("_meldStilstand('Geen andere bron gevonden voor dit nummer');")));
+  });
 }

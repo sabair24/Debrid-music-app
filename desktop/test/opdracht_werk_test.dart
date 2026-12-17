@@ -71,7 +71,7 @@ class _Nep {
 
   final versies = <String>[];
 
-  OpdrachtWerk werk(List<OpdrachtItem> items, {Future<bool> Function(NummerVersie v)? speelDirect}) => OpdrachtWerk(
+  OpdrachtWerk werk(List<OpdrachtItem> items, {Future<bool?> Function(NummerVersie v)? speelDirect}) => OpdrachtWerk(
         diensten,
         Opdracht(OpdrachtActie.download, items: items),
         bijVersie: (r, v, {required inHuis}) => versies.add('${v.titel}${inHuis ? ' in huis' : ''}'),
@@ -271,6 +271,14 @@ void main() {
       await _even();
       expect(nep.gehaald, hasLength(1));
       expect(w.regels.single.stand, RegelStand.loopt);
+    });
+
+    test('Stop in de strook boven de speler: gestopt, en geen tweede zoektocht', () async {
+      final w = nep.werk([alane], speelDirect: (v) async => null);
+      await w.begin();
+      await _even();
+      expect(nep.gehaald, isEmpty);
+      expect(w.regels.single.stand, RegelStand.gestopt);
     });
 
     test('een mix loopt langs de bewuste weg, en een tweede nummer klinkt niet door het eerste heen', () async {

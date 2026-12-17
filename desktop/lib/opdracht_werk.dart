@@ -159,8 +159,9 @@ class OpdrachtWerk extends ChangeNotifier {
   final void Function(OpdrachtRegel r, NummerVersie v, {required bool inHuis})? bijVersie;
 
   /// Laat de gewone versie meteen klinken terwijl ze binnenkomt. Onwaar: nergens gevonden — dan zoekt het werk zelf
-  /// verder, en zegt het als er alleen een mp3 is. Null: gewoon downloaden.
-  final Future<bool> Function(NummerVersie v)? speelDirect;
+  /// verder, en zegt het als er alleen een mp3 is. Antwoordt het null, dan drukte je op Stop. Zelf null: gewoon
+  /// downloaden.
+  final Future<bool?> Function(NummerVersie v)? speelDirect;
 
   /// Eén zoekopdracht tegelijk op Soulseek: tien ineens is een zoekstorm, en daar wordt een account voor geblokkeerd.
   final EenVoorEen _beurt = EenVoorEen();
@@ -240,11 +241,15 @@ class OpdrachtWerk extends ChangeNotifier {
   Future<void> _speelDirect(OpdrachtRegel r, NummerVersie v) async {
     r.stand = RegelStand.komtEraan;
     _meld();
-    var gelukt = false;
+    bool? gelukt = false;
     try {
       gelukt = await speelDirect!(v);
     } catch (_) {/* dan langs de gewone weg */}
     if (r.stand != RegelStand.komtEraan) return;
+    if (gelukt == null) {
+      r.stand = RegelStand.gestopt;
+      return _meld();
+    }
     if (!gelukt) return haalVersie(r, v);
     r.stand = RegelStand.speelt;
     _meld();
@@ -381,6 +386,7 @@ class OpdrachtWerk extends ChangeNotifier {
       ..stand = RegelStand.zoekt;
     _meld();
     final (plaat, nummers) = await diensten.albumNummers(h.album.id);
+    if (r.stand == RegelStand.gestopt) return; // intussen op Stop gedrukt
     if (nummers.isEmpty) {
       r.stand = RegelStand.geenNet;
       _meld();

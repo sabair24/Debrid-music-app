@@ -530,11 +530,11 @@ void main() {
       expect(main, contains('artiest: widget.artiest, titel: s.title, seconden: s.seconds, grootte: 20, album: widget.tags?.album),'),
           reason: 'een ontbrekend nummer van een album dat je hebt');
       expect(main, contains('artiest: artiest, titel: titel, seconden: seconden, album: album, hoes: hoes),'));
-      expect(main, contains('      hoesUrl: hoes,\n      keuze: k,'), reason: 'via het keuzemenu, met album en hoes');
+      expect(main, contains('      hoesUrl: hoes,\n      keuze: vast,'),
+          reason: 'via het keuzemenu, met album en hoes');
       // De hoes tijdens het streamen (20-10-2026): het album gaat mee, en de hoes staat er zodra het klinkt.
-      expect(main, contains("speler.playUrl(vroeg.adres, title: titel, artist: artiest, album: album ?? '');"));
-      expect(main, contains('toonHoes(vroeg.adres);'));
-      expect(main, contains('toonHoes(g.pad);'));
+      expect(main, contains("speler.playUrl(adres, title: titel, artist: artiest, album: album ?? '');"));
+      expect(main, contains('      onderweg.klinkt(n);\n      toonHoes(adres);'));
       expect(main, contains('hoes: widget.album.cover),'), reason: 'een albumpagina, met de hoes van de uitgave');
       expect(main, contains('Future<void> speel(BuildContext context, NieuwNummer n) => speelGetiktNieuw(context,'),
           reason: 'een nieuw nummer gaat door hetzelfde menu');
@@ -597,16 +597,13 @@ void main() {
       final online = File('lib/online.dart').readAsStringSync();
       expect(online, contains('if (kandidaten.isEmpty && nietBij.isEmpty) {\n        _radioZonderKandidaat.add(sleutel);'));
       final main = File('lib/main.dart').readAsStringSync();
-      expect(main, contains('if (t == null && dm != null && dm.vondGeenKandidaat(artiest, titel)) break;'));
+      expect(main, contains('if (t == null && (downloads?.vondGeenKandidaat(artiest, titel) ?? false)) break;'));
     });
 
     test('de laatste tik wint: een eerder nummer neemt de speler niet meer over', () {
-      final main = File('lib/main.dart').readAsStringSync();
-      final speel = main.substring(main.indexOf('class NieuwSpeler'), main.indexOf('File get _nieuwOpToestel'));
-      expect(speel, contains('bool magNog() => mijnTik == _tikken && speler.keuzes == keuzes;'));
-      expect(speel, contains('if (!kan || klaar || !magNog()) return;'), reason: 'niet gaan klinken');
-      expect(speel, contains('} else if (magNog()) {\n          speler.playQueue([t, ...daarna], 0);'),
-          reason: 'niet na het landen');
+      // De regel zelf staat in onderweg.dart (onderweg_test), de tik in tik_speelt_test.
+      final onderweg = File('lib/onderweg.dart').readAsStringSync();
+      expect(onderweg, contains('magNog: _tik == _van._tikken && s.keuzes == _keuzes,'));
       final player = File('lib/player.dart').readAsStringSync();
       for (final m in ['Future<void> playQueue(', 'Future<void> playUrl(', 'Future<void> playRadio(']) {
         final lijf = player.substring(player.indexOf(m), player.indexOf(m) + 160);
@@ -619,8 +616,9 @@ void main() {
     test('een tik met de proef aan: Soulseek eerst, TorBox pas als Soulseek niets heeft', () {
       final main = File('lib/main.dart').readAsStringSync();
       final speel = main.substring(main.indexOf('class NieuwSpeler'), main.indexOf('File get _nieuwOpToestel'));
-      expect(speel, contains('if (lib.remote == null && instellingen.vroegLuisteren) {'));
-      expect(speel.indexOf('if (t == null && vroeg != null && vervangt && magNog()) {'),
+      const torbox =
+          'if (t == null && vroeg != null && instellingen.vroegLuisteren && vervangt() && aan.doel.magVroeg) {';
+      expect(speel.indexOf(torbox),
           greaterThan(speel.indexOf('for (var ronde = 0;')),
           reason: 'TorBox is een stroom die alleen nu kan klinken: niet voor hierna of achteraan');
     });
@@ -694,11 +692,11 @@ void main() {
     test('een tik op een nieuw nummer: klinkt het al, dan wordt het je nummer zonder opnieuw te openen', () {
       final speel = main.substring(main.indexOf('class NieuwSpeler'), main.indexOf('File get _nieuwOpToestel'));
       expect(speel, contains('instellingen.vroegLuisteren'));
-      expect(speel, contains('final klinkendAdres = vroeg?.adres ?? elders?.pad;'));
-      expect(speel, contains('speler.wordtLokaal(klinkendAdres, t);'));
-      expect(speel, contains('if (vroeg != null && vroeg.geborgen == null) vroeg.opgegeven();'));
+      expect(speel, contains('if (klinkend case final adres?) {'));
+      expect(speel, contains('speler.wordtLokaal(adres, t);'));
+      expect(speel, contains('if (vroeg case final g? when g.geborgen == null) g.opgegeven();'));
       expect(main, contains("..inGebruik = (a) => (player.mpvAdres ?? '').split('?').first == a || player.current?.path == a;"));
-      expect(speel, contains('vroeg.zalKlinken();\n        unawaited(vroeg.speelbaar.then((kan) {'),
+      expect(speel, contains('g.zalKlinken();\n            unawaited(g.speelbaar.then((kan) {'),
           reason: '▶ wil het meteen horen: ook een bestand dat binnen is vóór mpv opent, in het geheugen');
       final radio = File('lib/radio.dart').readAsStringSync();
       expect(radio, contains('p.stroomItem = it;\n        g.zalKlinken();'),

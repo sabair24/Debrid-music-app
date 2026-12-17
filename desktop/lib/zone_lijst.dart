@@ -73,6 +73,13 @@ class ZoneLijst extends ChangeNotifier {
   /// Een opdracht naar een zone (`{cmd, …}`), bijvoorbeeld `groepeer`; null als ze aankwam. Gezet door main.
   Future<String?> Function(String zone, Map<String, dynamic> opdracht)? stuur;
 
+  /// Hoe vaak je vanaf dit toestel in een zone zelf iets koos (een rij, een nummer, een radio) — zoals
+  /// `PlayerStore.keuzes` voor dit toestel. Hier en niet bij de [ZoneSpeler]: die komt en gaat met de gekozen zone,
+  /// terwijl een aangetikt nummer dat nog gehaald wordt moet weten of je intussen iets anders koos (onderweg.dart).
+  int keuzesIn(String zone) => _keuzes[zone] ?? 0;
+  final _keuzes = <String, int>{};
+  void telKeuze(String zone) => _keuzes[zone] = keuzesIn(zone) + 1;
+
   final int Function()? _klok;
   int get _nu => _klok?.call() ?? DateTime.now().millisecondsSinceEpoch;
 

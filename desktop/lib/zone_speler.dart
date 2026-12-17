@@ -707,10 +707,13 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   /// Naar [plek] in [queueTracks]. Het nummer gaat mee: is de rij intussen verschoven, dan zoekt de zone
   /// het zelf op.
   @override
-  Future<void> springNaar(int plek) => _stuur('jump', {
-        'plek': plek + _rijVan,
-        if (plek >= 0 && plek < _rijIds.length) 'trackId': _rijIds[plek],
-      });
+  Future<void> springNaar(int plek) {
+    lijst.telKeuze(zoneId);
+    return _stuur('jump', {
+      'plek': plek + _rijVan,
+      if (plek >= 0 && plek < _rijIds.length) 'trackId': _rijIds[plek],
+    });
+  }
 
   @override
   bool haalUitWachtrij(int plek) {
@@ -744,6 +747,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   Future<void> playQueue(List<Track> queue, int index, {Uint8List? cover}) {
     final r = idsVoor(queue, index, idVan);
     if (r.ids.isEmpty) return _meld('Dit nummer kan niet mee: het staat niet in je bibliotheek op de pc.');
+    lijst.telKeuze(zoneId);
     return _stuur('speel', {'ids': r.ids, 'plek': r.plek});
   }
 
@@ -751,6 +755,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   Future<void> shuffleAll(List<Track> tracks) {
     final r = idsVoor(tracks, 0, idVan);
     if (r.ids.isEmpty) return _meld('Deze nummers kunnen niet mee: ze staan niet in je bibliotheek op de pc.');
+    lijst.telKeuze(zoneId);
     return _stuur('speel', {'ids': r.ids, 'plek': 0, 'shuffle': true});
   }
 
@@ -766,17 +771,21 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
     if (id == null) return _meld('Dit nummer kan niet mee: het staat niet in je bibliotheek op de pc.');
     // Niet 'id': dat is het opdracht-id waarmee stuurNaarZone een dubbel herkent, en dat schreef over het nummer heen
     // (controle 06-12-2026: "Speel nu" in een zone speelde niets).
+    lijst.telKeuze(zoneId);
     return _stuur('nu', {'trackId': id});
   }
 
   /// Een radio starten in deze zone, rond [artiest] met [zaad] (of het nummer [titel]) eerst.
-  Future<void> startRadio(String artiest, {Track? zaad, String? titel}) => _stuur('radio', {
-        'artiest': artiest,
-        // Wie startte: als de radio vanzelf eindigt, komt het overzicht hier (Saber, 23-10-2026).
-        'door': lijst.hier,
-        if (zaad != null && idVan(zaad) != null) 'zaad': idVan(zaad),
-        if (titel != null && titel.isNotEmpty) 'titel': titel,
-      });
+  Future<void> startRadio(String artiest, {Track? zaad, String? titel}) {
+    lijst.telKeuze(zoneId);
+    return _stuur('radio', {
+      'artiest': artiest,
+      // Wie startte: als de radio vanzelf eindigt, komt het overzicht hier (Saber, 23-10-2026).
+      'door': lijst.hier,
+      if (zaad != null && idVan(zaad) != null) 'zaad': idVan(zaad),
+      if (titel != null && titel.isNotEmpty) 'titel': titel,
+    });
+  }
 
   /// Speelt hier de radio van de pc ([ZoneStaat.radio] bij een speaker)? Dan gaan [radioStop] en [radioOordeel] erover.
   bool get radioVanDePc => radioMode && zoneId.startsWith('spk:');
