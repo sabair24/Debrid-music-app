@@ -48,6 +48,27 @@ List<({int soort, int begin, int lengte})>? flacBlokken(Uint8List b) {
   return null;
 }
 
+/// Waar de kop van een FLAC ophoudt (het eerste geluidsframe begint), gezien vanaf het begin van het bestand.
+///
+/// [heel]: de hele kop staat in [b]. Anders is [einde] hoeveel er minstens nodig is om verder te kunnen lezen — voor
+/// wie de kop in stukken haalt. Null als dit geen FLAC is.
+({int einde, bool heel})? flacKopEinde(Uint8List b) {
+  var i = 0;
+  if (b.length >= 10 && b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33) {
+    i = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f));
+  }
+  if (i + 4 > b.length) return (einde: i + 4, heel: false);
+  if (b[i] != 0x66 || b[i + 1] != 0x4C || b[i + 2] != 0x61 || b[i + 3] != 0x43) return null;
+  var pos = i + 4;
+  for (var k = 0; k < 128; k++) {
+    if (pos + 4 > b.length) return (einde: pos + 4, heel: false);
+    final laatste = (b[pos] & 0x80) != 0;
+    pos += 4 + ((b[pos + 1] << 16) | (b[pos + 2] << 8) | b[pos + 3]);
+    if (laatste) return (einde: pos, heel: pos <= b.length);
+  }
+  return null;
+}
+
 /// STREAMINFO uit een complete kop, of null.
 FlacStroominfo? flacStroominfo(Uint8List kop) {
   final blokken = flacBlokken(kop);
