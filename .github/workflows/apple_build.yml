@@ -62,10 +62,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # De nieuwste AFGEWERKTE Xcode op dit beeld. `latest-stable` van setup-xcode koos op 17-12-2026 de 27.3 Release
+      # Candidate: voor dat hulpje is enkel een bèta niet "stable".
       - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+        run: |
+          # realpath: "Xcode_27.3.0.app" kan een snelkoppeling naar de Release Candidate zijn.
+          xcode=$(for x in /Applications/Xcode_[0-9]*.app; do realpath "$x"; done |
+            grep -viE 'beta|candidate|_rc' | sort -Vu | tail -1)
+          [ -n "$xcode" ] || { echo "::error::Geen afgewerkte Xcode op dit beeld."; ls /Applications; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          echo "$xcode"
 
       # Hier zakken in plaats van bij Apple: een ouder beeld levert anders stilletjes weer een bouw met een oude SDK.
       - name: De SDK moet iOS 27 of nieuwer zijn
