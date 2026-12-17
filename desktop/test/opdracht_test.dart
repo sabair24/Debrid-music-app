@@ -33,8 +33,14 @@ void main() {
       for (final z in [
         '',
         'maak me een radio met 300 liedjes van de jaren 90, genre eurodance',
-        'speel rustige jazz',
+        'rustige jazz',
         'get lucky van daft punk',
+        // Deze beginnen met "speel", maar klinken als een radio.
+        'speel een radio rond wes',
+        'speel nummers van de jaren 80',
+        'play 80s hits',
+        'speel muziek zoals daft punk',
+        'speel 50 liedjes van abba',
         'een radio die niet te veel moet downloaden',
         'haalbare tempo\'s om op te lopen',
       ]) {
@@ -45,7 +51,45 @@ void main() {
     });
   });
 
+  test('spelen, de knoppen en je zones zijn een opdracht', () {
+    const zones = [
+      {'kantoor'},
+      {'hal'},
+    ];
+    for (final z in [
+      'speel alane van wes',
+      'Speel Alane van Wes, de radio edit',
+      'speel alane van wes, de todd terry radio mix',
+      'play insomnia by faithless in the office',
+      'zet dit in mijn lijst feest',
+      'voeg dit toe aan feest',
+      'pauze',
+      'volgende',
+      'zet het volume op 30',
+      'kantoor zachter',
+      // Het model zegt dan radio, en de app gaat vanzelf verder.
+      'speel rustige jazz',
+    ]) {
+      expect(zinSoort(z, zones: zones), ZinSoort.opdracht, reason: z);
+    }
+    expect(zinSoort('speel een nieuwe lijst met kerstliedjes', zones: zones), isNot(ZinSoort.opdracht));
+  });
+
   group('Het antwoord van het model', () {
+    test('het laatste album: spelen mag zonder titel, downloaden gaat naar zijn pagina', () {
+      final speel = leesOpdracht({
+        'actie': 'spelen',
+        'items': [_item('Stromae', '', wat: 'album')]
+      });
+      expect(speel.actie, OpdrachtActie.spelen);
+      expect(speel.items.single.wat, OpdrachtWat.album);
+      final haal = leesOpdracht({
+        'actie': 'download',
+        'items': [_item('Stromae', '', wat: 'album')]
+      });
+      expect(haal.items.single.wat, OpdrachtWat.alles);
+    });
+
     test('nummers met hun mix, in jouw woorden', () {
       final o = leesOpdracht({
         'actie': 'download',
@@ -99,7 +143,9 @@ void main() {
       expect((s['properties'] as Map).keys.toSet(), (s['required'] as List).toSet());
       final items = ((s['properties'] as Map)['items'] as Map)['items'] as Map;
       expect((items['properties'] as Map).keys.toSet(), (items['required'] as List).toSet());
-      expect(((s['properties'] as Map)['actie'] as Map)['enum'], [for (final a in OpdrachtActie.values) a.name]);
+      // `zone` komt alleen nog van een pc op 3.9.811; het model kiest het niet meer.
+      expect(((s['properties'] as Map)['actie'] as Map)['enum'],
+          [for (final a in OpdrachtActie.values) if (a != OpdrachtActie.zone) a.name]);
     });
 
     test('vraagOpdracht geeft het antwoord door zoals het is', () async {

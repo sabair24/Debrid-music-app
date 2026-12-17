@@ -69,7 +69,14 @@ class _Nep {
     stop: gestopt.add,
   );
 
-  OpdrachtWerk werk(List<OpdrachtItem> items) => OpdrachtWerk(diensten, Opdracht(OpdrachtActie.download, items));
+  final versies = <String>[];
+
+  OpdrachtWerk werk(List<OpdrachtItem> items, {Future<bool> Function(NummerVersie v)? speelDirect}) => OpdrachtWerk(
+        diensten,
+        Opdracht(OpdrachtActie.download, items: items),
+        bijVersie: (r, v, {required inHuis}) => versies.add('${v.titel}${inHuis ? ' in huis' : ''}'),
+        speelDirect: speelDirect,
+      );
 }
 
 Future<void> _even() => Future<void>.delayed(const Duration(milliseconds: 20));
@@ -239,6 +246,65 @@ void main() {
     await klaar;
     await _even();
     expect(nep.gehaald, hasLength(2));
+  });
+
+  group('"Speel …" wat je niet hebt', () {
+    const alane = OpdrachtItem(artiest: 'Wes', titel: 'Alane');
+
+    test('de gewone versie klinkt meteen; er gaat geen tweede download naast', () async {
+      final direct = <String>[];
+      final w = nep.werk([alane], speelDirect: (v) async {
+        direct.add(v.titel);
+        return true;
+      });
+      await w.begin();
+      await _even();
+      expect(direct, ['Alane']);
+      expect(nep.gehaald, isEmpty);
+      expect(w.regels.single.stand, RegelStand.speelt);
+      expect(nep.versies, ['Alane']);
+    });
+
+    test('nergens meteen te spelen: dan zoekt het werk zelf verder', () async {
+      final w = nep.werk([alane], speelDirect: (v) async => throw StateError('geen verbinding'));
+      await w.begin();
+      await _even();
+      expect(nep.gehaald, hasLength(1));
+      expect(w.regels.single.stand, RegelStand.loopt);
+    });
+
+    test('een mix loopt langs de bewuste weg, en een tweede nummer klinkt niet door het eerste heen', () async {
+      final direct = <String>[];
+      Future<bool> speel(NummerVersie v) async {
+        direct.add(v.titel);
+        return true;
+      }
+
+      nep.vind = (_) => const VersieVondst(VondstSoort.zeker, versies: _alle, keuze: _club);
+      await nep.werk([alane], speelDirect: speel).begin();
+      await _even();
+      expect(direct, isEmpty);
+      expect(nep.gehaald.single.naam, contains('Club Mix'));
+
+      nep.vind = (_) => const VersieVondst(VondstSoort.zeker, versies: _alle, keuze: _gewoon);
+      nep.gehaald.clear();
+      await nep.werk([alane, const OpdrachtItem(artiest: 'Wes', titel: 'Midiwa Bodo')], speelDirect: speel).begin();
+      await _even();
+      expect(direct, ['Alane']);
+      expect(nep.gehaald, hasLength(1));
+    });
+
+    test('staat het er al, dan zegt hij dat het in huis is; een versie die je erbij haalt telt niet mee', () async {
+      nep.eigen = {'Alane'};
+      final w = nep.werk([alane]);
+      await w.begin();
+      await _even();
+      expect(nep.versies, ['Alane in huis']);
+      w.kies(w.regels.single, _club);
+      await _even();
+      expect(nep.gehaald, hasLength(1));
+      expect(nep.versies, ['Alane in huis']);
+    });
   });
 
   group('Een hele plaat', () {

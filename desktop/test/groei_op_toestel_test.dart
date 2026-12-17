@@ -383,19 +383,19 @@ void main() {
 
     test('ging de groei nooit open, dan neemt de volgende ronde over, en speelt het gelande nummer', () {
       final m = File('lib/main.dart').readAsStringSync();
-      final s = m.substring(m.indexOf('  Future<void> speelNummer(BuildContext context,'));
+      final s = m.substring(m.indexOf('  Future<bool> speelNummer(BuildContext context,'));
       expect(s, contains('if (klinkt && opende(elders?.pad)) return;'),
           reason: 'niet op playing: dat blijft na een mislukte opening waar');
       expect(s, contains('bool opende(String? adres) => adres != null && speler.current?.path == adres && speler.duration > Duration.zero;'));
       final landen = s.substring(s.indexOf('final klinkendAdres = vroeg?.adres ?? elders?.pad;'));
       expect(landen, contains('if (klinkendAdres != null && klinkt && opende(klinkendAdres)) {'));
-      expect(landen.indexOf('speler.playQueue([t], 0);'), lessThan(landen.indexOf('} else if (magNog()) {')),
+      expect(landen.indexOf('speler.playQueue([t, ...daarna], 0);'), lessThan(landen.indexOf('} else if (magNog()) {')),
           reason: 'nooit geopend: het gelande nummer spelen, niet stil een regel vervangen');
     });
 
     test('▶ op een toestel: laten klinken zodra de pc het meldt, en na het landen je eigen nummer', () {
       final m = File('lib/main.dart').readAsStringSync();
-      final s = m.substring(m.indexOf('  Future<void> speelNummer(BuildContext context,'));
+      final s = m.substring(m.indexOf('  Future<bool> speelNummer(BuildContext context,'));
       expect(s, contains('? await bron.haal(plek, zoekBeter: true, klinkt: vervangt ? klinktOpPc : null)'),
           reason: 'hierna of achteraan: op de achtergrond, niet al laten klinken');
       expect(s, contains('speler.groeitElders(g.pad, g);'));

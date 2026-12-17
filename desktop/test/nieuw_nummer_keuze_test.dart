@@ -68,7 +68,7 @@ void main() {
     });
 
     test('hierna en achteraan nemen de speler niet over: geen tik, geen vroege stroom, geen TorBox-stroom', () {
-      final s = _stuk(main, '  Future<void> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
+      final s = _stuk(main, '  Future<bool> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
       expect(s, contains('final mijnTik = zetInRij ? _tikken : ++_tikken;'),
           reason: 'anders stopt een nummer dat hierna komt de vorige tik ("de laatste tik wint")');
       expect(s, contains('if (vroeg != null && vervangt) {\n        vroeg.zalKlinken();'));
@@ -80,7 +80,7 @@ void main() {
     });
 
     test('na het landen zoals gekozen; nu-met-de-rest alleen als je intussen niets anders koos', () {
-      final s = _stuk(main, '  Future<void> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
+      final s = _stuk(main, '  Future<bool> speelNummer(BuildContext context,', 'File get _nieuwOpToestel');
       final staart = _stuk(s, 'final klinkendAdres = vroeg?.adres ?? elders?.pad;', '} else if (klinkendAdres != null && klinkt');
       expect(staart, contains('if (zetInRij || magNog()) {\n            zetNaarKeuze(t);'));
       final zet = _stuk(s, '    void zetNaarKeuze(Track t) {', '\n    }\n');

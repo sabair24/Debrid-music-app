@@ -7,6 +7,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../bediening.dart' show Antwoord, Keuze;
 import '../catalog.dart' show CatalogAlbumHit, CatalogTrackHit;
 import '../nummer_versies.dart';
 import '../opdracht.dart' show OpdrachtWat;
@@ -20,6 +21,56 @@ typedef JobStand = ({String status, double voortgang, String? detail});
 
 /// Zoveel andere versies meteen tonen als je moet kiezen; de rest achter "Meer versies".
 const int kVersiesMeteen = 6;
+
+/// Wat er met je opdracht gebeurde, in één zin, met knoppen als er iets te kiezen valt (bediening.dart).
+class AntwoordKaart extends StatelessWidget {
+  const AntwoordKaart({super.key, required this.antwoord, required this.kies, required this.radio, this.bezig = false});
+
+  final Antwoord antwoord;
+  final void Function(Keuze k) kies;
+
+  /// Een radio rond deze artiest ([Antwoord.radioVan]).
+  final void Function(String artiest) radio;
+  final bool bezig;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = antwoord;
+    final vraagt = a.keuzes.isNotEmpty || a.radioVan != null;
+    final knoppen = [
+      for (final k in a.keuzes)
+        FilledButton.tonal(onPressed: bezig ? null : () => kies(k), child: Text(k.naam, textAlign: TextAlign.center)),
+      if (a.radioVan case final wie?)
+        FilledButton.tonal(onPressed: bezig ? null : () => radio(wie), child: Text('Radio rond $wie')),
+    ];
+    if (a.tekst.isEmpty && knoppen.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.all(kRuimte12),
+      decoration: BoxDecoration(
+        color: kVerzonken,
+        borderRadius: BorderRadius.circular(kHoek12),
+        border: Border.all(color: kLijnZacht),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (a.tekst.isNotEmpty)
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(
+                vraagt
+                    ? Icons.help_outline_rounded
+                    : (a.gelukt ? Icons.check_circle_rounded : Icons.error_outline_rounded),
+                size: 20,
+                color: a.gelukt && !vraagt ? kAccent2 : leesbaar(const Color(0xFFE0B341))),
+            const SizedBox(width: kRuimte12),
+            Expanded(child: Text(a.tekst, style: TextStyle(fontSize: 14, color: kTekst, height: 1.4))),
+          ]),
+        if (knoppen.isNotEmpty) ...[
+          if (a.tekst.isNotEmpty) const SizedBox(height: kRuimte12),
+          Wrap(spacing: kRuimte8, runSpacing: kRuimte8, children: knoppen),
+        ],
+      ]),
+    );
+  }
+}
 
 class OpdrachtKaart extends StatelessWidget {
   const OpdrachtKaart({
@@ -202,6 +253,10 @@ class _RegelState extends State<_Regel> {
           if (op != null) _knop('Speel', op, hoofd: true),
           if (r.album case final h?) _knop('Open de plaat', () => k.openAlbum(h), hoofd: true),
         ]);
+      case RegelStand.komtEraan:
+        return s(_draait(), 'Bron zoeken… het speelt zodra het begint binnen te komen.');
+      case RegelStand.speelt:
+        return s(_icoon(Icons.graphic_eq_rounded, kAccent2), 'Speelt.');
       case RegelStand.enkelMp3:
         return s(vraag, 'Alleen als mp3 gevonden, niet in cd-kwaliteit.',
             kleur: kTekst, knoppen: [_knop('Toch nemen', () => werk.neemMp3(r), hoofd: true), laatMaar]);

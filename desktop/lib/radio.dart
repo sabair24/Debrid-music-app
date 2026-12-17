@@ -809,7 +809,40 @@ class RadioBesturing extends ChangeNotifier {
   /// een knop die dat suggereert is precies de knop die je een keer per ongeluk raakt.
   final Set<String> _doorRadio = {};
 
-  bool doorDezeRadio(String pad) => _doorRadio.contains(pad);
+  bool doorDezeRadio(String pad) => _doorRadio.contains(pad) || _isMetZin(pad);
+
+  /// Wat je met een zin liet halen en spelen (bediening.dart) en nog niet had: op proef, net als wat een radio haalt
+  /// (Saber, 16-12-2026: "halen en spelen, op proef"). Het krijgt "Houden" op Nu speelt, en komt in het overzicht van
+  /// de volgende radio of bij de volgende start. Er gaat niets weg zonder dat overzicht.
+  ///
+  /// Een eigen notitie op schijf ([_zinBestand]): die van een radio wordt bij elke landing overschreven en na het
+  /// overzicht gewist.
+  RadioSessie? _metZin;
+  bool _isMetZin(String pad) => _metZin?.gehaald.any((g) => g.pad == pad) ?? false;
+
+  /// [g] kwam net binnen omdat je het met een zin liet spelen. Alleen voor wat nieuw is: muziek die je al had, komt
+  /// hier nooit.
+  void neemOpProef(Gehaald g) {
+    if (g.pad.isEmpty || inNotitie(g.pad)) return;
+    (_metZin ??= RadioSessie(naam: kMetZin, begonnenMs: DateTime.now().millisecondsSinceEpoch)).gehaald.add(g);
+    unawaited(_bewaar(_metZin, naar: _zinBestand));
+    notifyListeners();
+  }
+
+  File get _zinBestand => File('$appDir${Platform.pathSeparator}zin_proef.json');
+
+  /// [_metZin] zit nu in de notitie van een radio: pas als die op schijf staat, mag de eigen weg.
+  /// [leeg]: er staat niets meer in.
+  Future<void> _wisMetZin({bool leeg = false}) {
+    final beurt = _schrijfBeurt.then((_) async {
+      if (_metZin != null) return;
+      try {
+        if ((leeg || await _bestand.exists()) && await _zinBestand.exists()) await _zinBestand.delete();
+      } catch (_) {}
+    });
+    _schrijfBeurt = beurt;
+    return beurt;
+  }
 
   /// Waar wat je van de lopende radio houdt naartoe gaat (verzameling.dart): een verzameling, of null voor je gewone
   /// bibliotheek. Ook de vulling met je eigen muziek komt dan uit die verzameling (`radioEigen` in main.dart).
@@ -841,11 +874,12 @@ class RadioBesturing extends ChangeNotifier {
   /// radio. Null: je bibliotheek.
   String? doelVoor(String pad, {String? id}) {
     final s = _lopend ?? openstaand;
-    if (s == null) return null;
-    for (final g in s.gehaald) {
-      if (g.pad == pad || (id != null && g.id == id)) return s.doelVan(g);
+    for (final x in [s, _metZin]) {
+      for (final g in x?.gehaald ?? const <Gehaald>[]) {
+        if (g.pad == pad || (id != null && g.id == id)) return x!.doelVan(g);
+      }
     }
-    return s.verzameling;
+    return s?.verzameling;
   }
 
   /// Wat je vanaf nu van deze radio houdt, gaat naar verzameling [naam] (null: je bibliotheek). Ook wat je al hield en
@@ -878,12 +912,16 @@ class RadioBesturing extends ChangeNotifier {
 
   /// Nummer [pad] (of met id [id]) houden in verzameling [naam] (null: je bibliotheek) — de tweede keuze van Houden.
   void houdIn(String pad, String? naam, {String? id}) {
-    for (final s in [_lopend, openstaand]) {
+    for (final s in [_lopend, openstaand, _metZin]) {
       if (s == null) continue;
       final g = s.gehaald.where((g) => g.pad == pad || (id != null && g.id == id)).firstOrNull;
       if (g == null) continue;
       s.doelen[g.pad] = naam?.trim() ?? '';
-      if (_eigenNotitie(s)) unawaited(_bewaar(s));
+      if (identical(s, _metZin)) {
+        unawaited(_bewaar(s, naar: _zinBestand));
+      } else if (_eigenNotitie(s)) {
+        unawaited(_bewaar(s));
+      }
     }
     notifyListeners();
   }
@@ -903,14 +941,14 @@ class RadioBesturing extends ChangeNotifier {
   /// Zonder wat je al hield (👍 of favoriet, [gehouden]): dat is van jou, en mag als nieuw nummer naar de gsm
   /// (20-11-2026, de knop "Houden" op Nu speelt).
   List<Gehaald> get opProef => [
-        for (final g in [...?_lopend?.gehaald, ...?openstaand?.gehaald])
+        for (final g in [...?_lopend?.gehaald, ...?openstaand?.gehaald, ...?_metZin?.gehaald])
           if (!(gehouden?.call(g.pad) ?? false)) g,
       ];
 
   /// Staat dit bestand nog in de notitie van een radio — de lopende, of die op je beslissing wacht? Ook wat je al
   /// hield: de notitie zoekt het op zijn pad, dus het verhuist pas als het overzicht klaar is (kerstwacht.dart).
   bool inNotitie(String pad) =>
-      [...?_lopend?.gehaald, ...?openstaand?.gehaald].any((g) => g.pad == pad);
+      [...?_lopend?.gehaald, ...?openstaand?.gehaald, ...?_metZin?.gehaald].any((g) => g.pad == pad);
 
   /// Hield je dit bestand al (👍 of favoriet)? Ingehangen vanuit main.dart. Strenger dan [houdt]: een nummer dat de
   /// bibliotheek hier (nog) niet kent, is níet gehouden — op een toestel staat een verse landing er pas na even.
@@ -921,9 +959,26 @@ class RadioBesturing extends ChangeNotifier {
   /// De notitie van de vorige keer. Eén keer bij het opstarten.
   Future<void> laadOpenstaand() async {
     try {
-      final f = _bestand;
-      if (!await f.exists()) return;
-      final s = RadioSessie.fromJson(jsonDecode(await f.readAsString()));
+      Future<RadioSessie?> lees(File f) async {
+        try {
+          return await f.exists() ? RadioSessie.fromJson(jsonDecode(await f.readAsString())) : null;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      var s = await lees(_bestand);
+      // Wat je met een zin liet halen, mag nu ook nagekeken worden: samen met dat van een radio, in één overzicht.
+      final metZin = await lees(_zinBestand);
+      if (metZin != null && !metZin.leeg) {
+        if (s == null || s.leeg) {
+          s = metZin;
+        } else {
+          _voegBijeen(s, metZin);
+        }
+        await _bewaar(s);
+        await _wisMetZin();
+      }
       if (s == null || s.leeg) return;
       // Hoort het overzicht van dit toestel elders ([richt]: de tv → de gsm), dan nooit hier. Hier stond niets: de
       // notitie van een radio die liep toen de app stopte (bijwerken, de tv uit) kwam bij het opstarten gewoon op de
@@ -936,6 +991,17 @@ class RadioBesturing extends ChangeNotifier {
       openstaand = s;
       notifyListeners();
     } catch (_) {/* een half geschreven notitie is geen reden om niet op te starten */}
+  }
+
+  /// Alles uit [bij] ook in [s], elk met zijn eigen bestemming.
+  static void _voegBijeen(RadioSessie s, RadioSessie bij) {
+    final al = {for (final g in s.gehaald) g.pad};
+    for (final g in bij.gehaald) {
+      if (al.add(g.pad)) s.gehaald.add(g);
+      // Elk nummer houdt de bestemming van zijn eigen radio: een vorige radio voor je bibliotheek gaat niet mee in de
+      // verzameling van deze (verzameling.dart).
+      s.doelen.putIfAbsent(g.pad, () => bij.doelVan(g) ?? '');
+    }
   }
 
   /// De notitie van de vorige keer die niet hier hoort ([laadOpenstaand]); wacht op de pc.
@@ -1038,14 +1104,15 @@ class RadioBesturing extends ChangeNotifier {
   // `.tmp`-bestand is een race die je niet ziet.
   Future<void> _schrijfBeurt = Future<void>.value();
 
-  Future<void> _bewaar(RadioSessie? s) {
+  Future<void> _bewaar(RadioSessie? s, {File? naar}) {
     if (s == null) return Future<void>.value();
+    final doel = naar ?? _bestand;
     final beurt = _schrijfBeurt.then((_) async {
       try {
         await Directory(appDir).create(recursive: true);
-        final tmp = File('${_bestand.path}.tmp');
+        final tmp = File('${doel.path}.tmp');
         await tmp.writeAsString(jsonEncode(s.toJson()));
-        await tmp.rename(_bestand.path);
+        await tmp.rename(doel.path);
       } catch (_) {/* de radio speelt door; de notitie is een vangnet, geen voorwaarde */}
     });
     _schrijfBeurt = beurt;
@@ -1152,19 +1219,17 @@ class RadioBesturing extends ChangeNotifier {
     // overschrijven. Hij gaat mee, en het overzicht van deze radio gaat straks zelf naar dat toestel.
     final onderweg = _voorElders;
     _voorElders = null;
-    for (final v in [vorige, onderweg, nogLopend]) {
-      if (v == null) continue;
-      _lopend!.gehaald.addAll(v.gehaald);
-      // Elk nummer houdt de bestemming van zijn eigen radio: een vorige radio voor je bibliotheek gaat niet mee in de
-      // verzameling van deze (verzameling.dart).
-      for (final g in v.gehaald) {
-        _lopend!.doelen.putIfAbsent(g.pad, () => v.doelVan(g) ?? '');
-      }
+    // En wat je met een zin liet halen ([neemOpProef]): dat komt in het overzicht van deze radio.
+    final metZin = _metZin;
+    _metZin = null;
+    for (final v in [vorige, onderweg, nogLopend, metZin]) {
+      if (v != null) _voegBijeen(_lopend!, v);
     }
-    if (vorige != null || onderweg != null || nogLopend != null) {
+    if (vorige != null || onderweg != null || nogLopend != null || metZin != null) {
       openstaand = null;
       unawaited(_bewaar(_lopend));
     }
+    if (metZin != null) unawaited(_wisMetZin());
 
     // De eerste ronde met de hand, want [PlayerStore.voegToeAanRadio] doet niets zolang er nog geen
     // radio loopt.
@@ -1818,7 +1883,8 @@ class RadioBesturing extends ChangeNotifier {
   /// Null als dit geen nummer van deze radio is (dan gebeurt er niets), false als het niet weg kon.
   Future<bool?> gooiWeg(Track t) async {
     final pad = t.path;
-    if (!_doorRadio.remove(pad)) return null;
+    final metZin = _isMetZin(pad);
+    if (!_doorRadio.remove(pad) && !metZin) return null;
 
     // Eerst uit het plan, want anders zet de eerstvolgende tik van [_pas] hem gewoon weer in de rij.
     // `mislukt` en niet iets nieuws: die stand betekent precies dit — deze plek telt nergens meer in
@@ -1848,6 +1914,15 @@ class RadioBesturing extends ChangeNotifier {
     // bestand aan te bieden dat er niet meer is.
     _lopend?.gehaald.removeWhere((g) => g.pad == pad);
     openstaand?.gehaald.removeWhere((g) => g.pad == pad);
+    if (metZin) {
+      _metZin?.gehaald.removeWhere((g) => g.pad == pad);
+      if (_metZin?.leeg ?? true) {
+        _metZin = null;
+        unawaited(_wisMetZin(leeg: true));
+      } else {
+        unawaited(_bewaar(_metZin, naar: _zinBestand));
+      }
+    }
     // Eén schrijfbeurt, en die van de LOPENDE radio wint: zo doet [_haal] het ook, en twee keer naar
     // hetzelfde bestand schrijven is een race die je niet ziet en niet kunt navertellen.
     unawaited(_bewaar(_lopend ?? openstaand));

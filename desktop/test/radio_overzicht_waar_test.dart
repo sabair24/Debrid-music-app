@@ -158,6 +158,20 @@ void main() {
           reason: 'en geen notitie die bij de volgende start hier opduikt');
     });
 
+    // Saber, 16-12-2026: "Speel X" met een zin haalt het op proef. Het komt in het overzicht van de volgende radio.
+    test('wat je met een zin liet halen, gaat mee in de radio die je daarna start', () async {
+      final r = bijgehouden(RadioBesturing(speler: _Speler(), bron: _Bron({'Nieuw': _t('Nieuw')})))
+        ..neemOpProef(Gehaald(pad: '/m/Alane.flac', artiest: 'Wes', titel: 'Alane', id: 'alane', bytes: 1));
+      await r.start([Radioplek(artiest: 'Artiest Nieuw', titel: 'Nieuw')], naam: 'proef');
+      expect(r.inNotitie('/m/Alane.flac'), isTrue);
+      await _schrijfrijLeeg(r);
+      expect(File('${wortel.path}${Platform.pathSeparator}zin_proef.json').existsSync(), isFalse);
+      r.stop();
+      await _schrijfrijLeeg(r);
+      expect([for (final g in r.openstaand!.gehaald) g.titel], contains('Alane'));
+      expect(r.openstaand!.naam, 'proef');
+    });
+
     test('afsluiten op dit toestel: hier, zoals altijd', () async {
       final elders = <String>[];
       final r = await radio(elders: elders);

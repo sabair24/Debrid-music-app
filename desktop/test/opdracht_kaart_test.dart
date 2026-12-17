@@ -51,7 +51,7 @@ void main() {
         },
         stop: (s) => standen.remove(s),
       ),
-      Opdracht(OpdrachtActie.download, items));
+      Opdracht(OpdrachtActie.download, items: items));
 
   /// Het werk staat half in de nepklok (de beurt) en half in de echte: laat ze om beurten lopen.
   Future<void> rond(WidgetTester t) async {
