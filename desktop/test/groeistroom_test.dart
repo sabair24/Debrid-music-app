@@ -605,7 +605,8 @@ void main() {
       final speel = main.substring(main.indexOf('class NieuwSpeler'), main.indexOf('File get _nieuwOpToestel'));
       expect(speel, contains('bool magNog() => mijnTik == _tikken && speler.keuzes == keuzes;'));
       expect(speel, contains('if (!kan || klaar || !magNog()) return;'), reason: 'niet gaan klinken');
-      expect(speel, contains('} else if (magNog()) {\n          speler.playQueue([t], 0);'), reason: 'niet na het landen');
+      expect(speel, contains('} else if (magNog()) {\n          speler.playQueue([t, ...daarna], 0);'),
+          reason: 'niet na het landen');
       final player = File('lib/player.dart').readAsStringSync();
       for (final m in ['Future<void> playQueue(', 'Future<void> playUrl(', 'Future<void> playRadio(']) {
         final lijf = player.substring(player.indexOf(m), player.indexOf(m) + 160);

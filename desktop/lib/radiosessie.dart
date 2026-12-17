@@ -21,6 +21,9 @@ import 'dart:math' as math;
 import 'kerst.dart';
 import 'oordelen.dart';
 
+/// De naam boven het overzicht van wat je met een zin liet halen (`RadioBesturing.neemOpProef`), zonder radio erbij.
+const String kMetZin = 'Met een zin gevraagd';
+
 /// Eén nummer dat deze radio heeft opgehaald.
 class Gehaald {
   const Gehaald({

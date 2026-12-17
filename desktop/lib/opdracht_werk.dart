@@ -8,6 +8,8 @@
 /// `DownloadManager.zoekEnHaal`).
 library;
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart';
 
 import 'catalog.dart' show CatalogAlbum, CatalogAlbumHit, CatalogTrack, CatalogTrackHit;
@@ -39,6 +41,10 @@ enum RegelStand {
 
   /// De download loopt (of is klaar): de stand staat bij [OpdrachtRegel.sleutels].
   loopt,
+
+  /// "Speel …", en je had het nog niet: het klinkt zodra het begint binnen te komen ([OpdrachtWerk.speelDirect]).
+  komtEraan,
+  speelt,
 
   /// Alleen als mp3 gevonden.
   enkelMp3,
@@ -141,10 +147,20 @@ TrackTags gezagVoorVersie(NummerVersie v) => TrackTags(
     );
 
 class OpdrachtWerk extends ChangeNotifier {
-  OpdrachtWerk(this.diensten, Opdracht opdracht) : regels = [for (final i in opdracht.items) OpdrachtRegel(i)];
+  OpdrachtWerk(this.diensten, Opdracht opdracht, {this.bijVersie, this.speelDirect})
+      : regels = [for (final i in opdracht.items) OpdrachtRegel(i)];
 
   final OpdrachtDiensten diensten;
   final List<OpdrachtRegel> regels;
+
+  /// De app weet welke versie het wordt: ze staat er al ([inHuis]), of de download begint. Voor "speel …" en "zet … in
+  /// mijn lijst": wie hier luistert, doet de rest zodra het nummer er is. Niet voor een versie die je er met één tik
+  /// bij haalt ([OpdrachtRegel.erbij]): die wilde je gewoon hebben.
+  final void Function(OpdrachtRegel r, NummerVersie v, {required bool inHuis})? bijVersie;
+
+  /// Laat de gewone versie meteen klinken terwijl ze binnenkomt. Onwaar: nergens gevonden — dan zoekt het werk zelf
+  /// verder, en zegt het als er alleen een mp3 is. Null: gewoon downloaden.
+  final Future<bool> Function(NummerVersie v)? speelDirect;
 
   /// Eén zoekopdracht tegelijk op Soulseek: tien ineens is een zoekstorm, en daar wordt een account voor geblokkeerd.
   final EenVoorEen _beurt = EenVoorEen();
@@ -180,6 +196,10 @@ class OpdrachtWerk extends ChangeNotifier {
         await _zoekAlbum(r);
       case OpdrachtWat.nummer:
         await _zoekNummer(r);
+      case OpdrachtWat.dit:
+        // Wat nu speelt, heb je al.
+        r.stand = RegelStand.niets;
+        _meld();
     }
   }
 
@@ -202,12 +222,32 @@ class OpdrachtWerk extends ChangeNotifier {
   /// Zoals [haalVersie], maar wat je al hebt haalt hij niet nog eens.
   void _neem(OpdrachtRegel r, NummerVersie v) {
     r.keuze = v;
-    if (diensten.heb(v.artiest, titelVanVersie(v), v.seconden)) {
+    final inHuis = diensten.heb(v.artiest, titelVanVersie(v), v.seconden);
+    if (!r.erbij) bijVersie?.call(r, v, inHuis: inHuis);
+    if (inHuis) {
       r.stand = RegelStand.alInHuis;
       _meld();
       return;
     }
+    // Alleen het eerste: twee nummers tegelijk laten klinken kan niet.
+    if (speelDirect != null && v.gewoon && !r.erbij && identical(r, regels.first)) {
+      unawaited(_speelDirect(r, v));
+      return;
+    }
     haalVersie(r, v);
+  }
+
+  Future<void> _speelDirect(OpdrachtRegel r, NummerVersie v) async {
+    r.stand = RegelStand.komtEraan;
+    _meld();
+    var gelukt = false;
+    try {
+      gelukt = await speelDirect!(v);
+    } catch (_) {/* dan langs de gewone weg */}
+    if (r.stand != RegelStand.komtEraan) return;
+    if (!gelukt) return haalVersie(r, v);
+    r.stand = RegelStand.speelt;
+    _meld();
   }
 
   /// Je koos deze versie: op een open vraag is dat het antwoord, en anders komt hij er als eigen regel bij.

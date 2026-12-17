@@ -253,7 +253,7 @@ void main() {
 
     test('aangesloten: Radio of Afspeellijst in de zinradio, Met AI bij Afspeellijsten, bijsturen en afspelen op de lijst', () {
       final m = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-      expect(m, contains('  ZinSoort get _soort => _gekozen ?? zinSoort(widget.ctl.text);'));
+      expect(m, contains('  ZinSoort get _soort => _gekozen ?? zinSoort(widget.ctl.text, zones: _zoneNamen);'));
       expect(m, contains("              FilledButton(onPressed: _bezig ? null : _maakLijst, child: const Text('Maak de lijst'))"));
       expect(m, contains('    unawaited(openAiLijst(nav.context, zin: zin));'));
       expect(m, contains("              onPressed: () => openAiLijst(context),\n              icon: const Icon(Icons.auto_awesome_rounded, size: 18),\n              label: const Text('Met AI'),"));

@@ -205,6 +205,9 @@ import 'kerstwacht.dart';
 import 'klinkt_als.dart';
 import 'ui/itemmenu.dart';
 import 'offline.dart';
+import 'bediening.dart';
+import 'landing.dart';
+import 'nummer_versies.dart' show NummerVersie;
 import 'opdracht.dart';
 import 'opdracht_werk.dart';
 import 'online.dart';
@@ -21412,6 +21415,229 @@ OpdrachtDiensten _opdrachtDiensten(BuildContext context) {
   );
 }
 
+/// Wat [Bediening] van de app nodig heeft. [context] is die van de navigator: de opdracht loopt door als het blad al
+/// dicht is.
+BedieningDiensten _bedieningDiensten(BuildContext context) {
+  final lib = context.read<LibraryStore>();
+  final speler = context.read<PlayerStore>();
+  final fav = context.read<Favorieten>();
+  final lijsten = context.read<Afspeellijsten>();
+  final bron = context.read<VerderLuisteren>().bron;
+  final radio = context.read<RadioBesturing>();
+  final oordelen = context.read<Oordelen>();
+  final dm = lib.remote == null ? context.read<DownloadManager>() : null;
+  final zones = _misschien<ZoneLijst>(context);
+  final gekozen = _misschien<GekozenZone>(context);
+  final verz = _misschien<Verzamelingen>(context);
+  final hier = zones?.hier ?? '';
+  final buiten = !isTv && lib.isRemote && _misschien<NetsoortStore>(context)?.net == Netsoort.mobiel;
+  const geenZones = 'Er zijn nu geen zones; is je pc bereikbaar?';
+
+  List<String> ids(List<Track> l) => [for (final t in l) ?lib.gedeeldId(t.path)];
+  String? speel(List<Track> l, bool schud, String leeg) {
+    if (l.isEmpty) return leeg;
+    return speelLijst(context, l, schud: schud).isEmpty ? 'Hiervan staat niets op dit toestel.' : null;
+  }
+
+  return BedieningDiensten(
+    zones: () => zones?.zones ?? const [],
+    hier: () => hier,
+    gekozen: () => gekozen?.gekozen ?? hier,
+    kies: (z) => gekozen?.kies(z),
+    uitgang: (z) {
+      if (z == null || gekozen == null) {
+        return Uitgang(speler, volumeVast: (speler.volumeStand?.call() ?? VolumeStand.normaal) != VolumeStand.normaal);
+      }
+      final nu = gekozen.opAfstand;
+      if (nu != null && nu.zoneId == z) return Uitgang(nu, volumeBekend: nu.heeftVolume);
+      final los = gekozen.maak(z);
+      // Een zone-speler stuurt het volume met een kleine rem: hem niet meteen opruimen.
+      return Uitgang(los, volumeBekend: los.heeftVolume, klaar: () => Timer(const Duration(seconds: 3), los.dispose));
+    },
+    rij: () => rijVoor(context),
+    stuur: (z, o) async {
+      final stuur = zones?.stuur;
+      return stuur == null ? geenZones : stuur(z, o);
+    },
+    verplaats: (van, naar) async {
+      final verplaats = zones?.verplaats;
+      return verplaats == null ? geenZones : verplaats(van, naar);
+    },
+    hart: (t) async {
+      if (fav.idVanTrack(t) == null) return '“${t.title}” staat nog niet in je bibliotheek, dus een hartje kan niet.';
+      if (fav.isFavorietTrack(t)) return '“${t.title}” stond al bij je favorieten.';
+      await fav.wisselTrack(t);
+      return fav.isFavorietTrack(t)
+          ? '“${t.title}” van ${t.artist} staat nu bij je favorieten.'
+          : 'Dat lukte niet: je pc is nu niet bereikbaar.';
+    },
+    nummers: () => lib.tracks,
+    albums: () => lib.albums,
+    lijsten: () => [
+      EigenLijst('Favorieten',
+          ook: const ['favorites', 'favourites', 'liked songs', 'hartjes', 'favoriete nummers', 'favoriete liedjes'],
+          speel: ({required schud}) async =>
+              speel([for (final t in lib.tracks) if (fav.isFavorietTrack(t)) t], schud, 'Je hebt nog geen favorieten.'),
+          zetIn: (l) async {
+            for (final t in l) {
+              if (!fav.isFavorietTrack(t)) await fav.wisselTrack(t);
+            }
+            return null;
+          }),
+      for (final p in lijsten.lijsten)
+        EigenLijst(p.name,
+            alleenHier: p.ai != null,
+            speel: ({required schud}) async => p.ai != null
+                ? speelAiLijst(context, p.id)
+                : speel(lijsten.nummersVan(p, bron.nummer), schud, '“${p.name}” is nog leeg.'),
+            zetIn: (l) async {
+              final nieuw = ids(l);
+              if (nieuw.isEmpty) return 'Dat staat nog niet in je bibliotheek.';
+              await lijsten.voegToe(p.id, nieuw);
+              return null;
+            }),
+      if (verz != null)
+        for (final n in alleVerzamelingNamen(lib, verz))
+          // Heet een afspeellijst net zo, dan zie je welke welke is.
+          EigenLijst(lijsten.lijsten.any((p) => p.name.toLowerCase() == n.toLowerCase()) ? '$n (verzameling)' : n,
+              speel: ({required schud}) async =>
+                  speel(nummersVanVerzameling(lib, verz, n), schud, '“$n” is nog leeg.'), zetIn: (l) async {
+            final nieuw = ids(l);
+            if (nieuw.isEmpty) return 'Dat staat nog niet in je bibliotheek.';
+            await verz.koppel(n, nieuw);
+            // Wat op proef stond, wil je nu hebben: een verwijzing alleen beschermt het niet bij het afsluiten.
+            for (final t in l) {
+              if (radio.inNotitie(t.path)) await radioHoudenVast(oordelen, lib, dm, t);
+            }
+            return null;
+          }),
+    ],
+    maakLijst: (naam, l) async {
+      final nieuw = ids(l);
+      if (nieuw.isEmpty) return 'Dat staat nog niet in je bibliotheek.';
+      await lijsten.maak(naam, nummers: nieuw);
+      return null;
+    },
+    buiten: buiten,
+    speelbaar: (zone, l) {
+      final offline = _misschien<OfflineStore>(context);
+      if (offline == null) return (nu: l, waarom: '');
+      final zonderPc = pcWeg(lib, verbinding: _misschien<ClientSession>(context)?.verbinding);
+      if (!zonderPc && !(buiten && zone == hier)) return (nu: l, waarom: '');
+      return (nu: [for (final t in l) if (offline.has(t.path)) t], waarom: '${nietHierZin(zonderPc: zonderPc)}.');
+    },
+  );
+}
+
+/// Halen wat je met een zin liet spelen of in een lijst zetten en nog niet had: het goede nummer zoeken en downloaden
+/// (opdracht_werk.dart), en zodra het er is doen wat je vroeg.
+OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
+  final lib = context.read<LibraryStore>();
+  final speler = context.read<PlayerStore>();
+  final radio = context.read<RadioBesturing>();
+  final gekozen = _misschien<GekozenZone>(context);
+  final hier = h.zone.isEmpty || gekozen == null || h.zone == gekozen.lijst.hier;
+  // Op mobiele data speelt dit toestel alleen wat erop staat ([alleenHierOpMobiel]): dan komt het eerst hierheen.
+  final opGsm = hier && alleenHierOpMobiel(context) ? _misschien<OfflineStore>(context) : null;
+  // Wat je al had: dat staat nooit op proef.
+  final had = {for (final t in lib.tracks) ?lib.gedeeldId(t.path)};
+  final keuzes = speler.keuzes;
+  void zeg(String m) {
+    if (context.mounted) _srcToast(context, m);
+  }
+
+  // Wat er nu nieuw bij staat: op de naam van de versie, en zo lang als wat er gehaald werd.
+  Track? geland(NummerVersie v) {
+    final wil = trackIdentity(v.artiest, titelVanVersie(v));
+    for (final t in lib.tracks) {
+      final id = lib.gedeeldId(t.path);
+      if (id == null || had.contains(id) || trackIdentity(t.artist, t.title) != wil) continue;
+      if (isNieuwGeland(t, id: id, ids: had, seconden: v.seconden, marge: kVersieMarge)) return t;
+    }
+    return null;
+  }
+
+  late final OpdrachtWerk werk;
+  Future<void> dan(OpdrachtRegel r, Track t) async {
+    if (h.doel == HaalDoel.bewaar) return;
+    if (h.lijst case final l?) {
+      final fout = await l.zetIn([t]);
+      return zeg(fout ?? '"${t.title}" staat nu in ${l.naam}');
+    }
+    if (opGsm != null && !opGsm.has(t.path)) {
+      unawaited(toestelRedenen.voegToe([t.path], kRedenZelf));
+      if (!await opGsm.haalEnWacht(libraryPath: t.path, title: t.title, artist: t.artist, album: t.album)) {
+        return zeg('"${t.title}" staat in je bibliotheek, maar kwam niet op dit toestel');
+      }
+    }
+    final elders = hier ? null : (gekozen.opAfstand?.zoneId == h.zone ? gekozen.opAfstand! : gekozen.maak(h.zone));
+    final Rijbediening rij = elders ?? speler;
+    if (h.doel == HaalDoel.achteraan) {
+      rij.zetAchteraan([t]);
+      zeg('"${t.title}" is er — achteraan gezet');
+    } else if (h.doel == HaalDoel.hierna || !identical(r, werk.regels.first)) {
+      rij.speelHierna([t]);
+      zeg('"${t.title}" is er — komt hierna');
+    } else if (hier && speler.keuzes != keuzes) {
+      // Je koos intussen zelf iets anders: dat blijft spelen.
+      zeg('"${t.title}" staat nu in je bibliotheek');
+    } else {
+      await rij.speelNuMetRest(t);
+    }
+    if (elders != null && !identical(elders, gekozen?.opAfstand)) Timer(const Duration(seconds: 3), elders.dispose);
+  }
+
+  werk = OpdrachtWerk(
+    _opdrachtDiensten(context),
+    Opdracht(OpdrachtActie.download, items: h.items),
+    bijVersie: (r, v, {required inHuis}) {
+      if (inHuis) {
+        if (lib.ownedTrack(v.artiest, titelVanVersie(v)) case final t?) unawaited(dan(r, t));
+        return;
+      }
+      wachtOpLanding(
+        bij: lib,
+        nodig: () => r.stand != RegelStand.gestopt,
+        kijk: () => geland(v),
+        dan: (t) {
+          if (h.opProef) {
+            radio.neemOpProef(Gehaald(pad: t.path, artiest: t.artist, titel: t.title, id: lib.gedeeldId(t.path)));
+          }
+          if (!context.mounted) return;
+          // Het klinkt al terwijl het binnenkwam.
+          if (r.stand == RegelStand.komtEraan || r.stand == RegelStand.speelt) return;
+          unawaited(dan(r, t));
+        },
+      );
+    },
+    speelDirect: h.doel != HaalDoel.nu || !hier
+        ? null
+        : (v) => _StartCache.nieuwSpeler.speelNummer(context,
+            artiest: v.artiest,
+            titel: v.titel,
+            seconden: v.seconden > 0 ? v.seconden : null,
+            album: v.album,
+            hoesUrl: v.hoes,
+            daarna: speler.radioMode || speler.currentIndex < 0
+                ? const []
+                : [...speler.queueTracks.skip(speler.currentIndex + 1)]),
+  );
+  return werk;
+}
+
+/// "Download …" met een zin. Staat het er al, maar op proef (van een radio of een eerdere zin), dan blijft het nu.
+OpdrachtWerk _downloadWerk(BuildContext context, Opdracht o) {
+  final lib = context.read<LibraryStore>();
+  final radio = context.read<RadioBesturing>();
+  final oordelen = context.read<Oordelen>();
+  final dm = lib.remote == null ? context.read<DownloadManager>() : null;
+  return OpdrachtWerk(_opdrachtDiensten(context), o, bijVersie: (r, v, {required inHuis}) {
+    if (!inHuis) return;
+    final t = lib.ownedTrack(v.artiest, titelVanVersie(v));
+    if (t != null && radio.inNotitie(t.path)) unawaited(radioHoudenVast(oordelen, lib, dm, t));
+  });
+}
+
 /// Van zaadartiesten naar echte nummers.
 ///
 /// **Hier komt de lijst vandaan, en niet uit het taalmodel.** Vijfhonderd tracktitels uit het hoofd
@@ -21503,9 +21729,23 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
   String? _fout;
   RadioOpdracht? _begrepen;
 
-  /// Wat er met je opdracht gebeurt (opdracht_werk.dart), en wat het anders moet worden als het er geen was.
+  /// Wat er met je opdracht gebeurt: wat er gehaald wordt (opdracht_werk.dart), wat er gedaan is of nog gevraagd wordt
+  /// (bediening.dart), en wat het moet worden als het geen opdracht was.
   OpdrachtWerk? _werk;
+  Antwoord? _antwoord;
   Opdracht? _anders;
+
+  /// De navigator blijft bestaan als dit blad dicht gaat: wat je vroeg, loopt dan door.
+  late final BuildContext _wortel = Navigator.of(context, rootNavigator: true).context;
+
+  /// De woorden van je zones: "kantoor zachter" is een opdracht, en dat moet je al zien terwijl je typt.
+  late List<Set<String>> _zoneNamen;
+
+  @override
+  void initState() {
+    super.initState();
+    _zoneNamen = Bediening(_bedieningDiensten(_wortel)).zoneNamen;
+  }
 
   @override
   void dispose() {
@@ -21514,7 +21754,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     super.dispose();
   }
 
-  /// "download voor mij alane van wes": begrijpen, en meteen beginnen met wat zeker is.
+  /// "download voor mij alane van wes", "zet de muziek zachter in de keuken": begrijpen en doen. De korte opdrachten
+  /// herkent de app zelf (gratis en meteen); de rest leest het goedkope model.
   Future<void> _doeOpdracht() async {
     final zin = widget.ctl.text.trim();
     if (zin.isEmpty) {
@@ -21522,55 +21763,122 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       return;
     }
     FocusScope.of(context).unfocus();
+    final zelfGekozen = _gekozen == ZinSoort.opdracht;
+    final wortel = _wortel;
     setState(() {
       _bezig = true;
       _fout = null;
       _anders = null;
+      _antwoord = null;
     });
     try {
-      final o = await _vraagOpdracht(context, zin);
+      final bediening = Bediening(_bedieningDiensten(wortel));
+      // Op mobiele data staat de lijn van de zones dicht. Gaat het over een zone, vraag dan één keer hoe het er staat.
+      final zones = _misschien<ZoneLijst>(wortel);
+      if (zones != null && zones.stil && (zones.zones.length < 2 || bediening.noemtZone(zin))) {
+        try {
+          await zones.vraagVers?.call().timeout(const Duration(seconds: 3));
+        } catch (_) {/* dan met wat er bekend is */}
+      }
+      if (bediening.probeer(zin) case final kort?) return _toon(await kort);
+      if (!wortel.mounted) return;
+      final o = await _vraagOpdracht(wortel, zin);
+      if (await bediening.voer(o) case final a?) return _toon(a);
+      if (o.actie == OpdrachtActie.download && wortel.mounted) return _toonWerk(_downloadWerk(wortel, o));
       if (!mounted) return;
-      final vorig = _werk;
       setState(() {
         _bezig = false;
-        _anders = o.actie == OpdrachtActie.download ? null : o;
-        _werk = o.actie == OpdrachtActie.download ? OpdrachtWerk(_opdrachtDiensten(context), o) : null;
+        _zetWerk(null);
       });
-      vorig?.dispose();
-      unawaited(_werk?.begin());
+      // Een radio of een lijst: vanzelf verder, behalve als je zelf "Opdracht" koos.
+      if (!zelfGekozen && o.actie == OpdrachtActie.radio) return _wordtRadio();
+      if (!zelfGekozen && o.actie == OpdrachtActie.afspeellijst) return _maakLijst();
+      setState(() => _anders = o);
     } catch (e) {
-      if (!mounted) return;
+      final tekst = e is AiFout ? e.uitleg : '$e';
+      if (!mounted) return _zegOnder(tekst);
       setState(() {
-        _fout = e is AiFout ? e.uitleg : '$e';
+        _fout = tekst;
         _bezig = false;
       });
     }
   }
 
-  /// Wat er staat als het geen download was.
-  List<Widget> _geenDownload(Opdracht o) {
+  void _zegOnder(String tekst) {
+    if (tekst.isNotEmpty && _wortel.mounted) _srcToast(_wortel, tekst);
+  }
+
+  void _zetWerk(OpdrachtWerk? w) {
+    final vorig = _werk;
+    _werk = w;
+    vorig?.dispose();
+  }
+
+  void _toonWerk(OpdrachtWerk w) {
+    if (mounted) {
+      setState(() {
+        _bezig = false;
+        _zetWerk(w);
+      });
+    }
+    unawaited(w.begin());
+  }
+
+  /// Wat er gebeurde, met de knoppen als er iets te kiezen valt, en wat er nog gehaald wordt.
+  void _toon(Antwoord a) {
+    final halen = a.halen;
+    if (mounted) {
+      setState(() {
+        _bezig = false;
+        _antwoord = a;
+        if (halen == null) _zetWerk(null);
+      });
+      // Klaar voor de volgende: typen vervangt de vorige zin.
+      if (a.gelukt && a.keuzes.isEmpty) {
+        widget.ctl.selection = TextSelection(baseOffset: 0, extentOffset: widget.ctl.text.length);
+      }
+    } else {
+      _zegOnder(a.tekst);
+    }
+    if (halen != null) _toonWerk(_haalWerk(_wortel, halen));
+  }
+
+  Future<void> _kies(Keuze k) async {
+    setState(() => _bezig = true);
+    try {
+      _toon(await k.doe());
+    } catch (e) {
+      if (!mounted) return _zegOnder('$e');
+      setState(() {
+        _fout = '$e';
+        _bezig = false;
+      });
+    }
+  }
+
+  void _wordtRadio() {
+    setState(() {
+      _gekozen = ZinSoort.radio;
+      _anders = null;
+    });
+    unawaited(_denk());
+  }
+
+  /// Wat er staat als het geen opdracht was.
+  List<Widget> _geenOpdracht(Opdracht o) {
     final (tekst, knop, op) = switch (o.actie) {
-      OpdrachtActie.radio => ('Dit klinkt als een radio.', 'Maak er een radio van', () {
-          setState(() {
-            _gekozen = ZinSoort.radio;
-            _anders = null;
-          });
-          unawaited(_denk());
-        }),
+      OpdrachtActie.radio => ('Dit klinkt als een radio.', 'Maak er een radio van', _wordtRadio),
       OpdrachtActie.afspeellijst => ('Dit klinkt als een nieuwe lijst.', 'Maak de lijst', _maakLijst),
       OpdrachtActie.verboden => (
           'Wissen en instellingen veranderen kan niet met een zin, alleen met de knoppen.',
           null,
           null
         ),
-      OpdrachtActie.spelen || OpdrachtActie.lijst || OpdrachtActie.zone => (
-          'Dat kan nog niet met een zin. Downloaden wel.',
-          null,
-          null
-        ),
+      // Een pc op 3.9.811 stuurt dit nog voor alles met een zone.
+      OpdrachtActie.zone => ('Werk eerst de app op je pc bij: die begrijpt dit nog niet.', null, null),
       _ => (
-          'Hier haal ik geen opdracht uit. Noem een titel, en als je wil de artiest en de mix: “download Alane van Wes, de '
-              'Todd Terry mix”.',
+          'Hier haal ik geen opdracht uit. Bijvoorbeeld: “speel Alane van Wes in de keuken”, “zet dit in mijn lijst '
+              'Feest” of “download Insomnia van Faithless, de Monster mix”.',
           null,
           null
         ),
@@ -21790,7 +22098,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
 
   /// Radio, Afspeellijst (Saber, 23-11-2026) of Opdracht (16-12-2026): wat je koos, of anders wat de zin vraagt.
   ZinSoort? _gekozen;
-  ZinSoort get _soort => _gekozen ?? zinSoort(widget.ctl.text);
+  ZinSoort get _soort => _gekozen ?? zinSoort(widget.ctl.text, zones: _zoneNamen);
 
   /// Een AI-lijst: het blad dicht en het scherm van de lijst open, met deze zin.
   void _maakLijst() {
@@ -21833,7 +22141,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             const SizedBox(height: kRuimte6),
             Text(
                 opdracht
-                    ? 'Een nummer, een bepaalde mix, een plaat, of meer tegelijk. Wat duidelijk is, begint meteen.'
+                    ? 'Spelen, downloaden, pauze, volume, een andere zone, in een lijst zetten. Wat duidelijk is, '
+                        'gebeurt meteen.'
                     : lijst
                     ? 'Gewoon een zin. Je ziet eerst de lijst — er wordt niets gedownload tot je hem afspeelt.'
                     : 'Gewoon een zin. De rest zoekt hij zelf uit.',
@@ -21856,7 +22165,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               onSubmitted: (_) => _bezig ? null : (opdracht ? _doeOpdracht() : (lijst ? _maakLijst() : _denk())),
               decoration: InputDecoration(
                 hintText: opdracht
-                    ? 'download Alane van Wes, de Todd Terry mix'
+                    ? 'speel Alane van Wes, de Todd Terry mix, in de keuken'
                     : 'maak me een radio met 300 liedjes van de jaren 90, genre eurodance',
                 filled: true,
                 fillColor: kVerzonken,
@@ -21871,7 +22180,20 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               const SizedBox(height: kRuimte16),
               _begrip(o),
             ],
-            if (opdracht && anders != null) ..._geenDownload(anders),
+            if (opdracht && anders != null) ..._geenOpdracht(anders),
+            if (_antwoord case final a? when opdracht) ...[
+              const SizedBox(height: kRuimte16),
+              AntwoordKaart(
+                antwoord: a,
+                bezig: _bezig,
+                kies: _kies,
+                radio: (wie) {
+                  final nav = Navigator.of(context);
+                  nav.pop();
+                  unawaited(startRadio(nav.context, wie));
+                },
+              ),
+            ],
             const SizedBox(height: kRuimte16),
             if (opdracht)
               FilledButton(
@@ -22100,7 +22422,7 @@ Future<void> toonRadioOverzicht(BuildContext context, RadioSessie sessie) async 
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Radio afsluiten'.toUpperCase(),
+                      Text((sessie.naam == kMetZin ? 'Op proef' : 'Radio afsluiten').toUpperCase(),
                           style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -22112,8 +22434,10 @@ Future<void> toonRadioOverzicht(BuildContext context, RadioSessie sessie) async 
                               fontSize: 25, fontWeight: FontWeight.w700, letterSpacing: -.4)),
                       const SizedBox(height: kRuimte6),
                       Text(
-                          'Deze radio haalde ${aanwezig.length} '
-                          '${aanwezig.length == 1 ? "nummer" : "nummers"} voor je op.',
+                          sessie.naam == kMetZin
+                              ? 'Dit had je nog niet, en liet je met een zin halen om te horen. Wat wil je houden?'
+                              : 'Deze radio haalde ${aanwezig.length} '
+                                  '${aanwezig.length == 1 ? "nummer" : "nummers"} voor je op.',
                           style: TextStyle(fontSize: 13.5, color: _muted, height: 1.4)),
                       // Waar wat blijft naartoe gaat (Saber, 21-11-2026: "In het afsluitoverzicht").
                       if (verzamelingen != null)
@@ -28366,7 +28690,10 @@ class NieuwSpeler extends ChangeNotifier {
   /// [keuze]: wat er met het nummer gebeurt zodra het er is — zie [speelGetiktNieuw]. Alleen [TikKeuze.vervang] (en
   /// [TikKeuze.vragen], hetzelfde) laat het al klinken terwijl het binnenkomt; de andere wachten tot het geland is
   /// en zetten het dan nu (met de rest erbij), hierna of achteraan.
-  Future<void> speelNummer(BuildContext context,
+  ///
+  /// [daarna]: wat er na dit nummer moet spelen, bij vervangen ("speel X" met een zin: de rest van je rij blijft).
+  /// Geeft terug of het nummer er kwam.
+  Future<bool> speelNummer(BuildContext context,
       {required String artiest,
       required String titel,
       int? seconden,
@@ -28374,9 +28701,10 @@ class NieuwSpeler extends ChangeNotifier {
       String? album,
       String? hoesUrl,
       TikKeuze keuze = TikKeuze.vervang,
+      List<Track> daarna = const [],
       VoidCallback? altijdZo}) async {
     final sleutel = sleutelVan ?? _sleutelVan(artiest, titel);
-    if (_bezig.contains(sleutel)) return;
+    if (_bezig.contains(sleutel)) return true;
     final lib = context.read<LibraryStore>();
     final speler = context.read<PlayerStore>();
     // Vervangen: wat er nu speelt maakt plaats, en het mag al klinken terwijl het binnenkomt.
@@ -28411,7 +28739,7 @@ class NieuwSpeler extends ChangeNotifier {
           speler.zetAchteraan([t]);
         case TikKeuze.vervang:
         case TikKeuze.vragen:
-          speler.playQueue([t], 0);
+          speler.playQueue([t, ...daarna], 0);
       }
     }
 
@@ -28433,7 +28761,7 @@ class NieuwSpeler extends ChangeNotifier {
     if (eigen != null) {
       zetNaarKeuze(eigen);
       if (!vervangt || altijdZo != null) eerste('"$titel" ${gelandTekst(keuze)}');
-      return;
+      return true;
     }
     // Op de pc haalt hij zelf, zoals de radio: Soulseek en de keuring van de radio.
     final Radiobron bron = lib.remote == null
@@ -28471,7 +28799,8 @@ class NieuwSpeler extends ChangeNotifier {
         final url = await online.resolveRadio(artiest, titel);
         if (url != null) {
           speler.playUrl(url, title: titel, artist: artiest);
-          return;
+          speler.zetAchteraan(daarna);
+          return true;
         }
         if (context.mounted) _srcToast(context, 'Niet klaar bij TorBox — de pc haalt "$titel" op…');
       } else {
@@ -28480,7 +28809,7 @@ class NieuwSpeler extends ChangeNotifier {
       final fout = await bron.begin();
       if (fout != null) {
         if (context.mounted) _srcToast(context, fout);
-        return;
+        return false;
       }
       // Al laten klinken terwijl hij binnenkomt (Saber, 20-10-2026) — zie `groeistroom.dart`. Alleen
       // waar deze machine zelf haalt; de haal zegt wanneer het kan (kop gelezen en goedgekeurd, genoeg
@@ -28498,6 +28827,7 @@ class NieuwSpeler extends ChangeNotifier {
           if (!kan || klaar || !magNog()) return;
           klinkt = true;
           speler.playUrl(vroeg.adres, title: titel, artist: artiest, album: album ?? '');
+          speler.zetAchteraan(daarna);
           keuzes = speler.keuzes;
           toonHoes(vroeg.adres);
           if (context.mounted) _srcToast(context, '"$titel" speelt al terwijl hij binnenkomt');
@@ -28519,6 +28849,7 @@ class NieuwSpeler extends ChangeNotifier {
         klinkt = true;
         speler.groeitElders(g.pad, g);
         speler.playUrl(g.pad, title: titel, artist: artiest, album: album ?? '');
+        speler.zetAchteraan(daarna);
         keuzes = speler.keuzes;
         toonHoes(g.pad);
         if (context.mounted) _srcToast(context, '"$titel" speelt al terwijl je pc hem binnenhaalt');
@@ -28552,14 +28883,15 @@ class NieuwSpeler extends ChangeNotifier {
           final url = await online.resolveRadio(artiest, titel);
           if (url != null && magNog()) {
             speler.playUrl(url, title: titel, artist: artiest);
-            return;
+            speler.zetAchteraan(daarna);
+            return true;
           }
         }
         if (t == null) {
           if (context.mounted) {
             _srcToast(context, '"$titel" nergens gevonden — lang drukken voor de bronnen.');
           }
-          return;
+          return false;
         }
         if (opGsm != null) {
           final pad = t.path;
@@ -28569,7 +28901,7 @@ class NieuwSpeler extends ChangeNotifier {
             if (context.mounted) {
               _srcToast(context, '"$titel" staat in je bibliotheek, maar kwam niet op je gsm — op wifi speelt hij van je pc');
             }
-            return;
+            return true;
           }
         }
         // De achterkant en de cd alvast, uit de gratis bronnen en met de sleutel die Nu speelt en de tegels
@@ -28608,14 +28940,16 @@ class NieuwSpeler extends ChangeNotifier {
         } else if (klinkendAdres != null && klinkt && speler.current?.path == klinkendAdres) {
           // Het zou klinken, maar ging nooit open (de groei was al dicht): dan nu het gelande nummer, in
           // plaats van een regel in de rij te vervangen terwijl er niets speelt (Stargazing, 20-10-2026).
-          speler.playQueue([t], 0);
+          speler.playQueue([t, ...daarna], 0);
         } else if (magNog()) {
-          speler.playQueue([t], 0);
+          speler.playQueue([t, ...daarna], 0);
         } else if (context.mounted) {
           _srcToast(context, '"$titel" staat nu in je bibliotheek');
         }
+        return true;
       } on RadioLaterOpnieuw catch (e) {
         if (context.mounted) _srcToast(context, 'Nu even niet: ${e.waarom}');
+        return false;
       } finally {
         klaar = true;
         // Niets geland: wie nog op een volgende uploader wacht, hoort dat er geen komt.
@@ -28624,6 +28958,7 @@ class NieuwSpeler extends ChangeNotifier {
       }
     } catch (e) {
       if (context.mounted) _srcToast(context, 'Kan niet afspelen: $e');
+      return false;
     } finally {
       _bezig.remove(sleutel);
       notifyListeners();
