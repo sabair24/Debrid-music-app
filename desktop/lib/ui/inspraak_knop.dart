@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../inspraak.dart';
+import '../tv.dart' show isTv;
 import 'kleuren.dart';
 import 'maten.dart';
 
@@ -21,12 +22,16 @@ class AlsInspraakKan extends StatelessWidget {
       valueListenable: inspraakKan, builder: (context, kan, _) => kan ? bouw(context) : anders);
 }
 
+WidgetStateProperty<Color> _vol(Color gekozen, Color anders) =>
+    WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.focused) ? gekozen : anders);
+
 Color _opAccent() => kAccent2.computeLuminance() > .4 ? Colors.black : Colors.white;
 
 /// De microfoon zelf, met een kring die meebeweegt met je stem.
 class MicBol extends StatelessWidget {
-  const MicBol({super.key, required this.oor, required this.op, this.maat = 56, this.tip = 'Inspreken'});
+  const MicBol({super.key, required this.oor, required this.op, this.maat = 56, this.tip = 'Inspreken', this.focus});
   final Inspraak oor;
+  final FocusNode? focus;
   final VoidCallback? op;
   final double maat;
   final String tip;
@@ -56,12 +61,17 @@ class MicBol extends StatelessWidget {
                 SizedBox.square(
                   dimension: maat,
                   child: IconButton.filled(
+                    focusNode: focus,
                     tooltip: aan ? 'Klaar met praten' : tip,
                     style: IconButton.styleFrom(
                         padding: EdgeInsets.zero,
                         backgroundColor: aan ? kAccent2 : kVerzonken,
                         foregroundColor: aan ? _opAccent() : kAccent2,
-                        side: aan ? null : BorderSide(color: kAccent2.withValues(alpha: .45))),
+                        side: aan ? null : BorderSide(color: kAccent2.withValues(alpha: .45)))
+                        // Vanaf de bank moet je zien dat de selectie hier staat.
+                        .copyWith(
+                            backgroundColor: isTv && !aan ? _vol(kAccent2, kVerzonken) : null,
+                            foregroundColor: isTv && !aan ? _vol(_opAccent(), kAccent2) : null),
                     onPressed: op,
                     icon: rondtAf
                         ? SizedBox.square(
@@ -79,8 +89,12 @@ class MicBol extends StatelessWidget {
 
 /// De rij onder de zin in "Zeg wat je wil horen": de microfoon, wat hij doet, en NL of EN.
 class InspraakRij extends StatelessWidget {
-  const InspraakRij({super.key, required this.oor, required this.taal, required this.kiesTaal, required this.op});
+  const InspraakRij(
+      {super.key, required this.oor, required this.taal, required this.kiesTaal, required this.op, this.focus});
   final Inspraak oor;
+
+  /// Van de microfoon: op een tv staat de selectie daar zodra je mag praten.
+  final FocusNode? focus;
   final InspraakTaal taal;
   final ValueChanged<InspraakTaal> kiesTaal;
 
@@ -92,14 +106,15 @@ class InspraakRij extends StatelessWidget {
         listenable: oor,
         builder: (context, _) {
           final (kop, uitleg) = switch (oor.fase) {
-            InspraakFase.stil => ('Tik en praat', 'Zwijg je even, dan gaat hij vanzelf verder.'),
+            InspraakFase.stil => (isTv ? 'Druk op OK en praat' : 'Tik en praat', 'Zwijg je even, dan gaat hij vanzelf verder.'),
             InspraakFase.begint => ('Even wachten…', ''),
-            InspraakFase.luistert => ('Ik luister', 'Zeg gewoon wat je wil.'),
+            InspraakFase.luistert =>
+              ('Ik luister', isTv ? 'Praat in je afstandsbediening.' : 'Zeg gewoon wat je wil.'),
             InspraakFase.rondtAf => ('Even verwerken…', ''),
           };
           return Row(
             children: [
-              MicBol(oor: oor, op: op),
+              MicBol(oor: oor, op: op, focus: focus),
               const SizedBox(width: kRuimte8),
               Expanded(
                 child: Column(

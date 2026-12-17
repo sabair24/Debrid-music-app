@@ -1,0 +1,14 @@
+<!-- De snelkoppeling "Inspreken" bij lang drukken op het icoon (Inspraak.kt). Gekleurde cirkel met een microfoon:
+     48dp, zoals Android een snelkoppeling tekent. Geen twee streepjes achter elkaar in dit commentaar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FF0D1017"
+        android:pathData="M24,2a22,22 0,1 0,0 44a22,22 0,1 0,0 -44z"/>
+    <path
+        android:fillColor="#FF00D8CC"
+        android:pathData="M24,27c2.21,0 4,-1.79 4,-4v-8c0,-2.21 -1.79,-4 -4,-4s-4,1.79 -4,4v8c0,2.21 1.79,4 4,4zM31,23c0,3.87 -3.13,7 -7,7s-7,-3.13 -7,-7h-2.5c0,4.83 3.6,8.8 8.25,9.41V37h2.5v-4.59c4.65,-0.61 8.25,-4.58 8.25,-9.41z"/>
+</vector>

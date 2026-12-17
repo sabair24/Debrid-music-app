@@ -59,6 +59,19 @@
 			</array>
 		</dict>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.debridmedia.music.inspreken</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Inspreken</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>Zeg wat je wil horen</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>mic.fill</string>
+		</dict>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
