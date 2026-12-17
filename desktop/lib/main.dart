@@ -21583,12 +21583,21 @@ Future<RadioOpdracht> _vraagRadioplan(BuildContext context, String zin) async {
       .maakRadioplan(zin);
 }
 
+/// Wat je typte of insprak in "Zeg wat je wil horen" en wat de app ervan maakte (zinnen.log). Op 17-12-2026 was niet
+/// meer na te gaan welke zin van Saber een radio werd. De pc schrijft ook op wat de toestellen vragen (server.dart).
+void _zinnenLog(String regel) => WarmLog('$appDir${Platform.pathSeparator}zinnen.log').line(regel);
+
 /// Van een zin naar een opdracht (opdracht.dart): het goedkope model, op de pc — ook voor een gekoppeld toestel.
-Future<Opdracht> _vraagOpdracht(BuildContext context, String zin) async {
+Future<Opdracht> _vraagOpdracht(BuildContext context, String zin, {required bool getypt}) async {
   final client = context.read<LibraryStore>().remote;
   if (client != null) {
     try {
-      return leesOpdracht((await client.ask('/api/radio', {'op': 'opdracht', 'zin': zin}))['opdracht']);
+      return leesOpdracht((await client.ask('/api/radio', {
+        'op': 'opdracht',
+        'zin': zin,
+        // Wat deze app kent: zie [zonderBibliotheek].
+        'kent': const ['bibliotheek'],
+      }))['opdracht'], getypt: getypt ? zin : '');
     } on RemoteException catch (e) {
       // Een pc van vóór 3.9.811 kent deze vraag niet.
       if ('$e'.contains('Onbekende radio-opdracht')) {
@@ -21599,7 +21608,8 @@ Future<Opdracht> _vraagOpdracht(BuildContext context, String zin) async {
   }
   final cfg = context.read<AppSettings>();
   return leesOpdracht(
-      await AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace).vraagOpdracht(zin));
+      await AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace).vraagOpdracht(zin),
+      getypt: getypt ? zin : '');
 }
 
 /// Wat [OpdrachtWerk] van de app nodig heeft. Alles wordt hier vastgepakt: het werk loopt door als het venster dicht
@@ -22081,22 +22091,30 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     _zetSelectie();
     if (v == null) return setState(() => _fout = _oor.fout);
     widget.ctl.text = v.tekst;
-    // Klinkt het niet duidelijk als een radio of een lijst, dan zegt het goedkope model wat het is: je hebt niets
-    // aangetikt, dus hij mag niet zomaar van een halve zin een radio maken.
-    var soort = _soort;
-    if (_gekozen == null && soort == ZinSoort.radio && !klinktAlsRadio(v.tekst)) soort = ZinSoort.opdracht;
+    await _verstuur(v);
+  }
+
+  /// Wat je typte of zei ([verstaan]), uitvoeren. Is aan de woorden niet te zien wat het is, dan zegt het goedkope
+  /// model het: iets doen, een radio of een lijst.
+  Future<void> _verstuur([Verstaan? verstaan]) async {
+    final soort = _soort;
+    _zinnenLog('${verstaan == null ? 'getypt' : 'gesproken'} “${widget.ctl.text.trim()}”: ${soort.name}'
+        '${_gekozen != null && !_vanzelf ? ', zelf gekozen' : ''}');
     switch (soort) {
-      case ZinSoort.opdracht:
-        setState(() {
-          _vanzelf = _gekozen == null;
-          _gekozen = ZinSoort.opdracht;
-        });
-        await _doeOpdracht(v);
+      case ZinSoort.opdracht || ZinSoort.open:
+        await _doeOpdracht(verstaan);
       case ZinSoort.lijst:
         _maakLijst();
       case ZinSoort.radio:
         await _denk();
     }
+  }
+
+  /// Het bleek een opdracht: zo staat het er ook, tot je iets anders typt. In een setState.
+  void _wasOpdracht() {
+    if (_gekozen != null) return;
+    _gekozen = ZinSoort.opdracht;
+    _vanzelf = true;
   }
 
   @override
@@ -22140,10 +22158,20 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
           await zones.vraagVers?.call().timeout(const Duration(seconds: 3));
         } catch (_) {/* dan met wat er bekend is */}
       }
-      if (bediening.probeer(zin) case final kort?) return _toon(await kort);
+      if (bediening.probeer(zin) case final kort?) {
+        final a = await kort;
+        _zinnenLog('  zelf herkend: ${a.tekst}');
+        return _toon(a);
+      }
       if (!wortel.mounted) return;
-      final o = await _vraagOpdracht(wortel, verstaan == null ? zin : verstaan.voorModel(_klinktZo(wortel, verstaan)));
-      if (await bediening.voer(o) case final a?) return _toon(a);
+      final o = await _vraagOpdracht(wortel, verstaan == null ? zin : verstaan.voorModel(_klinktZo(wortel, verstaan)),
+          getypt: verstaan == null);
+      _zinnenLog('  model: $o');
+      if (await bediening.voer(o, zin: zin) case final a?) {
+        if (!a.alsRadio || zelfGekozen || !mounted) return _toon(a);
+        setState(() => _bezig = false);
+        return _wordtRadio();
+      }
       if (o.actie == OpdrachtActie.download && wortel.mounted) return _toonWerk(_downloadWerk(wortel, o));
       if (!mounted) return;
       setState(() {
@@ -22153,7 +22181,10 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       // Een radio of een lijst: vanzelf verder, behalve als je zelf "Opdracht" koos.
       if (!zelfGekozen && o.actie == OpdrachtActie.radio) return _wordtRadio();
       if (!zelfGekozen && o.actie == OpdrachtActie.afspeellijst) return _maakLijst();
-      setState(() => _anders = o);
+      setState(() {
+        _wasOpdracht();
+        _anders = o;
+      });
     } catch (e) {
       final tekst = e is AiFout ? e.uitleg : '$e';
       if (!mounted) return _zegOnder(tekst);
@@ -22178,6 +22209,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     if (mounted) {
       setState(() {
         _bezig = false;
+        _wasOpdracht();
         _zetWerk(w);
       });
     }
@@ -22190,6 +22222,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     if (mounted) {
       setState(() {
         _bezig = false;
+        _wasOpdracht();
         _antwoord = a;
         if (halen == null) _zetWerk(null);
       });
@@ -22227,6 +22260,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
 
   /// Wat er staat als het geen opdracht was.
   List<Widget> _geenOpdracht(Opdracht o) {
+    final open = zinSoort(widget.ctl.text, zones: _zoneNamen) == ZinSoort.open;
     final (tekst, knop, op) = switch (o.actie) {
       OpdrachtActie.radio => ('Dit klinkt als een radio.', 'Maak er een radio van', _wordtRadio),
       OpdrachtActie.afspeellijst => ('Dit klinkt als een nieuwe lijst.', 'Maak de lijst', _maakLijst),
@@ -22240,8 +22274,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       _ => (
           'Hier haal ik geen opdracht uit. Bijvoorbeeld: “speel Alane van Wes in de keuken”, “zet dit in mijn lijst '
               'Feest” of “download Insomnia van Faithless, de Monster mix”.',
-          null,
-          null
+          // Op de woorden kon het ook een radio zijn.
+          open ? 'Maak er een radio van' : null,
+          open ? _wordtRadio : null
         ),
     };
     return [
@@ -22489,10 +22524,12 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     final soort = _soort;
     final lijst = soort == ZinSoort.lijst;
     final opdracht = soort == ZinSoort.opdracht;
+    final open = soort == ZinSoort.open;
     final werk = _werk;
     final anders = _anders;
+    // Nog eens op je eigen keuze: dan kiest de app weer zelf.
     void neem(ZinSoort s) => setState(() {
-          _gekozen = s;
+          _gekozen = _gekozen == s && !_vanzelf ? null : s;
           _vanzelf = false;
         });
     final luistert = _oor.bezig;
@@ -22509,7 +22546,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(opdracht ? 'OPDRACHT' : (lijst ? 'NIEUWE LIJST' : 'NIEUWE RADIO'),
+            Text(open ? 'DOEN, RADIO OF LIJST' : (opdracht ? 'OPDRACHT' : (lijst ? 'NIEUWE LIJST' : 'NIEUWE RADIO')),
                 style: TextStyle(
                     fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: kAccent2)),
             const SizedBox(height: kRuimte8),
@@ -22519,7 +22556,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             if (MediaQuery.sizeOf(context).height >= 480 && !isTv) ...[
             const SizedBox(height: kRuimte6),
             Text(
-                opdracht
+                open
+                    ? 'Gewoon een zin. De app ziet zelf of je iets gedaan wil, of een radio of een lijst.'
+                    : opdracht
                     ? 'Spelen, downloaden, pauze, volume, een andere zone, in een lijst zetten. Wat duidelijk is, '
                         'gebeurt meteen.'
                     : lijst
@@ -22537,16 +22576,22 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             const SizedBox(height: kRuimte12),
             TextField(
               controller: widget.ctl,
-              onChanged: (_) => setState(_laatKeuzeLos),
+              onChanged: (_) => setState(() {
+                _laatKeuzeLos();
+                // Dat plan was van de vorige zin.
+                _begrepen = null;
+              }),
               autofocus: !widget.inspreken,
               readOnly: luistert,
               maxLines: 3,
               // Een tv heeft grote letters en een laag scherm.
               minLines: isTv ? 1 : 2,
               textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _bezig ? null : (opdracht ? _doeOpdracht() : (lijst ? _maakLijst() : _denk())),
+              onSubmitted: (_) => _bezig ? null : _verstuur(),
               decoration: InputDecoration(
-                hintText: opdracht
+                hintText: open
+                    ? 'shuffle mijn hele bibliotheek, of een radio met eurodance uit de jaren 90'
+                    : opdracht
                     ? 'speel Alane van Wes, de Todd Terry mix, in de keuken'
                     : 'maak me een radio met 300 liedjes van de jaren 90, genre eurodance',
                 filled: true,
@@ -22594,9 +22639,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               ),
             ],
             const SizedBox(height: kRuimte16),
-            if (opdracht)
+            if (opdracht || open)
               FilledButton(
-                  onPressed: _bezig || luistert ? null : _doeOpdracht,
+                  onPressed: _bezig || luistert ? null : _verstuur,
                   child: _bezig
                       ? const SizedBox(
                           width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -22605,7 +22650,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               FilledButton(onPressed: _bezig || luistert ? null : _maakLijst, child: const Text('Maak de lijst'))
             else
             FilledButton(
-              onPressed: _bezig || luistert ? null : (o == null ? _denk : _start),
+              onPressed: _bezig || luistert ? null : (o == null ? _verstuur : _start),
               child: _bezig
                   ? const SizedBox(
                       width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))

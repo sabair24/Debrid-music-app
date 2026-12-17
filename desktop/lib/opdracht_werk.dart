@@ -197,8 +197,8 @@ class OpdrachtWerk extends ChangeNotifier {
         await _zoekAlbum(r);
       case OpdrachtWat.nummer:
         await _zoekNummer(r);
-      case OpdrachtWat.dit:
-        // Wat nu speelt, heb je al.
+      case OpdrachtWat.dit || OpdrachtWat.bibliotheek:
+        // Wat nu speelt of in je bibliotheek staat, heb je al.
         r.stand = RegelStand.niets;
         _meld();
     }

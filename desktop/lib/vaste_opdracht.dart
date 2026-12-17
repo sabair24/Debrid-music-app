@@ -38,6 +38,9 @@ enum VasteActie {
   /// Zones samen laten spelen, of een zone uit de groep.
   samen,
   los,
+
+  /// Je hele bibliotheek door elkaar, zoals de knop "Shuffle alles".
+  bibliotheek,
 }
 
 class VasteOpdracht {
@@ -77,6 +80,12 @@ const _vulling = {
   'afspelen', 'spelen',
 };
 
+/// Zo schrijf je shuffle, en zo verstaat de microfoon het.
+const _schud = {
+  'shuffle', 'shuffel', 'shufflen', 'shuffelen', 'shuffled', 'schuffel', 'schuffelen', 'sjoffel', 'sjoffelen', 'schud',
+  'schudden', 'geschud', 'hussel', 'husselen', 'random', 'willekeurig', 'willekeurige', 'willekeurigs', //
+};
+
 /// Andere woorden voor hetzelfde.
 const _zelfde = {
   'volgend': 'volgende', 'next': 'volgende', 'skip': 'volgende', 'overslaan': 'volgende', 'skippen': 'volgende',
@@ -84,7 +93,7 @@ const _zelfde = {
   'stop': 'pauze', 'stoppen': 'pauze', 'stil': 'pauze', 'play': 'speel', 'hervat': 'speel', 'hervatten': 'speel',
   'resume': 'speel', 'continue': 'speel', 'stiller': 'zachter', 'quieter': 'zachter', 'softer': 'zachter',
   'lager': 'zachter', 'omlaag': 'zachter', 'down': 'zachter', 'harder': 'luider', 'louder': 'luider',
-  'hoger': 'luider', 'omhoog': 'luider', 'up': 'luider', 'schudden': 'shuffle', 'schud': 'shuffle',
+  'hoger': 'luider', 'omhoog': 'luider', 'up': 'luider',
   'herhalen': 'herhaal', 'repeat': 'herhaal', 'herhaling': 'herhaal', 'off': 'uit', 'af': 'uit', 'all': 'alles',
   'alle': 'alles', 'one': 'een',
 };
@@ -97,10 +106,11 @@ const _getallen = {
 };
 
 /// Wat er mag overblijven, met de woorden op alfabet.
-const _vormen = {
+final _vormen = {
   'pauze': VasteActie.pauze, 'uit': VasteActie.pauze, 'pauze radio': VasteActie.pauze, 'radio uit': VasteActie.pauze,
   'speel': VasteActie.speel, 'verder': VasteActie.speel,
-  'speel verder': VasteActie.speel, 'ga verder': VasteActie.speel, 'aan': VasteActie.speel,
+  'speel verder': VasteActie.speel, 'door speel': VasteActie.speel, 'ga verder': VasteActie.speel,
+  'aan': VasteActie.speel,
   'volgende': VasteActie.volgende, 'over sla': VasteActie.volgende, 'speel volgende': VasteActie.volgende,
   'ander': VasteActie.volgende, 'vorige': VasteActie.vorige, 'speel vorige': VasteActie.vorige,
   'opnieuw': VasteActie.opnieuw, 'begin opnieuw': VasteActie.opnieuw, 'opnieuw speel': VasteActie.opnieuw,
@@ -109,6 +119,12 @@ const _vormen = {
   'minder volume': VasteActie.zachter, 'luider': VasteActie.luider, 'luider volume': VasteActie.luider,
   'meer volume': VasteActie.luider, 'shuffle': VasteActie.shuffleAan, 'aan shuffle': VasteActie.shuffleAan,
   'door elkaar': VasteActie.shuffleAan, 'door elkaar speel': VasteActie.shuffleAan,
+  'shuffle speel': VasteActie.shuffleAan,
+  // "De muziek staat te luid"; "stil" is hierboven al "pauze" geworden.
+  for (final s in ['', 'staat ', 'klinkt ']) ...{
+    'luid ${s}te': VasteActie.zachter, 'hard ${s}te': VasteActie.zachter, 'pauze ${s}te': VasteActie.luider, //
+  },
+  'hard is te': VasteActie.zachter, 'is luid te': VasteActie.zachter, 'is pauze te': VasteActie.luider,
   'shuffle uit': VasteActie.shuffleUit, 'speel volgorde': VasteActie.shuffleUit,
   'geen shuffle': VasteActie.shuffleUit, 'pauze shuffle': VasteActie.shuffleUit, 'herhaal': VasteActie.herhaalNummer,
   'herhaal speel': VasteActie.herhaalNummer, 'alles herhaal': VasteActie.herhaalAlles,
@@ -123,6 +139,11 @@ const _nr = '(?:nummer|liedje|lied|song|track)';
 /// Zinnen waarin juist de kleine woorden tellen.
 final _zinnen = {
   for (final e in const {
+    VasteActie.speel: [
+      '(?:zet|doe|speel|draai|leg) (?:(?:maar|eens|even|nog) )*(?:(?:wat|een) )?(?:muziek|muziekje|plaatje)'
+          '(?: op| aan)?',
+      '(?:play|put on) (?:some )?music|put (?:some )?music on',
+    ],
     VasteActie.volgende: [
       '(?:(?:geef|speel|doe|zet) )?(?:me |mij )?(?:maar )?(?:iets|wat) anders(?: op)?', '(?:play )?something else',
     ],
@@ -148,6 +169,60 @@ final _zinnen = {
   }.entries)
     e.key: [for (final v in e.value) RegExp('^(?:$v)\$')]
 };
+
+/// Je eigen muziek, en alles daarvan. Wat er nog bij mag staan: [_bijBib]. Elk ander woord maakt er iets anders van
+/// ("alles van Queen", "al mijn jazz", "mijn hele lijst"), en dan leest het model de zin.
+const _bib = {
+  'bib', 'bieb', 'biep', 'bibliotheek', 'muziekbibliotheek', 'library', 'collectie', 'muziekcollectie', 'collection', //
+};
+const _alles = {'alles', 'everything', 'all'};
+
+/// Wat er na "alles" mag komen: "speel alles wat ik heb", maar niet "speel All of Me" of "Alles wat ik wil".
+final _naAlles = RegExp(
+    '^(?:wat (?:ik (?:al |nu )?heb|er (?:is|in zit|in staat|op staat))|i (?:have|own)|door (?:elkaar|mekaar)|nu|maar|'
+    'eens|even|graag|aub|please|te|af|op|in|on|the|de|${[..._schud, ..._speelWoord].join('|')})\\b');
+const _alle = {
+  'al', 'alle', 'all', 'hele', 'heel', 'gehele', 'ganse', 'volledige', 'complete', 'totale', 'whole', 'entire', //
+};
+const _mijn = {'mijn', "m'n", 'mn', 'men', 'my'};
+const _muziek = {'muziek', 'music', 'nummers', 'liedjes', 'songs', 'tracks', 'platen'};
+const _speelWoord = {
+  'speel', 'spelen', 'afspelen', 'speelt', 'play', 'draai', 'draaien', 'start', 'starten', 'horen', 'hoor', 'hear',
+  'luister', 'luisteren', 'beluisteren', 'listen', //
+};
+const _bijBib = {
+  'hey', 'he', 'ok', 'oke', 'debrid', 'kan', 'kun', 'kunt', 'kunde', 'wil', 'wilt', 'wilde', 'zou', 'mag', 'moet', 'je',
+  'ge', 'gij', 'u', 'ik', 'mij', 'me', 'ons', 'voor', 'eens', 'even', 'nu', 'maar', 'nog', 'dan', 'graag', 'gewoon',
+  'aub', 'alsjeblieft', 'alstublieft', 'please', 'zet', 'zetten', 'doe', 'doen', 'laat', 'laten', 'ga', 'de', 'te',
+  'om', 'op', 'in', 'van', 'uit', 'naar', 'wat', 'iets', 'er', 'is', 'zit', 'zitten', 'staat', 'staan', 'heb', 'eigen',
+  'door', 'elkaar', 'mekaar', 'af', 'stand', 'can', 'could', 'you', 'would', 'i', 'have', 'own', 'the', 'of', 'to',
+  'on', 'from', 'want', 'just', 'now', 'put', 'through', //
+};
+
+/// "Shuffle mijn hele bibliotheek", "ik wil men gehele bib shuffelen", "speel al mijn muziek door elkaar", "shuffle
+/// alles". Saber, 17-12-2026, kreeg daar een radio op: *"dat moest hij eigenlijk verstaan als doe dit"*.
+bool _vraagtBibliotheek(List<String> w) {
+  final door = w.contains('door') && (w.contains('elkaar') || w.contains('mekaar'));
+  final schud = door || w.any(_schud.contains);
+  if (!schud && !w.any(_speelWoord.contains)) return false;
+  final waar = w.indexWhere(_alles.contains);
+  final erna = waar < 0 ? '' : w.sublist(waar + 1).join(' ');
+  final alles = waar >= 0 && (erna.isEmpty || _naAlles.hasMatch(erna));
+  final muziek = w.any(_muziek.contains) && (w.any(_alle.contains) || (schud && w.any(_mijn.contains)));
+  if (!alles && !muziek && !w.any(_bib.contains)) return false;
+  for (final (i, x) in w.indexed) {
+    // "Uit mijn bib" mag, "shuffle uit" niet.
+    if (x == 'uit') {
+      final erna = i + 1 < w.length ? w[i + 1] : '';
+      if (!_mijn.contains(erna) && !_bib.contains(erna) && !_alle.contains(erna) && erna != 'de') return false;
+    } else if (x == 'door' && !door) {
+      return false;
+    } else if (![_bib, _alles, _alle, _mijn, _muziek, _speelWoord, _schud, _bijBib].any((s) => s.contains(x))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 const _overal = {'overal', 'everywhere'};
 const _flink = {'veel', 'stuk', 'flink', 'lot', 'much'};
@@ -188,6 +263,7 @@ VasteOpdracht? leesVasteOpdracht(String zin, {List<Set<String>> zones = const []
   for (final e in _zinnen.entries) {
     if (e.value.any((v) => v.hasMatch(heel))) return uit(e.key);
   }
+  if (!overal && _vraagtBibliotheek(woorden)) return uit(VasteActie.bibliotheek);
 
   final getallen = <int>[];
   final kern = <String>[];
@@ -196,7 +272,7 @@ VasteOpdracht? leesVasteOpdracht(String zin, {List<Set<String>> zones = const []
     if (n != null) {
       getallen.add(n);
     } else if (!_vulling.contains(w)) {
-      kern.add(_zelfde[w] ?? w);
+      kern.add(_schud.contains(w) ? 'shuffle' : _zelfde[w] ?? w);
     }
   }
   if (getallen.length == 1) {

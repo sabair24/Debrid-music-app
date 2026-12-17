@@ -117,6 +117,46 @@ void main() {
     expect(lees('sonos stiller'), isNull, reason: 'Amp of Move?');
   });
 
+  test('je hele bibliotheek: meteen, zonder model', () {
+    for (final z in [
+      // Saber, 17-12-2026, kreeg een radio: "ik vroeg daarnet om men gehele bib te shuffelen".
+      'men gehele bib te shuffelen', 'shuffle mijn hele bibliotheek', 'kan je mijn gehele bib shufflen',
+      'shuffel mijn bib', 'ik wil mijn hele bibliotheek door elkaar horen', 'speel al mijn muziek door elkaar',
+      'hele bibliotheek shuffle', 'alles shufflen', 'speel alles', 'speel alles wat ik heb', 'laat mijn bib horen',
+      'shuffle mijn muziek', 'speel iets willekeurigs uit mijn bibliotheek', 'play my whole library on shuffle',
+      'shuffle all my songs', 'play everything i have', 'play all', 'Zet mijn bib op shuffle, aub!',
+    ]) {
+      expect('${lees(z)}', 'bibliotheek', reason: '"$z"');
+    }
+    expect('${lees('shuffle mijn bib in het kantoor')}', 'bibliotheek @2');
+    expect('${lees('speel mijn hele bibliotheek op de kef')}', 'bibliotheek @3');
+  });
+
+  test('… maar een deel ervan, een titel of iets anders niet', () {
+    for (final z in [
+      'shuffle al mijn jazz', 'speel alles van queen', 'shuffle mijn lijst feest', 'speel alle nummers van dit album',
+      'zet dit in mijn bibliotheek', 'download mijn bibliotheek', 'een radio van mijn bibliotheek',
+      'shuffle mijn bib niet', 'mijn bib shuffle uit', 'shuffle uit voor mijn bib', 'speel all of me',
+      'speel alles is liefde', 'speel alles wat ik wil', 'speel my way', 'play all by myself', 'mijn bibliotheek',
+      'alles', 'stop alles', 'shuffle mijn bib overal',
+    ]) {
+      expect('${lees(z)}', isNot(contains('bibliotheek')), reason: '"$z"');
+    }
+    expect('${lees('herhaal alles')}', 'herhaalAlles');
+    expect('${lees('shuffle de muziek')}', 'shuffleAan', reason: 'wat er nu speelt');
+    expect('${lees('speel mijn muziek')}', 'speel');
+    expect('${lees('shufflen')}', 'shuffleAan');
+  });
+
+  test('"te luid" en "zet wat muziek op"', () {
+    expect('${lees('de muziek staat te luid')}', 'zachter');
+    expect('${lees('het staat veel te hard')}', 'zachter flink');
+    expect('${lees('de muziek is te stil')}', 'luider');
+    for (final z in ['zet wat muziek op', 'speel wat muziek', 'zet eens een muziekje op', 'play some music']) {
+      expect('${lees(z)}', 'speel', reason: '"$z"');
+    }
+  });
+
   test('wat op een titel lijkt gaat naar het model', () {
     for (final z in [
       'stiller van novastar', 'speel stop van de spice girls', 'harder better faster stronger',

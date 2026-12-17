@@ -31,6 +31,7 @@ import '../nieuwe_releases.dart' show NieuweReleases, ReleasesLijst;
 import '../kandidatenzeef.dart' show zeefKandidaten;
 import '../online.dart';
 import '../tidaler.dart' show Tidaler, haalVanTidal, tidalDoel, tidalHulpFoutZin, tidalHulpUitvoer;
+import '../opdracht.dart' show leesOpdracht, zonderBibliotheek;
 import '../organize.dart';
 import '../paths.dart';
 import '../wekker.dart' show wachtTot, wektToestel;
@@ -350,6 +351,7 @@ class LanServer {
     _koppelLog = WarmLog('${dir.isEmpty ? logDir : dir}${Platform.pathSeparator}koppeling.log');
     _stroomLog = WarmLog('${dir.isEmpty ? logDir : dir}${Platform.pathSeparator}stroom.log');
     _warmteLog = WarmLog('${dir.isEmpty ? logDir : dir}${Platform.pathSeparator}warmte.log');
+    _zinnenLog = WarmLog('${dir.isEmpty ? logDir : dir}${Platform.pathSeparator}zinnen.log');
     _schudLog = WarmLog('${dir.isEmpty ? logDir : dir}${Platform.pathSeparator}schud.log', maxBytes: kSchudLogBytes);
     final verbruik = WarmLog('${dir.isEmpty ? logDir : dir}${Platform.pathSeparator}verbruik.log', maxBytes: 1 << 20);
     _verbruikLog = verbruik;
@@ -447,6 +449,9 @@ class LanServer {
   /// Het schudlogboek van alle toestellen (schudlog.dart): elke shuffle van de hele bibliotheek, en wat er daarna mee
   /// gebeurde.
   WarmLog? _schudLog;
+
+  /// Welke zin een toestel liet begrijpen, en wat eruit kwam ("Zeg wat je wil horen").
+  WarmLog? _zinnenLog;
 
   /// Eén regel per gestart nummer: zonder Range of vanaf byte 0. De vervolgstukken die een speler
   /// opvraagt zouden het logboek anders vullen met hetzelfde nummer.
@@ -3944,9 +3949,11 @@ class LanServer {
         final teVeelPlan = _quotum(req, kQuotumRadioplan);
         if (teVeelPlan != null) return _teVeel(req, teVeelPlan);
         try {
+          final zin = (body['zin'] ?? '') as String;
+          _zinnenLog?.line('van een toestel “${zin.trim()}”: radio');
           final o = await AiService(() => config.anthropicKey,
                   werkruimteVan: () => config.anthropicWorkspace)
-              .maakRadioplan((body['zin'] ?? '') as String);
+              .maakRadioplan(zin);
           return await _json(req.response, {
             'genre': o.genre,
             'aantal': o.aantal,
@@ -3969,9 +3976,13 @@ class LanServer {
         final teVeelOpdracht = _quotum(req, kQuotumOpdracht);
         if (teVeelOpdracht != null) return _teVeel(req, teVeelOpdracht);
         try {
+          final zin = (body['zin'] ?? '') as String;
           final uit = await AiService(() => config.anthropicKey, werkruimteVan: () => config.anthropicWorkspace)
-              .vraagOpdracht((body['zin'] ?? '') as String);
-          return await _json(req.response, {'opdracht': uit});
+              .vraagOpdracht(zin);
+          _zinnenLog?.line('van een toestel “${zin.split('\n').first.trim()}”: ${leesOpdracht(uit)}');
+          final kent = body['kent'];
+          return await _json(req.response,
+              {'opdracht': kent is List && kent.contains('bibliotheek') ? uit : zonderBibliotheek(uit)});
         } on AiFout catch (e) {
           return _unavailable(req, e.uitleg);
         } catch (e) {

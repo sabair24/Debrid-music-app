@@ -177,6 +177,81 @@ List<Track> zoekEigenArtiest(Iterable<Track> nummers, String artiest) {
   return precies.isNotEmpty ? precies : [for (final t in nummers) if (isGenoemdeArtiest(t.artist, artiest)) t];
 }
 
+const _deelVulling = {
+  'de', 'het', 'een', 'van', 'uit', 'in', 'mijn', 'al', 'alle', 'muziek', 'nummers', 'nummer', 'liedjes', 'songs',
+  'the', 'of', 'from', 'my', 'all', 'music', 'tracks', 'jaren', 'jaar', 'genre', //
+};
+const _tientallen = {
+  'vijftig': 50, 'zestig': 60, 'zeventig': 70, 'tachtig': 80, 'negentig': 90, 'fifties': 50, 'sixties': 60,
+  'seventies': 70, 'eighties': 80, 'nineties': 90, 'nul': 0, 'noughties': 0, //
+};
+
+/// Het deel van je bibliotheek dat je noemt: "jazz", "jaren 90", "eurodance uit de jaren 90", "2019". Leeg: alles.
+/// Null als de app niet weet hoe ze dat moet opzoeken ("wat ik nog nooit hoorde").
+///
+/// Zoals de knop "Shuffle alles": wat je in een verzameling apart houdt, doet niet mee (Saber, 13-12-2026, over kerst:
+/// *"wat dit wil ik niet horen in de zomer"*) — tenzij je die verzameling noemt: "al mijn kerstmuziek".
+List<Track>? zoekEigenDeel(Iterable<Track> nummers, String deel) {
+  int? van, tot;
+  final tijdvak = RegExp(r"\bjaren\b|\d0'?s\b", caseSensitive: false).hasMatch(deel);
+  final rest = <String>[];
+  for (final w in normKey(deel).split(' ')) {
+    if (w.isEmpty || _deelVulling.contains(w)) continue;
+    final jaar = RegExp(r'^((?:19|20)\d\d)$').firstMatch(w);
+    // Enkel "90" is pas een tijdvak met "jaren" erbij: "50 nummers" is dat niet.
+    final tiental = _tientallen[w] ??
+        int.tryParse(RegExp(tijdvak ? r"^(?:19|20)?(\d0)'?(?:s|er)?$" : r"^(?:19|20)?(\d0)'?(?:s|er)$")
+                .firstMatch(w)?[1] ??
+            '');
+    if (tiental != null) {
+      van = (w.startsWith('20') && w.length >= 4) || tiental < 30 ? 2000 + tiental : 1900 + tiental;
+      tot = van + 9;
+    } else if (jaar != null) {
+      van = tot = int.parse(jaar[1]!);
+    } else if (w != 's') {
+      rest.add(w);
+    }
+  }
+  final wil = rest.join(' '), dicht = rest.join();
+  // Elk genre apart ("Rap/Hip Hop", "Pop, Rock"), en "hip hop" is "Hiphop".
+  final genres = <String, bool>{};
+  bool isGenre(String? g) => genres.putIfAbsent(g ?? '', () {
+        for (final x in (g ?? '').split(RegExp(r'[,;/|]'))) {
+          final k = normKey(x);
+          if (k.replaceAll(' ', '') == dicht || ' $k '.contains(' $wil ')) return true;
+        }
+        return false;
+      });
+  final uit = [
+    for (final t in nummers)
+      if (van == null || (t.year != null && t.year! >= van && t.year! <= tot!))
+        if (switch (t.verzameling) {
+          null => wil.isEmpty || isGenre(t.genre),
+          final v => wil.isNotEmpty && normKey(v).contains(wil),
+        })
+          t
+  ];
+  return uit.isEmpty && wil.isNotEmpty ? null : uit;
+}
+
+const _nieuwWoorden = {
+  'nieuw', 'nieuwe', 'nieuwste', 'laatst', 'laatste', 'recent', 'recente', 'recentste', 'toegevoegd', 'toegevoegde',
+  'aanwinst', 'aanwinsten', 'new', 'newest', 'latest', 'last', 'recently', 'added', //
+};
+
+/// "Mijn nieuwste muziek", "mijn laatst toegevoegde jazz": wat er het laatst bij kwam, de nieuwste plaat eerst, zoals
+/// Recent toegevoegd ([Album.addedMs]). Null als hij daar niet om vraagt ("new wave" is een genre).
+List<Track>? zoekNieuwste(Iterable<Track> nummers, Iterable<Album> platen, String deel, {int max = 50}) {
+  final woorden = deel.split(RegExp(r'\s+'));
+  bool nieuw(String w) => _nieuwWoorden.contains(normKey(w));
+  if (!woorden.any(nieuw) || zoekEigenDeel(nummers, deel) != null) return null;
+  final van = zoekEigenDeel(nummers, [for (final w in woorden) if (!nieuw(w)) w].join(' '));
+  if (van == null) return null;
+  final mag = {for (final t in van) t.path};
+  final opDag = [...platen]..sort((a, b) => b.addedMs.compareTo(a.addedMs));
+  return [for (final a in opDag) for (final t in a.tracks) if (mag.contains(t.path)) t].take(max).toList();
+}
+
 const _lijstWoorden = {
   'mijn', 'm', 'n', 'de', 'het', 'lijst', 'lijstje', 'afspeellijst', 'playlist', 'verzameling', 'my', 'the', //
   'collectie',

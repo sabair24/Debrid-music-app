@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'dart:io';
+
 import 'package:debridmusic/ai.dart';
 import 'package:debridmusic/opdracht.dart';
+import 'package:debridmusic/vaste_opdracht.dart' show VasteActie;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -31,10 +34,8 @@ void main() {
 
     test('een radio en een lijst blijven wat ze waren', () {
       for (final z in [
-        '',
         'maak me een radio met 300 liedjes van de jaren 90, genre eurodance',
-        'rustige jazz',
-        'get lucky van daft punk',
+        'een radio van mijn bibliotheek',
         // Deze beginnen met "speel", maar klinken als een radio.
         'speel een radio rond wes',
         'speel nummers van de jaren 80',
@@ -42,12 +43,36 @@ void main() {
         'speel muziek zoals daft punk',
         'speel 50 liedjes van abba',
         'een radio die niet te veel moet downloaden',
-        'haalbare tempo\'s om op te lopen',
       ]) {
         expect(zinSoort(z), ZinSoort.radio, reason: z);
       }
       expect(zinSoort('maak een lijst met 50 kerstliedjes'), ZinSoort.lijst);
       expect(zinSoort('maak een lijst met kerstliedjes om te downloaden'), ZinSoort.lijst);
+      expect(zinSoort('maak een lijst van mijn bibliotheek'), ZinSoort.lijst);
+    });
+
+    test('DE KERN: niet te zien aan de woorden is geen radio, dan beslist het model', () {
+      // Saber, 17-12-2026: "dat hij het verschil kent tussen een doe actie en een radio of lijst".
+      for (final z in [
+        '',
+        'rustige jazz',
+        'queen',
+        'get lucky van daft punk',
+        'laat usher horen',
+        'ik wil naar mijn favorieten luisteren',
+        'muziek in de keuken',
+        'haalbare tempo\'s om op te lopen',
+        // Over wat je hebt, ook al staat er een tijdvak of "lijst" in.
+        'al mijn nummers van de jaren 90 door elkaar',
+        'speel al mijn nummers van de jaren 90',
+        'mijn lijst feest afspelen',
+        'ik wil die playlist horen',
+      ]) {
+        expect(zinSoort(z), ZinSoort.open, reason: z);
+      }
+      for (final z in ['ik wil men gehele bib shuffelen', 'mijn hele bibliotheek door elkaar', 'alles shufflen']) {
+        expect(zinSoort(z), ZinSoort.opdracht, reason: z);
+      }
     });
   });
 
@@ -117,6 +142,41 @@ void main() {
         expect(leesOpdracht(j).actie, OpdrachtActie.onbekend, reason: '$j');
       }
       expect(leesOpdracht({'actie': 'verboden', 'items': []}).actie, OpdrachtActie.verboden);
+    });
+
+    test('je bibliotheek, of een deel ervan', () {
+      Map<String, dynamic> j(String actie, List<Object> items) =>
+          {'actie': actie, 'doe': '', 'getal': -1, 'waar': [], 'van': '', 'lijst': '', 'schud': true, 'items': items};
+      final heel = leesOpdracht(j('spelen', [_item('', '', wat: 'bibliotheek')]));
+      expect(heel.actie, OpdrachtActie.spelen);
+      expect(heel.items.single.wat, OpdrachtWat.bibliotheek);
+      final jazz = j('spelen', [_item('', 'jazz', wat: 'bibliotheek')]);
+      expect(leesOpdracht(jazz).items.single.titel, 'jazz');
+      expect(leesOpdracht(j('download', [_item('', 'jazz', wat: 'bibliotheek')])).actie, OpdrachtActie.onbekend,
+          reason: 'wat je hebt, valt niet te downloaden');
+      // Een app van vóór 3.9.817 las "bibliotheek" als een nummer, en ging "jazz" downloaden.
+      final oud = leesOpdracht(zonderBibliotheek(jazz));
+      expect((oud.actie, oud.doe), (OpdrachtActie.bediening, VasteActie.speel));
+      expect(zonderBibliotheek('rommel'), 'rommel');
+      // De pc laat het enkel staan voor een app die zegt dat ze het kent; die van dit toestel zegt dat.
+      expect(File('lib/lan/server.dart').readAsStringSync(),
+          contains("kent is List && kent.contains('bibliotheek') ? uit : zonderBibliotheek(uit)"));
+    });
+
+    test('wat je letterlijk typte, trekt de app niet in twijfel', () {
+      Map<String, dynamic> j(String artiest, String titel) => {
+            'actie': 'download',
+            'items': [
+              {'wat': 'nummer', 'artiest': artiest, 'genoemd': true, 'titel': titel, 'versie': '', 'zeker': false}
+            ]
+          };
+      bool zeker(String zin, String artiest, String titel) =>
+          leesOpdracht(j(artiest, titel), getypt: zin).items.single.zeker;
+      expect(zeker('Download Alane van Wes!', 'Wes', 'Alane'), isTrue);
+      expect(zeker('halo van beyonce', 'Beyoncé', 'Halo'), isTrue);
+      expect(zeker('download a lane van west', 'Wes', 'Alane'), isFalse, reason: 'dat maakte het model ervan');
+      expect(zeker('download alane', 'Wes', 'Alane'), isFalse);
+      expect(leesOpdracht(j('Wes', 'Alane')).items.single.zeker, isFalse, reason: 'ingesproken');
     });
 
     test('dubbels weg, en hoogstens vijfentwintig', () {

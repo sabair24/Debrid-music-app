@@ -12,8 +12,9 @@ import 'package:debridmusic/player.dart' show RepeatMode, Rijbediening, Speelbro
 import 'package:debridmusic/vaste_opdracht.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Track _t(String artiest, String titel, {String album = 'Plaat'}) =>
-    Track(path: '/m/$artiest/$titel.flac', title: titel, artist: artiest, album: album);
+Track _t(String artiest, String titel, {String album = 'Plaat', String? genre, int? jaar, String? verz}) => Track(
+    path: '/m/$artiest/$titel.flac', title: titel, artist: artiest, album: album,
+    genre: genre, year: jaar, verzameling: verz);
 
 class _Speler implements Speelbron, Rijbediening {
   _Speler(this.naam, this.log);
@@ -136,6 +137,8 @@ class _Huis {
     _t('Depeche Mode', 'Halo'),
   ];
 
+  late List<Album> platen = [Album('Innuendo', 'Queen', [for (final t in nummers) if (t.album == 'Innuendo') t])];
+
   late final bediening = Bediening(BedieningDiensten(
     buiten: buiten,
     speelbaar: (z, l) => speelbaar?.call(z, l) ?? (nu: l, waarom: ''),
@@ -162,7 +165,7 @@ class _Huis {
       return '${t.title} staat bij je favorieten.';
     },
     nummers: () => nummers,
-    albums: () => [Album('Innuendo', 'Queen', [for (final t in nummers) if (t.album == 'Innuendo') t])],
+    albums: () => platen,
     lijsten: () => lijsten,
     maakLijst: (naam, l) async {
       log.add('maak $naam: ${[for (final t in l) t.title].join(',')}');
@@ -433,6 +436,96 @@ void main() {
       expect(a.tekst, 'Hierna op Hal: Alane van Wes.');
       await doe(h, Opdracht(OpdrachtActie.achteraan, items: [_nr('Queen', 'Innuendo', wat: OpdrachtWat.album)]));
       expect(h.log, ['kies spk:hal', 'hal: hierna Alane', 'hal: achteraan Innuendo,Headlong']);
+    });
+  });
+
+  group('je bibliotheek', () {
+    Opdracht bib(
+            {String deel = '', OpdrachtActie actie = OpdrachtActie.spelen, String lijst = '', bool schud = false}) =>
+        Opdracht(actie, items: [_nr('', deel, wat: OpdrachtWat.bibliotheek)], lijst: lijst, schud: schud);
+    _Huis huis({Set<String> speelt = const {}}) => _huis(speelt: speelt)
+      ..nummers.clear()
+      ..nummers.addAll([
+        _t('Miles Davis', 'So What', genre: 'Jazz', jaar: 1959),
+        _t('2 Unlimited', 'No Limit', genre: 'Eurodance', jaar: 1993),
+        _t('Queen', 'Innuendo', genre: 'Rock', jaar: 1991),
+        _t('Mariah Carey', 'Kerst', genre: 'Pop', jaar: 1994, verz: 'Kerstmuziek'),
+      ]);
+
+    test('DE KERN: "men gehele bib te shuffelen" speelt, en is geen radio', () async {
+      final h = huis();
+      expect(await h.zeg('men gehele bib te shuffelen'), 'Speelt op dit toestel: je hele bibliotheek, door elkaar.');
+      expect(h.log, ['gsm: schud Innuendo,No Limit,So What'], reason: 'zoals "Shuffle alles": zonder je verzamelingen');
+    });
+
+    test('in de zone die je noemt, of waar het nu speelt', () async {
+      final h = huis(speelt: {'hal'});
+      expect(await h.zeg('shuffle mijn bib op kantoor'), 'Speelt op Kantoor: je hele bibliotheek, door elkaar.');
+      expect(await h.zeg('shuffle alles'), contains('Speelt op Hal'));
+      const rij = 'schud Innuendo,No Limit,So What';
+      expect(h.log, ['kies spk:kantoor', 'kantoor: $rij', 'kies spk:hal', 'hal: $rij']);
+    });
+
+    test('een deel ervan; wat de app niet kan opzoeken wordt een radio', () async {
+      final h = huis();
+      expect((await h.bediening.voer(bib(deel: 'jaren 90')))!.tekst,
+          'Speelt op dit toestel: 2 nummers jaren 90 uit je bibliotheek, door elkaar.');
+      expect((await h.bediening.voer(bib(deel: 'jazz')))!.tekst,
+          'Speelt op dit toestel: 1 nummer jazz uit je bibliotheek.');
+      expect(h.log, ['gsm: schud Innuendo,No Limit', 'gsm: nu So What']);
+      final a = (await h.bediening.voer(bib(deel: 'nog nooit gehoord')))!;
+      expect((a.gelukt, a.alsRadio), (false, true));
+      expect(a.tekst, startsWith('Bij “nog nooit gehoord” vind ik niets'));
+      expect(h.log, hasLength(2));
+    });
+
+    test('je nieuwste: op volgorde, tenzij je shuffelt', () async {
+      final h = huis();
+      h.platen = [for (final t in h.nummers) Album(t.title, t.artist, [t])..eerstGezienMs = t.year];
+      expect((await h.bediening.voer(bib(deel: 'nieuwste')))!.tekst, 'Speelt op dit toestel: je 3 nieuwste nummers.');
+      expect((await h.bediening.voer(bib(deel: 'nieuwste', schud: true)))!.tekst, endsWith('nummers, door elkaar.'));
+      expect(h.log, ['gsm: rij No Limit,Innuendo,So What', 'gsm: schud Innuendo,No Limit,So What']);
+    });
+
+    test('op mobiele data: wat er op de gsm staat, en dat zegt hij', () async {
+      final h = huis()..speelbaar = (z, l) => (nu: l.take(2).toList(), waarom: 'Dat staat niet op je gsm.');
+      expect(await h.zeg('shuffle mijn bib'), 'Speelt op dit toestel: 2 nummers uit je bibliotheek, door elkaar.');
+      h.speelbaar = (z, l) => (nu: const [], waarom: 'Dat staat niet op je gsm.');
+      expect(await h.zeg('shuffle mijn bib'), 'Dat staat niet op je gsm.');
+    });
+
+    test('een lege bibliotheek, en de hele niet in een lijst', () async {
+      final h = huis();
+      expect((await h.bediening.voer(bib(actie: OpdrachtActie.lijst, lijst: 'feest')))!.tekst,
+          'Je hele bibliotheek in een lijst zetten doe ik niet.');
+      expect((await h.bediening.voer(bib(deel: 'jazz', actie: OpdrachtActie.lijst, lijst: 'feest')))!.tekst,
+          'So What van Miles Davis staat nu in Feest.');
+      expect(h.log, ['in Feest: So What']);
+      h.nummers.clear();
+      expect(await h.zeg('shuffle mijn bib'), 'Er staat nog niets in je bibliotheek.');
+    });
+
+    test('niets klaar om te spelen: dan je bibliotheek aanbieden', () async {
+      final h = huis();
+      expect(await h.zeg('speel wat muziek'),
+          'Er staat niets klaar. Zeg wat je wil horen. [Shuffle mijn bibliotheek]');
+      final a = await h.bediening.probeer('shuffle in de hal')!;
+      expect((await a.keuzes.single.doe()).tekst, 'Speelt op Hal: je hele bibliotheek, door elkaar.');
+      expect(h.log, ['kies spk:hal', 'hal: schud Innuendo,No Limit,So What']);
+    });
+
+    test('enkel een naam: je eigen nummers of een radio? Dat vraagt hij', () async {
+      final h = _huis();
+      final queen = Opdracht(OpdrachtActie.spelen, items: [_nr('Queen', '', wat: OpdrachtWat.alles)]);
+      final a = (await h.bediening.voer(queen, zin: 'queen'))!;
+      expect((a.tekst, a.radioVan), ('Wat wil je van Queen horen?', 'Queen'));
+      expect(a.keuzes.single.naam, 'De 2 nummers die ik heb');
+      expect(h.log, isEmpty);
+      expect((await a.keuzes.single.doe()).tekst, 'Speelt op dit toestel: 2 nummers van Queen, door elkaar.');
+      expect((await h.bediening.voer(queen, zin: 'laat queen horen'))!.tekst, startsWith('Speelt op dit toestel'));
+      final geen = Opdracht(OpdrachtActie.spelen, items: [_nr('Usher', '', wat: OpdrachtWat.alles)]);
+      expect((await h.bediening.voer(geen, zin: 'usher'))!.tekst,
+          'Van Usher heb je nog niets. Wil je een radio rond Usher?');
     });
   });
 

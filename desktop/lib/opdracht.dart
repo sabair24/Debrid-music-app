@@ -14,7 +14,7 @@ library;
 import 'dart:convert';
 
 import 'ai_lijst.dart' show zinVraagtLijst;
-import 'vaste_opdracht.dart' show VasteActie, leesVasteOpdracht;
+import 'vaste_opdracht.dart' show VasteActie, leesVasteOpdracht, zinWoorden;
 
 /// Het model dat een opdracht leest: een zin uit elkaar halen is geen denkwerk.
 const String kOpdrachtModel = 'claude-haiku-5-5';
@@ -54,7 +54,12 @@ enum OpdrachtActie {
 enum OpdrachtWat {
   nummer,
   album,
+
+  /// Alles van [OpdrachtItem.artiest].
   alles,
+
+  /// Je eigen bibliotheek, of het deel ervan in [OpdrachtItem.titel] ("jazz", "jaren 90").
+  bibliotheek,
 
   /// Het nummer dat nu speelt: "zet dit in mijn lijst Feest".
   dit,
@@ -111,6 +116,19 @@ class Opdracht {
   /// De afspeellijst of verzameling die je noemde.
   final String lijst;
   final bool schud;
+
+  /// Voor het logboek.
+  @override
+  String toString() => [
+        actie.name,
+        if (doe != null) doe!.name,
+        if (getal != null) '$getal',
+        if (van.isNotEmpty) 'van $van',
+        if (waar.isNotEmpty) '@${waar.join('+')}',
+        if (lijst.isNotEmpty) 'lijst “$lijst”',
+        if (schud) 'door elkaar',
+        if (items.isNotEmpty) '{${items.join('; ')}}',
+      ].join(' ');
 }
 
 /// De knoppen zoals het model ze noemt.
@@ -169,7 +187,7 @@ Map<String, dynamic> opdrachtSchema() => {
             'properties': {
               'wat': {
                 'type': 'string',
-                'enum': ['nummer', 'album', 'alles', 'dit'],
+                'enum': ['nummer', 'album', 'alles', 'bibliotheek', 'dit'],
               },
               'artiest': {'type': 'string'},
               'genoemd': {'type': 'boolean'},
@@ -188,23 +206,23 @@ Je krijgt één zin die iemand tegen zijn muziekapp typt of inspreekt (Nederland
 
 actie:
 - download: muziek downloaden, binnenhalen, "haal …", "get me …", in de bibliotheek zetten.
-- spelen: een nummer, album, artiest of eigen lijst nu afspelen, ook "zet … op" of "ik wil … horen".
+- spelen: een nummer, album, artiest, eigen lijst of zijn eigen bibliotheek nu afspelen of shuffelen, ook "zet … op", "ik wil … horen", "speel X en daarna Y" of enkel een titel met een artiest.
 - hierna: iets na het huidige nummer zetten ("als volgende", "zet straks …"). achteraan: achteraan de wachtrij.
 - lijst: iets toevoegen aan een bestaande afspeellijst of verzameling. Een eigen lijst of "mijn favorieten" afspelen is "spelen".
-- bediening: een knop, het volume of een kamer, zonder een nummer, artiest, album of lijst te noemen; vul altijd "doe" in.
-- radio: muziek vragen op sfeer, genre, jaren of "zoals X" ("speel rustige jazz", "speel kerstliedjes"), of van een artiest met een voorwaarde (in het Frans, de rustige, uit de jaren 80).
+- bediening: een knop, het volume of een kamer, zonder een nummer, artiest, album of lijst te noemen ("dit op repeat", "wat harder", "op de helft"); vul altijd "doe" in.
+- radio: muziek vragen op sfeer, genre, jaren of "zoals X" ("speel rustige jazz", "speel kerstliedjes"), of van een artiest met een voorwaarde (in het Frans, de rustige, uit de jaren 80). Ook enkel een genre of sfeer zonder werkwoord ("rustige jazz"). Nooit als hij muziek uit zijn eigen bibliotheek wil ("al mijn jazz"): dat is "spelen".
 - afspeellijst: een nieuwe lijst laten samenstellen ("maak een lijst met …").
 - verboden: iets wissen of een instelling veranderen.
 - onbekend: iets anders, en ook alles wat pas later moet gebeuren ("stop na dit nummer", "over een uur").
 
-doe (alleen bij bediening, anders ""): "verder" is weer laten spelen; "volgende" ook als hij dit niet wil horen of iets anders wil; "wat_speelt" als hij vraagt wat er speelt; "verplaats" is de muziek naar een andere kamer of een ander toestel brengen of meenemen; "samen" is kamers samen laten spelen ("ook in de hal"); "los" is een kamer uit de groep halen.
+doe (alleen bij bediening, anders ""): "verder" is weer laten spelen; "volgende" ook als hij dit niet wil horen of iets anders wil; "volume" alleen als hij een getal of een deel noemt, anders "zachter" of "luider"; "wat_speelt" als hij vraagt wat er speelt; "verplaats" is de muziek naar een andere kamer of een ander toestel brengen of meenemen; "samen" is kamers samen laten spelen ("ook in de hal"); "los" is een kamer uit de groep halen; "shuffle_aan" alleen als hij niet zegt wat er geschud moet worden.
 getal: bij "volume" de stand van 0 tot 100, anders -1.
 waar: elke kamer, speaker of elk toestel (gsm, pc, mac, tv, "hier") waar het moet gebeuren of naartoe moet, in zijn woorden zonder lidwoord; anders leeg. van: waar de muziek nu speelt, alleen als hij dat zegt.
 lijst: de naam van de eigen afspeellijst of verzameling die hij noemt, anders "".
 schud: true alleen als hij door elkaar, willekeurig of shuffle zegt.
 
 items: elk nummer of album dat hij zelf bij naam noemt, apart. Bij radio, afspeellijst, bediening en verboden altijd een lege lijst: bedenk zelf geen nummers. Speelt hij een eigen lijst af, dan ook leeg.
-- wat: "album" alleen als hij album, plaat, cd, lp of single-als-geheel zegt; "alles" als hij alles of alle nummers/albums van een artiest wil (titel leeg), ook bij "speel Madonna"; "dit" als hij het nummer bedoelt dat nu speelt ("dit", "this", alles leeg); anders "nummer".
+- wat: "album" alleen als hij album, plaat, cd, lp of single-als-geheel zegt; "alles" als hij alles of alle nummers/albums van een artiest wil (titel leeg), ook bij "speel Madonna"; "dit" als hij het nummer bedoelt dat nu speelt ("dit", "this", alles leeg); anders "nummer". Enkel bij spelen of lijst: "bibliotheek" als hij zijn eigen muziek wil zonder een artiest te noemen ("mijn hele bib", "al mijn muziek", "alles wat ik heb", "my library"), met in titel het deel dat hij wil ("jazz", "jaren 90", "nieuwste", "nog nooit gehoord") of leeg.
 - artiest: de officiële naam.
 - genoemd: true als hij de artiest zelf noemt (ook verkeerd gespeld); false als jij hem erbij bedacht of leeg liet.
 - titel: de officiële titel, zonder artiest en zonder versie. Ken je hem niet, schrijf hem dan over zoals hij er staat; laat nooit een woord weg.
@@ -235,8 +253,21 @@ Map<String, dynamic> opdrachtBody(String zin) => {
       ],
     };
 
+/// Het antwoord voor een app van vóór 3.9.817: die kent "bibliotheek" niet, en ging bij "al mijn jazz" een nummer
+/// "jazz" halen. Zonder dat stuk doet hij wat hij altijd deed.
+Object? zonderBibliotheek(Object? j) => j is! Map || j['items'] is! List
+    ? j
+    : {
+        ...j,
+        'items': [for (final x in j['items'] as List) if (x is! Map || x['wat'] != 'bibliotheek') x]
+      };
+
 /// Leest het antwoord. Dit is de grens: wat hier niet doorkomt, doet de app niet.
-Opdracht leesOpdracht(Object? j) {
+///
+/// [getypt]: de zin zoals hij hem typte. Staan artiest en titel daar letterlijk in, dan telt de twijfel van het model
+/// niet: dat kent een kleine naam soms niet ("alane van wes": de ene keer zeker, de andere keer niet), en of het nummer
+/// bestaat zoekt de app zelf op. Niet bij een ingesproken zin: daar kan het woord zelf verkeerd verstaan zijn.
+Opdracht leesOpdracht(Object? j, {String getypt = ''}) {
   if (j is String) {
     try {
       j = jsonDecode(j);
@@ -250,6 +281,9 @@ Opdracht leesOpdracht(Object? j) {
     final s = '${v ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
     return s.length > 160 ? s.substring(0, 160) : s;
   }
+
+  final zin = ' ${zinWoorden(getypt).join(' ')} ';
+  bool staatEr(Object? v) => switch (zinWoorden(tekst(v)).join(' ')) { '' => false, final w => zin.contains(' $w ') };
 
   final items = <OpdrachtItem>[];
   final gezien = <String>{};
@@ -266,10 +300,12 @@ Opdracht leesOpdracht(Object? j) {
         gok: x['genoemd'] == false ? tekst(x['artiest']) : '',
         titel: wat == OpdrachtWat.alles || wat == OpdrachtWat.dit ? '' : tekst(x['titel']),
         versie: tekst(x['versie']),
-        zeker: x['zeker'] != false);
+        zeker: x['zeker'] != false || (staatEr(x['artiest']) && staatEr(x['titel'])));
     if (switch (wat) {
       OpdrachtWat.alles => item.artiest.isEmpty,
       OpdrachtWat.dit => false,
+      // Wat je al hebt, valt niet te downloaden.
+      OpdrachtWat.bibliotheek => actie == OpdrachtActie.download,
       // "Speel het laatste album van Stromae": zonder titel is dat je nieuwste van hem.
       OpdrachtWat.album => item.titel.isEmpty && item.artiest.isEmpty,
       OpdrachtWat.nummer => item.titel.isEmpty,
@@ -318,14 +354,33 @@ Opdracht leesOpdracht(Object? j) {
 }
 
 /// Wat je met je zin wil, op de woorden — tot je zelf een andere kiest.
-enum ZinSoort { opdracht, radio, lijst }
+enum ZinSoort {
+  opdracht,
+  radio,
+  lijst,
+
+  /// Niet te zien aan de woorden: het goedkope model beslist. Tot 17-12-2026 werd zo'n zin een radio, en dus ook "ik
+  /// wil mijn hele bib shufflen" (Saber: *"dat hij het verschil kent tussen een doe actie en een radio of lijst"*).
+  open,
+}
 
 /// [zones]: de woorden van je zones ([zoneWoorden]), zodat ook "kantoor zachter" een opdracht is.
 ZinSoort zinSoort(String zin, {List<Set<String>> zones = const []}) {
   if (_downloadVoorop.hasMatch(zin) || zinVraagtBediening(zin, zones: zones)) return ZinSoort.opdracht;
-  if (zinVraagtLijst(zin)) return ZinSoort.lijst;
-  return zinVraagtDownload(zin) ? ZinSoort.opdracht : ZinSoort.radio;
+  if (zinVraagtLijst(zin)) return _eigenLijst.hasMatch(zin) ? ZinSoort.open : ZinSoort.lijst;
+  if (zinVraagtDownload(zin)) return ZinSoort.opdracht;
+  if (!klinktAlsRadio(zin)) return ZinSoort.open;
+  // "Al mijn nummers van de jaren 90": dat zijn er die je hebt.
+  return _vanMij.hasMatch(zin) && !zin.toLowerCase().contains('radio') ? ZinSoort.open : ZinSoort.radio;
 }
+
+const _bezit = r"(?:mijn|m'?n|men|my|deze|die|this|that)";
+
+/// "Mijn lijst feest afspelen": die bestaat al, dat is geen nieuwe.
+final _eigenLijst =
+    RegExp('\\b$_bezit (?:[^ ]+ ){0,2}?(?:(?:afspeel|speel)?lijst(?:je)?|playlist)\\b', caseSensitive: false);
+final _vanMij = RegExp('\\b(?:al|alle|all|uit|van|from|of) $_bezit\\b|\\b(?:bib|bieb|bibliotheek|library|collectie)\\b',
+    caseSensitive: false);
 
 /// Woorden die vóór een opdracht mogen staan: "kan je voor mij even …".
 const _aanloop = r'(?:hey|hé|hee|ok|oke|oké|please|alsjeblieft|aub|a\.u\.b\.|kan|kun|kunt|kunde|wil|wilt|wilde|zou|zoudt|mag|moet|je|'
@@ -334,7 +389,8 @@ const _aanloop = r'(?:hey|hé|hee|ok|oke|oké|please|alsjeblieft|aub|a\.u\.b\.|k
 
 final _bedienVoorop = RegExp(
     '^\\s*(?:$_aanloop\\s+)*(?:speel|speelt|play|draai|zet|steek|start|pauze|pauzeer|pause|stop|hervat|resume|'
-    'volgende|vorige|next|previous|skip|zachter|stiller|luider|harder|louder|quieter|volume|shuffle|schud|herhaal|'
+    'volgende|vorige|next|previous|skip|zachter|stiller|luider|harder|louder|quieter|volume|shuff?el(?:en)?|shufflen?|'
+    'schud(?:den)?|hussel(?:en)?|herhaal|'
     'repeat|verplaats|move|koppel|groepeer|voeg|add|queue|put|hart|like)\\b',
     caseSensitive: false);
 
