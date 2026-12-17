@@ -65,11 +65,16 @@ void main() {
       });
     }
 
-    test('de glazen knoppen met de vulling van de tv: in licht ook paars', () {
-      final main = _bron('lib/main.dart');
-      final i = main.indexOf('final ButtonStyle _focusOutlineGevuld');
-      expect(i, greaterThan(0));
-      expect(main.substring(i, i + 400), contains('return Thema.licht ? kAccent : null;'));
+    test('de glazen knoppen met de vulling van de tv: in licht paars, in donker wit, en paars op de selectie', () {
+      setTvModeForTest(true);
+      Color? letters(Set<WidgetState> s) => gevuldeKnopStijl.foregroundColor!.resolve(s);
+      for (final licht in [true, false]) {
+        Thema.licht = licht;
+        // In donker stond er niets, en dan neemt Material zwart: zwart op donkergrijs glas (17-12-2026).
+        expect(letters({}), licht ? kAccent : kTekst);
+        expect(letters({WidgetState.focused}), kPaarsOpGlas);
+        expect(letters({WidgetState.disabled}), isNull, reason: 'uitgeschakeld: zoals Material het zegt');
+      }
     });
   });
 

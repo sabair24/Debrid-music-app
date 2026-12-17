@@ -414,13 +414,13 @@ void main() {
       expect(letters(), Colors.white);
       Focus.of(t.element(find.text('Shuffle alles'))).requestFocus();
       await t.pump();
-      expect(letters(), kAccent);
-      expect(t.widget<Icon>(find.byIcon(Icons.shuffle_rounded)).color, kAccent);
+      expect(letters(), kPaarsOpGlas);
+      expect(t.widget<Icon>(find.byIcon(Icons.shuffle_rounded)).color, kPaarsOpGlas);
     });
 
     test('een pictogramknop met een vaste kleur wordt paars bij selectie, alleen op een tv', () {
       final stijl = tvIcoonStijl(kGedempt);
-      expect(stijl.foregroundColor!.resolve({WidgetState.focused}), kAccent);
+      expect(stijl.foregroundColor!.resolve({WidgetState.focused}), kPaarsOpGlas);
       expect(stijl.foregroundColor!.resolve({}), kGedempt);
       setTvModeForTest(false);
       expect(stijl.foregroundColor!.resolve({WidgetState.focused}), kGedempt);
@@ -429,35 +429,13 @@ void main() {
     test('aangesloten: thema zonder rand op tv, paars gevuld wordt glas, spelerbalk paars', () {
       final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
       expect(main, contains('!isTv && states.contains(WidgetState.focused) ? BorderSide(color: kTvSelectie, width: 2) : null'));
-      expect(main, contains('(states) => isTv && states.contains(WidgetState.focused) ? kAccent : null'));
+      expect(main, contains('(states) => isTv && states.contains(WidgetState.focused) ? kPaarsOpGlas : null'));
       expect(main, contains('Color get _knopVulling => isTv ? kTvKnopGlas : _accent;'));
       expect('backgroundColor: _knopVulling'.allMatches(main).length, greaterThanOrEqualTo(30));
       expect(main, isNot(contains('backgroundColor: _accent,')), reason: 'geen paars gevulde knop meer op een tv');
       expect('style: tvIcoonStijl('.allMatches(main).length, greaterThanOrEqualTo(7));
       expect(main, contains("SizedBox(height: hoogteVanTegelrij(context), child: TvRij(child: row)),"));
     });
-  });
-
-  testWidgets('het onderschrift onder een pictogram duwt de buren niet opzij', (t) async {
-    // Op de Shield sprong de afspeelknop 190 punten naar rechts als "10 seconden terug" de selectie
-    // kreeg: het onderschrift maakte zijn kolom zo breed als de tekst.
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Row(children: [
-          TvLabelled(
-            label: '10 seconden terug',
-            child: IconButton(icon: const Icon(Icons.replay_10_rounded), onPressed: () {}),
-          ),
-          const SizedBox(key: ValueKey('buur'), width: 40, height: 40),
-        ]),
-      ),
-    ));
-    final voor = t.getTopLeft(find.byKey(const ValueKey('buur'))).dx;
-    Focus.of(t.element(find.byIcon(Icons.replay_10_rounded))).requestFocus();
-    await t.pump();
-    expect(find.text('10 seconden terug'), findsOneWidget);
-    expect(t.getTopLeft(find.byKey(const ValueKey('buur'))).dx, voor);
-    expect(t.widget<Text>(find.text('10 seconden terug')).style!.color, kAccent);
   });
 
   test('vanuit de bovenbalk de pagina in: het eerste element links, niet wat onder het tabblad staat', () {

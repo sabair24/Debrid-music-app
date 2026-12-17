@@ -6,6 +6,8 @@ import 'package:debridmusic/dsp.dart';
 import 'package:debridmusic/dsp_scherm.dart';
 import 'package:debridmusic/dsp_winkel.dart';
 import 'package:debridmusic/player.dart';
+import 'package:debridmusic/tv.dart' show setTvModeForTest;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart' show AudioDevice;
@@ -121,6 +123,36 @@ void main() {
       expect(dsp.profielVoor('uit:auto').id, 'amp_passief');
     });
   }
+
+  testWidgets('op een tv: omlaag op de preamp gaat verder en verzet hem niet, links wel', (t) async {
+    setTvModeForTest(true);
+    addTearDown(() => setTvModeForTest(false));
+    await t.binding.setSurfaceSize(const Size(960, 540));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(MaterialApp(home: DspScherm(dsp: dsp, speler: speler)));
+    await t.pumpAndSettle();
+    await zie(t, 'dsp-preamp');
+    double preamp() => t.widget<Slider>(find.byKey(const ValueKey('dsp-preamp'))).value;
+    final voor = preamp();
+    FocusNode van(String sleutel) => Focus.of(t.element(find.descendant(
+        of: find.byKey(ValueKey(sleutel)), matching: find.byType(CompositedTransformTarget)).first));
+    van('dsp-preamp').requestFocus();
+    await t.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.pumpAndSettle();
+    }
+    if (find.byKey(const ValueKey('dsp-preamp')).evaluate().isEmpty) await zie(t, 'dsp-preamp');
+    expect(preamp(), voor, reason: 'elke omlaag zette hem 0,2 dB lager, en je kwam er niet uit (17-12-2026)');
+    van('dsp-preamp').requestFocus();
+    await t.pumpAndSettle();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.pumpAndSettle();
+    expect(preamp(), lessThan(voor));
+    // Het uitgestelde bewaren.
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 5));
+  });
 
   testWidgets('aanraken komt in de winkel: Bypass, bit-perfect verbergt de bewerker, een band verschuiven', (t) async {
     await t.binding.setSurfaceSize(const Size(411, 915));

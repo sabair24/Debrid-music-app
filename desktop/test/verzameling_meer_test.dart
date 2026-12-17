@@ -133,10 +133,10 @@ void main() {
     expect(m, contains("            if (id.startsWith('verz:'))\n"
         '              redenLijst(id): switch (verzamelingVanLijstId(id, alleVerzamelingNamen(library, verzamelingen))) {'));
     expect(m, contains('    verzamelingen.addListener(houdBij);'));
-    expect(m, contains('                if (lib.isRemote && !isTv) _VerzamelingOpToestel(naam: _naam, nummers: nummers),'));
+    expect(m, contains('            if (lib.isRemote && !isTv) _VerzamelingOpToestel(naam: _naam, nummers: nummers),'));
     expect(m, contains('      await toestelRedenen.zetLijst(verzamelingLijstId(schoon), true);'));
     expect(m, contains('    await toestelRedenen.zetLijst(verzamelingLijstId(_naam), false);\n    if (mounted) nav.pop();'));
-    expect(m, contains("                  if (nummers.isNotEmpty) (_VerzamelingTab.meer, 'Meer \$_naam'),"));
+    expect(m, contains("                if (nummers.isNotEmpty) (_VerzamelingTab.meer, 'Meer \$_naam'),"));
     expect(m, contains('                        onTap: () => unawaited(startRadio(context, t.artist,\n'
         '                            titel: t.title, seconden: t.seconds > 0 ? t.seconds : null, verzameling: widget.naam)),'));
   });

@@ -88,15 +88,12 @@ void main() {
     expect(bron, contains("album.tracks.length == 1 ? 'nummer' : 'nummers'"));
   });
 
-  test('5. het onderschrift op de tv krijgt een vak dat bij de geschaalde tekst past', () {
+  test('5. het onderschrift op de tv ligt over het scherm en neemt in geen rij plaats in', () {
+    // Het had een eigen vak onder zijn knop: eerst te laag voor de geschaalde tekst, en later de reden dat een rij
+    // iconen niet op één lijn stond. Zie tv_onderschrift_test.dart.
     final tv = File('lib/tv.dart').readAsStringSync();
-    final a = tv.indexOf('class _TvLabelledState');
-    expect(a, greaterThan(-1), reason: '_TvLabelledState is hernoemd of verdwenen');
-    final b = tv.indexOf('\nclass ', a + 10);
-    final staat = tv.substring(a, b < 0 ? tv.length : b);
-    expect(staat, contains('MediaQuery.textScalerOf(context).scale(16)'),
-        reason: 'een vaste hoogte houdt geen rekening met de tekstschaal van de tv, en dan knipt '
-            'de ellipsis de staart van elke g, j, p en y eraf');
-    expect(staat, isNot(contains('height: 20,')));
+    final a = tv.indexOf('class TvLabelled extends StatelessWidget');
+    expect(a, greaterThan(-1), reason: 'TvLabelled is hernoemd of verdwenen');
+    expect(tv.substring(a, tv.indexOf('\n}\n', a)), contains('Widget build(BuildContext context) => child;'));
   });
 }

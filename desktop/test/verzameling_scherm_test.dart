@@ -50,7 +50,7 @@ void main() {
     final m = _bron('lib/main.dart');
     expect(m, contains('    if (_view == 11) return const VerzamelingenView();'));
     expect(m, contains('  bool get _bibSectie => _view == 0 || _view == 1 || _view == 4 || _view == 11;'));
-    expect(m, contains('      return _bibSectie ? Column(children: [_bibTabs(), Expanded(child: wissel)]) : wissel;'));
+    expect(m, contains('      return _bibSectie && !isTv ? Column(children: [_bibTabs(), Expanded(child: wissel)]) : wissel;'));
     expect(m, contains('        if (_bibSectie) SliverToBoxAdapter(child: _bibTabs()),'));
     expect(m, contains('    if (id == 0 || id == 1 || id == 4) _laatsteBib = id;'));
     expect(m, contains("              'Verzamelingen',\n              ListView.separated("));

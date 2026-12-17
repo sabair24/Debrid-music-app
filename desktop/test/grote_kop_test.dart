@@ -52,7 +52,7 @@ void main() {
         reason: 'negen paginas, de schil zelf en de groet');
     expect(main, contains('if (!schilKop(context) || artists.length != widget.lib.artists.length)'),
         reason: 'artiestenraster');
-    expect(main, contains('if (!ingebed && (title != null || !schilKop(context)))'), reason: 'albumraster');
+    expect(main, contains('!ingebed && (title != null || !(schilKop(context) || isTv))'), reason: 'albumraster');
     expect(main, contains("? '\${tracks.length} \${tracks.length == 1 ? 'nummer' : 'nummers'}'"));
     expect(main, contains("? '\${begroeting(DateTime.now())} 👋'"), reason: 'de groet is de grote kop op Start');
     expect(main, contains('bool schilKop(BuildContext context) => isCompact(context) && !isTv;'));

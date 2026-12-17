@@ -7,7 +7,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../inspraak.dart';
-import '../tv.dart' show isTv;
+import '../tv.dart' show TvLabelled, isTv;
 import 'kleuren.dart';
 import 'maten.dart';
 
@@ -114,7 +114,8 @@ class InspraakRij extends StatelessWidget {
           };
           return Row(
             children: [
-              MicBol(oor: oor, op: op, focus: focus),
+              // De zin ernaast zegt het al; een onderschrift viel op een tv over de melding eronder.
+              TvLabelled(label: '', child: MicBol(oor: oor, op: op, focus: focus)),
               const SizedBox(width: kRuimte8),
               Expanded(
                 child: Column(

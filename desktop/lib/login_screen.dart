@@ -472,7 +472,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     // have read a word of the screen.
                     autofocus: isTv,
                     style: FilledButton.styleFrom(
-                      backgroundColor: _accent,
+                      backgroundColor: isTv ? null : _accent,
                       padding: const EdgeInsets.symmetric(vertical: 16),
                     ),
                     child: _busy

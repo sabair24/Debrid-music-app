@@ -109,7 +109,7 @@ void main() {
   test('op de tv: gevulde knoppen (glas) krijgen in licht paarse letters, niet wit', () {
     final bron = File('lib/main.dart').readAsStringSync();
     expect(bron, contains('filledButtonTheme: FilledButtonThemeData(style: _focusOutlineGevuld),'));
-    expect(bron, contains('return Thema.licht ? kAccent : null;'));
+    expect(bron, contains('return Thema.licht ? kAccent : kTekst;'));
   });
 
   test('op licht zijn de kleurvlekken van de hoes zachter; de cd-glans leest de schijf niet terug', () {

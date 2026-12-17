@@ -246,6 +246,16 @@ Widget _schuif(
 Future<T?> openPagina<T>(BuildContext c, WidgetBuilder bouw) =>
     (binnenNav.currentState ?? Navigator.of(c)).push<T>(paginaRoute<T>(bouw));
 
+/// Een scherm over alles heen, zonder menu en spelerbalk (Klaar om te kiezen, de klankinstellingen, een boekje).
+///
+/// Een gewone route, met op een tv de rand erbij die een toestel mag wegsnijden: de pijl en de titel stonden daar op acht
+/// punten van de rand (17-12-2026). Een gewone pagina krijgt die rand al van [_Inzet].
+Route<T> volleRoute<T>(WidgetBuilder bouw) => MaterialPageRoute<T>(
+    builder: (c) => isTv
+        ? ColoredBox(
+            color: Theme.of(c).scaffoldBackgroundColor, child: Padding(padding: tvOverscan, child: bouw(c)))
+        : bouw(c));
+
 /// De terugknop van een pagina: terug langs haar eigen navigator, en als haar context daar niet meer aan hangt,
 /// langs de binnennavigator.
 ///

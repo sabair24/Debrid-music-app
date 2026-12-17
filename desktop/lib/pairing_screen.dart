@@ -220,7 +220,7 @@ class _PairingScreenState extends State<PairingScreen> {
           FilledButton(
             onPressed: _searching ? null : _useTypedAddress,
             style: FilledButton.styleFrom(
-              backgroundColor: _accent,
+              backgroundColor: isTv ? null : _accent,
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
             child: const Text('Verbinden'),
@@ -283,7 +283,7 @@ class _PairingScreenState extends State<PairingScreen> {
         FilledButton(
           onPressed: _pairing ? null : _pair,
           style: FilledButton.styleFrom(
-            backgroundColor: _accent,
+            backgroundColor: isTv ? null : _accent,
             padding: const EdgeInsets.symmetric(vertical: 16),
           ),
           child: _pairing
