@@ -21308,7 +21308,8 @@ class _RadioUitEenZinKaartState extends State<_RadioUitEenZinKaart> {
     final aan = isTv && _focus;
     return Pressable(
       borderRadius: BorderRadius.circular(kHoek12),
-      onPressed: () => toonRadioUitZin(context),
+      // Op een tv praat je liever dan dat je met pijltjes typt. Wie toch typt: een pijl omhoog, naar het veld.
+      onPressed: () => toonRadioUitZin(context, inspreken: isTv && inspraakKan.value),
       focusScale: kTvKaartGroei,
       ringOnFocus: false,
       onFocusChange: (v) {
@@ -21343,13 +21344,16 @@ class _RadioUitEenZinKaartState extends State<_RadioUitEenZinKaart> {
             ),
             AlsInspraakKan(
               anders: Icon(Icons.chevron_right_rounded, size: 20, color: _muted),
-              bouw: (context) => IconButton(
-                key: const ValueKey('start-microfoon'),
-                tooltip: 'Inspreken',
-                style: IconButton.styleFrom(backgroundColor: kAccent2.withValues(alpha: .16)),
-                icon: Icon(Icons.mic_rounded, size: 22, color: kAccent2),
-                onPressed: () => toonRadioUitZin(context, inspreken: true),
-              ),
+              // Op een tv is de hele kaart de microfoon: een knop in een kaart is met pijltjes niet te bereiken.
+              bouw: (context) => isTv
+                  ? Icon(Icons.mic_rounded, key: const ValueKey('start-microfoon-tv'), size: 24, color: kAccent2)
+                  : IconButton(
+                      key: const ValueKey('start-microfoon'),
+                      tooltip: 'Inspreken',
+                      style: IconButton.styleFrom(backgroundColor: kAccent2.withValues(alpha: .16)),
+                      icon: Icon(Icons.mic_rounded, size: 22, color: kAccent2),
+                      onPressed: () => toonRadioUitZin(context, inspreken: true),
+                    ),
             ),
           ],
         ),
@@ -21878,6 +21882,41 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
 
   late final Inspraak _oor;
 
+  /// De microfoon, voor de selectie van een afstandsbediening.
+  final _micPlek = FocusNode(debugLabel: 'inspreken');
+
+  /// De eerste knop van het antwoord, en het antwoord zelf.
+  final _keuzePlek = FocusNode(debugLabel: 'eerste keuze');
+  final _uitkomst = GlobalKey();
+  bool _wasBezig = false;
+
+  /// Op een tv staat de selectie altijd ergens. Hier is dat op de microfoon (nog een OK is "klaar met praten" of "nog
+  /// eens"), en valt er iets te kiezen, dan op de eerste keuze. Pas na het beeld, want een knop die even niet kan,
+  /// laat de selectie los.
+  void _zetSelectie() {
+    if (!isTv) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final a = _bezig ? null : _antwoord;
+      final kiezen = a != null && (a.keuzes.isNotEmpty || a.radioVan != null);
+      if (kiezen) {
+        _keuzePlek.requestFocus();
+      } else if (inspraakKan.value) {
+        _micPlek.requestFocus();
+      }
+      // Het blad is op een tv hoger dan het scherm zodra er een antwoord onder staat. Is het antwoord zelf al te hoog,
+      // dan het begin ervan.
+      if (_uitkomst.currentContext case final plek?) {
+        for (final kant in const [
+          ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart
+        ]) {
+          unawaited(Scrollable.ensureVisible(plek, alignmentPolicy: kant));
+        }
+      }
+    });
+  }
+
   /// Het blad dat nu openstaat: "Inspreken" op het icoon gebruikt dat, in plaats van er een tweede op te leggen.
   static _RadioUitZinBladState? open;
 
@@ -21905,9 +21944,11 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       _begrepen = null;
       _laatKeuzeLos();
     });
+    _zetSelectie();
     final v = await _oor.luister(InspraakTaal.uit(context.read<AppSettings>().inspraakTaal),
         woorden: _inspraakWoorden(_wortel));
     if (!mounted) return;
+    _zetSelectie();
     if (v == null) return setState(() => _fout = _oor.fout);
     widget.ctl.text = v.tekst;
     // Klinkt het niet duidelijk als een radio of een lijst, dan zegt het goedkope model wat het is: je hebt niets
@@ -21934,6 +21975,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     _oor.dispose();
     // Het werk zelf loopt door: de downloads staan in Mijn downloads.
     _werk?.dispose();
+    _micPlek.dispose();
+    _keuzePlek.dispose();
     widget.ctl.dispose();
     super.dispose();
   }
@@ -22323,6 +22366,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
           _vanzelf = false;
         });
     final luistert = _oor.bezig;
+    if (_wasBezig && !_bezig) _zetSelectie();
+    _wasBezig = _bezig;
     return SafeArea(
       top: false,
       // Een opdracht toont wat hij doet, met de andere versies eronder: dat kan langer zijn dan het scherm.
@@ -22340,8 +22385,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             const SizedBox(height: kRuimte8),
             const Text('Zeg wat je wil horen',
                 style: TextStyle(fontSize: 25, fontWeight: FontWeight.w700, letterSpacing: -.4)),
-            // Een liggende gsm is laag: dan liever de microfoon in beeld dan deze uitleg.
-            if (MediaQuery.sizeOf(context).height >= 480) ...[
+            // Een liggende gsm is laag, en een tv heeft grote letters: dan liever de microfoon in beeld dan deze uitleg.
+            if (MediaQuery.sizeOf(context).height >= 480 && !isTv) ...[
             const SizedBox(height: kRuimte6),
             Text(
                 opdracht
@@ -22366,7 +22411,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               autofocus: !widget.inspreken,
               readOnly: luistert,
               maxLines: 3,
-              minLines: 2,
+              // Een tv heeft grote letters en een laag scherm.
+              minLines: isTv ? 1 : 2,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _bezig ? null : (opdracht ? _doeOpdracht() : (lijst ? _maakLijst() : _denk())),
               decoration: InputDecoration(
@@ -22383,6 +22429,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
                 padding: const EdgeInsets.only(top: kRuimte4),
                 child: InspraakRij(
                   oor: _oor,
+                  focus: _micPlek,
                   taal: InspraakTaal.uit(context.watch<AppSettings>().inspraakTaal),
                   kiesTaal: (t) {
                     final cfg = context.read<AppSettings>()..inspraakTaal = t.name;
@@ -22404,6 +22451,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             if (_antwoord case final a? when opdracht) ...[
               const SizedBox(height: kRuimte16),
               AntwoordKaart(
+                key: _uitkomst,
+                focus: _keuzePlek,
                 antwoord: a,
                 bezig: _bezig,
                 kies: _kies,
@@ -24710,6 +24759,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           // Op een tv staat de bovenste rij met ⋯ er niet (48 punten die er niet zijn), en lang OK op de
           // hoes is uitvergroten. Hetzelfde menu dan hier, achteraan, met de keuze voor de stapel
           // (Shield, 19-10-2026: de stapel was op de tv niet aan te zetten; Saber: "ook op tv").
+          if (isTv)
+            AlsInspraakKan(
+              bouw: (context) => Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: TvLabelled(
+                  label: 'Inspreken',
+                  child: IconButton(
+                    key: const ValueKey('np-microfoon-tv'),
+                    icon: const Icon(Icons.mic_none_rounded, size: 24),
+                    tooltip: 'Inspreken',
+                    color: _muted,
+                    onPressed: () => toonRadioUitZin(context, inspreken: true),
+                  ),
+                ),
+              ),
+            ),
           if (isTv && t != null) ...[
             const SizedBox(width: 12),
             Builder(

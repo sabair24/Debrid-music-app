@@ -24,7 +24,8 @@ const int kVersiesMeteen = 6;
 
 /// Wat er met je opdracht gebeurde, in één zin, met knoppen als er iets te kiezen valt (bediening.dart).
 class AntwoordKaart extends StatelessWidget {
-  const AntwoordKaart({super.key, required this.antwoord, required this.kies, required this.radio, this.bezig = false});
+  const AntwoordKaart(
+      {super.key, required this.antwoord, required this.kies, required this.radio, this.bezig = false, this.focus});
 
   final Antwoord antwoord;
   final void Function(Keuze k) kies;
@@ -33,15 +34,24 @@ class AntwoordKaart extends StatelessWidget {
   final void Function(String artiest) radio;
   final bool bezig;
 
+  /// Van de eerste knop: op een tv staat de selectie daar als er iets te kiezen valt.
+  final FocusNode? focus;
+
   @override
   Widget build(BuildContext context) {
     final a = antwoord;
     final vraagt = a.keuzes.isNotEmpty || a.radioVan != null;
     final knoppen = [
-      for (final k in a.keuzes)
-        FilledButton.tonal(onPressed: bezig ? null : () => kies(k), child: Text(k.naam, textAlign: TextAlign.center)),
+      for (final (i, k) in a.keuzes.indexed)
+        FilledButton.tonal(
+            focusNode: i == 0 ? focus : null,
+            onPressed: bezig ? null : () => kies(k),
+            child: Text(k.naam, textAlign: TextAlign.center)),
       if (a.radioVan case final wie?)
-        FilledButton.tonal(onPressed: bezig ? null : () => radio(wie), child: Text('Radio rond $wie')),
+        FilledButton.tonal(
+            focusNode: a.keuzes.isEmpty ? focus : null,
+            onPressed: bezig ? null : () => radio(wie),
+            child: Text('Radio rond $wie')),
     ];
     if (a.tekst.isEmpty && knoppen.isEmpty) return const SizedBox.shrink();
     return Container(

@@ -306,6 +306,11 @@ void main() {
       }
     });
 
+    test('op de Shield is de kaart op Start zelf de microfoon', () {
+      expect(lees('lib/main.dart'),
+          contains('onPressed: () => toonRadioUitZin(context, inspreken: isTv && inspraakKan.value),'));
+    });
+
     test('"Inspreken" op het icoon: gsm, iPad en Mac', () {
       final k = lees('android/app/src/main/kotlin/com/debridmusic/app/Inspraak.kt');
       expect(k, contains('.setIntent(Intent(context, MainActivity::class.java).setAction(ACTIE))'));

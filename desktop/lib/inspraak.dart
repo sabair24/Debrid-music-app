@@ -95,12 +95,12 @@ class InspraakPoort {
   Future<void> weg() => _kanaal.invokeMethod<void>('weg');
 }
 
-/// Kan je op dit toestel inspreken? Op de gsm, de iPad en de Mac (Saber, 16-12-2026); de pc heeft geen microfoon. Waar
-/// dit onwaar blijft, staat er nergens een microfoon.
+/// Kan je op dit toestel inspreken? Op de gsm, de iPad, de Mac en de Shield (Saber, 16-12-2026); de pc heeft geen
+/// microfoon. Waar dit onwaar blijft, staat er nergens een microfoon.
 final ValueNotifier<bool> inspraakKan = ValueNotifier(false);
 
 Future<void> zoekInspraakUit([InspraakPoort poort = const InspraakPoort()]) async {
-  if (isTv || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
+  if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
   inspraakKan.value = await poort.kan();
 }
 

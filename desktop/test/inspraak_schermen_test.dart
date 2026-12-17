@@ -1,5 +1,5 @@
 // Inspreken op de echte schermen (Saber, 16-12-2026): de microfoon op Nu speelt opent "Zeg wat je wil horen", luistert
-// meteen, en doet wat je zei. Op de pc en de tv staat er geen microfoon.
+// meteen, en doet wat je zei. Op de pc staat er geen microfoon.
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -8,10 +8,12 @@ import 'package:debridmusic/inspraak.dart';
 import 'package:debridmusic/main.dart';
 import 'package:debridmusic/ui/inspraak_knop.dart';
 import 'package:debridmusic/ui/opdracht_kaart.dart';
+import 'package:debridmusic/zone_lijst.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import 'hulp_nu_speelt.dart';
 
@@ -155,11 +157,95 @@ void main() {
     await ruimSchermOp(t);
   });
 
+  group('op de Shield', () {
+    Future<void> toets(WidgetTester t, LogicalKeyboardKey k) async {
+      await t.sendKeyEvent(k);
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    String? plek() => FocusManager.instance.primaryFocus?.debugLabel;
+
+    testWidgets('DE KERN: OK op de microfoon, praten, en alles met de pijltjes', (t) async {
+      toestel(t);
+      final oud = FocusManager.instance.highlightStrategy;
+      FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
+      addTearDown(() => FocusManager.instance.highlightStrategy = oud);
+      final speler = NepSpeler();
+      await toonOp(t, Scherm.shield, kind: const NowPlayingScreen(), speler: speler);
+      expect(t.takeException(), isNull);
+      final mic = find.byKey(const ValueKey('np-microfoon-tv'));
+      expect(mic, findsOneWidget);
+      expect(t.getRect(mic).right, lessThanOrEqualTo(Scherm.shield.maat.width - 24), reason: 'in beeld');
+      // Vanaf ▶ met rechts te bereiken.
+      bool opMic() => Focus.of(t.element(find.descendant(of: mic, matching: find.byType(Icon)))).hasFocus;
+      for (var i = 0; i < 12 && !opMic(); i++) {
+        await toets(t, LogicalKeyboardKey.arrowRight);
+      }
+      expect(opMic(), isTrue);
+      await plaatje(t, 'Shield 1 nu speelt');
+      await toets(t, LogicalKeyboardKey.select);
+      expect(gevraagd.where((c) => c.method == 'begin'), hasLength(1));
+      expect(plek(), 'inspreken');
+      await hoort(t, {'soort': 'luistert'});
+      await hoort(t, {'soort': 'niveau', 'waarde': .6});
+      expect(find.text('Praat in je afstandsbediening.'), findsOneWidget);
+      await hoort(t, {'soort': 'woorden', 'tekst': 'volume 30', 'ook': <String>[], 'klaar': false});
+      await plaatje(t, 'Shield 2 luistert');
+      // Nog een OK: klaar met praten.
+      await toets(t, LogicalKeyboardKey.select);
+      expect(gevraagd.where((c) => c.method == 'stop'), hasLength(1));
+      await hoort(t, {'soort': 'woorden', 'tekst': 'volume 30', 'ook': <String>[], 'klaar': true});
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      final kaart = find.byType(AntwoordKaart);
+      expect(kaart, findsOneWidget);
+      expect(t.getRect(kaart).bottom, lessThanOrEqualTo(Scherm.shield.maat.height), reason: 'het antwoord in beeld');
+      expect(plek(), 'inspreken', reason: 'nog een OK is nog een zin');
+      await plaatje(t, 'Shield 3 gedaan');
+      expect(t.takeException(), isNull);
+      await ruimSchermOp(t);
+    });
+
+    testWidgets('valt er iets te kiezen, dan staat de selectie op het eerste antwoord', (t) async {
+      toestel(t);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await toonOp(t, Scherm.shield, kind: const NowPlayingScreen(), speler: NepSpeler()..playing = false);
+      t.element(find.byType(NowPlayingScreen)).read<ZoneLijst>().zet({
+        'nu': DateTime.now().millisecondsSinceEpoch,
+        'zones': [
+          {'id': 'dev:ik', 'naam': 'Shield', 'soort': 'tv', 'online': true},
+          for (final naam in ['Hal', 'Kantoor'])
+            {'id': 'spk:$naam', 'naam': naam, 'soort': 'speaker', 'online': true, 'playing': true, 'titel': 'x'},
+        ],
+      });
+      unawaited(inspreekVanBuiten(t.element(find.byType(NowPlayingScreen))));
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      await hoort(t, {'soort': 'luistert'});
+      await hoort(t, {'soort': 'woorden', 'tekst': 'pauze', 'ook': <String>[], 'klaar': true});
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      await plaatje(t, 'Shield 4 kiezen');
+      final kaart = find.byType(AntwoordKaart);
+      expect(t.widget<AntwoordKaart>(kaart).antwoord.keuzes, isNotEmpty);
+      expect(plek(), 'eerste keuze');
+      expect(t.getRect(kaart).bottom, lessThanOrEqualTo(Scherm.shield.maat.height));
+      expect(t.takeException(), isNull);
+      await ruimSchermOp(t);
+    });
+  });
+
   for (final s in [Scherm.pc, Scherm.shield]) {
-    testWidgets('op ${s.naam} geen microfoon', (t) async {
+    testWidgets('op ${s.naam} zonder spraakherkenning geen microfoon', (t) async {
       inspraakKan.value = false;
       await toonOp(t, s, kind: const NowPlayingScreen());
       expect(find.byKey(const ValueKey('np-microfoon')), findsNothing);
+      expect(find.byKey(const ValueKey('np-microfoon-tv')), findsNothing);
       await ruimSchermOp(t);
     });
   }
