@@ -207,11 +207,26 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private var inspraak: Inspraak? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        inspraak?.rechtBeantwoord(requestCode, grantResults)
+    }
+
+    /** Uit beeld: niet blijven luisteren. */
+    override fun onStop() {
+        inspraak?.uitBeeld()
+        super.onStop()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         // De Shield vindbaar houden terwijl hij slaapt, en hem wekken als er muziek komt. Zie Ontvanger.kt.
         registreerWekker(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        // Inspreken bij "Zeg wat je wil horen", zie Inspraak.kt.
+        inspraak = Inspraak(this, flutterEngine.dartExecutor.binaryMessenger)
         OntvangerDienst.start(applicationContext)
 
         // Is this a television?

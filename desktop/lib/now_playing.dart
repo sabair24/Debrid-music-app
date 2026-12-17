@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart';
 
 import 'auto_bladeren.dart';
 import 'auto_hoezen.dart';
+import 'inspraak.dart' show inspraakLuistert;
 import 'models.dart';
 import 'paths.dart';
 import 'player.dart';
@@ -136,9 +137,12 @@ Onderbreking bijOnderbreking({
   required AudioInterruptionType soort,
   required bool speelt,
   required bool zelfGepauzeerd,
+  bool inspraak = false,
 }) {
   if (begint) {
-    if (!speelt) return Onderbreking.niets;
+    // Je spreekt iets in: het toestel vraagt het geluid voor zijn eigen spraakherkenning. De muziek staat dan al
+    // zachter (Saber, 16-12-2026: "zachter", niet stil).
+    if (!speelt || inspraak) return Onderbreking.niets;
     return soort == AudioInterruptionType.duck ? Onderbreking.dempen : Onderbreking.pauzeren;
   }
   return switch (soort) {
@@ -466,13 +470,24 @@ Future<void> _claimAudioFocus(NowPlayingSource player) async {
       });
     }
 
+    // Nam de herkenner het geluid helemaal over, dan komt er geen eindbericht. Vraag het zelf terug, anders speelt er
+    // straks een filmpje dwars door de muziek heen.
+    var focusNaInspraak = false;
+    inspraakLuistert.addListener(() {
+      if (inspraakLuistert.value || !focusNaInspraak) return;
+      focusNaInspraak = false;
+      if (player.playing) unawaited(session.setActive(true).then((_) {}, onError: (Object _) {}));
+    });
+
     session.interruptionEventStream.listen((event) {
       final besluit = bijOnderbreking(
         begint: event.begin,
         soort: event.type,
         speelt: player.playing,
         zelfGepauzeerd: zelfGepauzeerd,
+        inspraak: inspraakLuistert.value,
       );
+      if (event.begin && inspraakLuistert.value && player.playing) focusNaInspraak = true;
       // Elke onderbreking op een regel. Zonder dit is "het volume verandert soms" niet te scheiden
       // van "de oordopjes doen iets": beide zie je alleen aan het resultaat. Zie speler.log.
       _audioLog?.line('ONDERBREKING ${event.begin ? "begint" : "eindigt"}'

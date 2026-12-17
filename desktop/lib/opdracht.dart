@@ -213,6 +213,12 @@ items: elk nummer of album dat hij zelf bij naam noemt, apart. Bij radio, afspee
 
 Verbeter tikfouten en verkeerd verstane namen als je de artiest of het nummer kent ("fetles insomnia" = Faithless, Insomnia). Bij "X van Y" of "X by Y" is X de titel en Y de artiest, ook als je ze geen van beide kent: "de todd terry mix van alane van wes" = artiest Wes, titel Alane, versie "todd terry mix".''';
 
+/// Wat het model erbij krijgt als je de zin insprak (`Verstaan.voorModel`). Niet bij een getypte zin: daar ging het
+/// model ervan twijfelen aan namen die gewoon juist staan (gemeten op 17-12-2026: "alane van wes").
+const String kInspraakUitleg = '''
+
+Staat er "(ingesproken …)" onder de zin, dan schreef een spraakherkenner hem op, en staan namen er soms op hun klank: "a lane van west" = Alane van Wes, "de wiekent" = The Weeknd. Kies per naam de lezing die een bestaande artiest of titel geeft, ook uit "ook verstaan als". Een naam uit "in de bibliotheek klinkt zo" neem je als hij past bij wat er gezegd is, en dan is zeker true; past er geen, laat ze dan weg. Een naam die zo al bestaat, laat je staan. Herken je niets, schrijf dan over wat er staat en zet zeker op false.''';
+
 /// De vraag aan het model.
 Map<String, dynamic> opdrachtBody(String zin) => {
       'model': kOpdrachtModel,
@@ -223,7 +229,7 @@ Map<String, dynamic> opdrachtBody(String zin) => {
         'effort': 'low',
         'format': {'type': 'json_schema', 'schema': opdrachtSchema()},
       },
-      'system': kOpdrachtUitleg,
+      'system': zin.contains('\n(ingesproken') ? '$kOpdrachtUitleg$kInspraakUitleg' : kOpdrachtUitleg,
       'messages': [
         {'role': 'user', 'content': zin.trim()}
       ],
@@ -339,6 +345,9 @@ final _klinktAlsRadio = RegExp(
     r'\b(?:zoals|similar|lijkt op|in de stijl van)\b|\b\d+\s*(?:nummers|liedjes|songs|tracks)\b|'
     r'\been (?:nieuwe )?(?:afspeel|speel)?(?:lijst|playlist)\b(?! (?:van mij|die))',
     caseSensitive: false);
+
+/// Klinkt deze zin duidelijk als een radio of een nieuwe lijst?
+bool klinktAlsRadio(String zin) => _klinktAlsRadio.hasMatch(zin);
 
 /// Vraagt deze zin om iets met de speler te doen: spelen, pauze, volume, een zone, iets in een lijst zetten?
 bool zinVraagtBediening(String zin, {List<Set<String>> zones = const []}) =>

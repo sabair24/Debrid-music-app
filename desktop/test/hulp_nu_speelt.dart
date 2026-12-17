@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:debridmusic/afspeellijsten.dart';
 import 'package:debridmusic/artwork.dart';
 import 'package:debridmusic/cachesleutel.dart';
 import 'package:debridmusic/dsp_winkel.dart';
@@ -50,7 +51,12 @@ class NepSpeler extends ChangeNotifier implements PlayerStore {
   @override
   Duration get duration => current?.duration ?? Duration.zero;
   @override
-  bool get playing => true;
+  bool playing = true;
+
+  /// Gaat de muziek zachter omdat je spreekt (inspraak.dart)?
+  final demping = <bool>[];
+  @override
+  void zetDemping(bool aan) => demping.add(aan);
   @override
   bool get shuffle => false;
   @override
@@ -172,7 +178,14 @@ class _NepFav extends ChangeNotifier implements Favorieten {
   dynamic noSuchMethod(Invocation i) => null;
 }
 
+class _NepVerderBron implements VerderBron {
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
+}
+
 class _NepVerder extends ChangeNotifier implements VerderLuisteren {
+  @override
+  final VerderBron bron = _NepVerderBron();
   @override
   dynamic noSuchMethod(Invocation i) => null;
 }
@@ -314,6 +327,7 @@ Future<void> toonOp(
       ChangeNotifierProvider<WachtrijPaneel>(create: (_) => WachtrijPaneel()),
       ChangeNotifierProvider<DownloadManager>(create: (_) => _NepDm()),
       ChangeNotifierProvider<VerderLuisteren>(create: (_) => _NepVerder()),
+      ChangeNotifierProvider<Afspeellijsten>(create: (_) => Afspeellijsten()),
     ],
     child: MaterialApp(
       // De Shield zet de tekst op 1,35.

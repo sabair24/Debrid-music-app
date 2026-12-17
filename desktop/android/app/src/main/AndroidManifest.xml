@@ -38,6 +38,10 @@
          that is on ethernet only, for a permission this app uses to find a PC that is usually on the
          same cable. -->
     <uses-feature android:name="android.hardware.wifi" android:required="false"/>
+    <!-- Inspreken bij "Zeg wat je wil horen" (Inspraak.kt, Saber 16-12-2026). Android vraagt het pas als je de eerste keer
+         op de microfoon tikt. Ook een tv zonder microfoon blijft welkom. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
 
     <!-- android:enableOnBackInvokedCallback zet terugvegen mét voorvertoning aan: je ziet het vorige
          scherm al terwijl je veegt, in plaats van een harde knip als je loslaat. Vanaf Android 13
@@ -198,6 +202,10 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- De spraakherkenning van het toestel, anders ziet de app haar niet (Android 11 en later). -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>

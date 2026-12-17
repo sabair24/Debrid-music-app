@@ -59,6 +59,7 @@ class MainFlutterWindow: NSWindow {
   private var netwerkKanaal: FlutterEventChannel?
   private var systeemKanaal: FlutterMethodChannel?
   private var ruimteKanaal: FlutterMethodChannel?
+  private var inspraak: Inspraak?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -67,6 +68,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    // Inspreken bij "Zeg wat je wil horen", zie Inspraak.swift.
+    inspraak = Inspraak(boodschapper: flutterViewController.engine.binaryMessenger)
 
     // Netwerkwissels, zie NetwerkWacht hierboven.
     let kanaal = FlutterEventChannel(
