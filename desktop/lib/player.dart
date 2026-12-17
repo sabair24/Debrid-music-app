@@ -1093,6 +1093,10 @@ class Stilstandwacht {
 /// icontje of ik online of offline stream"*): van je pc thuis, van je pc via internet, of van dit toestel zelf.
 enum Herkomst { thuis, internet, toestel }
 
+/// Komt [adres] (wat mpv zou openen) van de pc? Een nummer dat op mobiele data hierheen komt en al klinkt, speelt van
+/// dit toestel zelf (`lan/stroom_hierheen.dart`): dat is wel een http-adres, maar geen stroom van de pc.
+bool stroomtVanDePc(String adres) => adres.startsWith('http') && !Groeistroom.isAdres(adres);
+
 /// Het eerste nummer vanaf plek [van] in [rij] dat op dit toestel staat ([staatHier]), of null. Zie [PlayerStore.alleenHier].
 int? eersteHierVanaf(List<Track> rij, int van, bool Function(Track t) staatHier) {
   for (var i = van < 0 ? 0 : van; i < rij.length; i++) {
@@ -1704,7 +1708,7 @@ class PlayerStore extends ChangeNotifier
 
   /// Het eerste nummer vanaf plek [van] in de rij dat op dit toestel staat ([mediaResolver] geeft dan een pad), of null.
   int? _eerstHierVanaf(int van) =>
-      eersteHierVanaf(_order, van, (t) => !mediaResolver(_speelPad(t.path)).startsWith('http'));
+      eersteHierVanaf(_order, van, (t) => !stroomtVanDePc(mediaResolver(_speelPad(t.path))));
 
   /// Gelijk volume: de versterking voor een nummer. Ingehangen vanuit main.dart, waar de bibliotheek
   /// en de instellingen zitten (zie luidheid_winkel.dart `bijstellingVoorNummer`). Null = uit.
@@ -2817,6 +2821,12 @@ class PlayerStore extends ChangeNotifier
     }
     if (raak) {
       _log?.line('GROEISTROOM in je bibliotheek: ${t.path}');
+      // Op een gsm is wat je hoort nu de kopie hier: ook het icoontje en de kwaliteit zeggen dat.
+      final url = mediaResolver(_speelPad(t.path));
+      if (current?.path == t.path && !url.startsWith('http')) {
+        herkomst = herkomstVan?.call(url);
+        stroomGrens = kopieGrens?.call(_speelPad(t.path));
+      }
       // De bewaarde rij droeg het adres van de stroom, en dat bestaat na een herstart niet meer.
       unawaited(_saveQueue());
       notifyListeners();
@@ -4001,7 +4011,7 @@ class PlayerStore extends ChangeNotifier
     if (t == null) return;
     // Op mobiele data alleen wat op dit toestel staat ([alleenHier]): een stroom van de pc slaat hij over, door naar het
     // eerstvolgende nummer dat hier staat. Staat er niets meer, dan stil, met de reden erbij.
-    if (alleenHier?.call() == true && mediaResolver(_speelPad(t.path)).startsWith('http')) {
+    if (alleenHier?.call() == true && stroomtVanDePc(mediaResolver(_speelPad(t.path)))) {
       final i = _eerstHierVanaf(_index + 1);
       if (i == null) {
         _log?.line('ALLEEN HIER — op mobiele data, en verder in de rij staat niets op dit toestel — ${t.title}');

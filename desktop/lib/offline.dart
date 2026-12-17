@@ -12,14 +12,40 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'flac_frames.dart';
 import 'lan/stroomstand.dart' show grensUitUrl;
 import 'lan/vaste_naam.dart';
 import 'paths.dart';
+
+/// Een vraag aan [adres], met de sleutel uit het adres en in de kop (stap 5 van "verbinden zoals Roon ARC"): het adres
+/// komt van de speler, die hem voor mpv in het adres zet; een verzoek kan een kop zetten, en een adres met een sleutel
+/// erin belandt in logboeken.
+http.Request verzoekZonderSleutel(String adres) {
+  final ruw = Uri.parse(adres);
+  final sleutel = ruw.queryParameters['token'] ?? '';
+  final rest = Map<String, String>.of(ruw.queryParameters)..remove('token');
+  final req = http.Request(
+      'GET',
+      Uri(
+        scheme: ruw.scheme,
+        host: ruw.host,
+        port: ruw.hasPort ? ruw.port : null,
+        path: ruw.path,
+        queryParameters: rest.isEmpty ? null : rest,
+      ));
+  if (sleutel.isNotEmpty) req.headers[HttpHeaders.authorizationHeader] = 'Bearer $sleutel';
+  return req;
+}
+
+/// Achter de handtekening ([OfflineTrack.geluid]) van een kopie die haar tags en hoes nog van de uploader heeft
+/// ([OfflineStore.neemOver]): anders dan op de pc, dus thuis op wifi komt de echte.
+const kEigenKop = '/eigen kop';
 
 /// One track that lives on this device.
 class OfflineTrack {
@@ -282,6 +308,129 @@ class OfflineStore extends ChangeNotifier {
     } finally {
       removeListener(kijk);
     }
+  }
+
+  /// [bestand] komt langs een andere weg binnen, en wordt de kopie van [verzoek]: een nummer dat hier al klonk terwijl
+  /// het binnenkwam (`lan/stroom_hierheen.dart`). Vanaf nu is het een lopende taak, zodat niemand het nog eens haalt.
+  ///
+  /// [adresKop]: waar het nummer nu op de pc staat. Die schreef er na het landen zijn eigen tags en hoes in; het geluid
+  /// is hetzelfde. Alleen die kop komt dus nog over, en niet het hele nummer. Lukt dat niet, of kwam er op de pc
+  /// intussen iets anders, dan blijft de kop van de uploader erin en komt de echte thuis op wifi ([kEigenKop]). Null:
+  /// het bestand kwam al van de pc zoals het daar staat.
+  ///
+  /// [grens]: waarnaar de pc het omzette ([OfflineTrack.grens]).
+  ///
+  /// False: het bestand kwam er niet, of het nummer wordt al gehaald.
+  Future<bool> neemOver(OfflineRequest verzoek,
+      {required Future<File?> bestand, String? Function()? adresKop, ({int rate, int bits})? grens}) async {
+    final pad = verzoek.libraryPath;
+    if (has(pad)) return true;
+    final al = _jobs[pad];
+    if (al != null && al.bezig && !al.wacht) return false;
+    _wachtrij.removeWhere((r) => r.libraryPath == pad);
+    _cancelled.remove(pad);
+    final job = _jobs[pad] = OfflineJob(verzoek);
+    notifyListeners();
+    final deel = _deelFor(pad);
+    try {
+      final bron = await bestand;
+      if (bron == null || _cancelled.contains(pad)) return false;
+      var geluid = verzoek.geluid;
+      ({Uint8List kop, int vanaf})? ander;
+      if (adresKop != null) {
+        ander = await _kopVanDePc(bron, adresKop).catchError((Object _) => null);
+        if (ander == null && geluid != null) geluid = '$geluid$kEigenKop';
+      }
+      final uit = deel.openWrite();
+      try {
+        if (ander != null) uit.add(ander.kop);
+        await uit.addStream(bron.openRead(ander?.vanaf ?? 0));
+      } finally {
+        await uit.close();
+      }
+      if (_cancelled.contains(pad)) return false;
+      final naar = _fileFor(pad, _extVan(pad)).path;
+      final bytes = await deel.length();
+      await _verplaats(deel, naar);
+      if (_inOpenbaar(naar)) naWijziging?.call(naar);
+      _tracks[pad] = OfflineTrack(
+        path: pad,
+        file: naar,
+        bytes: bytes,
+        title: verzoek.title,
+        artist: verzoek.artist,
+        album: verzoek.album,
+        savedAt: DateTime.now(),
+        grensRate: grens?.rate ?? 0,
+        grensBits: grens?.bits ?? 0,
+        geluid: geluid,
+      );
+      job.done = true;
+    } catch (e) {
+      debugPrint('Overnemen mislukt voor $pad: $e');
+      return false;
+    } finally {
+      if (identical(_jobs[pad], job)) _jobs.remove(pad);
+      if (!has(pad)) await _gooiDeelWeg(pad);
+      notifyListeners();
+    }
+    await _save();
+    return true;
+  }
+
+  /// De kop van het nummer zoals het nu op de pc staat, en waar in [bron] het geluid begint — als dat geluid hetzelfde
+  /// is: zelfde STREAMINFO (met de MD5 van de audio erin), en er komt even veel achter. Anders null.
+  Future<({Uint8List kop, int vanaf})?> _kopVanDePc(File bron, String? Function() adres) async {
+    Uint8List lees(int n) {
+      final f = bron.openSync();
+      try {
+        return f.readSync(n);
+      } finally {
+        f.closeSync();
+      }
+    }
+
+    var eigen = lees(64 * 1024);
+    var e = flacKopEinde(eigen);
+    for (var i = 0; i < 130 && e != null && !e.heel; i++) {
+      eigen = lees(e.einde);
+      if (eigen.length < e.einde) return null;
+      e = flacKopEinde(eigen);
+    }
+    if (e == null || !e.heel) return null;
+
+    final b = BytesBuilder();
+    var totaal = 0, tot = 64 * 1024;
+    ({int einde, bool heel})? pc;
+    while (true) {
+      final naar = adres();
+      if (naar == null) return null;
+      final req = verzoekZonderSleutel(naar)..headers[HttpHeaders.rangeHeader] = 'bytes=${b.length}-${tot - 1}';
+      final res = await _http.send(req).timeout(stilte);
+      final heel = _geheelUit(res, 0);
+      if (res.statusCode != HttpStatus.partialContent || (totaal > 0 && heel != totaal)) {
+        unawaited(res.stream.listen(null, onError: (_) {}).cancel());
+        return null;
+      }
+      totaal = heel;
+      await for (final s in res.stream.timeout(stilte)) {
+        b.add(s);
+      }
+      pc = flacKopEinde(b.toBytes());
+      if (pc == null) return null;
+      if (pc.heel) break;
+      // Een kop van meer dan 32 MB is geen kop meer; en wat er al staat, vraagt niemand nog eens.
+      if (pc.einde > 32 * 1024 * 1024 || pc.einde > totaal || b.length < tot) return null;
+      tot = pc.einde + 8 * 1024 < totaal ? pc.einde + 8 * 1024 : totaal;
+    }
+    final kop = Uint8List.sublistView(b.takeBytes(), 0, pc.einde);
+    final eigenKop = Uint8List.sublistView(eigen, 0, e.einde);
+    final a = flacBlokken(eigenKop), n = flacBlokken(kop);
+    if (a == null || n == null || a.first.soort != 0 || n.first.soort != 0) return null;
+    Uint8List info(Uint8List k, int begin) => Uint8List.sublistView(k, begin + 4, begin + 4 + 34);
+    if (!listEquals(info(eigenKop, a.first.begin), info(kop, n.first.begin))) return null;
+    if (totaal - pc.einde != await bron.length() - e.einde) return null;
+    return (kop: kop, vanaf: e.einde);
   }
 
   /// Een kopie van vóór de handtekening krijgt die van nu ([OfflineTrack.geluid]), zonder hem opnieuw te halen: vanaf
@@ -748,21 +897,7 @@ class OfflineStore extends ChangeNotifier {
       if (grensUitUrl(adres) != null && _extVan(libraryPath).toLowerCase() != 'flac') {
         target = _fileFor(libraryPath, 'flac');
       }
-      // De sleutel uit het adres en in de kop (stap 5 van "verbinden zoals Roon ARC"): het adres komt van
-      // de speler, die hem voor mpv in het adres zet; dit verzoek kan een kop zetten, en een adres met een
-      // sleutel erin belandt in logboeken.
-      final ruw = Uri.parse(adres);
-      final sleutel = ruw.queryParameters['token'] ?? '';
-      final rest = Map<String, String>.of(ruw.queryParameters)..remove('token');
-      final schoon = Uri(
-        scheme: ruw.scheme,
-        host: ruw.host,
-        port: ruw.hasPort ? ruw.port : null,
-        path: ruw.path,
-        queryParameters: rest.isEmpty ? null : rest,
-      );
-      final req = http.Request('GET', schoon);
-      if (sleutel.isNotEmpty) req.headers[HttpHeaders.authorizationHeader] = 'Bearer $sleutel';
+      final req = verzoekZonderSleutel(adres);
       if (al > 0) req.headers[HttpHeaders.rangeHeader] = 'bytes=$al-';
       final res = await _http.send(req).timeout(stilte);
 

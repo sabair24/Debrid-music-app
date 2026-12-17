@@ -139,6 +139,7 @@ import 'haperlog.dart';
 import 'facts_warmer.dart';
 import 'ffmpeg.dart';
 import 'fingerprint.dart';
+import 'flac_frames.dart' show FlacStroominfo;
 import 'flac_tags.dart';
 import 'geweerde_zinnen.dart' show GeleerdeZinnen;
 import 'groeistroom.dart';
@@ -168,6 +169,7 @@ import 'lan/verbindingsstand.dart';
 import 'lan/sleutelherstel.dart';
 import 'lan/bijwerkstand.dart';
 import 'lan/remote_services.dart';
+import 'lan/stroom_hierheen.dart';
 import 'lan/stroomstand.dart';
 import 'now_playing.dart';
 import 'login_screen.dart';
@@ -1423,6 +1425,7 @@ Future<void> main([List<String> args = const []]) async {
   // Ophalen naar dit toestel ook over mobiele data (Saber, 02-11-2026: "Ja, alles over mobiele data"): dit vervangt
   // "alleen via wifi" van 27-10-2026. De haak blijft: een rij die ooit stilstond, gaat bij een netwerkwissel verder.
   offline.magOphalen = () => true;
+  if (!mode.owner) StroomHierheen.ruimOp(appSubdir(kStroomMap));
   // Wat je zelf bewaart in een echte map (Saber, 28-10-2026): Muziek/Debrid Music op de gsm, Bestanden › Op mijn
   // iPad › Debrid Music, met de indeling van de pc. Zonder "Toegang tot alle bestanden" (Android) in de eigen map,
   // zoals eerst. Bij elke terugkeer in de app opnieuw gekeken: daar kom je vandaan als je hem net aanzette.
@@ -29311,8 +29314,10 @@ class NieuwSpeler extends ChangeNotifier {
       if (context.mounted) _srcToast(context, m);
     }
 
-    // Op mobiele data eerst op je gsm, dan spelen (Saber, 02-11-2026: "Eerst op je gsm, dan spelen"): het speelt dan van
-    // je gsm, en "vanzelf op dit toestel" haalt het niet nog eens. Speelt het in een zone thuis, dan hoeft dat niet.
+    // Op mobiele data komt het op je gsm, en van daar speelt het (Saber, 02-11-2026: "Eerst op je gsm, dan spelen";
+    // sinds
+    // 17-12-2026 "Meteen spelen en bewaren": het klinkt al terwijl het binnenkomt, zie [StroomHierheen]). "Vanzelf op
+    // dit toestel" haalt het dan niet nog eens. Speelt het in een zone thuis, dan hoeft dat niet.
     OfflineStore? opGsm() =>
         aan.doel.hier && lib.remote != null && !isTv && net?.net == Netsoort.mobiel ? opToestel : null;
 
@@ -29401,7 +29406,9 @@ class NieuwSpeler extends ChangeNotifier {
     // Laat [adres] klinken, als het nu mag. Klinkt een vorige ronde nog, dan niet onderbreken; ging die nooit open of
     // viel hij stil (er kwam op de pc geen uploader meer), dan deze ronde.
     void laatKlinken(String adres) {
-      if (klaar || n.gestopt || adres == klinkend || opende() || !aan.doel.magVroeg || opGsm() != null) return;
+      if (klaar || n.gestopt || adres == klinkend || opende() || !aan.doel.magVroeg) return;
+      // Op mobiele data geen stroom van de pc: wat je hoort, staat ook hier.
+      if (opGsm() != null && !Groeistroom.isAdres(adres)) return;
       if (klinkend == null ? n.landing != Landing.nu : !staatEr()) return;
       final dood = klinkend;
       klinkend = adres;
@@ -29414,6 +29421,70 @@ class NieuwSpeler extends ChangeNotifier {
       if (dood != null) speler.haalUitWachtrij(speler.queueTracks.indexWhere((t) => t.path == dood));
       onderweg.klinkt(n);
       toonHoes(adres);
+    }
+
+    // Wat nu hierheen komt over mobiele data.
+    StroomHierheen? stroom;
+    // De balk in de strook, en het moment waarop het toch al mag: je rij liep af terwijl dit nog binnenkwam.
+    void volgDeel() => deelKlok ??= Timer.periodic(const Duration(milliseconds: 500), (_) {
+          if ((stroom?.groei ?? vroeg)?.voortgang case final d?) onderweg.zetDeel(n, d);
+          aan.laatKlinken?.call();
+        });
+    void bijStop(void Function() stop) => onderweg.zetStop(n, () {
+          stop();
+          stroom?.stop();
+        });
+    Future<StroomHierheen?> komHierheen(
+        {required String? Function() adres,
+        Future<bool> Function()? volgende,
+        bool Function(FlacStroominfo kop)? mag}) async {
+      stroom?.stop();
+      final g = await Groeistroom.gedeeld.nieuw('$artiest — $titel');
+      if (klaar || n.gestopt) {
+        g.sluit();
+        return null;
+      }
+      unawaited(g.speelbaar.then((kan) {
+        if (!kan) return;
+        aan.laatKlinken = () => laatKlinken(g.adres);
+        laatKlinken(g.adres);
+      }));
+      return stroom = StroomHierheen(
+          groei: g,
+          map: appSubdir(kStroomMap),
+          adres: adres,
+          volgende: volgende,
+          mag: mag,
+          spoor: Groeistroom.gedeeld.spoor);
+    }
+
+    // [t] staat op de pc: op mobiele data ook hier, één keer over je bundel. False: het kwam niet.
+    Future<bool> hierOpToestel(Track t, OfflineStore gsm) async {
+      unawaited(toestelRedenen.voegToe([t.path], kRedenZelf));
+      Future<bool> neem(StroomHierheen s, {String? Function()? kop, ({int rate, int bits})? grens}) async {
+        final ok = await gsm.neemOver(
+            OfflineRequest(
+                libraryPath: t.path, title: t.title, artist: t.artist, album: t.album, geluid: geluidVan(t)),
+            bestand: s.bestand,
+            adresKop: kop,
+            grens: grens);
+        if (ok) s.groei.bewaardAls(t.path);
+        return ok;
+      }
+
+      // Kwam het al binnen terwijl de pc het haalde: dat afmaken.
+      if (stroom case final s? when await neem(s, kop: () => lib.remote?.authorized(t.path))) return true;
+      if (n.gestopt) return false;
+      // Anders nu van de pc, in de kwaliteit die je op je gsm bewaart; ook dan klinkt het al terwijl het binnenkomt.
+      final adres = gsm.adresVoor;
+      if (aan.doel.magVroeg && adres != null && !gsm.isBusy(t.path)) {
+        bijStop(() {});
+        volgDeel();
+        final s = await komHierheen(adres: () => adres(t.path));
+        if (s != null && await neem(s, grens: grensUitUrl(adres(t.path) ?? ''))) return true;
+        if (n.gestopt) return false;
+      }
+      return gsm.haalEnWacht(libraryPath: t.path, title: t.title, artist: t.artist, album: t.album);
     }
 
     try {
@@ -29449,11 +29520,7 @@ class NieuwSpeler extends ChangeNotifier {
             }));
           }
         }
-        // De balk in de strook, en het moment waarop het toch al mag: je rij liep af terwijl dit nog binnenkwam.
-        deelKlok = Timer.periodic(const Duration(milliseconds: 500), (_) {
-          if (vroeg?.voortgang case final d?) onderweg.zetDeel(n, d);
-          aan.laatKlinken?.call();
-        });
+        volgDeel();
         // Op een gsm, iPad of tv: de pc haalt met dezelfde snelle weg (wedloop, vroege start), en zegt wanneer
         // het al te horen is — dan speelt het hier via de pc terwijl het daar binnenkomt (`GroeiOpPc`). Over
         // wifi het origineel. Een oudere pc meldt niets; dan speelt het zoals vroeger pas na het landen.
@@ -29461,6 +29528,16 @@ class NieuwSpeler extends ChangeNotifier {
         void klinktOpPc(String groeiId) {
           if (klaar || opende()) return;
           final g = elders = GroeiOpPc(() => lib.remote, groeiId);
+          if (opGsm() != null) {
+            // Over mobiele data één keer: wat hier klinkt, is wat hier blijft staan. Groter dan je op je gsm bewaart
+            // (bij "cd-kwaliteit": 24 bit), dan wacht het op de pc, die er eerst cd-kwaliteit van maakt.
+            unawaited(komHierheen(
+                adres: () => lib.remote?.authorized(g.pad),
+                volgende: () => g.speelbaarVanaf(Duration.zero),
+                mag: (kop) =>
+                    instellingen.offlineKwaliteit != 'cd' || (kop.bits <= 16 && kop.frequentie <= 48000)));
+            return;
+          }
           speler.groeitElders(g.pad, g);
           aan.laatKlinken = () => laatKlinken(g.pad);
           laatKlinken(g.pad);
@@ -29472,23 +29549,26 @@ class NieuwSpeler extends ChangeNotifier {
         // Taylor Swift, 171 van 249 treffers goed, drie afgebroken overdrachten, en er speelde niets.
         for (var ronde = 0; ronde < kNieuwHaalRondes && t == null && !n.gestopt; ronde++) {
           final plek = Radioplek(artiest: artiest, titel: titel, seconden: seconden, album: album);
-          void bijStop(void Function() stop) => onderweg.zetStop(n, stop);
           try {
             // [zoekBeter]: eerst de snelste FLAC, daarna een betere (Saber, 20-10-2026).
             t = bron is EigenRadiobron
                 ? await bron.haal(plek, vroeg: vroeg, zoekBeter: true, los: true, bijStop: bijStop)
                 : await (bron as PcRadiobron).haal(plek,
                     zoekBeter: true,
-                    klinkt: aan.doel.magVroeg && opGsm() == null ? klinktOpPc : null,
+                    klinkt: aan.doel.magVroeg ? klinktOpPc : null,
                     bijStop: bijStop,
-                    voortgang: (d) => onderweg.zetDeel(n, d));
+                    // Komt het al hierheen, dan telt hoever dát is.
+                    voortgang: (d) {
+                      if (stroom == null) onderweg.zetDeel(n, d);
+                    });
           } on AlVanJou catch (e) {
             t = e.nummer;
           }
           // Niets wat dit nummer is (niet: alle uploaders faalden): nog eens zoeken levert hetzelfde op.
           if (t == null && (downloads?.vondGeenKandidaat(artiest, titel) ?? false)) break;
         }
-        klaar = true;
+        // Komt het hierheen over mobiele data, dan mag het nog beginnen tot het er helemaal is.
+        klaar = t == null || (stroom == null && opGsm() == null);
         elders?.geborgen = t?.path;
         if (t == null && n.gestopt) return null;
         // Soulseek had niets: dan alsnog wat TorBox klaar heeft (alleen met de proef aan, want anders is
@@ -29523,6 +29603,15 @@ class NieuwSpeler extends ChangeNotifier {
               .then((_) {}, onError: (_) {}));
         }
       }
+      if (stroom == null ? opGsm() : opToestel case final gsm? when !gsm.has(t.path)) {
+        final kwam = await hierOpToestel(t, gsm);
+        if (n.gestopt) return null;
+        if (!kwam) {
+          zeg('"$titel" staat in je bibliotheek, maar kwam niet op je gsm — op wifi speelt hij van je pc');
+          if (klinkend == null) return true;
+        }
+      }
+      klaar = true;
       if (klinkend case final adres?) {
         // Het klinkt al: niets opnieuw openen. In de rij wordt het je eigen nummer (hoes, kwaliteit,
         // duimen); mpv speelt door uit het geheugen van de groeistroom. Koos je intussen iets anders,
@@ -29533,13 +29622,6 @@ class NieuwSpeler extends ChangeNotifier {
         // plaats van een regel in de rij te vervangen terwijl er niets speelt (Stargazing, 20-10-2026).
         if (gingNietOpen) unawaited(speler.springNaar(speler.currentIndex));
         return true;
-      }
-      if (opGsm() case final gsm? when !gsm.has(t.path)) {
-        unawaited(toestelRedenen.voegToe([t.path], kRedenZelf));
-        if (!await gsm.haalEnWacht(libraryPath: t.path, title: t.title, artist: t.artist, album: t.album)) {
-          zeg('"$titel" staat in je bibliotheek, maar kwam niet op je gsm — op wifi speelt hij van je pc');
-          return true;
-        }
       }
       if (n.gestopt) return null;
       final l = n.landing;
@@ -29568,6 +29650,8 @@ class NieuwSpeler extends ChangeNotifier {
       deelKlok?.cancel();
       // Niets geland: wie nog op een volgende uploader wacht, hoort dat er geen komt.
       if (vroeg case final g? when g.geborgen == null) g.opgegeven();
+      // Klinkt het al, dan blijft het binnenkomen.
+      if (klinkend == null) stroom?.stop();
       bron.einde();
       onderweg.weg(n);
       aan.doel.klaar();

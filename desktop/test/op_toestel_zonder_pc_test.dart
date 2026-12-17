@@ -515,11 +515,18 @@ void main() {
       expect(find.byType(Icon), findsNothing);
     });
 
+    test('wat op mobiele data nog binnenkomt en al klinkt, is geen stroom van de pc (Saber, 17-12-2026)', () {
+      expect(stroomtVanDePc('http://192.168.0.2:47820/stream/a.flac?k=1'), isTrue);
+      expect(stroomtVanDePc('http://pc.invalid/groei/g7.flac'), isTrue, reason: 'dat gaat nog eens over je bundel');
+      expect(stroomtVanDePc('http://127.0.0.1:51234/g/g7.flac'), isFalse);
+      expect(stroomtVanDePc('/data/user/0/app/offline/a.flac'), isFalse);
+    });
+
     test('aangesloten: speler, vooruithalen, ophalen over mobiele data, en elke tik', () {
       String bron(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
       final speler = bron('lib/player.dart');
       final open = speler.substring(speler.indexOf('  Future<void> _openCurrent({bool spelen = true, Duration vanaf = Duration.zero}) async {'));
-      expect(open.indexOf('if (alleenHier?.call() == true && mediaResolver(_speelPad(t.path)).startsWith(\'http\')) {'),
+      expect(open.indexOf('if (alleenHier?.call() == true && stroomtVanDePc(mediaResolver(_speelPad(t.path)))) {'),
           lessThan(open.indexOf('    final bron = _bron(t.path);')));
       expect(speler, contains('    herkomst = herkomstVan?.call(url);\n'));
       final main = bron('lib/main.dart');

@@ -538,6 +538,20 @@ class Groei implements Groeiend {
     p.verhuist = true;
   }
 
+  /// Het bestand van de huidige poging is compleet, en blijft staan waar het staat zolang iemand luistert (een toestel,
+  /// `lan/stroom_hierheen.dart`): anders dan bij [binnen] hoeft er niets in het geheugen.
+  void compleet() {
+    final p = _huidig;
+    if (p == null || p.afgebroken || _gesloten) return;
+    p.klaar = true;
+  }
+
+  /// Na [compleet]: het nummer staat nu ook op [pad], en deze stroom blijft uit zijn eigen bestand komen.
+  void bewaardAls(String pad) => _geland = pad;
+
+  /// Als deze groei weg is en niemand er nog uit leest.
+  void Function()? bijSluiten;
+
   /// In de bibliotheek, op [pad]. Liep er een stroom zonder geheugen, dan breekt die nu af en gaat de
   /// speler verder in het opgeborgen bestand: dat is een ánder bestand (de tags), dus nooit verder op
   /// dezelfde byte — zie [Groeistroom._verzoek].
@@ -596,6 +610,7 @@ class Groei implements Groeiend {
     }
     _laatNiemandWachten();
     _server._alle.remove(id);
+    bijSluiten?.call();
   }
 
   void _laatNiemandWachten() {
