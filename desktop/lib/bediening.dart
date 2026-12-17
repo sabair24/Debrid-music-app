@@ -48,8 +48,9 @@ class Keuze {
 }
 
 class Antwoord {
-  const Antwoord(this.tekst, {this.keuzes = const [], this.halen, this.gelukt = true, this.radioVan});
-  const Antwoord.nee(this.tekst, {this.keuzes = const []})
+  const Antwoord(this.tekst, {this.keuzes = const [], this.halen, this.gelukt = true, this.radioVan})
+      : alsRadio = false;
+  const Antwoord.nee(this.tekst, {this.keuzes = const [], this.alsRadio = false})
       : halen = null,
         radioVan = null,
         gelukt = false;
@@ -60,6 +61,9 @@ class Antwoord {
 
   /// Van deze artiest heb je niets: een radio rond hem kan wel.
   final String? radioVan;
+
+  /// "Iets uit mijn bib wat ik nog nooit hoorde": dat kan de app niet opzoeken, maar een radio uit die zin wel.
+  final bool alsRadio;
 }
 
 /// Waar muziek kan spelen: een toestel, een speaker, of een lid van een groep.
@@ -195,7 +199,9 @@ class Bediening {
   }
 
   /// Wat het model begreep. Null: dit is geen werk voor hier (een download, een radio …).
-  Future<Antwoord?> voer(Opdracht o) async {
+  ///
+  /// [zin]: wat je zei. Is dat enkel een naam ("usher"), dan kan het je eigen nummers of een radio zijn: vragen.
+  Future<Antwoord?> voer(Opdracht o, {String zin = ''}) async {
     if (!kanDoen(o.actie)) return null;
     final waar = <Plek>[];
     for (final w in [if (o.van.isNotEmpty) o.van, ...o.waar]) {
@@ -206,6 +212,17 @@ class Bediening {
     }
     if (o.actie == OpdrachtActie.bediening) return doe(o.doe!, getal: o.getal, waar: waar);
     if (o.actie == OpdrachtActie.lijst) return _inLijst(o);
+    if (o.actie == OpdrachtActie.spelen && o.items.length == 1 && zin.isNotEmpty) {
+      final i = o.items.single;
+      if (i.wat == OpdrachtWat.alles && isGenoemdeArtiest(zin.trim(), i.artiest)) {
+        final n = zoekEigenArtiest(d.nummers(), i.artiest).length;
+        if (n > 0) {
+          return Antwoord('Wat wil je van ${i.artiest} horen?',
+              keuzes: [Keuze(n == 1 ? 'Het nummer dat ik heb' : 'De $n nummers die ik heb', () => _speel(o, waar))],
+              radioVan: i.artiest);
+        }
+      }
+    }
     return _speel(o, waar);
   }
 
@@ -269,6 +286,9 @@ class Bediening {
 
   // ── De knoppen ───────────────────────────────────────────────────────────
 
+  static const _heleBibliotheek =
+      Opdracht(OpdrachtActie.spelen, items: [OpdrachtItem(wat: OpdrachtWat.bibliotheek)], schud: true);
+
   Future<Antwoord> doe(VasteActie a,
       {int? getal, List<Plek> waar = const [], bool overal = false, bool flink = false}) async {
     switch (a) {
@@ -278,6 +298,8 @@ class Bediening {
         return _samen(waar);
       case VasteActie.los:
         return _los(waar);
+      case VasteActie.bibliotheek:
+        return _speel(_heleBibliotheek, waar);
       default:
         break;
     }
@@ -331,9 +353,11 @@ class Bediening {
       final t = p.current;
       final speelt = p.playing || p.speeltErgens;
       if (t == null) {
-        return Antwoord.nee(a == VasteActie.pauze
-            ? 'Er speelt nu niets$waar.'
-            : 'Er staat niets klaar$waar. Zeg wat je wil horen.');
+        if (a == VasteActie.pauze) return Antwoord.nee('Er speelt nu niets$waar.');
+        return Antwoord.nee('Er staat niets klaar$waar. Zeg wat je wil horen.', keuzes: [
+          if ((a == VasteActie.speel || a == VasteActie.shuffleAan) && d.nummers().isNotEmpty)
+            Keuze('Shuffle mijn bibliotheek', () => _speelIn(_heleBibliotheek, zone)),
+        ]);
       }
       final String tekst;
       switch (a) {
@@ -382,7 +406,7 @@ class Bediening {
           final van = t.album.isEmpty ? '' : ', van ${t.album}';
           return Antwoord('${speelt ? 'Nu' : 'Op pauze'}$waar: ${_nummer(t)}$van.');
         case VasteActie.zachter || VasteActie.luider || VasteActie.volume:
-        case VasteActie.verplaats || VasteActie.samen || VasteActie.los:
+        case VasteActie.verplaats || VasteActie.samen || VasteActie.los || VasteActie.bibliotheek:
           throw StateError('hierboven al gedaan');
       }
       return await _na(u, tekst);
@@ -588,10 +612,20 @@ class Bediening {
     final alles = <Track>[];
     final mist = <OpdrachtItem>[];
     var plaat = false, artiest = false;
+    OpdrachtItem? bib;
+    // Je nieuwste muziek: die staat op volgorde, de rest van je bibliotheek gaat door elkaar.
+    var opDag = false;
     for (final i in o.items) {
       switch (i.wat) {
         case OpdrachtWat.dit:
           if (_huidig() case final t?) alles.add(t);
+        case OpdrachtWat.bibliotheek:
+          bib = i;
+          final nieuwste = zoekNieuwste(d.nummers(), d.albums(), i.titel);
+          opDag = nieuwste != null;
+          final van = nieuwste ?? zoekEigenDeel(d.nummers(), i.titel);
+          if (van == null || van.isEmpty) return _geenDeel(i.titel);
+          alles.addAll(van);
         case OpdrachtWat.alles:
           artiest = true;
           final van = zoekEigenArtiest(d.nummers(), i.artiest);
@@ -630,6 +664,7 @@ class Bediening {
       if (wie.isEmpty) return const Antwoord.nee('Daar heb je niets van.');
       return Antwoord('Van $wie heb je nog niets. Wil je een radio rond $wie?', gelukt: false, radioVan: wie);
     }
+    final gevraagd = alles.length;
     if (d.speelbaar case final kan?) {
       final k = kan(zone, alles);
       if (k.nu.isEmpty) return Antwoord.nee(k.waarom);
@@ -645,7 +680,11 @@ class Bediening {
     final erbij = halen.isEmpty
         ? null
         : Halen(halen, o.actie == OpdrachtActie.achteraan ? HaalDoel.achteraan : HaalDoel.hierna, zone: zone);
-    final wat = _wat(alles, plaat: plaat, artiest: artiest, o: o);
+    final wat = bib == null
+        ? _wat(alles, plaat: plaat, artiest: artiest, o: o)
+        : opDag
+            ? 'je ${alles.length == 1 ? 'nieuwste nummer' : '${alles.length} nieuwste nummers'}'
+            : _watUitBib(alles.length, bib.titel, heel: alles.length == gevraagd);
     final String tekst;
     if (o.actie == OpdrachtActie.hierna) {
       rij.speelHierna(alles);
@@ -653,10 +692,10 @@ class Bediening {
     } else if (o.actie == OpdrachtActie.achteraan) {
       rij.zetAchteraan(alles);
       tekst = 'Achteraan gezet$waar: $wat.';
-    } else if ((artiest || o.schud) && alles.length > 1) {
+    } else if ((artiest || (bib != null && !opDag) || o.schud) && alles.length > 1) {
       await rij.shuffleAll(alles);
       tekst = 'Speelt$waar: $wat, door elkaar.';
-    } else if (plaat) {
+    } else if (plaat || opDag) {
       await rij.playQueue(alles, 0);
       tekst = 'Speelt$waar: $wat.';
     } else {
@@ -743,6 +782,16 @@ class Bediening {
     return l.length <= 3 ? _en([for (final t in l) _nummer(t)]) : '${l.length} nummers';
   }
 
+  /// "Je hele bibliotheek", "41 nummers jazz uit je bibliotheek".
+  static String _watUitBib(int n, String deel, {required bool heel}) => deel.isEmpty && heel
+      ? 'je hele bibliotheek'
+      : '$n ${n == 1 ? 'nummer' : 'nummers'}${deel.isEmpty ? '' : ' $deel'} uit je bibliotheek';
+
+  static Antwoord _geenDeel(String deel) => deel.isEmpty
+      ? const Antwoord.nee('Er staat nog niets in je bibliotheek.')
+      : Antwoord.nee('Bij “$deel” vind ik niets in je bibliotheek. Zoeken kan op een genre, een jaar of een tijdvak.',
+          alsRadio: true);
+
   // ── Lijsten ──────────────────────────────────────────────────────────────
 
   /// Het nummer dat nu speelt, waar dat ook is. Speelt er op meer plaatsen iets, dan waar je naar kijkt.
@@ -784,6 +833,12 @@ class Bediening {
           nummers.add(t);
         case OpdrachtWat.alles:
           nummers.addAll(zoekEigenArtiest(d.nummers(), i.artiest));
+        case OpdrachtWat.bibliotheek:
+          // Duizenden nummers in een lijst krijg je er niet zomaar weer uit.
+          if (i.titel.isEmpty) return const Antwoord.nee('Je hele bibliotheek in een lijst zetten doe ik niet.');
+          final van = zoekNieuwste(d.nummers(), d.albums(), i.titel) ?? zoekEigenDeel(d.nummers(), i.titel);
+          if (van == null || van.isEmpty) return Antwoord.nee(_geenDeel(i.titel).tekst);
+          nummers.addAll(van);
         case OpdrachtWat.album:
           final l = zoekEigenPlaat(d.albums(), i);
           l.isEmpty ? mist.add(i) : nummers.addAll(l);

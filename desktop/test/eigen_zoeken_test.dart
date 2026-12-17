@@ -76,6 +76,59 @@ void main() {
     expect(zoekEigenArtiest(bib, 'Jay-Z'), hasLength(1));
   });
 
+  test('een deel van je bibliotheek: op genre, jaar of tijdvak', () {
+    Track t(String titel, String? genre, int? jaar, {String? verz}) => Track(
+        path: 'x/$titel.flac', title: titel, artist: 'A', album: 'B', genre: genre, year: jaar, verzameling: verz);
+    final mijn = [
+      t('jazz', 'Jazz', 1959),
+      t('euro', 'Eurodance', 1994),
+      t('pop', 'Pop, Rock', 1999),
+      t('dancehall', 'Dancehall', 2003),
+      t('rap', 'Rap/Hip Hop', 1990),
+      t('rap2', 'Hiphop', 2015),
+      t('zonder', null, null),
+      t('kerst', 'Jazz', 1995, verz: 'Kerstmuziek'),
+      t('stem', 'Vocal', 1956, verz: 'Vocal jazz'),
+    ];
+    List<String>? zoek(String deel) => zoekEigenDeel(mijn, deel)?.map((t) => t.title).toList();
+    expect(zoek(''), ['jazz', 'euro', 'pop', 'dancehall', 'rap', 'rap2', 'zonder'],
+        reason: 'zoals "Shuffle alles": geen kerst in de zomer');
+    expect(zoek('jazz'), ['jazz', 'stem'], reason: 'de verzameling die zo heet wel, kerst niet');
+    expect(zoek('kerstmuziek'), ['kerst']);
+    expect(zoek('rock'), ['pop']);
+    expect(zoek('dance'), isNull, reason: 'dancehall is geen dance');
+    expect(zoek('hip hop'), ['rap', 'rap2']);
+    for (final z in ['jaren 90', "90's", '90s', 'jaren negentig', '1990s', 'uit de jaren 90', 'the 90s']) {
+      expect(zoek(z), ['euro', 'pop', 'rap'], reason: z);
+    }
+    expect(zoek('eurodance uit de jaren 90'), ['euro']);
+    expect(zoek('2015'), ['rap2']);
+    expect(zoek('1990'), ['rap'], reason: 'één jaar, geen tijdvak');
+    expect(zoek('jaren 2010'), ['rap2']);
+    expect(zoek('jaren 70'), isEmpty);
+    expect(zoek('nog nooit gehoord'), isNull, reason: 'dat kan de app niet opzoeken');
+    expect(zoek('50 rustige'), isNull);
+  });
+
+  test('je nieuwste muziek: de laatst toegevoegde plaat eerst', () {
+    Track t(String titel, String genre, {String? verz}) =>
+        Track(path: 'x/$titel', title: titel, artist: 'A', album: titel, genre: genre, verzameling: verz);
+    final jazz = t('jazz', 'Jazz'), wave = t('wave', 'New Wave'), pop = t('pop', 'Pop');
+    final kerst = t('kerst', 'Pop', verz: 'Kerstmuziek');
+    final platen = [
+      for (final (i, x) in [jazz, wave, pop, kerst].indexed) Album(x.title, 'A', [x])..eerstGezienMs = i + 1
+    ];
+    List<String>? zoek(String deel, {int max = 50}) =>
+        zoekNieuwste([jazz, wave, pop, kerst], platen, deel, max: max)?.map((t) => t.title).toList();
+    expect(zoek('nieuwste'), ['pop', 'wave', 'jazz'], reason: 'zonder de kerstverzameling');
+    expect(zoek('laatst toegevoegde nummers', max: 2), ['pop', 'wave']);
+    expect(zoek('nieuwste jazz'), ['jazz']);
+    expect(zoek('new wave'), isNull, reason: 'dat is een genre');
+    expect(zoek('jazz'), isNull);
+    expect(zoek(''), isNull);
+    expect(zoek('nieuwste salsa'), isNull);
+  });
+
   test('een lijst bij haar naam', () {
     const namen = ['Feest', 'Kerstmuziek', 'Zomer 2025', 'Zomer 2026', 'Vocal jazz'];
     expect(zoekLijst('mijn lijst feest', namen), [0]);
