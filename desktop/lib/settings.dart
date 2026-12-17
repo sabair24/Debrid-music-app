@@ -196,6 +196,9 @@ class AppSettings extends ChangeNotifier {
   /// (nu spelen, rest laten staan), 'hierna' of 'achteraan'. Per toestel. Zie `speelGetikt` in main.dart.
   String tikKeuze = 'vragen';
 
+  /// In welke taal je inspreekt: 'nl' of 'en' (inspraak.dart). Per toestel.
+  String inspraakTaal = 'nl';
+
   /// Het volume van de app (0–100), bewaard: een zone op afstand kan het zetten (Saber, 21-10-2026:
   /// "volume van de app"), en dan hoort het na een herstart nog zo te staan.
   double appVolume = 100;
@@ -416,6 +419,7 @@ class AppSettings extends ChangeNotifier {
         scansVooraf = (m['scans_vooraf_alle'] ?? true) as bool;
         laatsteWeg = (m['laatste_weg'] ?? '') as String;
         tikKeuze = (m['tik_keuze'] ?? 'vragen') as String;
+        inspraakTaal = (m['inspraak_taal'] ?? 'nl') as String;
         appVolume = ((m['app_volume'] as num?) ?? 100).toDouble().clamp(0, 100).toDouble();
         gekozenZone = (m['gekozen_zone'] ?? '') as String;
         samenVertragingMs = ((m['samen_vertraging_ms'] as num?) ?? 0).toInt().clamp(-1000, 1000);
@@ -478,6 +482,7 @@ class AppSettings extends ChangeNotifier {
         'scans_vooraf_alle': scansVooraf,
         'laatste_weg': laatsteWeg,
         'tik_keuze': tikKeuze,
+        'inspraak_taal': inspraakTaal,
         'app_volume': appVolume,
         'gekozen_zone': gekozenZone,
         'samen_vertraging_ms': samenVertragingMs,

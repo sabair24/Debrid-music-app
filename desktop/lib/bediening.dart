@@ -117,6 +117,7 @@ class BedieningDiensten {
     required this.lijsten,
     required this.maakLijst,
     this.speelbaar,
+    this.stond,
     this.buiten = false,
     this.wacht = const Duration(milliseconds: 500),
   });
@@ -148,6 +149,9 @@ class BedieningDiensten {
   /// Welke van deze nummers in [zone] nu kunnen spelen, en waarom niet als het er geen zijn: op mobiele data of zonder
   /// pc alleen wat op dit toestel staat. Null: alles kan.
   final ({List<Track> nu, String waarom}) Function(String zone, List<Track> nummers)? speelbaar;
+
+  /// Hoe luid een speaker stond voor hij zachter ging omdat je sprak (inspraak.dart). Null: gewoon wat hij meldt.
+  final int? Function(String zone)? stond;
 
   /// Dit toestel zit op mobiele data: zonder zone erbij gaat het over dit toestel, ook als er thuis iets speelt (Saber,
   /// 02-11-2026: "Buiten alleen gsm").
@@ -404,7 +408,7 @@ class Bediening {
     // Een lid van een groep: alleen dat lid, niet de hele groep.
     if (lid != null && zone != d.hier()) {
       if (lid.volume < 0 && a != VasteActie.volume) return const Antwoord.nee(onbekend);
-      final v = nieuw(lid.volume);
+      final v = nieuw(d.stond?.call(zone) ?? lid.volume);
       final fout = await d.stuur(zone, {'cmd': 'volume', 'waarde': v});
       return fout == null ? Antwoord('Volume van $van: $v.') : Antwoord.nee(fout);
     }
@@ -414,7 +418,7 @@ class Bediening {
         return const Antwoord.nee('Het volume staat hier vast op vol; regel het met de knoppen van je toestel.');
       }
       if (!u.volumeBekend && a != VasteActie.volume) return const Antwoord.nee(onbekend);
-      final v = nieuw(u.bron.volume);
+      final v = nieuw(d.stond?.call(zone) ?? u.bron.volume);
       u.bron.setVolume(v.toDouble());
       return await _na(u, 'Volume van $van: $v.');
     } finally {

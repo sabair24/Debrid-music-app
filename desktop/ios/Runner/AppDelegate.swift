@@ -62,6 +62,7 @@ final class NetwerkWacht: NSObject, FlutterStreamHandler {
   private var netwerkKanaal: FlutterEventChannel?
   private var ruimteKanaal: FlutterMethodChannel?
   private let netwerkWacht = NetwerkWacht()
+  private var inspraak: Inspraak?
 
   override func application(
     _ application: UIApplication,
@@ -128,6 +129,11 @@ final class NetwerkWacht: NSObject, FlutterStreamHandler {
         }
       }
       ruimteKanaal = kanaal
+    }
+
+    // Inspreken bij "Zeg wat je wil horen", zie Inspraak.swift.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DebridMusicInspraak") {
+      inspraak = Inspraak(boodschapper: registrar.messenger())
     }
 
     // Netwerkwissels, zie NetwerkWacht hierboven.

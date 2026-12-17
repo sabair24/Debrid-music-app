@@ -103,7 +103,7 @@ void main() {
     expect('SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom)'.allMatches(main).length, 3);
     expect(main, contains('20, 12 + MediaQuery.paddingOf(context).bottom),'));
     // Het radioblad opent over de balken heen.
-    final r = main.indexOf('Future<void> toonRadioUitZin(BuildContext context) async {');
+    final r = main.indexOf('Future<void> toonRadioUitZin(BuildContext context, {bool inspreken = false}) async {');
     expect(main.substring(r, r + 400), contains('useRootNavigator: true,'));
   });
 }

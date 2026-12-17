@@ -91,6 +91,10 @@
 	</dict>
 	<!-- Finding the PC over Bonjour. Both keys are needed: the text is what iOS shows in the
 	     prompt, the list is what it will let us browse for. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Om in te spreken wat je wil horen: “speel Alane van Wes”. Alleen terwijl je op de microfoon tikt.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Apple maakt van je stem een zin, zodat je kan zeggen wat je wil horen.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Om je pc met je muziekbibliotheek op je eigen netwerk te vinden.</string>
 	<key>NSBonjourServices</key>

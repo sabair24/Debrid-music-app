@@ -207,6 +207,9 @@ import 'ui/itemmenu.dart';
 import 'offline.dart';
 import 'bediening.dart';
 import 'landing.dart';
+import 'inspraak.dart';
+import 'klank.dart';
+import 'ui/inspraak_knop.dart';
 import 'nummer_versies.dart' show NummerVersie;
 import 'opdracht.dart';
 import 'opdracht_werk.dart';
@@ -739,6 +742,8 @@ Future<void> main([List<String> args = const []]) async {
   // Before the first widget: whether this is a television decides focus rings, overscan margins
   // and type sizes, and a layout that changes shape one frame after it appears looks broken.
   await initTvMode();
+  // Kan je hier inspreken? Vóór het eerste scherm, want daar staat een microfoon (Saber, 16-12-2026).
+  await zoekInspraakUit().timeout(const Duration(seconds: 1), onTimeout: () {});
   // Licht of donker, vóór het eerste beeld: anders flitst een lichte app eerst donker (ui/thema.dart).
   // Na initTvMode: op een tv is "volgens systeem" donker.
   ThemaStand.meld = (r) => Timer.run(() => kopLog.line(r));
@@ -5218,6 +5223,12 @@ class _HomeShellState extends State<HomeShell> {
         child: veld,
       );
 
+  /// Ingesproken in het zoekveld: zoeken zoals na de zoektoets.
+  void _zoekGesproken(String tekst) {
+    _zetZoekterm(tekst);
+    _bibEnter(tekst);
+  }
+
   void _bibEnter(String tekst) {
     _bibStuur.sluit();
     zoekRecent.voegToe(tekst);
@@ -5538,7 +5549,11 @@ class _HomeShellState extends State<HomeShell> {
                   hintText: 'Zoek in je bibliotheek — artiest, album of nummer…',
                   hintStyle: TextStyle(color: _muted, fontSize: 13.5),
                   prefixIcon: Icon(Icons.search_rounded, size: 19, color: _muted),
-                  suffixIcon: _q.isEmpty
+                  suffixIcon: _metMic(
+                      context,
+                      _searchCtl,
+                      _zoekGesproken,
+                      _q.isEmpty
                       ? null
                       : TvLabelled(
                           label: 'Wissen',
@@ -5551,7 +5566,7 @@ class _HomeShellState extends State<HomeShell> {
                             _searchCtl.clear();
                           }),
                         ),
-                        ),
+                        )),
                   // No box of its own: the pill IS the field's surface.
                   filled: false,
                   contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
@@ -6389,6 +6404,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                 ),
+                _zoekMic(context, _searchCtl, _zoekGesproken, maat: 18),
                 _filterKeuze(),
                 ..._toestelFilter(),
                 ..._sortControl(),
@@ -8337,12 +8353,16 @@ class _OpDitToestelViewState extends State<OpDitToestelView> {
               isDense: true,
               hintText: 'Zoeken op dit toestel',
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _zoek.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Wissen',
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () => setState(_zoek.clear)),
+              suffixIcon: _metMic(
+                  context,
+                  _zoek,
+                  (_) => setState(() {}),
+                  _zoek.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Wissen',
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => setState(_zoek.clear))),
               filled: true,
               fillColor: _panel,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
@@ -21315,13 +21335,98 @@ class _RadioUitEenZinKaartState extends State<_RadioUitEenZinKaart> {
                 ],
               ),
             ),
-            Icon(Icons.chevron_right_rounded, size: 20, color: _muted),
+            AlsInspraakKan(
+              anders: Icon(Icons.chevron_right_rounded, size: 20, color: _muted),
+              bouw: (context) => IconButton(
+                key: const ValueKey('start-microfoon'),
+                tooltip: 'Inspreken',
+                style: IconButton.styleFrom(backgroundColor: kAccent2.withValues(alpha: .16)),
+                icon: Icon(Icons.mic_rounded, size: 22, color: kAccent2),
+                onPressed: () => toonRadioUitZin(context, inspreken: true),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 }
+
+/// De oren van de app (inspraak.dart): wat je bedient gaat zachter terwijl je praat, en daarna terug.
+Inspraak _maakInspraak(BuildContext context) {
+  final speler = context.read<PlayerStore>();
+  final zones = _misschien<ZoneLijst>(context);
+  final gekozen = _misschien<GekozenZone>(context);
+  return Inspraak(
+    speelt: () => speler.playing,
+    zachter: MuziekZachter(
+      hier: speler.zetDemping,
+      elders: () {
+        final zone = gekozen?.opAfstand?.zoneId;
+        // Onderweg hoor je die speaker niet, en de lijn van de zones staat dan dicht.
+        if (zone == null || zones == null || zones.stil || !zones.verbonden) return const [];
+        final z = zones.zones.where((z) => z.id == zone || z.groep.contains(zone)).firstOrNull;
+        if (z == null || !z.playing) return const [];
+        return [
+          if (z.leden.isEmpty) (id: z.id, volume: z.volume),
+          for (final l in z.leden)
+            if (l.id != zones.hier) (id: l.id, volume: l.volume),
+        ];
+      },
+      stuur: (id, v) async => await zones?.stuur?.call(id, {'cmd': 'volume', 'waarde': v}),
+    ),
+  );
+}
+
+/// De namen die je toestel moet kennen terwijl je praat: je zones, je lijsten, en je artiesten (wie nu speelt eerst,
+/// dan van wie je het meest hebt).
+List<String> _inspraakWoorden(BuildContext context) {
+  final lib = context.read<LibraryStore>();
+  final verz = _misschien<Verzamelingen>(context);
+  final per = <String, int>{};
+  for (final t in lib.tracks) {
+    per[t.artist] = (per[t.artist] ?? 0) + 1;
+  }
+  return inspraakWoorden(
+    zones: [for (final z in _misschien<ZoneLijst>(context)?.zones ?? const <ZoneStaat>[]) z.naam],
+    lijsten: [
+      for (final p in context.read<Afspeellijsten>().lijsten) p.name,
+      if (verz != null) ...alleVerzamelingNamen(lib, verz),
+    ],
+    artiesten: [
+      ?(_misschien<GekozenZone>(context)?.opAfstand ?? context.read<PlayerStore>() as Speelbron).current?.artist,
+      ...per.keys.toList()..sort((a, b) => per[b]!.compareTo(per[a]!)),
+    ],
+  );
+}
+
+/// De namen uit je bibliotheek die klinken zoals wat het toestel verstond (klank.dart).
+List<String> _klinktZo(BuildContext context, Verstaan v) {
+  final per = <String, List<String>>{};
+  for (final t in context.read<LibraryStore>().tracks) {
+    (per[t.artist] ??= []).add(t.title);
+  }
+  return klinktInBibliotheek([v.tekst, ...v.ook].join(' . '), per);
+}
+
+/// De microfoon in een zoekveld (Saber, 16-12-2026).
+Widget _zoekMic(BuildContext context, TextEditingController ctl, ValueChanged<String> klaar, {double maat = 19}) =>
+    MicInZoekveld(
+      ctl: ctl,
+      klaar: klaar,
+      maat: maat,
+      maak: () => _maakInspraak(context),
+      taal: () => InspraakTaal.uit(context.read<AppSettings>().inspraakTaal),
+      woorden: () => _inspraakWoorden(context),
+      zeg: (t) => _srcToast(context, t),
+    );
+
+/// Het kruisje van een zoekveld met de microfoon erbij, waar die er is. Altijd allebei: viel de microfoon weg zodra er
+/// woorden in het veld staan, dan stopte hij midden in je zin.
+Widget? _metMic(BuildContext context, TextEditingController ctl, ValueChanged<String> klaar, Widget? kruisje) =>
+    !inspraakKan.value
+        ? kruisje
+        : Row(mainAxisSize: MainAxisSize.min, children: [?kruisje, _zoekMic(context, ctl, klaar)]);
 
 /// Van een zin naar een opdracht.
 ///
@@ -21519,6 +21624,7 @@ BedieningDiensten _bedieningDiensten(BuildContext context) {
       return null;
     },
     buiten: buiten,
+    stond: MuziekZachter.stond,
     speelbaar: (zone, l) {
       final offline = _misschien<OfflineStore>(context);
       if (offline == null) return (nu: l, waarom: '');
@@ -21614,7 +21720,7 @@ OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
         ? null
         : (v) => _StartCache.nieuwSpeler.speelNummer(context,
             artiest: v.artiest,
-            titel: v.titel,
+            titel: titelVanVersie(v),
             seconden: v.seconden > 0 ? v.seconden : null,
             album: v.album,
             hoesUrl: v.hoes,
@@ -21696,8 +21802,8 @@ Future<List<RecTrack>> _nummersVoor(RadioOpdracht o, {String lastfmSleutel = ''}
   return [for (final i in gekozen.take(o.aantal)) uit[i]];
 }
 
-/// Het blad waarin je je zin typt.
-Future<void> toonRadioUitZin(BuildContext context) async {
+/// Het blad waarin je je zin typt of inspreekt. [inspreken]: meteen luisteren.
+Future<void> toonRadioUitZin(BuildContext context, {bool inspreken = false}) async {
   final ctl = TextEditingController();
   await showModalBottomSheet<void>(
     context: context,
@@ -21710,15 +21816,17 @@ Future<void> toonRadioUitZin(BuildContext context) async {
     builder: (blad) => Padding(
       // Boven het toetsenbord uit, anders typ je blind.
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(blad).bottom),
-      child: _RadioUitZinBlad(ctl: ctl),
+      child: _RadioUitZinBlad(ctl: ctl, inspreken: inspreken),
     ),
   );
-  ctl.dispose();
 }
 
 class _RadioUitZinBlad extends StatefulWidget {
-  const _RadioUitZinBlad({required this.ctl});
+  const _RadioUitZinBlad({required this.ctl, this.inspreken = false});
+
+  /// Het blad ruimt hem zelf op: terwijl het dichtschuift, staat het veld er nog.
   final TextEditingController ctl;
+  final bool inspreken;
 
   @override
   State<_RadioUitZinBlad> createState() => _RadioUitZinBladState();
@@ -21745,25 +21853,74 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
   void initState() {
     super.initState();
     _zoneNamen = Bediening(_bedieningDiensten(_wortel)).zoneNamen;
+    _oor = _maakInspraak(_wortel)..addListener(_hoorde);
+    if (widget.inspreken) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _luister() : null);
+  }
+
+  late final Inspraak _oor;
+
+  /// Wat je zegt, komt mee in het veld te staan.
+  void _hoorde() {
+    if (!mounted) return;
+    setState(() {
+      if (_oor.bezig && _oor.tekst.isNotEmpty) widget.ctl.text = _oor.tekst;
+    });
+  }
+
+  /// Luisteren naar één zin, en dan vanzelf verder (Saber, 16-12-2026). Nog een tik: klaar met praten.
+  Future<void> _luister() async {
+    if (_oor.bezig) return _oor.klaar();
+    if (_bezig) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _fout = null;
+      _antwoord = null;
+      _anders = null;
+      _begrepen = null;
+      _laatKeuzeLos();
+    });
+    final v = await _oor.luister(InspraakTaal.uit(context.read<AppSettings>().inspraakTaal),
+        woorden: _inspraakWoorden(_wortel));
+    if (!mounted) return;
+    if (v == null) return setState(() => _fout = _oor.fout);
+    widget.ctl.text = v.tekst;
+    // Klinkt het niet duidelijk als een radio of een lijst, dan zegt het goedkope model wat het is: je hebt niets
+    // aangetikt, dus hij mag niet zomaar van een halve zin een radio maken.
+    var soort = _soort;
+    if (_gekozen == null && soort == ZinSoort.radio && !klinktAlsRadio(v.tekst)) soort = ZinSoort.opdracht;
+    switch (soort) {
+      case ZinSoort.opdracht:
+        setState(() {
+          _vanzelf = _gekozen == null;
+          _gekozen = ZinSoort.opdracht;
+        });
+        await _doeOpdracht(v);
+      case ZinSoort.lijst:
+        _maakLijst();
+      case ZinSoort.radio:
+        await _denk();
+    }
   }
 
   @override
   void dispose() {
+    _oor.dispose();
     // Het werk zelf loopt door: de downloads staan in Mijn downloads.
     _werk?.dispose();
+    widget.ctl.dispose();
     super.dispose();
   }
 
   /// "download voor mij alane van wes", "zet de muziek zachter in de keuken": begrijpen en doen. De korte opdrachten
   /// herkent de app zelf (gratis en meteen); de rest leest het goedkope model.
-  Future<void> _doeOpdracht() async {
+  Future<void> _doeOpdracht([Verstaan? verstaan]) async {
     final zin = widget.ctl.text.trim();
     if (zin.isEmpty) {
       setState(() => _fout = 'Typ eerst wat je wil.');
       return;
     }
     FocusScope.of(context).unfocus();
-    final zelfGekozen = _gekozen == ZinSoort.opdracht;
+    final zelfGekozen = _gekozen == ZinSoort.opdracht && !_vanzelf;
     final wortel = _wortel;
     setState(() {
       _bezig = true;
@@ -21772,6 +21929,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       _antwoord = null;
     });
     try {
+      // Eerst elke speaker terug op zijn stand: anders komt dat na "kantoor zachter".
+      await _oor.zachter?.klaar.timeout(const Duration(seconds: 2), onTimeout: () {});
+      if (!wortel.mounted) return;
       final bediening = Bediening(_bedieningDiensten(wortel));
       // Op mobiele data staat de lijn van de zones dicht. Gaat het over een zone, vraag dan één keer hoe het er staat.
       final zones = _misschien<ZoneLijst>(wortel);
@@ -21782,7 +21942,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       }
       if (bediening.probeer(zin) case final kort?) return _toon(await kort);
       if (!wortel.mounted) return;
-      final o = await _vraagOpdracht(wortel, zin);
+      final o = await _vraagOpdracht(wortel, verstaan == null ? zin : verstaan.voorModel(_klinktZo(wortel, verstaan)));
       if (await bediening.voer(o) case final a?) return _toon(a);
       if (o.actie == OpdrachtActie.download && wortel.mounted) return _toonWerk(_downloadWerk(wortel, o));
       if (!mounted) return;
@@ -21859,6 +22019,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
   void _wordtRadio() {
     setState(() {
       _gekozen = ZinSoort.radio;
+      _vanzelf = true;
       _anders = null;
     });
     unawaited(_denk());
@@ -22098,6 +22259,16 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
 
   /// Radio, Afspeellijst (Saber, 23-11-2026) of Opdracht (16-12-2026): wat je koos, of anders wat de zin vraagt.
   ZinSoort? _gekozen;
+
+  /// Koos de app [_gekozen], en niet jij? Dan geldt het alleen voor deze zin.
+  bool _vanzelf = false;
+
+  void _laatKeuzeLos() {
+    if (!_vanzelf) return;
+    _gekozen = null;
+    _vanzelf = false;
+  }
+
   ZinSoort get _soort => _gekozen ?? zinSoort(widget.ctl.text, zones: _zoneNamen);
 
   /// Een AI-lijst: het blad dicht en het scherm van de lijst open, met deze zin.
@@ -22120,7 +22291,11 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     final opdracht = soort == ZinSoort.opdracht;
     final werk = _werk;
     final anders = _anders;
-    void neem(ZinSoort s) => setState(() => _gekozen = s);
+    void neem(ZinSoort s) => setState(() {
+          _gekozen = s;
+          _vanzelf = false;
+        });
+    final luistert = _oor.bezig;
     return SafeArea(
       top: false,
       // Een opdracht toont wat hij doet, met de andere versies eronder: dat kan langer zijn dan het scherm.
@@ -22138,6 +22313,8 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             const SizedBox(height: kRuimte8),
             const Text('Zeg wat je wil horen',
                 style: TextStyle(fontSize: 25, fontWeight: FontWeight.w700, letterSpacing: -.4)),
+            // Een liggende gsm is laag: dan liever de microfoon in beeld dan deze uitleg.
+            if (MediaQuery.sizeOf(context).height >= 480) ...[
             const SizedBox(height: kRuimte6),
             Text(
                 opdracht
@@ -22147,6 +22324,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
                     ? 'Gewoon een zin. Je ziet eerst de lijst — er wordt niets gedownload tot je hem afspeelt.'
                     : 'Gewoon een zin. De rest zoekt hij zelf uit.',
                 style: TextStyle(fontSize: 13.5, color: _muted)),
+            ],
             const SizedBox(height: kRuimte12),
             Wrap(spacing: 8, children: [
               ChoiceChip(
@@ -22157,8 +22335,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             const SizedBox(height: kRuimte12),
             TextField(
               controller: widget.ctl,
-              onChanged: (_) => setState(() {}),
-              autofocus: true,
+              onChanged: (_) => setState(_laatKeuzeLos),
+              autofocus: !widget.inspreken,
+              readOnly: luistert,
               maxLines: 3,
               minLines: 2,
               textInputAction: TextInputAction.done,
@@ -22170,6 +22349,20 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
                 filled: true,
                 fillColor: kVerzonken,
                 border: OutlineInputBorder(borderSide: BorderSide.none),
+              ),
+            ),
+            AlsInspraakKan(
+              bouw: (context) => Padding(
+                padding: const EdgeInsets.only(top: kRuimte4),
+                child: InspraakRij(
+                  oor: _oor,
+                  taal: InspraakTaal.uit(context.watch<AppSettings>().inspraakTaal),
+                  kiesTaal: (t) {
+                    final cfg = context.read<AppSettings>()..inspraakTaal = t.name;
+                    unawaited(cfg.save());
+                  },
+                  op: _bezig ? null : () => unawaited(_luister()),
+                ),
               ),
             ),
             if (_fout != null) ...[
@@ -22197,16 +22390,16 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
             const SizedBox(height: kRuimte16),
             if (opdracht)
               FilledButton(
-                  onPressed: _bezig ? null : _doeOpdracht,
+                  onPressed: _bezig || luistert ? null : _doeOpdracht,
                   child: _bezig
                       ? const SizedBox(
                           width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Text('Doe het'))
             else if (lijst)
-              FilledButton(onPressed: _bezig ? null : _maakLijst, child: const Text('Maak de lijst'))
+              FilledButton(onPressed: _bezig || luistert ? null : _maakLijst, child: const Text('Maak de lijst'))
             else
             FilledButton(
-              onPressed: _bezig ? null : (o == null ? _denk : _start),
+              onPressed: _bezig || luistert ? null : (o == null ? _denk : _start),
               child: _bezig
                   ? const SizedBox(
                       width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -24694,36 +24887,54 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                 // Geen chevron op een televisie: 48 punten hoogte voor iets dat de BACK-toets van de
                 // afstandsbediening al doet, op een scherm waar elke punt telt.
                 if (!isTv)
-                  Row(
-                    children: [
-                      IconButton(
+                  // "Speelt op" precies in het midden zolang hij past, en anders net zover opzij als nodig: met de
+                  // microfoon erbij staan er rechts twee knoppen en links maar één.
+                  SizedBox(
+                    height: 48,
+                    child: NavigationToolbar(
+                      middleSpacing: 0,
+                      leading: IconButton(
                         icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30),
                         onPressed: () => Navigator.pop(context),
                       ),
                       // "Speelt op: … ▾" (Saber, 21-10-2026): de zones, en hier verder luisteren vanaf
                       // elke zone.
-                      const Expanded(child: Center(child: ZoneKiesKnop())),
-                      // Hetzelfde menu als op een albumtegel en een nummerrij, op het enige scherm
-                      // waar het niet zat.
-                      //
-                      // Van "ik hoor dit" naar "laat me de rest van deze artiest zien" was hier
-                      // doodlopend: dit scherm sluiten, terug naar waar je vandaan kwam, en zelf
-                      // zoeken. Terwijl elke rij in de app dat menu al heeft — met ga naar album,
-                      // ga naar artiest, radio, favoriet en de wachtrij erin. Eén knop, geen nieuw
-                      // menu: een tweede lijst met dezelfde acties gaat vroeg of laat uiteenlopen.
-                      if (t != null)
-                        Builder(
-                          builder: (knopContext) => TvLabelled(
-                            label: 'Meer',
-                            child: IconButton(
-                              icon: const Icon(Icons.more_horiz_rounded, size: 26),
-                              tooltip: 'Meer',
-                              onPressed: () =>
-                                  _toonItemMenu(knopContext, _metStapelKeuze(_nummerMenu(knopContext, t))),
+                      middle: const ZoneKiesKnop(),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Inspreken, ook hier (Saber, 16-12-2026).
+                          AlsInspraakKan(
+                            bouw: (context) => IconButton(
+                              key: const ValueKey('np-microfoon'),
+                              icon: const Icon(Icons.mic_none_rounded, size: 24),
+                              tooltip: 'Inspreken',
+                              onPressed: () => toonRadioUitZin(context, inspreken: true),
                             ),
                           ),
-                        ),
-                    ],
+                          // Hetzelfde menu als op een albumtegel en een nummerrij, op het enige scherm
+                          // waar het niet zat.
+                          //
+                          // Van "ik hoor dit" naar "laat me de rest van deze artiest zien" was hier
+                          // doodlopend: dit scherm sluiten, terug naar waar je vandaan kwam, en zelf
+                          // zoeken. Terwijl elke rij in de app dat menu al heeft — met ga naar album,
+                          // ga naar artiest, radio, favoriet en de wachtrij erin. Eén knop, geen nieuw
+                          // menu: een tweede lijst met dezelfde acties gaat vroeg of laat uiteenlopen.
+                          if (t != null)
+                            Builder(
+                              builder: (knopContext) => TvLabelled(
+                                label: 'Meer',
+                                child: IconButton(
+                                  icon: const Icon(Icons.more_horiz_rounded, size: 26),
+                                  tooltip: 'Meer',
+                                  onPressed: () =>
+                                      _toonItemMenu(knopContext, _metStapelKeuze(_nummerMenu(knopContext, t))),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 // **Naast elkaar op een breed venster, gestapeld op de rest.**
                 //
@@ -33954,6 +34165,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                     filled: true,
                     fillColor: _panel,
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: _metMic(context, _c, _zetEnZoek, null),
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(11), borderSide: BorderSide(color: _line)),
                     enabledBorder: OutlineInputBorder(
