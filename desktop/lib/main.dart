@@ -28,6 +28,9 @@ import 'ai_lijst.dart';
 import 'ai_lijst_vraag.dart';
 import 'voorproef.dart';
 import 'ui/voorproef_knop.dart';
+import 'ui/opdracht_kaart.dart';
+import 'versie_zeef.dart';
+import 'versie_zoeker.dart';
 import 'ui/ai_lijst_scherm.dart';
 import 'ai_lijst_natrekken.dart';
 import 'radio.dart';
@@ -202,6 +205,8 @@ import 'kerstwacht.dart';
 import 'klinkt_als.dart';
 import 'ui/itemmenu.dart';
 import 'offline.dart';
+import 'opdracht.dart';
+import 'opdracht_werk.dart';
 import 'online.dart';
 import 'organize.dart';
 import 'plaat_indeling.dart' show plaatOpzoekerVoor;
@@ -21300,7 +21305,7 @@ class _RadioUitEenZinKaartState extends State<_RadioUitEenZinKaart> {
                   Text('Zeg wat je wil horen',
                       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                   SizedBox(height: kRuimte2),
-                  Text('“maak me een radio met 300 liedjes van de jaren 90, eurodance”',
+                  Text('“download Alane van Wes, de Todd Terry mix” of “een radio met eurodance uit de jaren 90”',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: _muted)),
@@ -21328,6 +21333,83 @@ Future<RadioOpdracht> _vraagRadioplan(BuildContext context, String zin) async {
   final cfg = context.read<AppSettings>();
   return AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace)
       .maakRadioplan(zin);
+}
+
+/// Van een zin naar een opdracht (opdracht.dart): het goedkope model, op de pc — ook voor een gekoppeld toestel.
+Future<Opdracht> _vraagOpdracht(BuildContext context, String zin) async {
+  final client = context.read<LibraryStore>().remote;
+  if (client != null) {
+    try {
+      return leesOpdracht((await client.ask('/api/radio', {'op': 'opdracht', 'zin': zin}))['opdracht']);
+    } on RemoteException catch (e) {
+      // Een pc van vóór 3.9.811 kent deze vraag niet.
+      if ('$e'.contains('Onbekende radio-opdracht')) {
+        throw const AiFout('Werk eerst de app op je pc bij: die begrijpt opdrachten nog niet.');
+      }
+      rethrow;
+    }
+  }
+  final cfg = context.read<AppSettings>();
+  return leesOpdracht(
+      await AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace).vraagOpdracht(zin));
+}
+
+/// Wat [OpdrachtWerk] van de app nodig heeft. Alles wordt hier vastgepakt: het werk loopt door als het venster dicht
+/// is.
+OpdrachtDiensten _opdrachtDiensten(BuildContext context) {
+  final dm = context.read<DownloadManager>();
+  final soulseek = context.read<SoulseekService>();
+  final lib = context.read<LibraryStore>();
+  final catalogus = CatalogService();
+  final zoeker =
+      VersieZoeker(deezer: catalogus.zoekVersies, itunes: (q) => _itunes.zoek(q, aantal: 100));
+  void moetKunnen() {
+    if (!soulseek.available) throw 'Stel je Soulseek-login in (Instellingen).';
+  }
+
+  return OpdrachtDiensten(
+    vind: zoeker.vind,
+    zoekAlbums: catalogus.searchAlbums,
+    albumNummers: catalogus.albumTracks,
+    heb: (artiest, titel, seconden) {
+      final t = lib.ownedTrack(artiest, titel);
+      if (t == null) return false;
+      // Dezelfde naam, maar duidelijk een andere lengte: een andere opname.
+      final s = t.duration?.inSeconds ?? 0;
+      return s <= 0 || seconden <= 0 || (s - seconden).abs() <= kVersieMarge;
+    },
+    zoekBron: (v, alle) async {
+      moetKunnen();
+      // De gewone zoals overal in de app (en op een toestel vroeg klaar op de pc); een mix met zijn eigen zeef.
+      if (v.gewoon) {
+        return soulseek.zoekVroeg(soulseekQuery(v.artiest, v.titel, album: v.album),
+            seconden: v.seconden,
+            zeefOp: (titel: v.titel, artiest: v.artiest, album: v.album),
+            zeef: (l) => zeefVersie(l, v, alle));
+      }
+      var gevonden = const <SoulseekFile>[];
+      for (final vraag in zoekvragenVanVersie(v)) {
+        final l = await soulseek.zoekVroeg(vraag, seconden: v.seconden, zeef: (l) => zeefVersie(l, v, alle));
+        if (l.any(DownloadManager.isLossless)) return l;
+        if (gevonden.isEmpty) gevonden = l;
+      }
+      return gevonden;
+    },
+    zoekAlbumBron: (t, gezag, titels) async {
+      moetKunnen();
+      return soulseek.zoekVroeg(soulseekQuery(gezag.artist, t.title, album: gezag.album),
+          seconden: t.durationSec,
+          zeefOp: (titel: t.title, artiest: gezag.artist, album: gezag.album),
+          zeef: (l) => zeefKandidaten(l,
+              titel: t.title, seconden: t.durationSec, artiest: gezag.artist, album: gezag.album, albumTitels: titels));
+    },
+    lossless: DownloadManager.isLossless,
+    haal: dm.zoekEnHaal,
+    stop: (sleutel) {
+      final job = dm.jobByKey(sleutel);
+      if (job != null && job.busy) dm.cancelJob(job);
+    },
+  );
 }
 
 /// Van zaadartiesten naar echte nummers.
@@ -21420,6 +21502,117 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
   bool _bezig = false;
   String? _fout;
   RadioOpdracht? _begrepen;
+
+  /// Wat er met je opdracht gebeurt (opdracht_werk.dart), en wat het anders moet worden als het er geen was.
+  OpdrachtWerk? _werk;
+  Opdracht? _anders;
+
+  @override
+  void dispose() {
+    // Het werk zelf loopt door: de downloads staan in Mijn downloads.
+    _werk?.dispose();
+    super.dispose();
+  }
+
+  /// "download voor mij alane van wes": begrijpen, en meteen beginnen met wat zeker is.
+  Future<void> _doeOpdracht() async {
+    final zin = widget.ctl.text.trim();
+    if (zin.isEmpty) {
+      setState(() => _fout = 'Typ eerst wat je wil.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _bezig = true;
+      _fout = null;
+      _anders = null;
+    });
+    try {
+      final o = await _vraagOpdracht(context, zin);
+      if (!mounted) return;
+      final vorig = _werk;
+      setState(() {
+        _bezig = false;
+        _anders = o.actie == OpdrachtActie.download ? null : o;
+        _werk = o.actie == OpdrachtActie.download ? OpdrachtWerk(_opdrachtDiensten(context), o) : null;
+      });
+      vorig?.dispose();
+      unawaited(_werk?.begin());
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fout = e is AiFout ? e.uitleg : '$e';
+        _bezig = false;
+      });
+    }
+  }
+
+  /// Wat er staat als het geen download was.
+  List<Widget> _geenDownload(Opdracht o) {
+    final (tekst, knop, op) = switch (o.actie) {
+      OpdrachtActie.radio => ('Dit klinkt als een radio.', 'Maak er een radio van', () {
+          setState(() {
+            _gekozen = ZinSoort.radio;
+            _anders = null;
+          });
+          unawaited(_denk());
+        }),
+      OpdrachtActie.afspeellijst => ('Dit klinkt als een nieuwe lijst.', 'Maak de lijst', _maakLijst),
+      OpdrachtActie.verboden => (
+          'Wissen en instellingen veranderen kan niet met een zin, alleen met de knoppen.',
+          null,
+          null
+        ),
+      OpdrachtActie.spelen || OpdrachtActie.lijst || OpdrachtActie.zone => (
+          'Dat kan nog niet met een zin. Downloaden wel.',
+          null,
+          null
+        ),
+      _ => (
+          'Hier haal ik geen opdracht uit. Noem een titel, en als je wil de artiest en de mix: “download Alane van Wes, de '
+              'Todd Terry mix”.',
+          null,
+          null
+        ),
+    };
+    return [
+      const SizedBox(height: kRuimte16),
+      Text(tekst, style: TextStyle(fontSize: 13.5, color: kTekst, height: 1.4)),
+      if (knop != null) ...[
+        const SizedBox(height: kRuimte8),
+        Align(alignment: Alignment.centerLeft, child: FilledButton.tonal(onPressed: op, child: Text(knop))),
+      ],
+    ];
+  }
+
+  Widget _opdrachtKaart(OpdrachtWerk werk) {
+    final dm = context.read<DownloadManager>();
+    final lib = context.read<LibraryStore>();
+    final nav = Navigator.of(context);
+    return OpdrachtKaart(
+      werk: werk,
+      // Ook de bibliotheek: "Speel" komt erbij zodra het nummer er staat, en dat is iets na de download.
+      jobs: Listenable.merge([dm, lib]),
+      jobVan: (sleutel) {
+        final j = dm.jobByKey(sleutel);
+        return j == null ? null : (status: j.status, voortgang: j.progress, detail: j.detail);
+      },
+      proef: (sleutel, artiest, titel, seconden, album, fragment) =>
+          oortje(sleutel, artiest: artiest, titel: titel, seconden: seconden, album: album, fragment: fragment),
+      speel: (artiest, titel) {
+        final t = lib.ownedTrack(artiest, titel);
+        return t == null ? null : () => context.read<PlayerStore>().playQueue([t], 0);
+      },
+      openArtiest: (naam) {
+        nav.pop();
+        unawaited(openArtist(nav.context, naam));
+      },
+      openAlbum: (h) {
+        nav.pop();
+        openPagina(nav.context, (_) => AlbumBrowsePage(h.artist, h.album));
+      },
+    );
+  }
 
   Future<void> _denk() async {
     setState(() {
@@ -21595,9 +21788,9 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     Navigator.pop(context);
   }
 
-  /// Radio of Afspeellijst (Saber, 23-11-2026): wat je koos, of anders wat de zin vraagt ([zinVraagtLijst]).
-  bool? _lijstGekozen;
-  bool get _lijst => _lijstGekozen ?? zinVraagtLijst(widget.ctl.text);
+  /// Radio, Afspeellijst (Saber, 23-11-2026) of Opdracht (16-12-2026): wat je koos, of anders wat de zin vraagt.
+  ZinSoort? _gekozen;
+  ZinSoort get _soort => _gekozen ?? zinSoort(widget.ctl.text);
 
   /// Een AI-lijst: het blad dicht en het scherm van de lijst open, met deze zin.
   void _maakLijst() {
@@ -21614,16 +21807,24 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
   @override
   Widget build(BuildContext context) {
     final o = _begrepen;
-    final lijst = _lijst;
+    final soort = _soort;
+    final lijst = soort == ZinSoort.lijst;
+    final opdracht = soort == ZinSoort.opdracht;
+    final werk = _werk;
+    final anders = _anders;
+    void neem(ZinSoort s) => setState(() => _gekozen = s);
     return SafeArea(
       top: false,
-      child: Padding(
+      // Een opdracht toont wat hij doet, met de andere versies eronder: dat kan langer zijn dan het scherm.
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .92),
+        child: SingleChildScrollView(
         padding: const EdgeInsets.all(kRuimte24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(lijst ? 'NIEUWE LIJST' : 'NIEUWE RADIO',
+            Text(opdracht ? 'OPDRACHT' : (lijst ? 'NIEUWE LIJST' : 'NIEUWE RADIO'),
                 style: TextStyle(
                     fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: .6, color: kAccent2)),
             const SizedBox(height: kRuimte8),
@@ -21631,20 +21832,18 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
                 style: TextStyle(fontSize: 25, fontWeight: FontWeight.w700, letterSpacing: -.4)),
             const SizedBox(height: kRuimte6),
             Text(
-                lijst
+                opdracht
+                    ? 'Een nummer, een bepaalde mix, een plaat, of meer tegelijk. Wat duidelijk is, begint meteen.'
+                    : lijst
                     ? 'Gewoon een zin. Je ziet eerst de lijst — er wordt niets gedownload tot je hem afspeelt.'
                     : 'Gewoon een zin. De rest zoekt hij zelf uit.',
                 style: TextStyle(fontSize: 13.5, color: _muted)),
             const SizedBox(height: kRuimte12),
             Wrap(spacing: 8, children: [
               ChoiceChip(
-                  label: const Text('Radio'),
-                  selected: !lijst,
-                  onSelected: (_) => setState(() => _lijstGekozen = false)),
-              ChoiceChip(
-                  label: const Text('Afspeellijst'),
-                  selected: lijst,
-                  onSelected: (_) => setState(() => _lijstGekozen = true)),
+                  label: const Text('Radio'), selected: soort == ZinSoort.radio, onSelected: (_) => neem(ZinSoort.radio)),
+              ChoiceChip(label: const Text('Afspeellijst'), selected: lijst, onSelected: (_) => neem(ZinSoort.lijst)),
+              ChoiceChip(label: const Text('Opdracht'), selected: opdracht, onSelected: (_) => neem(ZinSoort.opdracht)),
             ]),
             const SizedBox(height: kRuimte12),
             TextField(
@@ -21654,9 +21853,11 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               maxLines: 3,
               minLines: 2,
               textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _bezig ? null : _denk(),
+              onSubmitted: (_) => _bezig ? null : (opdracht ? _doeOpdracht() : (lijst ? _maakLijst() : _denk())),
               decoration: InputDecoration(
-                hintText: 'maak me een radio met 300 liedjes van de jaren 90, genre eurodance',
+                hintText: opdracht
+                    ? 'download Alane van Wes, de Todd Terry mix'
+                    : 'maak me een radio met 300 liedjes van de jaren 90, genre eurodance',
                 filled: true,
                 fillColor: kVerzonken,
                 border: OutlineInputBorder(borderSide: BorderSide.none),
@@ -21666,12 +21867,20 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
               const SizedBox(height: kRuimte12),
               Text(_fout!, style: TextStyle(fontSize: 12.5, color: leesbaar(const Color(0xFFE8913A)))),
             ],
-            if (o != null && !lijst) ...[
+            if (o != null && soort == ZinSoort.radio) ...[
               const SizedBox(height: kRuimte16),
               _begrip(o),
             ],
+            if (opdracht && anders != null) ..._geenDownload(anders),
             const SizedBox(height: kRuimte16),
-            if (lijst)
+            if (opdracht)
+              FilledButton(
+                  onPressed: _bezig ? null : _doeOpdracht,
+                  child: _bezig
+                      ? const SizedBox(
+                          width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Doe het'))
+            else if (lijst)
               FilledButton(onPressed: _bezig ? null : _maakLijst, child: const Text('Maak de lijst'))
             else
             FilledButton(
@@ -21681,7 +21890,12 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
                       width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : Text(o == null ? 'Begrijp mijn zin' : 'Radio starten'),
             ),
+            if (opdracht && werk != null) ...[
+              const SizedBox(height: kRuimte16),
+              _opdrachtKaart(werk),
+            ],
           ],
+        ),
         ),
       ),
     );

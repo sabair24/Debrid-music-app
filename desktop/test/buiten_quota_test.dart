@@ -194,6 +194,21 @@ void main() {
       expect(server.quota.inLaatsteUur(tls, kQuotumRadioplan), kQuotumRadioplan.perUur, reason: 'thuis boekt niets');
     });
 
+    test('een zin als opdracht: een eigen, ruimer quotum, en zonder AI-sleutel een uitleg', () async {
+      Future<({int status, String lijf})> vraag(dynamic weg) async {
+        final a = await _vraag(weg, '/api/radio', sleutel: tls, methode: 'POST', json: {'op': 'opdracht', 'zin': 'download alane van wes'});
+        return (status: a.status, lijf: a.lijf);
+      }
+
+      final eerst = await vraag(buiten);
+      expect(eerst.status, isNot(429));
+      expect(eerst.lijf, isNot(contains('Onbekende radio-opdracht')));
+      expect(server.quota.inLaatsteUur(tls, kQuotumOpdracht), 1);
+      server.quota.boek(tls, kQuotumOpdracht, kQuotumOpdracht.perUur - 1);
+      expect((await vraag(buiten)).status, 429);
+      expect((await vraag(thuis)).status, isNot(429));
+    });
+
     test('een nummer laten halen telt als download, alleen van buiten', () async {
       final h1 = await _vraag(buiten, '/api/radio', sleutel: tls, methode: 'POST', json: {'op': 'haal', 'artiest': 'Portishead', 'titel': 'Roads'});
       expect(h1.status, 200);

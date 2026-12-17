@@ -1260,6 +1260,15 @@ String landenRegel(String naam, {required Duration keuren, required Duration opb
 /// Hoe een [DownloadManager.zoekEnHaal] afliep, zodat het scherm (als het er nog is) het juiste zegt.
 enum ZoekUitkomst { gestart, geenBron, loopt, geannuleerd }
 
+/// Gooi dit uit `zoek` van [DownloadManager.zoekEnHaal] als je weet waaróm er niets te halen valt ("alleen als mp3
+/// gevonden"): dat staat dan bij de download, in plaats van "geen Soulseek-bron gevonden".
+class GeenBronOmdat implements Exception {
+  const GeenBronOmdat(this.reden);
+  final String reden;
+  @override
+  String toString() => reden;
+}
+
 /// Eén voorstel om een kopie uit `_dubbel` terug te zetten. Zie [DownloadManager.zoekTerugzettingen].
 class Terugzetting {
   /// De kopie in `_dubbel` die terug zou moeten.
@@ -2050,8 +2059,12 @@ class DownloadManager extends ChangeNotifier {
     jobs.insert(0, job);
     notifyListeners();
     List<SoulseekFile> kandidaten;
+    var waarom = 'geen Soulseek-bron gevonden';
     try {
       kandidaten = await zoek();
+    } on GeenBronOmdat catch (e) {
+      kandidaten = const [];
+      waarom = e.reden;
     } catch (_) {
       kandidaten = const [];
     }
@@ -2061,11 +2074,11 @@ class DownloadManager extends ChangeNotifier {
     if (kandidaten.isEmpty) {
       job
         ..status = 'failed'
-        ..detail = 'geen Soulseek-bron gevonden'
+        ..detail = waarom
         ..canCancel = false;
       jobs.insert(0, job);
       notifyListeners();
-      _log.line('"$naam": geen Soulseek-bron gevonden');
+      _log.line('"$naam": $waarom');
       return ZoekUitkomst.geenBron;
     }
     notifyListeners();

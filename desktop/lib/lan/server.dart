@@ -3960,6 +3960,22 @@ class LanServer {
         } catch (e) {
           return _unavailable(req, '$e');
         }
+      case 'opdracht':
+        // Een zin als opdracht (opdracht.dart): het model hier, want de sleutel staat hier; het lezen en doen op het
+        // toestel.
+        final config = settings;
+        if (config == null) return _unavailable(req, 'Deze pc kan geen opdracht begrijpen.');
+        final teVeelOpdracht = _quotum(req, kQuotumOpdracht);
+        if (teVeelOpdracht != null) return _teVeel(req, teVeelOpdracht);
+        try {
+          final uit = await AiService(() => config.anthropicKey, werkruimteVan: () => config.anthropicWorkspace)
+              .vraagOpdracht((body['zin'] ?? '') as String);
+          return await _json(req.response, {'opdracht': uit});
+        } on AiFout catch (e) {
+          return _unavailable(req, e.uitleg);
+        } catch (e) {
+          return _unavailable(req, '$e');
+        }
     }
     return _unavailable(req, 'Onbekende radio-opdracht.');
   }

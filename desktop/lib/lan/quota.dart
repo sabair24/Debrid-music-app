@@ -31,6 +31,9 @@ class Quotumsoort {
 
 const kQuotumDownloads = Quotumsoort('downloads', perUur: 250, perDag: 1000, wat: 'downloads starten');
 const kQuotumRadioplan = Quotumsoort('radioplan', perUur: 20, perDag: 60, wat: 'een radio uit een zin laten maken');
+/// Een zin als opdracht ("download alane van wes"): het goedkope model, zo'n honderdste van een cent per keer. Ruimer
+/// dan een radioplan, want je stuurt er makkelijk een paar achter elkaar.
+const kQuotumOpdracht = Quotumsoort('opdracht', perUur: 120, perDag: 600, wat: 'een opdracht laten begrijpen');
 const kQuotumPrullenbak =
     Quotumsoort('prullenbak', perUur: 150, perDag: 500, wat: 'nummers naar de prullenbak op je pc sturen');
 /// Een zone bedienen van buiten (zones, 21-10-2026). Ruim: een volumeschuif stuurt er vier per seconde.
