@@ -5,6 +5,7 @@ library;
 
 import 'dart:io';
 
+import 'package:debridmusic/main.dart' show focusZonderDoel;
 import 'package:debridmusic/tv.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,12 +37,12 @@ class _Proef {
   /// Zoals `_tvSprong` in main.dart: eerst in de pagina, dan verder schuiven, dan pas de spelerbalk.
   void omlaag({bool verder = true}) {
     final hier = FocusManager.instance.primaryFocus!;
-    if (tvPijlStap(hier, TraversalDirection.down)) return;
+    if (!focusZonderDoel(hier) && tvPijlStap(hier, TraversalDirection.down)) return;
     if (verder && inhoud.hasFocus && tvSchuifVerder(hier, TraversalDirection.down)) return;
     speler.requestFocus();
   }
 
-  Widget bouw({int rijen = 30, double boven = 0, bool schuift = true}) => MaterialApp(
+  Widget bouw({int rijen = 30, double boven = 0, double onder = 0, bool schuift = true}) => MaterialApp(
         // Zoals in de app: het eigen focusverzoek, dat de lijst in 220 ms laat meeschuiven in plaats van in
         // één beeld. Dan moet een wachtende stap een paar beelden op zijn rij wachten.
         builder: (_, kind) => FocusTraversalGroup(
@@ -56,8 +57,10 @@ class _Proef {
                 node: inhoud,
                 child: ListView.builder(
                   controller: pagina,
-                  itemCount: rijen + 1,
-                  itemBuilder: (_, r) => r == 0 ? SizedBox(height: boven) : _rij(r - 1, schuift: schuift),
+                  itemCount: rijen + 2,
+                  itemBuilder: (_, r) => r == 0 || r > rijen
+                      ? SizedBox(height: r == 0 ? boven : onder)
+                      : _rij(r - 1, schuift: schuift),
                 ),
               ),
             ),
@@ -145,6 +148,34 @@ void main() {
     await t.pumpAndSettle();
     expect(p.speler.hasFocus, isTrue);
   });
+
+  // Onder de laatste plaat van een artiest staat nog tekst ("Vinyl & LP"), zonder iets om op te staan. Omlaag deed daar
+  // niets meer, en met snel doordrukken kwam de spelerbalk nooit: elke pijl gaf het wachten een nieuwe seconde.
+  for (final tussen in [60, 150, 400]) {
+    testWidgets('onder de laatste rij nog tekst: omlaag schuift erdoor en komt in de spelerbalk (elke $tussen ms)',
+        (t) async {
+      final p = _Proef();
+      await t.pumpWidget(p.bouw(rijen: 4, onder: 500));
+      _knoop(t, 'r0-0').requestFocus();
+      await t.pumpAndSettle();
+      for (var i = 0; i < 3; i++) {
+        p.omlaag();
+        await t.pumpAndSettle();
+      }
+      expect(_rijMetFocus(p), 3);
+      var keer = 0;
+      while (!p.speler.hasFocus && keer < 40) {
+        p.omlaag();
+        keer++;
+        for (var ms = 0; ms < tussen; ms += 16) {
+          await t.pump(const Duration(milliseconds: 16));
+        }
+      }
+      expect(p.speler.hasFocus, isTrue, reason: 'na $keer keer nog niet in de spelerbalk');
+      expect(p.pagina.offset, closeTo(p.pagina.position.maxScrollExtent, 161), reason: 'de tekst is langsgekomen');
+      expect(keer, lessThan(30));
+    });
+  }
 
   testWidgets('omhoog vlak onder de kop schuift niet: dan gaat de pijl naar de bovenbalk', (t) async {
     final p = _Proef();

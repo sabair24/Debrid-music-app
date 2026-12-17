@@ -26,7 +26,7 @@ void main() {
           reason: licht ? 'donkere klok op gebroken wit' : 'witte klok op donker');
     }
     Thema.licht = false;
-    expect(File('lib/main.dart').readAsStringSync(), contains('appBarTheme: AppBarTheme(systemOverlayStyle: systeemBalken()),'));
+    expect(File('lib/main.dart').readAsStringSync(), contains('appBarTheme: AppBarTheme(\n          systemOverlayStyle: systeemBalken(),'));
   });
 
   late Directory map;

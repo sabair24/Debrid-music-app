@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import 'tv.dart';
 
@@ -99,9 +100,31 @@ class InspraakPoort {
 /// microfoon. Waar dit onwaar blijft, staat er nergens een microfoon.
 final ValueNotifier<bool> inspraakKan = ValueNotifier(false);
 
-Future<void> zoekInspraakUit([InspraakPoort poort = const InspraakPoort()]) async {
-  if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
-  inspraakKan.value = await poort.kan();
+/// Vraagt het, en bij nee opnieuw telkens als de app in beeld komt, tot het ja is.
+///
+/// **Waarom opnieuw (Saber, 17-12-2026: "ik zie niets, geen microfoon op shield").** Alleen MainActivity kan antwoorden.
+/// Na een update of een herstart draait de app op de Shield zonder scherm (Ontvanger.kt), en een gsm begint zo via
+/// Android Auto. De enige vraag kwam dan te vroeg, het antwoord was nee, en dat bleef zo tot de app herstartte.
+/// [toestel] alleen voor een toets.
+Future<void> zoekInspraakUit([InspraakPoort poort = const InspraakPoort(), bool? toestel]) async {
+  if (!(toestel ?? (Platform.isAndroid || Platform.isIOS || Platform.isMacOS))) return;
+  // Vóór de vraag: komt het scherm er terwijl het antwoord onderweg is, dan telt dat mee.
+  _kanOpnieuw ??= AppLifecycleListener(onResume: () => unawaited(zoekInspraakUit(poort, toestel)));
+  final kan = await poort.kan();
+  if (!kan) return;
+  inspraakKan.value = true;
+  _kanOpnieuw?.dispose();
+  _kanOpnieuw = null;
+}
+
+AppLifecycleListener? _kanOpnieuw;
+
+/// Voor een toets: alsof de app net begint.
+@visibleForTesting
+void vergeetInspraak() {
+  _kanOpnieuw?.dispose();
+  _kanOpnieuw = null;
+  inspraakKan.value = false;
 }
 
 /// "Inspreken" op het icoon van de app (Saber, 16-12-2026: ook "buiten de app"): [open] zodra je dat koos, ook als de

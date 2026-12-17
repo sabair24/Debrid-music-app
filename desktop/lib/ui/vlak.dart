@@ -704,7 +704,7 @@ class _GlasKnopState extends State<GlasKnop> {
     final onPressed = w.onPressed;
     final icoon = w.icoon, label = w.label, tooltip = w.tooltip, teken = w.teken, autofocus = w.autofocus;
     final tvSelectie = isTv && _focus && onPressed != null;
-    final kleur = tvSelectie ? kAccent : w.kleur;
+    final kleur = tvSelectie ? kPaarsOpGlas : w.kleur;
     // Op een tv is de ruit plat glas zonder donkere onderlaag; in het lichte thema zijn witte letters
     // daarop onleesbaar ("Afspelen" en "Radio" in de glasproef op de Shield, 18-10-2026). Daar paars,
     // zoals op de pc en de gsm (19-10-2026, "volledig zoals het is op pc en gsm"; het was zwart). De
@@ -725,7 +725,7 @@ class _GlasKnopState extends State<GlasKnop> {
               tooltip: tooltip,
               autofocus: autofocus,
               style: IconButton.styleFrom(
-                foregroundColor: tvSelectie ? kAccent : letters,
+                foregroundColor: tvSelectie ? kPaarsOpGlas : letters,
                 minimumSize: const Size(44, 44),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),

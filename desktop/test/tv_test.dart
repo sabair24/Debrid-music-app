@@ -116,9 +116,9 @@ void main() {
       expect(dozen.last.border?.top.color, Colors.transparent,
           reason: 'transparant, niet afwezig — een rand die verschijnt zou alles verschuiven');
       final start = tester.widget<RichText>(find.descendant(of: find.text('Start'), matching: find.byType(RichText)));
-      expect(start.text.style?.color, kAccent, reason: 'paarse letters');
+      expect(start.text.style?.color, kPaarsOpGlas, reason: 'paarse letters');
       final albums = tester.widget<RichText>(find.descendant(of: find.text('Albums'), matching: find.byType(RichText)));
-      expect(albums.text.style?.color, isNot(kAccent));
+      expect(albums.text.style?.color, isNot(kPaarsOpGlas));
     });
 
     testWidgets('the ring never changes the size of what it wraps', (tester) async {

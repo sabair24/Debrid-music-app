@@ -604,7 +604,7 @@ void main() {
     expect(m, contains('      s.verzamelvoorstellen = verzamelvoorstellen;'));
     expect(m, contains("      return r == null ? null : (body) => r.ask('/api/verzamelvoorstel', body);"));
     expect(m, contains('        ChangeNotifierProvider<Verzamelvoorstellen>.value(value: verzamelvoorstellen),'));
-    expect(m, contains('        const SliverToBoxAdapter(child: _AiVoorstelKaarten()),'));
+    expect(m, contains('        SliverToBoxAdapter(child: _AiVoorstelKaarten(alleenNieuws: isTv)),'));
     expect(m, contains('    for (final t in lib.mixTracks)\n      if (lib.gedeeldId(t.path) case final id?)'),
         reason: 'alleen je gewone bibliotheek: wat al in een verzameling staat, staat er niet in');
     final a = _bron('lib/ai.dart');

@@ -95,6 +95,11 @@ Color get kUitgezet => Thema.licht ? const Color(0xFFA39B8E) : const Color(0xFF5
 /// Het merkpaars. Knoppen die iets dóén, de actieve navigatiepil, de focusring.
 Color get kAccent => Thema.licht ? const Color(0xFF5B3CE0) : const Color(0xFF7C5CFF);
 
+/// Het paars van letters op GLAS: de knop, het keuzevakje of het tabblad waar de afstandsbediening op staat. Zo staat het
+/// gekozen tabblad er al sinds 18-10-2026 ([MenuTint.paars]). Het merkpaars zelf haalt op opgelicht glas geen 2:1: van de
+/// zetel las je "Doe het" of "Nieuwe" net niet op het moment dat je erop stond (nagetekend op 17-12-2026).
+Color get kPaarsOpGlas => Thema.licht ? const Color(0xFF5B3CE0) : const Color(0xFFB3A2FF);
+
 /// De tweede accentkleur, voor wat leeft: radiostatus, "nu bezig".
 Color get kAccent2 => Thema.licht ? const Color(0xFF00796F) : const Color(0xFF00D4C8);
 

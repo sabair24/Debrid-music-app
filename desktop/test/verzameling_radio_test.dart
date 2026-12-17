@@ -542,6 +542,6 @@ void main() {
         reason: 'ook als er niets weg moet');
     expect(m, contains('  final verhuisd = await verhuisGehouden(plan.blijft);'));
     expect(m, contains("    unawaited(startRadio(context, zaad.artist, zaad: zaad, verzameling: _naam));"));
-    expect(m, contains("                  key: const ValueKey('verzameling-radio'),"));
+    expect(m, contains("              key: const ValueKey('verzameling-radio'),\n              onPressed: nummers.isEmpty ? null : () => _radio(nummers),"));
   });
 }

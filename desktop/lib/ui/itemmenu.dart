@@ -311,6 +311,8 @@ class ItemMenuBlad extends StatelessWidget {
             BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * (isTv ? .86 : .78)),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          // Over de volle breedte: zonder stond de kop in het midden en de regels eronder links.
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),

@@ -12,7 +12,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -479,8 +478,8 @@ class _PressableState extends State<Pressable> {
   Widget _paarsBijSelectie(Widget kind) {
     if (!isTv || !_focused || !widget.ringOnFocus) return kind;
     return DefaultTextStyle.merge(
-      style: TextStyle(color: kAccent),
-      child: IconTheme.merge(data: IconThemeData(color: kAccent), child: kind),
+      style: TextStyle(color: kPaarsOpGlas),
+      child: IconTheme.merge(data: IconThemeData(color: kPaarsOpGlas), child: kind),
     );
   }
 
@@ -530,149 +529,21 @@ class _PressableState extends State<Pressable> {
   }
 }
 
-/// An icon that says what it does, once the highlight is on it.
+/// Het woord bij een knop op een tv: [label] komt in beeld zodra de afstandsbediening op [child] staat.
 ///
-/// Icon buttons carry their meaning in a tooltip, and a tooltip appears on mouse hover or on a
-/// long press. A remote produces neither — so a row of four near-identical glyphs carries no
-/// meaning at all from three metres, and the only thing on screen is a ring around a picture.
+/// Alleen een merkje; het kind blijft precies zoals het is, dus de iconen van een rij staan altijd op één lijn. Het
+/// woord zelf tekent de laag over de hele app: zie [TvOnderschriftLaag] in `ui/tv_onderschrift.dart`, met waarom.
 ///
-/// Not solvable by configuring [Tooltip]: it has no focus trigger. So the label is drawn here,
-/// under the icon, while the icon holds the focus. Off a television this is the child untouched,
-/// tooltip and all.
-class TvLabelled extends StatefulWidget {
+/// Nodig voor een korter woord dan de tip van een [IconButton], of voor iets dat geen [IconButton] is. Een
+/// [IconButton] met een tip heeft dit niet nodig.
+class TvLabelled extends StatelessWidget {
   const TvLabelled({super.key, required this.label, required this.child});
 
   final String label;
   final Widget child;
 
   @override
-  State<TvLabelled> createState() => _TvLabelledState();
-}
-
-class _TvLabelledState extends State<TvLabelled> {
-  bool _focused = false;
-
-  /// De hoogte van het onderschrift, in geschaalde punten: zie de opmerking bij het onderschrift hieronder.
-  static double _hoogte(BuildContext context) => (MediaQuery.textScalerOf(context).scale(16) * 1.1).ceilToDouble() + 2;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isTv) return widget.child;
-    final hoogte = _hoogte(context);
-    // In een rij op één lijn ([TvEenLijn]) de helft van de plaats boven de knop en de helft eronder: dan staat het
-    // icoon in het midden van zijn vak, en dus op de lijn van de knoppen zonder onderschrift ernaast. Het onderschrift
-    // hangt een half onderschrift onder het vak uit; die ruimte houdt de rij vrij.
-    final lijn = context.dependOnInheritedWidgetOfExactType<_OpEenLijn>();
-    if (lijn != null) {
-      return Focus(
-        canRequestFocus: false,
-        skipTraversal: true,
-        onFocusChange: (v) => v == _focused ? null : setState(() => _focused = v),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: lijn.uitsteek ?? hoogte / 2),
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.topCenter,
-            children: [
-              widget.child,
-              if (_focused) Positioned(bottom: -hoogte, child: _onderschrift(hoogte)),
-            ],
-          ),
-        ),
-      );
-    }
-    return Focus(
-      // Watching, not taking: the button inside is what holds the highlight. A Focus that could
-      // take it itself would add a second stop in front of every icon.
-      canRequestFocus: false,
-      skipTraversal: true,
-      onFocusChange: (v) => v == _focused ? null : setState(() => _focused = v),
-      // **Het onderschrift telt niet mee voor de breedte.** Het stond als gewone regel in de kolom, en
-      // dan werd de kolom zo breed als "10 seconden terug": op de Shield schoof bij elke stap door de
-      // spelerbalk de hele rij knoppen opzij — de afspeelknop sprong 190 punten naar rechts
-      // (16-10-2026). Nu ligt het ONDER de knop, gecentreerd, en mag het breder zijn dan de knop.
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.topCenter,
-        children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              widget.child,
-              // De hoogte blijft gereserveerd, zichtbaar of niet: anders verspringt de rij in hoogte.
-              SizedBox(height: hoogte),
-            ],
-          ),
-          // 16, not the 11 it started at: this label exists BECAUSE a tooltip cannot be read from a
-          // couch, and 11 points on a 960-wide canvas cannot be read from a couch either. It would
-          // have been the smallest text on the screen while being the only thing explaining what the
-          // icon above it does.
-          // En de hoogte in GESCHAALDE punten. Hier stond 20, en op de Shield staat de tekst op 1,35:
-          // 16 × 1,35 × 1,1 is bijna 24 punten tekst in een vak van 20. Een Text met ellipsis knipt
-          // dan af, precies onder de grondlijn -- "Wachtrij" werd "Wachtrii", en elk onderschrift met
-          // een g, j, p of y verloor zijn staart. Gezien op 11-09-2026.
-          if (_focused) Positioned(bottom: 0, child: _onderschrift(hoogte)),
-        ],
-      ),
-    );
-  }
-
-  Widget _onderschrift(double hoogte) => SizedBox(
-        height: hoogte,
-        child: Text(
-          widget.label,
-          maxLines: 1,
-          softWrap: false,
-          // Paars, zoals de letters van elke geselecteerde knop op een tv (16-10-2026).
-          style: TextStyle(fontSize: 16, height: 1.1, color: kAccent),
-        ),
-      );
-}
-
-/// Een rij knoppen waarin die met een onderschrift ([TvLabelled]) op dezelfde lijn staan als die zonder.
-///
-/// Saber, 14-12-2026, met een foto van de Shield: "Er zit een hoogte verschil in de iconen op de shield, moeten mooi
-/// op dezelfde hoogte verlaag de laatste 4 iconen zodat ze op gelijke hoogte zijn". [TvLabelled] houdt onder zijn knop
-/// plaats vrij voor het onderschrift, en een [Row] zet elk kind in het midden van zijn eigen hoogte. In Nu speelt
-/// stonden Wachtrij, Speaker, DSP en Meer daardoor een half onderschrift hoger dan vorige, afspelen en volgende: 13
-/// punten op de Shield.
-///
-/// Hierbinnen houdt een [TvLabelled] de helft van die plaats boven zijn knop en de helft eronder, zodat het icoon op de
-/// lijn staat. De rij zelf blijft even hoog, dus vorige, afspelen en volgende blijven waar ze stonden; de onderste
-/// helft van het onderschrift komt in de ruimte die dit eronder vrijhoudt. Buiten een tv is dit het kind zelf.
-///
-/// **[uitsteek], voor een rij zonder die ruimte** (de spelerbalk en het volume van een speaker, 16-12-2026). Zoveel
-/// punten mag het onderschrift over wat eronder staat hangen, en zoveel zakken de iconen. Het geheel blijft dan precies
-/// even hoog als de rij zonder [TvEenLijn], dus wat eronder staat verschuift niet. In de spelerbalk 6: onder de rij
-/// staat de tijdrij, en de bovenste 6 punten daarvan zijn leeg.
-class TvEenLijn extends StatelessWidget {
-  const TvEenLijn({super.key, required this.child, this.uitsteek});
-
-  final Widget child;
-  final double? uitsteek;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isTv) return child;
-    final hoogte = _TvLabelledState._hoogte(context);
-    // Nooit meer dan een half onderschrift: dan staan de iconen al in het midden. Staan de letters van de tv kleiner,
-    // dan is dat minder dan [uitsteek].
-    final u = uitsteek == null ? null : math.min(uitsteek!, hoogte / 2);
-    return Padding(
-      padding: EdgeInsets.only(bottom: u == null ? hoogte / 2 : hoogte - 2 * u),
-      child: _OpEenLijn(uitsteek: u, child: child),
-    );
-  }
-}
-
-/// Zegt een [TvLabelled] dat hij in een rij op één lijn staat ([TvEenLijn]).
-class _OpEenLijn extends InheritedWidget {
-  const _OpEenLijn({required super.child, this.uitsteek});
-
-  final double? uitsteek;
-
-  @override
-  bool updateShouldNotify(_OpEenLijn oldWidget) => uitsteek != oldWidget.uitsteek;
+  Widget build(BuildContext context) => child;
 }
 
 /// A [Pressable] on a television and nothing at all anywhere else.
@@ -853,16 +724,34 @@ const double kTvBovenaanTot = kTvBovenruimte * 1.5;
 /// In een liggende lijst komt het element waar de eerste staat als de lijst in rust is (de
 /// binnenmarge van de lijst); in een staande lijst [kTvBovenruimte] onder de bovenrand, zodat de kop
 /// van de rij erboven nog leesbaar is. Een lijst die niet verder kan, blijft staan.
+///
+/// **Een staande lijst die zelf niet schuift, telt niet mee** (17-12-2026). De platen van Favorieten zijn zo hoog als hun
+/// inhoud en schuiven met de pagina mee. De pagina bracht dan de BOVENKANT van die lijst op de vaste plek in plaats van de
+/// rij: vanaf de tweede rij stond de selectie onder de spelerbalk.
+///
+/// **In een [NestedScrollView] schuift er maar één.** De kop en de lijst eronder zijn daar samen één schuif: de lijst
+/// schuiven neemt de kop mee weg. Schoof de kop daarna nog naar zijn eigen plek, dan sprong de lijst terug naar het begin
+/// (de pagina van een verzameling, derde rij).
 void tvVastePlek(BuildContext context, {Duration duur = const Duration(milliseconds: 220)}) {
   RenderObject? doel = context.findRenderObject();
   var lijst = Scrollable.maybeOf(context);
+  // De overgeslagen lijst, om er het kijkvenster van de lijst erbuiten bij te vinden.
+  RenderObject? overgeslagen;
   while (lijst != null && doel != null && doel.attached) {
     final pos = lijst.position;
-    final viewport = RenderAbstractViewport.maybeOf(doel);
+    final buiten = Scrollable.maybeOf(lijst.context);
+    if (buiten != null && _schuiftNiet(pos)) {
+      overgeslagen = lijst.context.findRenderObject();
+      lijst = buiten;
+      continue;
+    }
+    final kopErboven = _kopErboven(lijst);
+    final viewport = RenderAbstractViewport.maybeOf(overgeslagen ?? doel);
+    overgeslagen = null;
     // De balk telt alleen voor de buitenste lijst, de pagina zelf. Een lijst ín de pagina (de albums
     // van "In mijn bibliotheek" op een tv) schuift tegelijk met de pagina, en waar die nu staat zegt
     // niets over waar hij zo meteen staat.
-    final pagina = Scrollable.maybeOf(lijst.context) == null;
+    final pagina = buiten == null;
     if (viewport != null && pos.hasContentDimensions) {
       final liggend = pos.axis == Axis.horizontal;
       final naar = vastePlekDoel(
@@ -876,11 +765,28 @@ void tvVastePlek(BuildContext context, {Duration duur = const Duration(milliseco
         max: pos.maxScrollExtent,
         bovenaanTot: liggend ? 0 : kTvBovenaanTot,
       );
-      if ((naar - pos.pixels).abs() > .5) pos.animateTo(naar, duration: duur, curve: Curves.easeOutCubic);
+      if (kopErboven != null && naar <= pos.minScrollExtent + .5) {
+        // Bovenaan de lijst: de kop bepaalt waar hij staat, en die zet de lijst zelf op zijn begin.
+      } else {
+        if ((naar - pos.pixels).abs() > .5) pos.animateTo(naar, duration: duur, curve: Curves.easeOutCubic);
+        if (kopErboven != null) return;
+      }
     }
     doel = lijst.context.findRenderObject();
-    lijst = Scrollable.maybeOf(lijst.context);
+    lijst = buiten;
   }
+}
+
+/// Een staande lijst zo hoog als zijn inhoud: er valt niets te schuiven.
+bool _schuiftNiet(ScrollPosition pos) =>
+    pos.axis == Axis.vertical && pos.hasContentDimensions && pos.maxScrollExtent <= pos.minScrollExtent;
+
+/// De schuif van de kop boven [lijst], als die twee samen in een [NestedScrollView] zitten.
+ScrollPosition? _kopErboven(ScrollableState lijst) {
+  if (lijst.position.axis != Axis.vertical) return null;
+  final samen = lijst.context.findAncestorStateOfType<NestedScrollViewState>();
+  if (samen == null || !samen.innerController.positions.contains(lijst.position)) return null;
+  return samen.outerController.hasClients ? samen.outerController.position : null;
 }
 
 /// Het focusverzoek van een pijlstap op een tv: de selectie verhuist, en de lijst schuift ZACHT mee.
@@ -952,6 +858,14 @@ ValueChanged<bool> tvVolgFocus(BuildContext context) => (heeft) {
         if (binnen) tvVastePlek(context);
       });
     };
+
+/// Op tv verzetten alleen ← en → een schuif; ↑ en ↓ gaan naar wat erboven of eronder staat (Saber, 24-10-2026:
+/// "geraak ik er niet meer uit om dat up en down ook de schuiver verzet … enkel links en rechts"). Flutter's
+/// [Slider] laat ↑/↓ zelf los in [NavigationMode.directional]; dat zetten we alleen rond de schuif, want
+/// app-breed maakt die stand ook uitgeschakelde knoppen kiesbaar.
+Widget schuifOpTv(BuildContext context, Widget schuif) => isTv
+    ? MediaQuery(data: MediaQuery.of(context).copyWith(navigationMode: NavigationMode.directional), child: schuif)
+    : schuif;
 
 /// Na hoe lang ingedrukt houden een pijl gaat spoelen in plaats van een nummer verder te gaan.
 const kSpoelNa = Duration(milliseconds: 350);
@@ -1090,13 +1004,113 @@ bool tvPijlStap(FocusNode hier, TraversalDirection richting) {
     n.skipTraversal = true;
   }
   try {
-    return hier.focusInDirection(richting);
+    if (!hier.focusInDirection(richting)) {
+      final knop = richting == TraversalDirection.right ? _eersteInDeRegel(hier) : null;
+      knop?.requestFocus();
+      return knop != null;
+    }
+    (_overgeslagenRij(hier, richting) ?? _ingangVanRaster(hier, richting))?.requestFocus();
+    return true;
   } finally {
     for (final n in weg) {
       n.skipTraversal = false;
     }
   }
 }
+
+/// De rijen die nu op het scherm staan (`TvRij`, ui/tv_rij.dart), voor [_overgeslagenRij].
+final Set<FocusNode> tvRijen = {};
+
+/// Iets in de rij die een stap omhoog of omlaag oversloeg, of null.
+///
+/// Flutter zoekt eerst recht onder je, hoe ver ook. In een verzameling sprong omlaag van het vakje "Artiesten" zo over de
+/// stijlen ("Alles", "Frans 15", links) naar de derde artiest, en omhoog kwam je er ook niet (17-12-2026). Een rij die
+/// helemaal tussen hier en de landing ligt, gaat voor; welke plek in die rij het wordt, zegt de rij zelf.
+FocusNode? _overgeslagenRij(FocusNode hier, TraversalDirection richting) {
+  if (richting != TraversalDirection.down && richting != TraversalDirection.up) return null;
+  final scope = hier.nearestScope;
+  final doel = scope?.focusedChild;
+  if (scope == null || doel == null || doel is FocusScopeNode || identical(doel, hier)) return null;
+  final omlaag = richting == TraversalDirection.down;
+  final boven = omlaag ? hier.rect.bottom : doel.rect.bottom;
+  final onder = omlaag ? doel.rect.top : hier.rect.top;
+  FocusNode? beste;
+  for (final r in tvRijen) {
+    if (r.context == null || !r.ancestors.contains(scope)) continue;
+    if (hier.ancestors.contains(r) || doel.ancestors.contains(r) || nietOpgemaakt(r)) continue;
+    final vak = r.rect;
+    if (vak.height <= 0 || vak.top < boven - 1 || vak.bottom > onder + 1) continue;
+    if (beste == null || (omlaag ? vak.top < beste.rect.top : vak.bottom > beste.rect.bottom)) {
+      if (r.traversalDescendants.any((n) => n is! FocusScopeNode && n.canRequestFocus)) beste = r;
+    }
+  }
+  return beste?.traversalDescendants.firstWhere((n) => n is! FocusScopeNode && n.canRequestFocus);
+}
+
+RenderSliverGrid? _rasterVan(FocusNode n) => n.context?.findAncestorRenderObjectOfType<RenderSliverGrid>();
+
+/// Waar je in een raster het laatst stond toen je eruit ging.
+final Expando<FocusNode> _laatsteInRaster = Expando();
+
+/// Waar een stap omlaag een raster tegels binnenkomt, als dat ergens anders is dan waar Flutter landt: waar je er het
+/// laatst stond, en de eerste keer op de eerste tegel. Dezelfde regel als voor een liggende rij (`TvRij`).
+///
+/// Van "Nieuwe verzameling", in het midden, kwam je op de DERDE verzameling, en zo stond het bij elk raster onder een
+/// knop (17-12-2026, zelfde klacht van Saber als bij Albums). Binnen een raster, en van het ene raster naar het volgende,
+/// blijf je in je kolom.
+FocusNode? _ingangVanRaster(FocusNode hier, TraversalDirection richting) {
+  if (richting != TraversalDirection.down && richting != TraversalDirection.up) return null;
+  final scope = hier.nearestScope;
+  final doel = scope?.focusedChild;
+  if (scope == null || doel == null || doel is FocusScopeNode || identical(doel, hier)) return null;
+  final van = _rasterVan(hier);
+  final raster = _rasterVan(doel);
+  if (identical(van, raster)) return null;
+  if (van != null) {
+    _laatsteInRaster[van] = hier;
+    return null;
+  }
+  // In een [TvRij] zegt de rij het zelf.
+  if (raster == null || doel.ancestors.any(tvRijen.contains)) return null;
+  final erin = [
+    for (final n in scope.traversalDescendants)
+      if (n is! FocusScopeNode && n.canRequestFocus && identical(_rasterVan(n), raster)) n,
+  ];
+  final laatst = _laatsteInRaster[raster];
+  if (laatst != null && erin.contains(laatst)) return laatst;
+  if (richting == TraversalDirection.up) return null;
+  final rand = hier.rect.bottom - 1;
+  return erin.where((n) => n.rect.top >= rand).fold<FocusNode?>(null, (beste, n) {
+    if (beste == null) return n;
+    final hoger = n.rect.top - beste.rect.top;
+    return hoger < -1 || (hoger <= 1 && n.rect.left < beste.rect.left) ? n : beste;
+  });
+}
+
+/// De knoppen in een regel die zelf ook te kiezen is (een nummer van een online album: OK toont de bronnen, en erin staan
+/// voorproef, speel en download), van links naar rechts. Een tegel met een knop erop is geen regel.
+List<FocusNode> _knoppenInRegel(FocusNode regel) {
+  if (regel is FocusScopeNode || !regel.canRequestFocus || regel.rect.width < regel.rect.height * 4) return const [];
+  return [
+    for (final n in regel.traversalDescendants)
+      if (n is! FocusScopeNode && n.canRequestFocus) n,
+  ]..sort((a, b) => a.rect.left.compareTo(b.rect.left));
+}
+
+/// De pijl naar rechts op een regel met knoppen erin ([_eersteInDeRegel]). Links en rechts gaan verder langs Flutter zelf;
+/// alleen hier grijpt de app in, over alles heen, dus ook in een venster.
+KeyEventResult tvRegelIn(KeyEvent e) {
+  final hier = FocusManager.instance.primaryFocus;
+  if (!isTv || e is KeyUpEvent || e.logicalKey != LogicalKeyboardKey.arrowRight || hier == null) {
+    return KeyEventResult.ignored;
+  }
+  if (_eersteInDeRegel(hier) == null) return KeyEventResult.ignored;
+  return tvPijlStap(hier, TraversalDirection.right) ? KeyEventResult.handled : KeyEventResult.ignored;
+}
+
+/// Rechts op een regel waar niets meer naast staat: de eerste knop erin. Flutter zoekt alleen voorbij de rechterrand, en
+/// die van de regel is de rand van het scherm: aan downloaden kwam je zo niet (17-12-2026).
+FocusNode? _eersteInDeRegel(FocusNode hier) => _knoppenInRegel(hier).firstOrNull;
 
 /// Hoeveel een lijst nog minstens verder moet kunnen voor [tvSchuifVerder] schuift. Een rij die
 /// dichterbij ligt, valt binnen het voorraadstuk van de lijst (250 punten) en is dus al opgemaakt: vond
@@ -1129,15 +1143,35 @@ bool tvSchuifVerder(FocusNode hier, TraversalDirection richting) {
   for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
     if (s.position.axis == Axis.vertical) pagina = s;
   }
-  final pos = pagina?.position;
+  var pos = pagina?.position;
   if (pos == null || !pos.hasContentDimensions || !pos.hasPixels) return false;
   final omlaag = richting == TraversalDirection.down;
+  // Onder een meeschuivende kop ([NestedScrollView]) is de kop de buitenste, en die is al weg zodra je in de lijst staat.
+  // Hoe ver de pagina nog kan, zegt dan de lijst.
+  for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
+    if (_kopErboven(s) != null && _nogRuimte(s.position, omlaag) > 0) pos = s.position;
+  }
   final bezig = _verderStappen > 0 && _verderOmlaag == omlaag && identical(_verderPos, pos);
-  if (!bezig && _nogRuimte(pos, omlaag) <= kTvVerderVanaf) return false;
+  // Aan het eind en stil: dan komt er niets meer, ook niet voor stappen die nog wachtten. Zonder die laatste voorwaarde
+  // hield snel doordrukken zichzelf vast: elke pijl gaf het wachten een nieuwe seconde, en de spelerbalk kwam nooit
+  // (17-12-2026).
+  final stil = !pos!.isScrollingNotifier.value;
+  if (_nogRuimte(pos, omlaag) <= kTvVerderVanaf && (!bezig || stil)) {
+    _verderStappen = 0;
+    return false;
+  }
   _verderPos = pos;
   _verderOmlaag = omlaag;
   _verderBeelden = 0;
   _verderStappen = bezig ? _verderStappen + 1 : 1;
+  // Staat de pagina stil, dan komt er vanzelf niets bij: zelf een stuk verder. Onder het laatste album van een artiest
+  // staat nog tekst ("Vinyl & LP"), zonder iets om op te staan; omlaag deed daar niets, en de spelerbalk was ook niet te
+  // bereiken (17-12-2026). Nu schuift de pagina door, en aan het eind ervan gaat de pijl naar de balk.
+  if (stil) {
+    final stuk = pos.viewportDimension * .6;
+    pos.animateTo((pos.pixels + (omlaag ? stuk : -stuk)).clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble(),
+        duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+  }
   if (!bezig) _volgendeStap(richting);
   return true;
 }
@@ -1226,10 +1260,10 @@ double _binnenmarge(RenderAbstractViewport viewport) {
 ///
 /// Nodig omdat `IconButton(color: …)` een vaste kleur is voor élke stand: de themaregel die een
 /// geselecteerde knop paars maakt, komt daar nooit doorheen. Een `style` gaat wél boven `color`.
-ButtonStyle tvIcoonStijl(Color kleur) => ButtonStyle(
+ButtonStyle tvIcoonStijl(Color kleur, {bool opWit = false}) => ButtonStyle(
       foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled)
           ? null
-          : (isTv && s.contains(WidgetState.focused) ? kAccent : kleur)),
+          : (isTv && s.contains(WidgetState.focused) ? (opWit ? kAccent : kPaarsOpGlas) : kleur)),
     );
 
 /// What counts as "press this".

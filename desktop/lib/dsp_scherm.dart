@@ -13,7 +13,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dsp.dart';
 import 'dsp_winkel.dart';
+import 'navigatie.dart' show volleRoute;
 import 'player.dart';
+import 'tv.dart' show isTv, schuifOpTv, tvOverscan;
 import 'ui/kleuren.dart';
 
 /// "−2,5 dB" / "+1,0 dB" / "±0 dB": met een echte min en een komma, zoals Gelijk volume.
@@ -97,9 +99,7 @@ List<DspApparaat> dspUitgangen(PlayerStore speler) {
 
 /// Het volledige blad. [begin]: het apparaat dat open staat (standaard de uitgang die nu speelt).
 Future<void> toonDspScherm(BuildContext context, {required DspWinkel dsp, required PlayerStore speler, String? begin}) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => DspScherm(dsp: dsp, speler: speler, begin: begin),
-    ));
+    Navigator.of(context).push(volleRoute<void>((_) => DspScherm(dsp: dsp, speler: speler, begin: begin)));
 
 class DspScherm extends StatefulWidget {
   const DspScherm({super.key, required this.dsp, required this.speler, this.begin});
@@ -545,23 +545,28 @@ class _Schuif extends StatelessWidget {
   final ValueChanged<double>? onChanged;
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    final schuif = Slider(
+      key: sleutel == null ? null : ValueKey<String>(sleutel!),
+      value: value,
+      min: min,
+      max: max,
+      divisions: divisions,
+      onChanged: onChanged,
+    );
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
             Expanded(child: Text(label, style: const TextStyle(fontSize: 12.5), overflow: TextOverflow.ellipsis)),
             Text(waarde, style: const TextStyle(fontSize: 12.5, fontFeatures: [FontFeature.tabularFigures()])),
           ]),
-          Slider(
-            key: sleutel == null ? null : ValueKey<String>(sleutel!),
-            value: value,
-            min: min,
-            max: max,
-            divisions: divisions,
-            onChanged: onChanged,
-          ),
+          // Zonder [schuifOpTv] kwam je er met omlaag niet meer uit: elke druk zette de preamp 0,2 dB lager. Een schuif
+          // die uit staat (een band die niet meedoet) zonder: anders is hij op een tv toch een stop.
+          onChanged == null ? schuif : schuifOpTv(context, schuif),
         ],
       );
+  }
 }
 
 /// Log-schaal voor Hz en Q: 0..1 op de schuif.
@@ -642,7 +647,11 @@ class _BandKaart extends StatelessWidget {
                 ? Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final s in schuiven) Expanded(child: s),
+                      for (final (i, s) in schuiven.indexed) ...[
+                        // Anders stond er "1,0 kHzVersterking".
+                        if (i > 0) const SizedBox(width: 20),
+                        Expanded(child: s),
+                      ],
                     ],
                   )
                 : Column(children: schuiven),
@@ -832,7 +841,8 @@ class DspSnelknop extends StatelessWidget {
           key: const ValueKey('dsp-snelknop'),
           tooltip: dsp.bypass ? 'Speaker & Room DSP: Bypass' : 'Speaker & Room DSP: ${sonos ? 'Sonos' : p.naam}',
           iconSize: grootte,
-          color: actief ? kAccent : null,
+          // Grijs zoals zijn buren, en niet wit: op Nu speelt stak hij af tussen de andere iconen.
+          color: actief ? kAccent : kGedempt,
           icon: Icon(dsp.bypass ? Icons.graphic_eq_outlined : Icons.graphic_eq_rounded),
           onPressed: () => toonDspSnelblad(context, dsp: dsp, speler: speler, sleutel: sleutel, sonos: sonos),
         );
@@ -851,14 +861,30 @@ Future<void> toonDspSnelblad(BuildContext context,
       builder: (ctx, _) {
         final p = dsp.profielVoor(sleutel);
         final stand = dsp.standVoor(sleutel);
+        final alles = TextButton.icon(
+          key: const ValueKey('dsp-alles'),
+          icon: const Icon(Icons.tune_rounded, size: 18),
+          label: const Text('Alles instellen…'),
+          onPressed: () {
+            Navigator.pop(ctx);
+            unawaited(toonDspScherm(context, dsp: dsp, speler: speler, begin: sleutel));
+          },
+        );
         return SafeArea(
+          // Op een tv vulde het blad het hele scherm, met zijn titel en zijn laatste knop in de rand die een toestel mag
+          // wegsnijden (17-12-2026): die knop staat daar naast de titel, en de rest is wat lager.
+          minimum: EdgeInsets.only(bottom: tvOverscan.bottom),
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('Speaker & Room DSP', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                Row(children: [
+                  const Expanded(
+                      child: Text('Speaker & Room DSP', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                  if (isTv) alles,
+                ]),
                 SwitchListTile(
                   key: const ValueKey('dsp-snel-bypass'),
                   contentPadding: EdgeInsets.zero,
@@ -885,26 +911,18 @@ Future<void> toonDspSnelblad(BuildContext context,
                           key: ValueKey('dsp-snel-${x.id}'),
                           label: Text(x.naam, overflow: TextOverflow.ellipsis),
                           selected: x.id == p.id,
+                          materialTapTargetSize: isTv ? MaterialTapTargetSize.shrinkWrap : null,
                           onSelected: (_) => dsp.koppel(sleutel, x.id),
                         ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  DspCurve(profiel: p, hoogte: 110),
+                  DspCurve(profiel: p, hoogte: isTv ? 70 : 110),
                 ],
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    key: const ValueKey('dsp-alles'),
-                    icon: const Icon(Icons.tune_rounded, size: 18),
-                    label: const Text('Alles instellen…'),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      unawaited(toonDspScherm(context, dsp: dsp, speler: speler, begin: sleutel));
-                    },
-                  ),
-                ),
+                if (!isTv) ...[
+                  const SizedBox(height: 8),
+                  Align(alignment: Alignment.centerRight, child: alles),
+                ],
               ],
             ),
           ),

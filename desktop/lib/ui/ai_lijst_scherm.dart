@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../ai_lijst.dart';
 import '../ai_lijst_vraag.dart';
 import '../radio.dart' show Radioplek;
+import '../tv.dart';
 import 'kleuren.dart';
 import 'voorproef_knop.dart';
 
@@ -312,7 +313,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
           const SizedBox(height: 10),
           FilledButton(
             onPressed: _bezig == null ? _maak : null,
-            style: FilledButton.styleFrom(backgroundColor: kAccent, minimumSize: const Size.fromHeight(48)),
+            style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent, minimumSize: const Size.fromHeight(48)),
             child: const Text('Maak de lijst'),
           ),
         ],
@@ -382,7 +383,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
             Expanded(
               child: FilledButton(
                 onPressed: _bezig == null ? _bewaar : null,
-                style: FilledButton.styleFrom(backgroundColor: kAccent, minimumSize: const Size.fromHeight(46)),
+                style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent, minimumSize: const Size.fromHeight(46)),
                 child: Text(_lijstId == null ? 'Opslaan als afspeellijst' : 'Bewaren'),
               ),
             ),
@@ -532,7 +533,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
           const SizedBox(width: 8),
           FilledButton(
               onPressed: _bezig == null ? () => _stuur(_bij.text) : null,
-              style: FilledButton.styleFrom(backgroundColor: kAccent),
+              style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent),
               child: const Text('Bijsturen')),
         ]),
         if (b != null && !b.leeg)
@@ -553,7 +554,9 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
               const SizedBox(height: 10),
               Row(children: [
                 FilledButton(
-                    onPressed: _neemOver, style: FilledButton.styleFrom(backgroundColor: kAccent), child: const Text('Overnemen')),
+                    onPressed: _neemOver,
+                    style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent),
+                    child: const Text('Overnemen')),
                 const SizedBox(width: 8),
                 TextButton(onPressed: () => setState(() => _verschil = null), child: const Text('Laat maar')),
               ]),
@@ -579,7 +582,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
                     _gehouden = 0;
                     _weggekeurd = 0;
                   }),
-              style: FilledButton.styleFrom(backgroundColor: kAccent),
+              style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent),
               child: const Text('Opnieuw')),
         ]),
       );
@@ -615,7 +618,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
               _keurPlek++;
               _gehouden++;
             }),
-            style: FilledButton.styleFrom(backgroundColor: kAccent),
+            style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent),
             icon: const Icon(Icons.check_rounded),
             label: const Text('Houden'),
           ),
@@ -641,12 +644,15 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
             const SizedBox(width: 8),
             SizedBox(width: 120, child: Text(h.naam, overflow: TextOverflow.ellipsis, style: TextStyle(color: kTekst))),
             Expanded(
-              child: Slider(
-                value: (_mix[h.naam] ?? 0).toDouble(),
-                max: 100,
-                divisions: 20,
-                activeColor: kAccent,
-                onChanged: (x) => setState(() => _mix[h.naam] = x.round()),
+              child: schuifOpTv(
+                context,
+                Slider(
+                  value: (_mix[h.naam] ?? 0).toDouble(),
+                  max: 100,
+                  divisions: 20,
+                  activeColor: kAccent,
+                  onChanged: (x) => setState(() => _mix[h.naam] = x.round()),
+                ),
               ),
             ),
             SizedBox(
@@ -658,12 +664,15 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
         Row(children: [
           SizedBox(width: 138, child: Text('Aantal nummers', style: TextStyle(color: kTekst))),
           Expanded(
-            child: Slider(
-              value: _mixAantal.clamp(1, pool < 1 ? 1 : pool).toDouble(),
-              min: 1,
-              max: (pool < 2 ? 2 : pool).toDouble(),
-              activeColor: kAccent,
-              onChanged: (x) => setState(() => _mixAantal = x.round()),
+            child: schuifOpTv(
+              context,
+              Slider(
+                value: _mixAantal.clamp(1, pool < 1 ? 1 : pool).toDouble(),
+                min: 1,
+                max: (pool < 2 ? 2 : pool).toDouble(),
+                activeColor: kAccent,
+                onChanged: (x) => setState(() => _mixAantal = x.round()),
+              ),
             ),
           ),
           SizedBox(width: 44, child: Text('$_mixAantal', textAlign: TextAlign.right, style: TextStyle(color: kGedempt))),
@@ -671,7 +680,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
         const SizedBox(height: 10),
         FilledButton(
             onPressed: _pasMixToe,
-            style: FilledButton.styleFrom(backgroundColor: kAccent, minimumSize: const Size.fromHeight(44)),
+            style: FilledButton.styleFrom(backgroundColor: isTv ? null : kAccent, minimumSize: const Size.fromHeight(44)),
             child: const Text('Mix toepassen')),
       ],
     );

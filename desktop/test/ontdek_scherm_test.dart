@@ -175,7 +175,7 @@ void main() {
       expect(view, contains('sleutel: zoekSleutelVoor(t.artist, t.title)));'));
       expect(view, contains('unawaited(speelGetiktNieuw(context,'));
       expect(view, contains('        SpeelNuKnop(\n'));
-      expect(view, contains('_downloadControl(context,\n              jobKey: zoekSleutelVoor(t.artist, t.title)'));
+      expect(view, contains('_downloadControl(context,\n            jobKey: zoekSleutelVoor(t.artist, t.title)'));
       expect(
         main,
         contains("String _zoekSleutel(CatalogTrackHit t) => zoekSleutelVoor(t.artist, t.title);"),
