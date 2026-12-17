@@ -1,5 +1,6 @@
 // Inspreken op de echte schermen (Saber, 16-12-2026): de microfoon op Nu speelt opent "Zeg wat je wil horen", luistert
 // meteen, en doet wat je zei. Op de pc en de tv staat er geen microfoon.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -114,6 +115,43 @@ void main() {
     expect(gevraagd.last.method, 'weg');
     expect(speler.demping, [true, false]);
     expect(inspraakLuistert.value, isFalse);
+    await ruimSchermOp(t);
+  });
+
+  // Saber, 16-12-2026: de microfoon ook "buiten de app", bij lang drukken op het icoon.
+  testWidgets('"Inspreken" op het icoon: het blad open en hij luistert; staat het al open, dan in datzelfde blad',
+      (t) async {
+    toestel(t);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await toonOp(t, Scherm.gsm, kind: const NowPlayingScreen());
+    final plek = t.element(find.byType(NowPlayingScreen));
+    Future<void> kies() async {
+      unawaited(inspreekVanBuiten(plek));
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    int keer() => gevraagd.where((c) => c.method == 'begin').length;
+    await kies();
+    expect(find.byType(InspraakRij), findsOneWidget);
+    expect(keer(), 1, reason: 'hij luistert meteen');
+    await hoort(t, {'soort': 'luistert'});
+    await kies();
+    expect(find.byType(InspraakRij), findsOneWidget, reason: 'geen tweede blad erop');
+    expect(keer(), 1, reason: 'hij luisterde al');
+    await hoort(t, {'soort': 'fout', 'waarom': 'niets'});
+    await kies();
+    expect(find.byType(InspraakRij), findsOneWidget);
+    expect(keer(), 2, reason: 'opnieuw, in hetzelfde blad');
+    Navigator.of(t.element(find.byType(InspraakRij))).pop();
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await kies();
+    expect(find.byType(InspraakRij), findsOneWidget, reason: 'het oude blad telt niet meer');
+    expect(keer(), 3);
+    expect(t.takeException(), isNull);
     await ruimSchermOp(t);
   });
 

@@ -29,8 +29,20 @@ final class Inspraak: NSObject, FlutterStreamHandler {
     private var speelde = true
   #endif
 
+  /// Je koos "Inspreken" op het icoon (Saber, 16-12-2026: ook "buiten de app"). Dart haalt het op met "gevraagd": nu,
+  /// of zodra het scherm er staat.
+  private static var gevraagd = false
+  private static weak var laatste: Inspraak?
+  static let snelkoppeling = "com.debridmedia.music.inspreken"
+
+  static func vanBuiten() {
+    gevraagd = true
+    laatste?.kanaal?.invokeMethod("nu", arguments: nil)
+  }
+
   init(boodschapper: FlutterBinaryMessenger) {
     super.init()
+    Inspraak.laatste = self
     let h = FlutterEventChannel(name: "debridmusic/inspraak_hoort", binaryMessenger: boodschapper)
     h.setStreamHandler(self)
     hoort = h
@@ -41,6 +53,9 @@ final class Inspraak: NSObject, FlutterStreamHandler {
       switch call.method {
       case "kan":
         result(true)
+      case "gevraagd":
+        result(Inspraak.gevraagd)
+        Inspraak.gevraagd = false
       case "begin":
         zelf.metRecht { mag in
           guard mag else { return result("recht") }

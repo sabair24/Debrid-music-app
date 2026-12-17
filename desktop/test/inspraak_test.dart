@@ -23,6 +23,18 @@ class _Poort extends InspraakPoort {
     return nee;
   }
 
+  bool vanBuiten = false;
+  void Function()? bij;
+  @override
+  Future<bool> gevraagd() async {
+    final v = vanBuiten;
+    vanBuiten = false;
+    return v;
+  }
+
+  @override
+  void bijVraag(void Function()? f) => bij = f;
+
   @override
   Future<void> stop() async => gedaan.add('stop');
   @override
@@ -259,6 +271,25 @@ void main() {
     expect(w.toSet(), hasLength(100));
   });
 
+  // Saber, 16-12-2026: de microfoon ook "buiten de app".
+  test('"Inspreken" op het icoon: één keer open, ook als de app daar pas door begon, en niet meer na het sluiten',
+      () async {
+    final poort = _Poort()..vanBuiten = true;
+    var open = 0;
+    final los = volgInspraakVanBuiten(() async => open++, poort);
+    await pumpEventQueue();
+    expect(open, 1, reason: 'de app begon erdoor');
+    poort.bij!();
+    await pumpEventQueue();
+    expect(open, 1, reason: 'niets gevraagd');
+    poort.vanBuiten = true;
+    poort.bij!();
+    await pumpEventQueue();
+    expect(open, 2);
+    los();
+    expect(poort.bij, isNull);
+  });
+
   group('op het toestel', () {
     String lees(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
     test('de iPad en de Mac draaien hetzelfde, en het staat in beide projecten', () {
@@ -273,6 +304,21 @@ void main() {
       for (final e in ['Release', 'DebugProfile']) {
         expect(lees('macos/Runner/$e.entitlements'), contains('com.apple.security.device.audio-input'));
       }
+    });
+
+    test('"Inspreken" op het icoon: gsm, iPad en Mac', () {
+      final k = lees('android/app/src/main/kotlin/com/debridmusic/app/Inspraak.kt');
+      expect(k, contains('.setIntent(Intent(context, MainActivity::class.java).setAction(ACTIE))'));
+      final a = lees('android/app/src/main/kotlin/com/debridmusic/app/MainActivity.kt');
+      expect(a, contains('if (savedInstanceState == null) bekijkOpdracht(intent)'));
+      expect(a, contains('override fun onNewIntent(intent: Intent) {\n        super.onNewIntent(intent)\n'));
+      expect(a, contains('FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY'), reason: 'niet weer luisteren uit de recente apps');
+      final soort = RegExp(r'static let snelkoppeling = "([^"]+)"').firstMatch(lees('ios/Runner/Inspraak.swift'))!;
+      expect(lees('ios/Runner/Info.plist'),
+          contains('<key>UIApplicationShortcutItemType</key>\n\t\t\t<string>${soort[1]}</string>'));
+      expect('Inspraak.vanBuiten()'.allMatches(lees('ios/Runner/SceneDelegate.swift')), hasLength(2),
+          reason: 'uit het niets, en terwijl de app al liep');
+      expect(lees('macos/Runner/AppDelegate.swift'), contains('override func applicationDockMenu('));
     });
 
     test('Android: het recht, en de herkenner zichtbaar', () {

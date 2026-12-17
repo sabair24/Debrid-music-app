@@ -15,6 +15,7 @@ import android.net.NetworkRequest
 import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -209,6 +210,26 @@ class MainActivity : AudioServiceActivity() {
 
     private var inspraak: Inspraak? = null
 
+    /**
+     * "Inspreken" op het icoon. Alleen als je er nu op tikte: uit de lijst met recente apps, of als Android een
+     * opgeruimd scherm terugzet, komt dezelfde opdracht nog eens langs.
+     */
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) bekijkOpdracht(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        bekijkOpdracht(intent)
+    }
+
+    private fun bekijkOpdracht(opdracht: Intent?) {
+        if (opdracht?.action != Inspraak.ACTIE) return
+        if (opdracht.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        inspraak?.vanBuiten()
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         inspraak?.rechtBeantwoord(requestCode, grantResults)
@@ -228,6 +249,7 @@ class MainActivity : AudioServiceActivity() {
         OntvangerDienst.start(applicationContext)
         // Inspreken bij "Zeg wat je wil horen", zie Inspraak.kt.
         inspraak = Inspraak(this, flutterEngine.dartExecutor.binaryMessenger)
+        if (!OntvangerDienst.isTv(applicationContext)) Inspraak.zetSnelkoppeling(applicationContext)
 
         // Is this a television?
         //

@@ -68,6 +68,22 @@ class InspraakPoort {
     }
   }
 
+  /// Kwam de app open via "Inspreken" op het icoon? Daarna weer nee.
+  Future<bool> gevraagd() async {
+    try {
+      return await _kanaal.invokeMethod<bool>('gevraagd') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// [f] als je het kiest terwijl de app al loopt.
+  void bijVraag(void Function()? f) => _kanaal.setMethodCallHandler(f == null
+      ? null
+      : (c) async {
+          if (c.method == 'nu') f();
+        });
+
   Stream<Map<Object?, Object?>> get hoort =>
       _hoort.receiveBroadcastStream().map((e) => e is Map ? e.cast<Object?, Object?>() : const {});
 
@@ -86,6 +102,23 @@ final ValueNotifier<bool> inspraakKan = ValueNotifier(false);
 Future<void> zoekInspraakUit([InspraakPoort poort = const InspraakPoort()]) async {
   if (isTv || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
   inspraakKan.value = await poort.kan();
+}
+
+/// "Inspreken" op het icoon van de app (Saber, 16-12-2026: ook "buiten de app"): [open] zodra je dat koos, ook als de
+/// app daar pas door begon. Geeft terug hoe je ermee ophoudt.
+VoidCallback volgInspraakVanBuiten(Future<void> Function() open, [InspraakPoort poort = const InspraakPoort()]) {
+  if (isTv) return () {};
+  var klaar = false;
+  Future<void> kijk() async {
+    if (!klaar && await poort.gevraagd() && !klaar) await open();
+  }
+
+  poort.bijVraag(() => unawaited(kijk()));
+  unawaited(kijk());
+  return () {
+    klaar = true;
+    poort.bijVraag(null);
+  };
 }
 
 /// Luistert de app nu naar je stem? De herkenner van Android vraagt dan zelf het geluid op; de muziek gaat zachter en

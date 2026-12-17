@@ -4942,7 +4942,12 @@ class _HomeShellState extends State<HomeShell> {
     klaarVanPc.addListener(_toonKlaarVanPc);
     // Een uploader schreef je (uploaderberichten.dart): op de pc van de Soulseek-verbinding, op een toestel van de pc.
     uploaderberichten.nieuw.addListener(_bijNieuwBericht);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inspraakLos = volgInspraakVanBuiten(() => inspreekVanBuiten(context));
+    });
   }
+
+  VoidCallback? _inspraakLos;
 
   final List<Uploaderbericht> _nieuweBerichten = [];
   Timer? _berichtKlok;
@@ -5280,6 +5285,7 @@ class _HomeShellState extends State<HomeShell> {
     _klaar?.removeListener(_toonKlaar);
     klaarVanPc.removeListener(_toonKlaarVanPc);
     uploaderberichten.nieuw.removeListener(_bijNieuwBericht);
+    _inspraakLos?.call();
     _berichtKlok?.cancel();
     _ruilKlok?.cancel();
     if (isTv) HardwareKeyboard.instance.removeHandler(_tvVangnet);
@@ -21802,6 +21808,18 @@ Future<List<RecTrack>> _nummersVoor(RadioOpdracht o, {String lastfmSleutel = ''}
   return [for (final i in gekozen.take(o.aantal)) uit[i]];
 }
 
+/// "Inspreken" op het icoon van de app: "Zeg wat je wil horen" open, en meteen luisteren. Staat het al open, dan
+/// daarin.
+Future<void> inspreekVanBuiten(BuildContext context) async {
+  // De iPad geeft de microfoon pas als de app echt in beeld is.
+  for (var i = 0; i < 20 && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  if (!context.mounted) return;
+  if (_RadioUitZinBladState.open case final blad?) return blad._vanBuiten();
+  unawaited(toonRadioUitZin(context, inspreken: true));
+}
+
 /// Het blad waarin je je zin typt of inspreekt. [inspreken]: meteen luisteren.
 Future<void> toonRadioUitZin(BuildContext context, {bool inspreken = false}) async {
   final ctl = TextEditingController();
@@ -21854,10 +21872,18 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     super.initState();
     _zoneNamen = Bediening(_bedieningDiensten(_wortel)).zoneNamen;
     _oor = _maakInspraak(_wortel)..addListener(_hoorde);
+    open = this;
     if (widget.inspreken) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _luister() : null);
   }
 
   late final Inspraak _oor;
+
+  /// Het blad dat nu openstaat: "Inspreken" op het icoon gebruikt dat, in plaats van er een tweede op te leggen.
+  static _RadioUitZinBladState? open;
+
+  void _vanBuiten() {
+    if (mounted && !_oor.bezig && !_bezig) unawaited(_luister());
+  }
 
   /// Wat je zegt, komt mee in het veld te staan.
   void _hoorde() {
@@ -21904,6 +21930,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
 
   @override
   void dispose() {
+    if (identical(open, this)) open = null;
     _oor.dispose();
     // Het werk zelf loopt door: de downloads staan in Mijn downloads.
     _werk?.dispose();

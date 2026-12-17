@@ -6,6 +6,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -30,6 +33,8 @@ class Inspraak(private val activity: Activity, boodschapper: BinaryMessenger) {
     /** Welke beurt er loopt: een antwoord van een vorige telt niet meer. */
     private var beurt = 0
 
+    private val kanaal = MethodChannel(boodschapper, "debridmusic/inspraak")
+
     init {
         EventChannel(boodschapper, "debridmusic/inspraak_hoort").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -41,8 +46,13 @@ class Inspraak(private val activity: Activity, boodschapper: BinaryMessenger) {
                 weg()
             }
         })
-        MethodChannel(boodschapper, "debridmusic/inspraak").setMethodCallHandler { call, result ->
+        kanaal.setMethodCallHandler { call, result ->
             when (call.method) {
+                // Kwam de app open via "Inspreken" op het icoon? Eén keer ja.
+                "gevraagd" -> {
+                    result.success(gevraagd)
+                    gevraagd = false
+                }
                 "kan" -> result.success(SpeechRecognizer.isRecognitionAvailable(activity))
                 "begin" -> {
                     val talen = call.argument<List<String>>("talen") ?: listOf("nl-NL")
@@ -177,7 +187,36 @@ class Inspraak(private val activity: Activity, boodschapper: BinaryMessenger) {
         })
     }
 
+    /** Je koos "Inspreken" op het icoon. Dart haalt het op met "gevraagd": nu, of zodra het scherm er staat. */
+    fun vanBuiten() {
+        gevraagd = true
+        kanaal.invokeMethod("nu", null)
+    }
+
     companion object {
         private const val KVRAAG = 7161
+        const val ACTIE = "com.debridmusic.app.INSPREKEN"
+        private var gevraagd = false
+
+        /** "Inspreken" bij lang drukken op het icoon (Saber, 16-12-2026: ook "buiten de app"). */
+        fun zetSnelkoppeling(context: Context) {
+            if (Build.VERSION.SDK_INT < 25) return
+            try {
+                val beheer = context.getSystemService(ShortcutManager::class.java) ?: return
+                if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                    beheer.removeAllDynamicShortcuts()
+                    return
+                }
+                beheer.dynamicShortcuts = listOf(
+                    ShortcutInfo.Builder(context, "inspreken")
+                        .setShortLabel("Inspreken")
+                        .setLongLabel("Zeg wat je wil horen")
+                        .setIcon(Icon.createWithResource(context, R.drawable.snel_microfoon))
+                        .setIntent(Intent(context, MainActivity::class.java).setAction(ACTIE))
+                        .build())
+            } catch (_: Exception) {
+                // Dan zonder: de microfoon in de app zelf blijft.
+            }
+        }
     }
 }
