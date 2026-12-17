@@ -33,6 +33,10 @@ on:
         description: 'Upload the iPad build to TestFlight'
         type: boolean
         default: false
+      opstarten:
+        description: 'Start de app ook echt: op een nagebootste iPad en op de Mac'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -49,17 +53,32 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Vanaf april 2027 neemt App Store Connect alleen nog bouwen aan met de iOS 27-SDK (ITMS-90725, mail van Apple op
+    # 17-12-2026). `macos-15` geeft hoogstens Xcode 26.3; Xcode 27 staat alleen op dit beeld (macOS 27, Apple Silicon).
+    runs-on: xcode-27
     timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # De nieuwste AFGEWERKTE Xcode op dit beeld. `latest-stable` van setup-xcode koos op 17-12-2026 de 27.3 Release
+      # Candidate: voor dat hulpje is enkel een bèta niet "stable".
       - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+        run: |
+          # realpath: "Xcode_27.3.0.app" kan een snelkoppeling naar de Release Candidate zijn.
+          xcode=$(for x in /Applications/Xcode_[0-9]*.app; do realpath "$x"; done |
+            grep -viE 'beta|candidate|_rc' | sort -Vu | tail -1)
+          [ -n "$xcode" ] || { echo "::error::Geen afgewerkte Xcode op dit beeld."; ls /Applications; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          echo "$xcode"
+
+      # Hier zakken in plaats van bij Apple: een ouder beeld levert anders stilletjes weer een bouw met een oude SDK.
+      - name: De SDK moet iOS 27 of nieuwer zijn
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS-SDK $sdk, macOS-SDK $(xcrun --sdk macosx --show-sdk-version), $(xcodebuild -version | head -1)"
+          [ "${sdk%%.*}" -ge 27 ] || { echo "::error::iOS-SDK $sdk: App Store Connect wil 27 of nieuwer."; exit 1; }
 
       # Newer than windows_build.yml's 3.35.6, and on purpose: pubspec.lock pins
       # url_launcher_ios 6.4.1, which requires Flutter 3.38 or later. Pinned rather than "stable"
@@ -199,6 +218,51 @@ jobs:
           name: DebridMusic-macOS-${{ steps.version.outputs.VERSION }}
           path: desktop/out/DebridMusic-macOS-*.zip
           retention-days: 30
+
+      # Alleen met de hand, en vóór een nieuwe Xcode de deur uit gaat: een bouw die slaagt, is nog geen app die opent.
+      # Met een nieuwe SDK verandert iOS wat het van een app eist (bij 27 de scene-levensloop), en dan sluit ze meteen.
+      - name: Start de Mac-app
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.opstarten }}
+        run: |
+          mkdir -p beeld
+          app="build/macos/Build/Products/Release/DebridMusic.app"
+          open "$app"
+          sleep 40
+          screencapture -x beeld/mac.png || true
+          pgrep -lf "DebridMusic.app/Contents/MacOS" || {
+            echo "::error::De Mac-app is na 40 s weg."
+            ls ~/Library/Logs/DiagnosticReports | head; exit 1; }
+          pkill -f "DebridMusic.app/Contents/MacOS" || true
+
+      - name: Start de app op een nagebootste iPad
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.opstarten }}
+        run: |
+          mkdir -p beeld
+          flutter build ios --simulator --debug
+          app="build/ios/iphonesimulator/Runner.app"
+          id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl list devices available | grep -iE "^--|ipad" | head -20
+          ipad=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          alle = json.load(sys.stdin)['devices']
+          print([d['udid'] for k in sorted(alle) if 'iOS' in k for d in alle[k] if 'iPad' in d['name']][-1])")
+          xcrun simctl bootstatus "$ipad" -b
+          xcrun simctl install "$ipad" "$app"
+          xcrun simctl launch "$ipad" "$id"
+          sleep 60
+          xcrun simctl io "$ipad" screenshot beeld/ipad.png
+          xcrun simctl spawn "$ipad" launchctl list | grep "$id" || {
+            echo "::error::De app is na 60 s weg."
+            find ~/Library/Logs/DiagnosticReports -name 'Runner*' -exec head -c 6000 {} +
+            exit 1; }
+
+      - name: Bewaar wat er te zien was
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.opstarten }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: beeld
+          path: desktop/beeld
+          retention-days: 7
 
       # ── From here: signing and distribution ──────────────────────────────
       #
