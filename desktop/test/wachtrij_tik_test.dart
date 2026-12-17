@@ -5,7 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:debridmusic/main.dart' show TikKeuze, tikKeuzeUit, tikVraagtIets;
+import 'package:debridmusic/main.dart' show tikKeuzeUit, tikVraagtIets;
+import 'package:debridmusic/onderweg.dart' show TikKeuze;
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/player.dart';
 import 'package:debridmusic/settings.dart';

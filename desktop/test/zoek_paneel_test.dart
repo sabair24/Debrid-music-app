@@ -1,8 +1,10 @@
+import 'package:debridmusic/album_haal.dart' show HaalStand;
 import 'package:debridmusic/catalog.dart';
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/ui/zoek_paneel.dart';
 import 'package:debridmusic/zoek_suggesties.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -29,10 +31,17 @@ class Proef {
   final gekozen = <String>[];
   final gezocht = <String>[];
   final oud = <String>[];
+  final gehaald = <String>[];
+  final menu = <(String, Offset?)>[];
   var enter = 0;
 }
 
-Future<Proef> bouw(WidgetTester t, {bool tv = false, bool inline = false, Size scherm = const Size(390, 800), bool rustig = false}) async {
+Future<Proef> bouw(WidgetTester t,
+    {bool tv = false,
+    bool inline = false,
+    Size scherm = const Size(390, 800),
+    bool rustig = false,
+    bool knoppen = false}) async {
   t.view.physicalSize = scherm;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.resetPhysicalSize);
@@ -61,6 +70,14 @@ Future<Proef> bouw(WidgetTester t, {bool tv = false, bool inline = false, Size s
             klein: true,
             beeld: (_, s, m) => SizedBox(key: ValueKey('beeld:${s.titel}'), width: m, height: m),
             opKies: (s, _, __) => p.gekozen.add(s.titel),
+            knop: !knoppen
+                ? null
+                : (_, s) => SuggestieKnop(
+                    key: ValueKey('knop:${s.titel}'),
+                    stand: s.eigen ? HaalStand.klaar : HaalStand.halen,
+                    opHaal: () => p.gehaald.add(s.titel),
+                    tv: tv),
+            opLang: !knoppen ? null : (s, bij) => p.menu.add((s.titel, bij)),
             opZoek: p.gezocht.add,
             zoekTekst: (x) => 'Zoek online op “$x”',
             opRecent: p.oud.add,
@@ -339,6 +356,88 @@ void main() {
       await t.pump();
       expect(find.byKey(const ValueKey('vlieger')), findsNothing);
       expect(t.takeException(), isNull);
+    });
+  });
+
+  group('⬇ in de lijst (Saber, 17-12-2026: "Enkel ⬇ rechts")', () {
+    testWidgets('DE KERN: ⬇ haalt, kiest niets, en de lijst en het toetsenbord blijven open', (t) async {
+      final p = await bouw(t, knoppen: true);
+      await typ(t, 'khaled');
+      final knop = find.byKey(const ValueKey('knop:DJ Khaled'));
+      expect(t.getSize(knop).width, greaterThanOrEqualTo(48), reason: 'groot genoeg voor een vinger');
+      await t.tap(knop);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(p.gehaald, ['DJ Khaled']);
+      expect(p.gekozen, isEmpty);
+      expect(p.focus.hasFocus, isTrue);
+      expect(find.text('ARTIESTEN'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('beeld:DJ Khaled')));
+      await t.pump();
+      expect(p.gekozen, ['DJ Khaled'], reason: 'een tik op de rij blijft kiezen');
+      await t.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('lang drukken of rechts klikken geeft het menu, niet de keuze', (t) async {
+      final p = await bouw(t, knoppen: true);
+      await typ(t, 'khaled');
+      await t.longPress(find.byKey(const ValueKey('beeld:DJ Khaled')));
+      await t.pump();
+      expect(p.menu, [('DJ Khaled', null)]);
+      await t.tap(find.byKey(const ValueKey('beeld:DJ Khaled')), buttons: kSecondaryButton);
+      await t.pump();
+      expect(p.menu.last.$2, isNotNull, reason: 'het menu komt bij de muis');
+      expect(p.gekozen, isEmpty);
+      await t.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('Shield: pijl rechts komt op ⬇ en OK haalt; OK kiest de rij, vasthouden geeft het menu', (t) async {
+      final p = await bouw(t, tv: true, inline: true, scherm: const Size(960, 540), knoppen: true);
+      await typ(t, 'khaled');
+      expect(p.stuur.naarEerste(), isTrue);
+      await t.pump(const Duration(milliseconds: 300));
+      // De zoekrij is de eerste; eronder de artiesten: Khaled (van jou), DJ Khaled.
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.pump(const Duration(milliseconds: 200));
+      var stap = 0;
+      bool opDj() => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SuggestieKnop>()?.key ==
+          const ValueKey('knop:DJ Khaled');
+      while (!opDj() && stap++ < 6) {
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      expect(opDj(), isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pump();
+      expect(p.gehaald, ['DJ Khaled']);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pump();
+      expect(p.gekozen, ['DJ Khaled']);
+      await t.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await t.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await t.pump();
+      expect(p.menu, [('DJ Khaled', null)]);
+      expect(p.gekozen, hasLength(1), reason: 'vasthouden kiest niet ook nog');
+      await t.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('ring met Stop zolang het binnenkomt, een vinkje als het er is, een pijltje bij een artiest',
+        (t) async {
+      var stop = 0;
+      Future<void> toon(Widget k) => t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: k))));
+      await toon(SuggestieKnop(stand: HaalStand.bezig, deel: .3, opStop: () => stop++));
+      expect(t.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator)).value, .3);
+      await t.tap(find.byType(SuggestieKnop));
+      expect(stop, 1);
+      await toon(const SuggestieKnop(stand: HaalStand.bezig, tv: true));
+      expect(t.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator)).value, 0,
+          reason: 'geen draaiende ring op een tv');
+      await toon(const SuggestieKnop(stand: HaalStand.klaar));
+      expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+      await toon(const SuggestieKnop.open());
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
     });
   });
 }

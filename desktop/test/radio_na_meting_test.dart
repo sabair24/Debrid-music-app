@@ -106,7 +106,7 @@ void main() {
       expect(m, contains('        jaag: (plaat) => downloads.jaagBlijvend(plaat,\n'
           '            traag: radio.loopt || (sharing.server?.radiohaler.inGebruik ?? false)),'));
       expect(m, contains('            (sharing.server?.state.radioOpProefIds.contains(library.gedeeldId(t.path)) ?? false) ||'));
-      expect(_bron('lib/lan/radiohaler.dart'), contains('  bool get inGebruik => _los != null;'));
+      expect(_bron('lib/lan/radiohaler.dart'), contains('  bool get inGebruik => _los != null ||'));
     });
 
     test('de proeflijst van de pc wordt één keer uitgerekend, en volgt elke verandering', () async {

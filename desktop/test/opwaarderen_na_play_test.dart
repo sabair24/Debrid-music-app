@@ -36,7 +36,7 @@ void main() {
 
   test('aangesloten: ▶ zoekt daarna beter, de radio niet; vervangen pas als het niet meer speelt', () {
     final main = File('lib/main.dart').readAsStringSync();
-    expect(main, contains('await (bron as EigenRadiobron).haal(plek, vroeg: vroeg, zoekBeter: true, los: true)'));
+    expect(main, contains('? await bron.haal(plek, vroeg: vroeg, zoekBeter: true, los: true, bijStop: bijStop)'));
     // Sinds 24-10-2026 ook wat een toestel van de pc leest (lan/lezers.dart).
     expect(main, contains('downloads.speeltNu = ergensInGebruik;'));
     expect(main, contains('bool ergensInGebruik(String p) =>\n        (player.current?.path == p && !player.losgelaten) ||'));

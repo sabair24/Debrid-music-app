@@ -460,7 +460,7 @@ void main() {
     expect(m, contains('if (vooraf.weg.isEmpty) {\n    kortGemeld(vooraf.blijft.length, await verhuisGehouden(vooraf.blijft));'));
     final z = File('lib/zone_speler.dart').readAsStringSync();
     expect(z, contains("Future<void> radioStop() => _stuur('radioStop', {'door': lijst.hier});"));
-    expect(z, contains("        'door': lijst.hier,"));
+    expect(z, contains("      'door': lijst.hier,"));
   });
 }
 

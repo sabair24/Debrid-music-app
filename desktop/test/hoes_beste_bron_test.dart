@@ -47,8 +47,8 @@ void main() {
 
   test('aangesloten: na een ▶ de achterkant en de cd alvast, met de sleutel van Nu speelt, alleen gratis bronnen', () {
     final m = File('lib/main.dart').readAsStringSync();
-    final s = m.substring(m.indexOf('  Future<bool> speelNummer(BuildContext context,'));
-    final voor = s.substring(0, s.indexOf('final klinkendAdres = vroeg?.adres ?? elders?.pad;'));
+    final s = m.substring(m.indexOf('  Future<bool?> speelNummer(BuildContext context,'));
+    final voor = s.substring(0, s.indexOf('if (klinkend case final adres?) {'));
     expect(voor, contains('final v = albumArtVooruit(lib, landAl);'));
     expect(voor, contains('roles: v.roles,\n                  freeOnly: true,\n'), reason: 'vooraf: nooit het Discogs-budget');
   });

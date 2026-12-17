@@ -59,8 +59,12 @@ class Radiohaal {
   /// zodra [Groei.kanKlinken] — zie [Radiohaler.stand]. Null als de proef op de pc uit staat.
   Groei? groei;
 
-  /// ▶ op het toestel, geen radio: [Radiohaler.staak] laat hem staan.
+  /// Een tik (▶, hierna, achteraan) op het toestel, geen radio: [Radiohaler.staak] laat hem staan.
   bool los = false;
+
+  /// Mag het toestel hem al laten klinken terwijl hij binnenkomt? Een tik neemt altijd de snelle weg met een groei, ook
+  /// als "al spelen terwijl het binnenkomt" op de pc uit staat; dan hoort het toestel er alleen niets van.
+  bool magVroeg = false;
 
   /// Breekt deze ene haal af in de downloadmanager ([DownloadManager.laatRadiohaalVallen]).
   void Function()? stop;
@@ -104,11 +108,15 @@ class Radiohaler {
   int _volgnummer = 0;
 
   /// Haalt er nu een toestel met een radio via deze pc ([begin] leende de aanmelding)? Dan wacht de blijvende jacht
-  /// (20-11-2026, radiometing: haar zoektochten aten van dezelfde zoekrem als de radio).
-  bool get inGebruik => _los != null;
+  /// (20-11-2026, radiometing: haar zoektochten aten van dezelfde zoekrem als de radio). Een tik leent niets, maar
+  /// wacht net zo goed op Soulseek: zolang hij loopt, wacht de jacht ook.
+  bool get inGebruik => _los != null || _halen.values.any((h) => h.los && h.stand == 'onderweg');
 
   /// Wat er in de weg staat, of null. Neemt bij succes meteen de aanmelding vast.
-  String? begin() {
+  ///
+  /// [tik]: voor één aangetikt nummer, niet voor een radio. Dan alleen kijken of het kan. Een tik gaf de leen terug met
+  /// [einde], en dat brak elke radiohaal af die toevallig ook liep, ook die van een ander toestel (17-12-2026).
+  String? begin({bool tik = false}) {
     final s = soulseek;
     if (s == null || downloads == null) return 'Deze pc kan niets ophalen.';
     if (!s.available) {
@@ -117,6 +125,7 @@ class Radiohaler {
     }
     final waarom = s.whyNotLogin;
     if (waarom != null) return 'Soulseek doet even niet mee: $waarom';
+    if (tik) return null;
     _los ??= s.leaseVoorRadio();
     _verloop?.cancel();
     _verloop = Timer(_leenverloop, einde);
@@ -175,9 +184,13 @@ class Radiohaler {
   /// wedloop, de uploaders één voor één, hoogstens drie — terwijl ▶ op de pc met dertig tegelijk begint en
   /// populaire nummers in 4 à 8 s laat klinken. Met een groei gaat elke haal van het toestel die snelle
   /// weg, ook als het toestel (nog) niet meeluistert. [zoekBeter]: na het landen op jacht naar een
-  /// betere kopie — voor ▶ op het toestel, niet voor zijn radio. [luistertMee]: het toestel wil het horen
+  /// betere kopie — voor een tik op het toestel, niet voor zijn radio. [luistertMee]: het toestel wil het horen
   /// zodra het kan (▶), dus ook in het geheugen als het binnen is vóór het toestel opent
   /// ([Groei.zalKlinken]).
+  ///
+  /// **Wie [zoekBeter] vraagt, tikte iets aan, en is dus geen radio.** Alleen [luistertMee] telde hier, en dat stuurt
+  /// een toestel niet bij "hierna", "achteraan" of "nu, de rest blijft". Die tik ging dan als radiohaal de zoekrem in:
+  /// gemeten op 17-12-2026, "Wes — Alane" wachtte 230 s "(achtergrond)" en was er na 4 min 20; via ⬇ in 17 s.
   Radiohaal haal({
     required String artiest,
     required String titel,
@@ -190,18 +203,20 @@ class Radiohaler {
     bool proef = false,
   }) {
     _ruimOp();
+    final tik = luistertMee || zoekBeter;
     // De leen kan verlopen zijn terwijl de radio nog loopt; hem hier opnieuw vastnemen is goedkoper
     // dan een radio die halverwege stil ophoudt met halen.
-    begin();
-    final haal = Radiohaal('r${++_volgnummer}')..los = luistertMee;
+    if (!tik) begin();
+    final vroegAan = proef || (instellingen?.vroegLuisteren ?? false);
+    final haal = Radiohaal('r${++_volgnummer}')
+      ..los = tik
+      ..magVroeg = vroegAan;
     _halen[haal.id] = haal;
     unawaited(() async {
       String? pad;
       var later = false;
       try {
-        final g = (proef || (instellingen?.vroegLuisteren ?? false))
-            ? await Groeistroom.gedeeld.nieuw('toestel: $artiest — $titel')
-            : null;
+        final g = vroegAan || tik ? await Groeistroom.gedeeld.nieuw('toestel: $artiest — $titel') : null;
         haal.groei = g;
         if (g != null) {
           // Gaat wachten tot het kan klinken: pas daarna zegt [stand] het het toestel ([Groei.kanKlinken]).
@@ -217,7 +232,7 @@ class Radiohaler {
                 jaar: jaar,
                 vroeg: g,
                 zoekDaarnaBeter: zoekBeter,
-                losVanDeRadio: luistertMee,
+                losVanDeRadio: tik,
                 album: album,
                 bijStop: (s) => haal.stop = s,
                 alleen: alleen);
@@ -278,7 +293,9 @@ class Radiohaler {
       if (h.pad != null) 'pad': h.pad,
       if (h.trackId != null) 'trackId': h.trackId,
       // Al te horen via de pc ([Radiohaler.groeiVoor]), terwijl het nog binnenkomt.
-      if (g != null && h.stand == 'onderweg' && g.kanKlinken) 'groei': g.id,
+      if (g != null && h.magVroeg && h.stand == 'onderweg' && g.kanKlinken) 'groei': g.id,
+      // Hoeveel er binnen is, voor de balk boven de speler van het toestel. Een ouder toestel leest dit niet.
+      if (h.stand == 'onderweg') 'deel': ?g?.voortgang,
     };
   }
 
@@ -295,7 +312,9 @@ class Radiohaler {
   /// Voor de toetsen: een haal met deze groei, zonder te halen.
   @visibleForTesting
   Radiohaal haalVoorToets(Groei g) {
-    final h = Radiohaal('r${++_volgnummer}')..groei = g;
+    final h = Radiohaal('r${++_volgnummer}')
+      ..groei = g
+      ..magVroeg = true;
     _halen[h.id] = h;
     return h;
   }

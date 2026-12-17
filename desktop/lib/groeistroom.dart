@@ -410,6 +410,14 @@ class Groei implements Groeiend {
   bool get kanKlinken => _klinkbaar;
   bool _klinkbaar = false;
 
+  /// Welk deel van het bestand er is, van 0 tot 1. Null zolang er niemand stuurt.
+  double? get voortgang {
+    if (_geland != null) return 1;
+    final p = _huidig;
+    if (p == null || p.afgebroken || p.totaal <= 0) return null;
+    return p.klaar || p.vast != null ? 1 : min(1, _grootte(p.pad) / p.totaal);
+  }
+
   /// Heeft de speler dit adres al opgevraagd?
   bool get gestart => _pogingen.values.any((p) => p.gebruikt);
 

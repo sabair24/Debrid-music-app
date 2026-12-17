@@ -175,17 +175,7 @@ void main() {
     });
   });
 
-  test('zoeken online op mobiele data: eerst op je gsm, dan spelen (Saber, 02-11-2026)', () {
-    final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-    expect(main, contains('    final opGsm = lib.remote != null && !isTv && _misschien<NetsoortStore>(context)?.net == Netsoort.mobiel\n'));
-    expect(main, contains('        if (klaar || opGsm != null || !magNog()) return;\n'),
-        reason: 'niet al laten klinken van de pc terwijl hij binnenkomt');
-    final i = main.indexOf('        if (opGsm != null) {\n          final pad = t.path;\n');
-    expect(i, greaterThan(0));
-    expect(main.substring(i, i + 700), contains('if (!await opGsm.haalEnWacht(libraryPath: pad, title: t.title'));
-    expect(i, lessThan(main.indexOf('        final klinkendAdres = vroeg?.adres ?? elders?.pad;\n')),
-        reason: 'eerst op de gsm, pas dan spelen');
-  });
+  // Zoeken online op mobiele data (eerst op je gsm, dan spelen): tik_speelt_test.dart speelt het na.
 
   test('aangesloten: het bijhouden, de grens, betere kopieën, zelf weghalen, de pc en de deur naar buiten', () {
     String bron(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');

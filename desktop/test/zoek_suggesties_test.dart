@@ -437,7 +437,10 @@ void main() {
       final begin = bron.indexOf('void kiesSuggestie(');
       final lijf = bron.substring(begin, bron.indexOf('\n}\n', begin));
       expect(lijf, contains('speelGetikt(context, album.tracks'));
-      expect(lijf, contains('speelGetiktNieuw(context,'));
+      expect(lijf, contains('_speelSuggestie(context, online, TikKeuze.nu);'),
+          reason: 'Saber, 17-12-2026: "Meteen spelen", zonder menu');
+      final speel = bron.substring(bron.indexOf('void _speelSuggestie('));
+      expect(speel.substring(0, speel.indexOf(';\n')), contains('speelGetiktNieuw(context,'));
     });
 
     test('het woord landt niet op de losse TIDAL-pagina, en een draai geeft geen dubbele sleutel', () {

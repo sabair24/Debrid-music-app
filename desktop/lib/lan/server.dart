@@ -3863,7 +3863,8 @@ class LanServer {
     final op = (body['op'] ?? '') as String;
     switch (op) {
       case 'begin':
-        final tegen = radiohaler.begin();
+        // Een tik vraagt alleen of het kan, en leent niets (17-12-2026). Een ouder toestel stuurt dit niet.
+        final tegen = radiohaler.begin(tik: body['tik'] == true);
         return _json(req.response, {'ok': tegen == null, if (tegen != null) 'reden': tegen});
       // Het taalmodel van de pc voor een radio op een toestel — zie `pc_model.dart`.
       case 'modelvraag':

@@ -211,7 +211,7 @@ void main() {
       expect(speel, contains('await online.resolveRadio(artiest, titel);'),
           reason: 'alleen klaarstaande torrents: een niet-klaarstaande kan minuten duren');
       expect(speel, isNot(contains('instantOnly: false')));
-      expect(speel, contains('for (var ronde = 0; ronde < kNieuwHaalRondes && t == null; ronde++)'),
+      expect(speel, contains('for (var ronde = 0; ronde < kNieuwHaalRondes && t == null && !n.gestopt; ronde++)'),
           reason: 'je vroeg dít nummer: meer dan de drie uploaders van de radio');
       expect(main, contains('const kNieuwHaalRondes = 3;'));
     });
