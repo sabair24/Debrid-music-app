@@ -225,9 +225,9 @@ class MainActivity : AudioServiceActivity() {
 
         // De Shield vindbaar houden terwijl hij slaapt, en hem wekken als er muziek komt. Zie Ontvanger.kt.
         registreerWekker(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        OntvangerDienst.start(applicationContext)
         // Inspreken bij "Zeg wat je wil horen", zie Inspraak.kt.
         inspraak = Inspraak(this, flutterEngine.dartExecutor.binaryMessenger)
-        OntvangerDienst.start(applicationContext)
 
         // Is this a television?
         //

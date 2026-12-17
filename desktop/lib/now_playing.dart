@@ -470,14 +470,8 @@ Future<void> _claimAudioFocus(NowPlayingSource player) async {
       });
     }
 
-    // Nam de herkenner het geluid helemaal over, dan komt er geen eindbericht. Vraag het zelf terug, anders speelt er
-    // straks een filmpje dwars door de muziek heen.
+    // Nam de herkenner het geluid over terwijl er muziek speelde? Zie onder [vraagFocus].
     var focusNaInspraak = false;
-    inspraakLuistert.addListener(() {
-      if (inspraakLuistert.value || !focusNaInspraak) return;
-      focusNaInspraak = false;
-      if (player.playing) unawaited(session.setActive(true).then((_) {}, onError: (Object _) {}));
-    });
 
     session.interruptionEventStream.listen((event) {
       final besluit = bijOnderbreking(
@@ -614,6 +608,15 @@ Future<void> _claimAudioFocus(NowPlayingSource player) async {
         }
       });
     }
+
+    // Nam de herkenner het geluid helemaal over, dan komt er geen eindbericht. Vraag het zelf terug, anders speelt er
+    // straks een filmpje dwars door de muziek heen. Langs dezelfde weg als bij afspelen: na een "nee" moet de aanvraag
+    // los en opnieuw (zie [vraagFocusMetHerkansing]).
+    inspraakLuistert.addListener(() {
+      if (inspraakLuistert.value || !focusNaInspraak) return;
+      focusNaInspraak = false;
+      if (player.playing) unawaited(vraagFocus());
+    });
 
     player.addListener(() {
       if (player.playing && !speeldeAl) {

@@ -220,5 +220,15 @@ void main() {
       final code = bron.split('\n').where((r) => !r.trimLeft().startsWith('//')).join('\n');
       expect(RegExp(r'setActive\(true\)').allMatches(code).length, 1);
     });
+
+    // 17-12-2026: het inspreken vroeg de focus eerst met een kale setActive(true) terug. Eén "nee" van Android, en de
+    // auto was weer stil.
+    test('na het inspreken langs dezelfde weg, met herkansing', () {
+      expect(
+          bron,
+          contains('      if (inspraakLuistert.value || !focusNaInspraak) return;\n'
+              '      focusNaInspraak = false;\n'
+              '      if (player.playing) unawaited(vraagFocus());\n'));
+    });
   });
 }
