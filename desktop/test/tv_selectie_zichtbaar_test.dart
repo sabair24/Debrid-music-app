@@ -416,6 +416,56 @@ void main() {
     });
   });
 
+  group('uit een tekstveld raak je altijd weg', () {
+    // Shield, 18-12-2026 (3.9.820): in het zoekvenster haalde Terug je uit het veld, en 350 ms later zette de wacht je er
+    // weer in, want het veld staat bovenaan. Het toetsenbord ging dicht en open, en het venster sloot nooit.
+    Future<(GlobalKey<NavigatorState>, FocusNode)> venster(WidgetTester t, List<Widget> eronder) async {
+      await maat(t);
+      final nav = GlobalKey<NavigatorState>(), veld = FocusNode(debugLabel: 'veld');
+      addTearDown(veld.dispose);
+      await t.pumpWidget(TvTextFieldEscape(
+        child: MaterialApp(
+          navigatorKey: nav,
+          builder: (_, k) => TvSelectieWacht(child: k!),
+          home: Scaffold(body: knop('pagina')),
+        ),
+      ));
+      nav.currentState!.push(DialogRoute<void>(
+          context: nav.currentContext!,
+          builder: (_) => Dialog(
+              child: Column(
+                  mainAxisSize: MainAxisSize.min, children: [TextField(focusNode: veld, autofocus: true), ...eronder]))));
+      await t.pumpAndSettle();
+      expect(veld.hasFocus, isTrue, reason: 'anders bewijst deze toets niets');
+      return (nav, veld);
+    }
+
+    Future<void> terug(WidgetTester t) async {
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.pump(kTvSelectieNa);
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('DE KERN: Terug gaat naar het eerste dat geen tekstveld is, en nog eens Terug sluit', (t) async {
+      final (nav, veld) = await venster(t, [knop('Annuleren'), knop('Zoeken')]);
+      await terug(t);
+      expect(veld.hasFocus, isFalse, reason: 'anders gaat het toetsenbord weer open');
+      expect(_hier, 'Annuleren');
+      expect(nav.currentState!.canPop(), isTrue, reason: 'de eerste keer alleen uit het veld: daar staat wat je typte');
+      await terug(t);
+      expect(nav.currentState!.canPop(), isFalse);
+    });
+
+    testWidgets('staat er alleen een tekstveld, dan krijgt niets de selectie en sluit Terug ook', (t) async {
+      final (nav, veld) = await venster(t, const []);
+      await terug(t);
+      expect(veld.hasFocus, isFalse);
+      await terug(t);
+      expect(nav.currentState!.canPop(), isFalse);
+    });
+  });
+
   group('aangesloten in de app', () {
     final main = File('lib/main.dart').readAsStringSync();
     test('de wacht en links/rechts staan om de hele app', () {

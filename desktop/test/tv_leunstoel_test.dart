@@ -395,6 +395,31 @@ void main() {
       expect(inBeeld('Start'), isTrue);
     });
 
+    testWidgets('gebouwd zonder scherm, en daarna komt het scherm: het tabblad staat er helemaal', (t) async {
+      // De Shield start de app na een update zonder scherm, met een beeld van 0 breed. Het midden van "Start" kwam zo op de
+      // linkerrand, en bleef daar toen het echte scherm er was: er stond "tart" (Shield, 18-12-2026, 3.9.820).
+      final knoppen = TvBalkKnoppen();
+      addTearDown(knoppen.dispose);
+      final cfg = AppSettings();
+      final d = DownloadManager(OnlineService(cfg), SoulseekService(cfg), Directory.systemTemp.path, () async {});
+      t.view.physicalSize = const Size(130, 300);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(ChangeNotifierProvider<DownloadManager>.value(
+        value: d,
+        child: MaterialApp(
+          home: Scaffold(body: TvTopBar(view: 5, knoppen: knoppen, onPick: (_) {}, onSearch: () {}, onSettings: () {})),
+        ),
+      ));
+      knoppen.voor(5).requestFocus();
+      await t.pumpAndSettle();
+      final pos = t.state<ScrollableState>(find.byType(Scrollable).first).position;
+      expect(pos.pixels, greaterThan(20), reason: 'anders bewijst deze toets niets');
+      t.view.physicalSize = const Size(960, 540);
+      await t.pumpAndSettle();
+      expect(pos.pixels, 0, reason: 'vooraan in het menu is er plaats genoeg');
+    });
+
     testWidgets('omhoog naar de balk landt op het tabblad van de pagina waar je bent', (t) async {
       // De regel zelf staat in de schil ([_landingsplek]); hier: de balk geeft dat tabblad terug.
       final (_, _, knoppen) = await balk(t);
