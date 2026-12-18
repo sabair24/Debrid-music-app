@@ -22,6 +22,7 @@ import 'lan/verbindingsstand.dart' show kAlleenThuisSpeaker, vanBuitenaf;
 import 'models.dart';
 import 'tv.dart';
 import 'ui/kleuren.dart';
+import 'ui/zone_icoon.dart';
 
 Color get _panel => kPaneel;
 Color get _line => kLijn;
@@ -394,7 +395,7 @@ class _SpeakerPickerState extends State<SpeakerPicker> {
               padding: const EdgeInsets.symmetric(vertical: 6),
               children: [
                 _tile(
-                  icon: Icons.smartphone_rounded,
+                  icon: eigenIcoon(naam: widget.thisDeviceName),
                   title: widget.thisDeviceName,
                   subtitle: 'Dit apparaat',
                   selected: here,

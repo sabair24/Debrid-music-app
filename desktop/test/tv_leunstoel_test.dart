@@ -445,7 +445,7 @@ void main() {
     expect(main, contains('    if (links) {\n      rij.sort((a, b) => a.rect.left.compareTo(b.rect.left));'));
     // Een selectie op iets onzichtbaars telt als "nergens" (lege Favorieten, omhoog vanuit de
     // spelerbalk: daarna deed geen enkele pijl nog iets).
-    expect(main, contains('&& _opScherm(hier!)) return false;'));
+    expect(main, contains('if (_opScherm(hier!)) return false;'));
     expect('if (_heeftZichtbaar(scope)) {'.allMatches(main).length, 2);
   });
 

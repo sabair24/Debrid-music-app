@@ -41,7 +41,9 @@ Future<Proef> bouw(WidgetTester t,
     bool inline = false,
     Size scherm = const Size(390, 800),
     bool rustig = false,
-    bool knoppen = false}) async {
+    bool knoppen = false,
+    double toetsenbord = 0,
+    bool venster = false}) async {
   t.view.physicalSize = scherm;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.resetPhysicalSize);
@@ -53,45 +55,60 @@ Future<Proef> bouw(WidgetTester t,
     p.ctl.dispose();
     p.focus.dispose();
   });
+  final paneel = ZoekSuggesties(
+      controller: p.ctl,
+      focus: p.focus,
+      bron: p.bron,
+      recent: p.recent,
+      stuur: p.stuur,
+      tv: tv,
+      inline: inline,
+      klein: true,
+      beeld: (_, s, m) => SizedBox(key: ValueKey('beeld:${s.titel}'), width: m, height: m),
+      opKies: (s, _, __) => p.gekozen.add(s.titel),
+      knop: !knoppen
+          ? null
+          : (_, s) => SuggestieKnop(
+              key: ValueKey('knop:${s.titel}'),
+              stand: s.eigen ? HaalStand.klaar : HaalStand.halen,
+              opHaal: () => p.gehaald.add(s.titel),
+              tv: tv),
+      opLang: !knoppen ? null : (s, bij) => p.menu.add((s.titel, bij)),
+      opZoek: p.gezocht.add,
+      zoekTekst: (x) => 'Zoek online op “$x”',
+      opRecent: p.oud.add,
+      child: TextField(
+        key: const ValueKey('veld'),
+        controller: p.ctl,
+        focusNode: p.focus,
+        groupId: p.stuur.groep,
+        onSubmitted: (_) => p.enter++,
+      ),
+    );
+  t.view.viewInsets = FakeViewPadding(bottom: toetsenbord);
+  addTearDown(t.view.resetViewInsets);
   await t.pumpWidget(MaterialApp(
     home: MediaQuery(
-      data: MediaQueryData(size: scherm, disableAnimations: rustig),
-      child: Scaffold(
-        body: Column(children: [
-          const SizedBox(height: 40),
-          ZoekSuggesties(
-            controller: p.ctl,
-            focus: p.focus,
-            bron: p.bron,
-            recent: p.recent,
-            stuur: p.stuur,
-            tv: tv,
-            inline: inline,
-            klein: true,
-            beeld: (_, s, m) => SizedBox(key: ValueKey('beeld:${s.titel}'), width: m, height: m),
-            opKies: (s, _, __) => p.gekozen.add(s.titel),
-            knop: !knoppen
-                ? null
-                : (_, s) => SuggestieKnop(
-                    key: ValueKey('knop:${s.titel}'),
-                    stand: s.eigen ? HaalStand.klaar : HaalStand.halen,
-                    opHaal: () => p.gehaald.add(s.titel),
-                    tv: tv),
-            opLang: !knoppen ? null : (s, bij) => p.menu.add((s.titel, bij)),
-            opZoek: p.gezocht.add,
-            zoekTekst: (x) => 'Zoek online op “$x”',
-            opRecent: p.oud.add,
-            child: TextField(
-              key: const ValueKey('veld'),
-              controller: p.ctl,
-              focusNode: p.focus,
-              groupId: p.stuur.groep,
-              onSubmitted: (_) => p.enter++,
+      data: MediaQueryData(
+          size: scherm, disableAnimations: rustig, viewInsets: EdgeInsets.only(bottom: toetsenbord)),
+      child: venster
+          ? Stack(children: [
+              TvZoekVenster(
+                kleur: Colors.white,
+                acties: [
+                  TextButton(onPressed: () {}, child: const Text('Annuleren')),
+                  FilledButton(onPressed: () {}, child: const Text('Zoeken!')),
+                ],
+                child: paneel,
+              ),
+            ])
+          : Scaffold(
+              body: Column(children: [
+                const SizedBox(height: 40),
+                if (inline) Expanded(child: paneel) else paneel,
+                const Expanded(child: Center(child: Text('de lijst eronder'))),
+              ]),
             ),
-          ),
-          const Expanded(child: Center(child: Text('de lijst eronder'))),
-        ]),
-      ),
     ),
   ));
   return p;
@@ -285,6 +302,83 @@ void main() {
       await t.pump();
       expect(p.gekozen, ['DJ Khaled']);
       await t.pump(const Duration(seconds: 1));
+    });
+
+    group('het venster op de Shield', () {
+      const shield = Size(960, 540);
+      Rect vak(WidgetTester t) => t.getRect(find.byType(Material).first);
+
+      testWidgets('met het toetsenbord open blijft alles in het venster, en de knoppen maken plaats', (t) async {
+        final p = await bouw(t, tv: true, inline: true, venster: true, scherm: shield, toetsenbord: 236);
+        await typ(t, 'khaled');
+        final v = vak(t);
+        expect(v.bottom, lessThanOrEqualTo(540 - 236));
+        expect(t.getRect(find.byType(ListView)).bottom, lessThanOrEqualTo(v.bottom), reason: 'niets loopt eronder uit');
+        expect(find.text('Annuleren'), findsNothing);
+        expect(t.getRect(find.byKey(const ValueKey('beeld:Khaled'))).top + 20,
+            lessThan(t.getRect(find.byType(ListView)).bottom),
+            reason: 'het eerste antwoord is te zien terwijl je typt');
+        expect(p.focus.hasFocus, isTrue, reason: 'het veld houdt de selectie als de titel verdwijnt');
+        expect(t.takeException(), isNull);
+      });
+
+      testWidgets('drie kolommen, en de zoekrij over de volle breedte', (t) async {
+        await bouw(t, tv: true, inline: true, venster: true, scherm: shield);
+        await typ(t, 'khaled');
+        final lijst = t.getRect(find.byType(ListView));
+        final a = t.getTopLeft(find.byKey(const ValueKey('beeld:Khaled')));
+        final b = t.getTopLeft(find.byKey(const ValueKey('beeld:DJ Khaled')));
+        expect(a.dy, b.dy);
+        expect((b.dx - a.dx) * 3, lessThanOrEqualTo(lijst.width), reason: 'een derde kolom past ernaast');
+        final zoek = t.widget<Text>(find.text('Zoek online op “khaled”'));
+        final ruimte = t.getSize(find.ancestor(of: find.byWidget(zoek), matching: find.byType(InkWell)).first);
+        expect(ruimte.width, greaterThan(lijst.width - 40));
+        expect(find.text('Annuleren').hitTestable(), findsOneWidget);
+        expect(t.takeException(), isNull);
+      });
+
+      testWidgets('gaat het toetsenbord open of dicht, dan blijft het veld zelf staan: met een nieuw veld klapte het '
+          'toetsenbord weer dicht', (t) async {
+        final hoog = ValueNotifier<double>(0);
+        addTearDown(hoog.dispose);
+        await t.pumpWidget(MaterialApp(
+          home: ValueListenableBuilder(
+            valueListenable: hoog,
+            builder: (_, h, kind) => MediaQuery(
+              data: MediaQueryData(size: shield, viewInsets: EdgeInsets.only(bottom: h)),
+              child: const TvZoekVenster(
+                  kleur: Colors.white, acties: [Text('Annuleren')], child: TextField(autofocus: true)),
+            ),
+          ),
+        ));
+        await t.pump();
+        final veld = t.state(find.byType(EditableText));
+        expect(find.text('Annuleren'), findsOneWidget);
+        hoog.value = 236;
+        await t.pump();
+        expect(find.text('Zoeken'), findsNothing);
+        expect(find.text('Annuleren'), findsNothing);
+        expect(t.state(find.byType(EditableText)), same(veld));
+        hoog.value = 0;
+        await t.pump();
+        expect(find.text('Zoeken'), findsOneWidget);
+        expect(t.state<EditableTextState>(find.byType(EditableText)).widget.focusNode.hasFocus, isTrue);
+      });
+
+      testWidgets('omhoog van een antwoord gaat naar de zoekrij, en pas daarna naar het veld', (t) async {
+        final p = await bouw(t, tv: true, inline: true, venster: true, scherm: shield);
+        await typ(t, 'khaled');
+        p.stuur.naarEerste();
+        await t.pump(const Duration(milliseconds: 200));
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await t.pump(const Duration(milliseconds: 200));
+        expect(p.focus.hasFocus, isFalse, reason: 'eerst nog "Zoek online op …"');
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await t.pump(const Duration(milliseconds: 200));
+        expect(p.focus.hasFocus, isTrue);
+      });
     });
 
     testWidgets('in de dialoog staat het raster gewoon onder het veld', (t) async {

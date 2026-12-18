@@ -458,7 +458,7 @@ void main() {
     test('albumpagina op tv: werkbalk niet vast, strook alleen achter de capsule', () {
       expect(bron, contains('flexibleSpace: isTv ? null : _MeeschuivendGlas(tint: wasTop, rol: _rol),'));
       expect(bron, contains('pinned: !isTv,'));
-      expect(bron, contains('if (isTv && ruimte > 0)\n            Positioned(\n              top: 0,\n              left: 0,\n              right: 0,\n              height: ruimte,'));
+      expect(bron, contains('if (isTv && ruimte > 0)\n            Positioned(\n              top: 0,\n              left: 0,\n              right: 0,\n              height: ruimte + _strookUitloop,'));
     });
 
     test('op een tv is de zoekterm weg zodra je van tabblad wisselt', () {

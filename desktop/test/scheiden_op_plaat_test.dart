@@ -205,12 +205,17 @@ void main() {
     final oublie = nummer("Albums/Marc Lavoine/Marc Lavoine/11 - J'ai tout oublié.flac", "J'ai tout oublié", 1985);
     final nep = _Nep({'discogs:2436536': lavoine1985, 'discogs:1441911': lavoine2001});
     final lib = await maak([revolver, oublie], {revolver: 'discogs:2436536', oublie: 'discogs:1441911'}, nep: nep);
-    for (var i = 0; i < 250 && readFlacRawFields(File(oublie.path))['date'] != '2001'; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    // Wachten op de ronde zelf, en het bestand pas daarna lezen. Hier stond een lus die elke 20 ms in het bestand keek of
+    // het jaartal er al in stond. Dat kijken houdt het bestand open, en vervangt de schrijver (een andere isolate) het
+    // net dan, dan mislukt dat op Windows en komt het deze sessie niet terug: 1985 bleef 1985, hoe lang je ook wachtte
+    // (14-12-2026, één keer in de volle reeks; nagespeeld op 18-12 zonder pauze tussen het kijken: 60 van de 150).
+    final ronde = lib.plaatWerk;
+    expect(ronde, isNotNull, reason: 'de herbouw zet de ronde zelf aan; de toets vraagt er niet om');
+    await ronde;
+    expect(nep.gevraagd.toSet(), {'discogs:2436536', 'discogs:1441911'});
     expect(tegels(lib).map((a) => a.edition), ['1985', '2001']);
+    expect(readFlacRawFields(File(revolver.path))['date'], '1985');
     expect(readFlacRawFields(File(oublie.path))['date'], '2001');
-    await lib.zoekPlatenOp(); // de ronde netjes laten uitlopen voordat de map weg gaat
   });
 
   test('twee persingen van dezelfde master blijven één tegel, en er wordt niets geschreven', () async {

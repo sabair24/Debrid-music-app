@@ -100,6 +100,35 @@ List<Kandidaat> rangschikKandidaten(Map<String, List<({int id, String naam})>> v
   return uit;
 }
 
+/// Onder zoveel luisteraars bij Deezer zijn de verwanten van een artiest die verder nergens bij past, niet te geloven.
+///
+/// Gemeten op 18-12-2026 over de zeventien verzamelingen (100 zaden, 13 zonder enige band met de rest). Fout waren
+/// Dominion (522 luisteraars; gospel bij een gabbernummer), Wayward (1.082; deephouse) en Samson (1.770; niemand van
+/// Samson & Gert). Goed, maar ook los: Helmut Lotti (4.587), Yosi Horikawa (5.172), Anita Baker, Alpha Blondy. Eén stap
+/// verder kijken scheidde ze niet: ook Alpha Blondy had daar geen enkele band. Een klein profiel is vaak een hoop
+/// naamgenoten samen, en Deezer rekent verwanten uit wie er luistert.
+const int kVerwantenVanafFans = 3000;
+
+/// De zaden van een verzameling waarvan Deezers verwanten niet bij de verzameling passen: geen enkele verwant gedeeld met
+/// een ander zaad of met wie er [binnen] zit, en minder dan [kVerwantenVanafFans] luisteraars. Blijft er dan niemand met
+/// verwanten over, dan niemand.
+Set<String> losseZaden(Map<String, List<({int id, String naam})>> verwantVan,
+    {required Map<String, int> fans, required Set<String> binnen}) {
+  final los = <String>{};
+  for (final MapEntry(key: zaad, value: lijst) in verwantVan.entries) {
+    final f = fans[zaad];
+    if (lijst.isEmpty || f == null || f >= kVerwantenVanafFans) continue;
+    final ander = {
+      ...binnen,
+      for (final e in verwantVan.entries)
+        if (e.key != zaad) ...[artistKey(e.key), for (final a in e.value) artistKey(a.naam)],
+    }..remove(artistKey(zaad));
+    if (!lijst.any((a) => ander.contains(artistKey(a.naam)))) los.add(zaad);
+  }
+  final blijft = verwantVan.entries.any((e) => e.value.isNotEmpty && !los.contains(e.key));
+  return blijft ? los : const {};
+}
+
 /// Is dit een nummer om iemand mee kennis te laten maken?
 ///
 /// Geen remix, live, edit of karaoke (de versiewoorden van de zeef), en ook geen andere versie tussen

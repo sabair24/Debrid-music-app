@@ -15,10 +15,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Pijlen zoals in de schil: omhoog en omlaag via [tvPijlStap], rechts via [tvRegelIn], de rest via Flutter.
+/// Pijlen zoals in de schil: omhoog en omlaag via [tvPijlStap], links en rechts via [tvOpzij].
 Widget _schil(Widget kind) => MaterialApp(
       builder: (context, k) =>
-          Focus(canRequestFocus: false, skipTraversal: true, onKeyEvent: (_, e) => tvRegelIn(e), child: k!),
+          Focus(canRequestFocus: false, skipTraversal: true, onKeyEvent: (_, e) => tvOpzij(e), child: k!),
       home: Scaffold(
         body: FocusScope(
           onKeyEvent: (_, e) {
@@ -281,6 +281,6 @@ void main() {
         expect(goed || geenTv, isTrue, reason: '$pad:${i + 1} ${regels[i].trim()}');
       }
     }
-    expect(File('lib/main.dart').readAsStringSync(), contains('onKeyEvent: (_, e) => tvRegelIn(e)'));
+    expect(File('lib/main.dart').readAsStringSync(), contains('onKeyEvent: (_, e) => tvOpzij(e)'));
   });
 }

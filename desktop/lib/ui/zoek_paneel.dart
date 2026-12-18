@@ -364,10 +364,10 @@ class _ZoekSuggestiesState extends State<ZoekSuggesties> with SingleTickerProvid
         veld,
         if (!widget.stuur.dicht && regels.isNotEmpty) ...[
           const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 250),
-            child: _inhoud(regels, MediaQuery.sizeOf(context).width),
-          ),
+          // Zoveel hoogte als het venster over heeft, en de breedte van het venster zelf. Met een vaste hoogte liepen de
+          // rijen onder het toetsenbord uit het venster, over de knoppen heen, en met de breedte van het scherm pasten er
+          // maar twee van de drie kolommen (Shield, 18-12-2026).
+          Flexible(child: LayoutBuilder(builder: (_, c) => _inhoud(regels, c.maxWidth))),
         ],
       ]);
     }
@@ -482,7 +482,9 @@ class _ZoekSuggestiesState extends State<ZoekSuggesties> with SingleTickerProvid
     var i = 0;
     String? groepWas;
     final raster = widget.tv;
-    final tvBreed = (breed - 12 - 2 * 6) / 3;
+    // Links en rechts 6 van de lijst en 6 van het raster, en 6 tussen de kolommen. Afgerond naar beneden: de laatste kolom
+    // mag niet op een haar na naar de volgende regel.
+    final tvBreed = ((breed - 24 - 2 * 6) / 3).floorToDouble();
     final rijen = <Widget>[];
 
     void leegRijen() {
@@ -512,7 +514,8 @@ class _ZoekSuggestiesState extends State<ZoekSuggesties> with SingleTickerProvid
         volgorde: ik,
         actief: actief,
         tv: widget.tv,
-        tvBreed: tvBreed,
+        // "Zoek in je bibliotheek op …" over de volle breedte: in één kolom stond er "Zoek in je bibliot…".
+        tvBreed: r.zoek ? breed - 24 : tvBreed,
         focusNode: ik == 0 ? _eersteRij : null,
         paneel: _paneelSleutel,
         rustig: _rustig,
@@ -526,7 +529,8 @@ class _ZoekSuggestiesState extends State<ZoekSuggesties> with SingleTickerProvid
           _ => null,
         },
         opWis: r.recent ? () => widget.recent.wis(r.tekst!) : null,
-        terugNaarVeld: widget.tv && ik < 3 ? () => widget.focus.requestFocus() : null,
+        // Omhoog gaat naar het veld vanaf de bovenste regel: "Zoek in …" alleen, of de eerste drie van "Laatst gezocht".
+        terugNaarVeld: widget.tv && ik < (regels.first.zoek ? 1 : 3) ? () => widget.focus.requestFocus() : null,
       );
       if (actief) rij = KeyedSubtree(key: _actiefSleutel, child: rij);
       rijen.add(rij);
@@ -1094,4 +1098,43 @@ class _VliegendBeeldState extends State<_VliegendBeeld> with SingleTickerProvide
           },
         ),
       );
+}
+
+/// Het zoekvenster op een tv: de titel, het veld met de suggesties ([child]) en de knoppen.
+///
+/// Staat het toetsenbord open, dan blijft er op de Shield 300 punten over, en de titel en de knoppen namen daar de helft
+/// van. Ze gaan dan weg: het toetsenbord heeft zijn eigen "Zoeken", en terug sluit het. Uit beeld en niet uit de boom: het
+/// veld moet op zijn plek blijven, anders verliest het de selectie en klapt het toetsenbord dicht.
+class TvZoekVenster extends StatelessWidget {
+  const TvZoekVenster({super.key, required this.kleur, required this.acties, required this.child});
+  final Color kleur;
+  final List<Widget> acties;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final toetsenbord = MediaQuery.viewInsetsOf(context).bottom > 0;
+    Widget enkelZonder(Widget kind) => ExcludeFocus(excluding: toetsenbord, child: Offstage(offstage: toetsenbord, child: kind));
+    return Dialog(
+      backgroundColor: kleur,
+      insetPadding: EdgeInsets.symmetric(horizontal: 40, vertical: toetsenbord ? 8 : 24),
+      child: SizedBox(
+        width: 900,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, toetsenbord ? 6 : 18, 20, toetsenbord ? 6 : 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            enkelZonder(const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text('Zoeken', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            )),
+            Flexible(child: child),
+            enkelZonder(Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Wrap(alignment: WrapAlignment.end, spacing: 10, children: acties),
+            )),
+          ]),
+        ),
+      ),
+    );
+  }
 }

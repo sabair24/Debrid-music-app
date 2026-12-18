@@ -4,11 +4,13 @@ library;
 
 import 'dart:io';
 
+import 'package:debridmusic/aanbevolen.dart';
 import 'package:debridmusic/lan/state_store.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/main.dart'
     show VerzamelingPagina, meerVanVerzameling, verzamelZaden, verzamelingLijstId, verzamelingVanLijstId;
 import 'package:debridmusic/models.dart';
+import 'package:debridmusic/organize.dart' show artistKey;
 import 'package:debridmusic/recommend.dart';
 import 'package:debridmusic/verzamelingen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,10 +33,12 @@ class _Rec extends RecommendService {
   _Rec(this.antwoord) : super(haal: (_) async => null);
   final List<RecTrack> antwoord;
   final vragen = <(List<String>, Set<String>)>[];
+  Set<String>? binnen;
 
   @override
   Future<List<RecTrack>> ontdekVoorJou(List<({String naam, double gewicht})> zaden, Set<String> bezit,
-      {int kandidaten = 150, int max = 200, int verder = 4}) async {
+      {int kandidaten = 150, int max = 200, int verder = 4, Set<String>? binnen}) async {
+    this.binnen = binnen;
     vragen.add(([for (final z in zaden) z.naam], bezit));
     return antwoord;
   }
@@ -63,6 +67,79 @@ void main() {
     expect(lijst.single.artist, 'Diana Krall');
     expect(rec.vragen.single.$1, ['Nancy Wilson', 'Sarah Vaughan']);
     expect(rec.vragen.single.$2, {'sade', 'nancy wilson'});
+    expect(rec.binnen, {artistKey('Nancy Wilson'), artistKey('Sarah Vaughan')}, reason: 'wie er in de verzameling zit');
+  });
+
+  // Gemeten op 18-12-2026 over zijn zeventien verzamelingen: bij "Hardcore & gabber" gaf Deezer voor Dominion (522
+  // luisteraars) twintig Zuid-Afrikaanse gospelartiesten als verwanten, en dus stonden die in "Meer Hardcore & gabber".
+  group('een zaad waarvan Deezer de verwanten verkeerd heeft', () {
+    List<({int id, String naam})> rij(int vanaf, List<String> namen) =>
+        [for (var i = 0; i < namen.length; i++) (id: vanaf + i, naam: namen[i])];
+    final verwant = {
+      'Predator': rij(10, ['Neophyte', 'Promo', 'Lenny Dee']),
+      'Diss Reaction': rij(20, ['DJ Ruffneck', 'Neophyte', 'Predator']),
+      'Dominion': rij(30, ['Joyous Celebration', 'Ntokozo Mbambo', 'Xolly Mncwango']),
+      'Alpha Blondy': rij(40, ['Tiken Jah Fakoly', 'Steel Pulse']),
+    };
+    final binnen = {for (final n in verwant.keys) artistKey(n)};
+
+    test('DE KERN: los van de rest én haast geen luisteraars: overslaan', () {
+      expect(losseZaden(verwant, fans: {'Predator': 1448, 'Diss Reaction': 186, 'Dominion': 522}, binnen: binnen),
+          {'Dominion'});
+    });
+
+    test('DE GRENS: genoeg luisteraars, dan klopt Deezer ook als hij de enige in zijn hoek is', () {
+      final f = {'Predator': 1448, 'Diss Reaction': 186, 'Dominion': 522, 'Alpha Blondy': 745078};
+      expect(losseZaden(verwant, fans: f, binnen: binnen), isNot(contains('Alpha Blondy')));
+      expect(losseZaden(verwant, fans: {...f, 'Dominion': kVerwantenVanafFans}, binnen: binnen), isEmpty);
+      expect(losseZaden(verwant, fans: {...f}..remove('Dominion'), binnen: binnen), isEmpty,
+          reason: 'niet geteld is geen nul');
+    });
+
+    test('DE GRENS: een verwant die in de verzameling zit, is ook een band', () {
+      expect(
+          losseZaden({...verwant, 'Dominion': rij(30, ['Joyous Celebration', 'Evil Activities'])},
+              fans: {'Dominion': 522}, binnen: {...binnen, artistKey('Evil Activities')}),
+          isEmpty);
+    });
+
+    test('DE GRENS: niets over dan losse zaden, dan blijven ze: een lege pagina helpt niemand', () {
+      expect(losseZaden({'Dominion': verwant['Dominion']!, 'Chucky': const []}, fans: {'Dominion': 522}, binnen: const {}),
+          isEmpty);
+    });
+
+    test('DE KERN: en zo loopt het, met de antwoorden van Deezer', () async {
+      Map<String, dynamic> artiest(int id, String naam, [int fans = 1000]) => {'id': id, 'name': naam, 'nb_fan': fans};
+      final zoek = {
+        'Predator': artiest(1, 'Predator', 1448),
+        'Diss Reaction': artiest(2, 'Diss Reaction', 186),
+        'Dominion': artiest(3, 'Dominion', 522),
+      };
+      final rel = {1: verwant['Predator']!, 2: verwant['Diss Reaction']!, 3: verwant['Dominion']!};
+      final namen = {for (final l in rel.values) for (final a in l) a.id: a.naam};
+      RecommendService dienst() => RecommendService(
+            adem: Duration.zero,
+            haal: (url) async {
+              final u = Uri.parse(url);
+              if (u.path == '/search/artist') return {'data': [?zoek[u.queryParameters['q']]]};
+              final id = int.parse(RegExp(r'^/artist/(\d+)/').firstMatch(u.path)![1]!);
+              if (u.path.endsWith('/related')) return {'data': [for (final a in rel[id] ?? const []) artiest(a.id, a.naam)]};
+              return {
+                'data': [
+                  {'title': 'Lied $id', 'artist': {'name': namen[id], 'id': id}, 'duration': 200, 'rank': 1000 - id},
+                ],
+              };
+            },
+          );
+      final zaden = [for (final n in zoek.keys) (naam: n, gewicht: 1.0)];
+      Future<Set<String>> wie({Set<String>? binnen}) async =>
+          {for (final t in await dienst().ontdekVoorJou(zaden, const {}, kandidaten: 30, binnen: binnen)) t.artist};
+      final uit = await wie(binnen: binnen);
+      expect(uit, containsAll(['Neophyte', 'DJ Ruffneck']));
+      expect(uit, isNot(contains('Joyous Celebration')));
+      expect(await wie(), contains('Joyous Celebration'),
+          reason: 'Aanbevolen voor jou is je hele smaak: daar mag een hoek op zichzelf staan');
+    });
   });
 
   test('DE GRENS: een uur lang hetzelfde antwoord, daarna opnieuw', () async {
