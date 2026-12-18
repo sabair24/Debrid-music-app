@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 class NetwerkGebeurtenis {
   const NetwerkGebeurtenis({
@@ -25,7 +26,7 @@ class NetwerkGebeurtenis {
   });
 
   /// Wat er gebeurde: `standaard-beschikbaar`, `standaard-weg`, `standaard-eigenschappen`,
-  /// `fysiek-beschikbaar`, `fysiek-weg` (Android) of `pad` (iOS/macOS).
+  /// `fysiek-beschikbaar`, `fysiek-weg` (Android) of `pad` (iOS/macOS). En van deze kant zelf: [kLaatAangesloten].
   final String soort;
   final String netwerk;
 
@@ -50,25 +51,70 @@ class NetwerkGebeurtenis {
       '${netwerk.isEmpty ? '' : ' [$netwerk]'}';
 }
 
-const _kanaal = EventChannel('debridmusic/netwerk');
+/// De app hoort de meldingen pas een tijd na haar start. Wat er nu is, kan dus al een ander netwerk zijn dan toen ze haar
+/// adres koos: [Netwerkwacht] telt het dan als wissel en niet als beginstand.
+const kLaatAangesloten = 'laat-aangesloten';
+
+/// De draad van een [EventChannel] met die naam: `listen` en `cancel` heen, de meldingen terug. Met de hand, want
+/// EventChannel zegt niet of het aansluiten lukte (dat gaat naar FlutterError) en vraagt het nooit opnieuw.
+const _draad = MethodChannel('debridmusic/netwerk');
 
 /// De meldingen van het toestel. Leeg op een pc (Windows): die wisselt niet van netwerk onderweg,
 /// en daar is geen kanaal.
-Stream<NetwerkGebeurtenis> netwerkGebeurtenissen() {
-  if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return const Stream.empty();
-  return _kanaal
-      .receiveBroadcastStream()
-      .map(NetwerkGebeurtenis.uit)
-      .where((g) => g != null)
-      .cast<NetwerkGebeurtenis>()
-      // Een kapot kanaal mag nooit de app raken; dan blijft de poll van vijftien seconden.
-      .handleError((Object _) {});
+///
+/// **Antwoordt er niemand, dan opnieuw telkens als de app in beeld komt**, tot het lukt — zoals bij de microfoon
+/// (`zoekInspraakUit`). Op een gsm begint de app via Android Auto of een mediaknop zonder scherm, en dan sluit pas
+/// MainActivity het kanaal aan. Op de Shield doet OntvangerDienst het zelf. Een kapot kanaal raakt de app nooit; dan
+/// blijft de poll van vijftien seconden.
+///
+/// Wie begint te luisteren, krijgt van het toestel eerst wat er nu is (Netwerkwacht.kt, NWPathMonitor).
+/// [toestel] alleen voor een toets.
+Stream<NetwerkGebeurtenis> netwerkGebeurtenissen([bool? toestel]) {
+  if (!(toestel ?? (Platform.isAndroid || Platform.isIOS || Platform.isMacOS))) return const Stream.empty();
+  late final StreamController<NetwerkGebeurtenis> uit;
+  AppLifecycleListener? opnieuw;
+
+  Future<void> sluitAan({required bool laat}) async {
+    try {
+      await _draad.invokeMethod<void>('listen');
+    } catch (_) {
+      return;
+    }
+    if (opnieuw == null) return; // een eerdere vraag was al raak, of er luistert niemand meer
+    opnieuw?.dispose();
+    opnieuw = null;
+    if (laat) uit.add(const NetwerkGebeurtenis(soort: kLaatAangesloten));
+  }
+
+  uit = StreamController<NetwerkGebeurtenis>.broadcast(
+    onListen: () {
+      _draad.binaryMessenger.setMessageHandler(_draad.name, (bericht) async {
+        if (bericht == null) return null;
+        try {
+          final g = NetwerkGebeurtenis.uit(_draad.codec.decodeEnvelope(bericht));
+          if (g != null) uit.add(g);
+        } on PlatformException catch (_) {}
+        return null;
+      });
+      // Vóór de vraag: komt het scherm er terwijl het antwoord onderweg is, dan telt dat mee.
+      opnieuw = AppLifecycleListener(onResume: () => unawaited(sluitAan(laat: true)));
+      unawaited(sluitAan(laat: false));
+    },
+    onCancel: () {
+      opnieuw?.dispose();
+      opnieuw = null;
+      _draad.binaryMessenger.setMessageHandler(_draad.name, null);
+      unawaited(_draad.invokeMethod<void>('cancel').catchError((Object _) {}));
+    },
+  );
+  return uit.stream;
 }
 
 /// Luistert naar [bron], schrijft elke melding op, en roept na [rust] stilte één keer [bijWissel].
 ///
 /// * **De beginstand telt niet.** Android en iOS melden bij het aanmelden meteen het netwerk dat er
-///   al is; dat is geen wissel, en de app is op dat moment zelf nog aan het verbinden.
+///   al is; dat is geen wissel, en de app is op dat moment zelf nog aan het verbinden. Behalve als de app pas later
+///   kon beginnen te luisteren ([kLaatAangesloten]).
 /// * **Een reeks is één wissel.** Wifi weg, mobiel erbij, VPN opnieuw: dat komen vijf meldingen in
 ///   een halve seconde. Eén nieuwe keuze, op het eind.
 /// * **Wat tijdens een keuze binnenkomt, gaat niet verloren**: dan volgt er nog één, na afloop.
@@ -138,6 +184,11 @@ class Netwerkwacht {
 
   void start() {
     _abonnement ??= bron.listen((g) {
+      if (g.soort == kLaatAangesloten) {
+        log?.call('netwerk: pas nu aangesloten (begonnen zonder scherm); wat er nu is, telt als wissel');
+        _beginstand = false;
+        return;
+      }
       log?.call('netwerk: $g');
       _onthoud(g);
       _laatste = g.toString();

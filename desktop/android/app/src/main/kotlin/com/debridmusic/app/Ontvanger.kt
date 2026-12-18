@@ -166,6 +166,8 @@ class OntvangerDienst : Service() {
             val engine = AudioServicePlugin.getFlutterEngine(applicationContext)
             val boodschapper = engine.dartExecutor.binaryMessenger
             registreerWekker(applicationContext, boodschapper)
+            // Ook zonder scherm: valt de wifi weg of komt hij terug, dan kiest de app meteen opnieuw een adres van de pc.
+            Netwerkwacht.sluitAan(applicationContext, boodschapper)
             // Zonder scherm registreert MainActivity niets, en dan antwoordt "isTv" niet: Dart zou denken dat dit
             // een gsm is en de ontvanger niet starten (lib/tv.dart). Komt het scherm later, dan zet MainActivity
             // zijn eigen, volledige versie van dit kanaal eroverheen.
