@@ -4,6 +4,8 @@
 /// niets wissen; en wat je niet hebt, haalt de app.
 library;
 
+import 'dart:io';
+
 import 'package:debridmusic/bediening.dart';
 import 'package:debridmusic/lan/zones.dart';
 import 'package:debridmusic/models.dart';
@@ -304,6 +306,65 @@ void main() {
       expect(fout.gekozen, 'dev:gsm');
     });
 
+    // Saber, 18-12-2026: "speel dit in de hal en het kantoor".
+    test('DE KERN: wat nu speelt, in twee zones tegelijk', () async {
+      const samen = 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}';
+      final h = _huis(speelt: {'gsm'});
+      expect(await h.zeg('speel dit in de hal en het kantoor'),
+          'Speelt verder op Hal en Kantoor; Saber ultra 26 stopt.');
+      expect(h.log, ['verplaats dev:gsm → spk:hal', 'kies spk:hal', samen]);
+      final v = _huis(speelt: {'tv', 'mac'});
+      expect(await v.zeg('zet de muziek van de tv naar de hal en het kantoor'),
+          'Speelt verder op Hal en Kantoor; Tv in woonkamer stopt.');
+      expect(v.log, ['verplaats dev:tv → spk:hal', samen]);
+      final m = _huis(speelt: {'tv', 'mac'});
+      final a = await m.bediening.voer(const Opdracht(OpdrachtActie.bediening,
+          doe: VasteActie.verplaats, van: 'tv', waar: ['hal', 'kantoor']));
+      expect((a!.tekst, m.log.length), ('Speelt verder op Hal en Kantoor; Tv in woonkamer stopt.', 2));
+    });
+
+    test('speelt het al in een van de twee, dan komt de andere erbij', () async {
+      final h = _huis(speelt: {'kantoor'});
+      expect(await h.zeg('speel dit in de hal en het kantoor'), 'Speelt verder op Hal en Kantoor.');
+      expect(h.log, ['stuur spk:kantoor {cmd: groepeer, leden: [spk:hal]}']);
+      // Waar je naar kijkt, is "dit", ook als er elders nog iets speelt.
+      final k = _huis(speelt: {'kantoor', 'tv'})..gekozen = 'spk:kantoor';
+      await k.zeg('speel dit in de hal en het kantoor');
+      expect(k.log, ['stuur spk:kantoor {cmd: groepeer, leden: [spk:hal]}']);
+    });
+
+    test('staat het daar op pauze en speelt er niets, dan speelt het daar verder', () async {
+      for (final waar in ['de hal', 'de hal en het kantoor']) {
+        final h = _huis();
+        h.zones[h.zones.indexWhere((z) => z.id == 'spk:hal')] = const ZoneStaat(
+            id: 'spk:hal', naam: 'Hal', soort: ZoneSoort.speaker, online: true, trackId: 'x', kanGroeperen: true);
+        h.speler('spk:hal').current = _t('Queen', 'Innuendo');
+        await h.zeg('speel dit in $waar');
+        expect(h.log, ['hal: speel', if (waar.contains('kantoor')) 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}']);
+      }
+    });
+
+    test('speelt het op twee andere plaatsen, dan vragen welke', () async {
+      final h = _huis(speelt: {'tv', 'mac'});
+      final a = await h.bediening.probeer('speel dit in de hal en het kantoor')!;
+      expect(a.tekst, 'Er speelt muziek op macbookprosaber.local en Tv in woonkamer. Welke moet naar Hal en Kantoor?');
+      expect(h.log, isEmpty);
+      await a.keuzes.last.doe();
+      expect(h.log.first, 'verplaats dev:tv → spk:hal');
+    });
+
+    test('verplaatsen naar twee zones waarvan er een niet kan', () async {
+      final h = _huis(speelt: {'gsm'})
+        ..zones.removeWhere((z) => z.id == 'spk:hal')
+        ..zone('spk:hal', 'Hal', ZoneSoort.speaker, online: false);
+      expect(await h.zeg('speel dit in de hal en het kantoor'),
+          'Speelt verder op Kantoor; Saber ultra 26 stopt.\nHal is nu niet bereikbaar.');
+      expect(h.log, ['verplaats dev:gsm → spk:kantoor', 'kies spk:kantoor']);
+      final n = _huis();
+      expect(await n.zeg('speel dit in de hal en het kantoor'), 'Er speelt nergens iets om te verplaatsen.');
+      expect(n.log, isEmpty);
+    });
+
     test('samen: erbij waar het speelt, of onder elkaar', () async {
       final h = _huis(speelt: {'hal'});
       expect(await h.zeg('speel ook in het kantoor'), 'Spelen nu samen: Hal en Kantoor.');
@@ -436,6 +497,166 @@ void main() {
       expect(a.tekst, 'Hierna op Hal: Alane van Wes.');
       await doe(h, Opdracht(OpdrachtActie.achteraan, items: [_nr('Queen', 'Innuendo', wat: OpdrachtWat.album)]));
       expect(h.log, ['kies spk:hal', 'hal: hierna Alane', 'hal: achteraan Innuendo,Headlong']);
+    });
+  });
+
+  // Saber, 18-12-2026: "speel dit in de hal en het kantoor" speelde alleen in het kantoor.
+  group('spelen in meer zones tegelijk', () {
+    Future<Antwoord> doe(_Huis h, Opdracht o) async => (await h.bediening.voer(o))!;
+    Opdracht speel(List<String> waar,
+            {OpdrachtItem? wat, OpdrachtActie actie = OpdrachtActie.spelen, String van = '', String lijst = ''}) =>
+        Opdracht(actie,
+            items: lijst.isEmpty ? [wat ?? _nr('Faithless', 'Insomnia')] : const [], waar: waar, van: van, lijst: lijst);
+
+    test('DE KERN: het speelt in de ene, en de andere komt erbij', () async {
+      final h = _huis();
+      final a = await doe(h, speel(['hal', 'kantoor']));
+      expect(h.log, ['kies spk:hal', 'hal: nu Insomnia', 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}']);
+      expect(a.tekst, 'Speelt op Hal en Kantoor: Insomnia van Faithless.');
+      expect(a.gelukt, isTrue);
+    });
+
+    test('drie zones, en een toestel met een speaker: de speaker begint, want die leidt', () async {
+      final h = _huis();
+      final a = await doe(h, speel(['mac', 'hal', 'kantoor']));
+      expect(h.log, ['kies spk:hal', 'hal: nu Insomnia', 'stuur spk:hal {cmd: groepeer, leden: [dev:mac, spk:kantoor]}']);
+      expect(a.tekst, 'Speelt op macbookprosaber.local, Hal en Kantoor: Insomnia van Faithless.');
+    });
+
+    test('hier en nog een toestel', () async {
+      final h = _huis();
+      final a = await doe(h, speel(['gsm', 'pc']));
+      expect(h.log, ['gsm: nu Insomnia', 'stuur dev:gsm {cmd: groepeer, leden: [dev:pc]}']);
+      expect(a.tekst, 'Speelt op dit toestel en Pc: Insomnia van Faithless.');
+    });
+
+    test('je hele bibliotheek, een plaat en een lijst ook', () async {
+      const samen = 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}';
+      final h = _huis();
+      expect(await h.zeg('shuffle mijn bibliotheek in de hal en het kantoor'),
+          'Speelt op Hal en Kantoor: je hele bibliotheek, door elkaar.');
+      expect((h.log.first, h.log.last, h.log.length), ('kies spk:hal', samen, 3));
+      final p = _huis();
+      await doe(p, speel(['hal', 'kantoor'], wat: _nr('Queen', 'Innuendo', wat: OpdrachtWat.album)));
+      expect(p.log, ['kies spk:hal', 'hal: rij Innuendo,Headlong', samen]);
+      final l = _huis();
+      expect((await doe(l, speel(['hal', 'kantoor'], lijst: 'feest'))).tekst, 'Speelt op Hal en Kantoor: Feest.');
+      expect(l.log, ['kies spk:hal', 'lijst Feest in spk:hal', samen]);
+      // "Speel kerstmuziek": geen nummer van jou, wel een lijst.
+      final k = _huis();
+      await doe(k, speel(['hal', 'kantoor'], wat: _nr('', 'Kerstmuziek')));
+      expect(k.log, ['kies spk:hal', 'lijst Kerstmuziek in spk:hal', samen]);
+    });
+
+    test('een AI-lijst speelt alleen hier: dan ook niets samen zetten', () async {
+      final h = _huis();
+      await doe(h, speel(['hal', 'kantoor'], lijst: 'ai-mix'));
+      expect(h.log, ['ai in dev:gsm']);
+    });
+
+    test('ze spelen al samen: gewoon spelen', () async {
+      final h = _Huis()
+        ..zone('dev:gsm', 'Saber ultra 26', ZoneSoort.gsm)
+        ..zone('spk:hal', 'Hal + Kantoor', ZoneSoort.speaker, leden: const [
+          ZoneLid(id: 'spk:hal', naam: 'Hal', soort: ZoneSoort.speaker),
+          ZoneLid(id: 'spk:kantoor', naam: 'Kantoor', soort: ZoneSoort.speaker),
+        ]);
+      final a = await doe(h, speel(['kantoor', 'hal']));
+      expect(h.log, ['kies spk:hal', 'hal: nu Insomnia']);
+      expect(a.tekst, 'Speelt op Kantoor en Hal: Insomnia van Faithless.');
+    });
+
+    test('wie al bij de ene speelt, blijft erbij en wordt genoemd', () async {
+      final h = _Huis()
+        ..zone('dev:gsm', 'Saber ultra 26', ZoneSoort.gsm)
+        ..zone('spk:hal', 'Hal + Sonos Move', ZoneSoort.speaker, leden: const [
+          ZoneLid(id: 'spk:hal', naam: 'Hal', soort: ZoneSoort.speaker),
+          ZoneLid(id: 'spk:move', naam: 'Sonos Move', soort: ZoneSoort.speaker),
+        ])
+        ..zone('spk:kantoor', 'Kantoor', ZoneSoort.speaker);
+      final a = await doe(h, speel(['hal', 'kantoor']));
+      expect(h.log.last, 'stuur spk:hal {cmd: groepeer, leden: [spk:move, spk:kantoor]}');
+      expect(a.tekst, 'Speelt op Hal, Kantoor en Sonos Move: Insomnia van Faithless.');
+    });
+
+    test('een zone die er niet is of niet mee kan: de rest speelt, en dat zegt hij', () async {
+      final h = _huis()
+        ..zones.removeWhere((z) => z.id == 'spk:hal')
+        ..zone('spk:hal', 'Hal', ZoneSoort.speaker, online: false);
+      final a = await doe(h, speel(['hal', 'kantoor']));
+      expect(h.log, ['kies spk:kantoor', 'kantoor: nu Insomnia']);
+      expect(a.tekst, 'Speelt op Kantoor: Insomnia van Faithless.\nHal is nu niet bereikbaar.');
+
+      final k = _huis()
+        ..zones.removeWhere((z) => z.id == 'spk:hal')
+        ..zone('spk:hal', 'Hal', ZoneSoort.speaker, kan: false);
+      final b = await doe(k, speel(['hal', 'kantoor']));
+      expect(k.log, ['kies spk:kantoor', 'kantoor: nu Insomnia']);
+      expect(b.tekst,
+          'Speelt op Kantoor: Insomnia van Faithless.\nHal kan niet samen spelen met een andere zone.');
+
+      final w = _huis()..weigert = 'Kantoor antwoordt niet';
+      final c = await doe(w, speel(['hal', 'kantoor']));
+      expect(c.tekst, 'Speelt op Hal: Insomnia van Faithless.\nSamen met Kantoor lukte niet: Kantoor antwoordt niet');
+
+      final n = _huis()
+        ..zones.removeWhere((z) => z.soort == ZoneSoort.speaker)
+        ..zone('spk:hal', 'Hal', ZoneSoort.speaker, online: false)
+        ..zone('spk:kantoor', 'Kantoor', ZoneSoort.speaker, online: false);
+      final d = await doe(n, speel(['hal', 'kantoor']));
+      expect((d.gelukt, d.tekst), (false, 'Hal en Kantoor zijn nu niet bereikbaar.'));
+      expect(n.log, isEmpty);
+    });
+
+    test('DE GRENS: speelt er niets, dan ook niets samen zetten', () async {
+      final h = _huis(speelt: {'kantoor'});
+      final a = await doe(h, speel(['hal', 'kantoor'], wat: _nr('', 'Halo')));
+      expect([for (final k in a.keuzes) k.naam], ['Beyoncé — Halo', 'Depeche Mode — Halo']);
+      await doe(h, speel(['hal', 'kantoor'], wat: _nr('Madonna', '', wat: OpdrachtWat.alles)));
+      expect(h.log, isEmpty, reason: 'in het kantoor speelt het door');
+      final na = await a.keuzes.first.doe();
+      expect(h.log, ['kies spk:hal', 'hal: nu Halo', 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}']);
+      expect(na.tekst, startsWith('Speelt op Hal en Kantoor'));
+    });
+
+    test('wat nog gehaald moet worden: pas samen als het speelt', () async {
+      final h = _huis();
+      final a = await doe(h, speel(['hal', 'kantoor'], wat: _nr('Gala', 'Freed from Desire')));
+      expect(h.log, ['kies spk:hal']);
+      expect(a.tekst, contains('Het speelt op Hal en Kantoor zodra het er is'));
+      expect(a.halen!.zone, 'spk:hal');
+      expect(await a.halen!.daarna!(), isNull);
+      expect(h.log.last, 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}');
+      h.weigert = 'Kantoor antwoordt niet';
+      expect(await a.halen!.daarna!(), contains('Kantoor antwoordt niet'));
+      // In één zone is er niets om samen te zetten.
+      expect((await doe(h, speel(['hal'], wat: _nr('Gala', 'Freed from Desire')))).halen!.daarna, isNull);
+    });
+
+    test('bedrading: wat binnenkomt speelt eerst, en dan pas komen de andere zones erbij', () {
+      final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      final werk = main.substring(main.indexOf('OpdrachtWerk _haalWerk('), main.indexOf('OpdrachtWerk _downloadWerk('));
+      expect(werk, contains('if (await h.daarna?.call() case final mis?) zeg(mis);'));
+      expect(werk, contains('await rij.speelNuMetRest(t);\n      await samen();'));
+      // Wat al klinkt terwijl het binnenkomt, gaat niet langs [dan].
+      expect(werk, contains('trackIdentity(t.artist, t.title)) unawaited(samen());'));
+    });
+
+    test('DE VAL: "van de tv naar de hal" speelt niet ook op de tv', () async {
+      final h = _huis(speelt: {'tv'});
+      final a = await doe(h, speel(['hal'], van: 'tv'));
+      expect(h.log, ['kies spk:hal', 'hal: nu Insomnia']);
+      expect(a.tekst, 'Speelt op Hal: Insomnia van Faithless.');
+    });
+
+    test('hierna en achteraan: elk heeft zijn eigen rij, dus vragen welke', () async {
+      final h = _huis(speelt: {'hal', 'kantoor'});
+      final a = await doe(h, speel(['hal', 'kantoor'], actie: OpdrachtActie.achteraan));
+      expect(a.tekst, 'Hal en Kantoor hebben elk hun eigen rij. Bij welke moet het?');
+      expect([for (final k in a.keuzes) k.naam], ['Hal', 'Kantoor']);
+      expect(h.log, isEmpty);
+      await a.keuzes.last.doe();
+      expect(h.log, ['kies spk:kantoor', 'kantoor: achteraan Insomnia']);
     });
   });
 

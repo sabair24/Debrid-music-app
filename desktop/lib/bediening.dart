@@ -26,12 +26,15 @@ enum HaalDoel {
 
 /// Iets wat je niet hebt en dat er toch moet komen.
 class Halen {
-  const Halen(this.items, this.doel, {this.zone = '', this.lijst});
+  const Halen(this.items, this.doel, {this.zone = '', this.lijst, this.daarna});
   final List<OpdrachtItem> items;
   final HaalDoel doel;
 
   /// De zone waar het moet spelen.
   final String zone;
+
+  /// Zodra het in [zone] speelt: de andere zones die je noemde erbij. Geeft terug wat er niet lukte, of null.
+  final Future<String?> Function()? daarna;
 
   /// Waar je het voor liet halen om te horen, staat op proef: hou je het niet, dan biedt het overzicht het aan om weg
   /// te doen (Saber, 16-12-2026). Wat je in een lijst wil of liet downloaden, is meteen van jou.
@@ -195,7 +198,11 @@ class Bediening {
     final o = leesVasteOpdracht(zin, zones: zoneNamen);
     if (o == null) return null;
     return doe(o.actie,
-        getal: o.getal, waar: [for (final i in o.zones) alle[i]], overal: o.overal, flink: o.flink);
+        getal: o.getal,
+        waar: [for (final i in o.zones) alle[i]],
+        van: o.van == null ? null : alle[o.van!],
+        overal: o.overal,
+        flink: o.flink);
   }
 
   /// Wat het model begreep. Null: dit is geen werk voor hier (een download, een radio …).
@@ -210,6 +217,12 @@ class Bediening {
       if (p == null) return Antwoord.nee('Ik ken geen zone “$w”. ${_welkeZones()}');
       if (!waar.any((x) => x.id == p.id)) waar.add(p);
     }
+    // Waar het moet spelen. "Van de tv" is waar het nu speelt: daar hoeft het niet ook.
+    final genoemd = {for (final w in o.waar) _plekVan(w)?.id};
+    final doel = genoemd.isEmpty ? waar : [for (final p in waar) if (genoemd.contains(p.id)) p];
+    if (o.doe == VasteActie.verplaats) {
+      return _verplaats(genoemd.isEmpty ? const [] : doel, van: o.van.isEmpty ? null : _plekVan(o.van));
+    }
     if (o.actie == OpdrachtActie.bediening) return doe(o.doe!, getal: o.getal, waar: waar);
     if (o.actie == OpdrachtActie.lijst) return _inLijst(o);
     if (o.actie == OpdrachtActie.spelen && o.items.length == 1 && zin.isNotEmpty) {
@@ -218,12 +231,12 @@ class Bediening {
         final n = zoekEigenArtiest(d.nummers(), i.artiest).length;
         if (n > 0) {
           return Antwoord('Wat wil je van ${i.artiest} horen?',
-              keuzes: [Keuze(n == 1 ? 'Het nummer dat ik heb' : 'De $n nummers die ik heb', () => _speel(o, waar))],
+              keuzes: [Keuze(n == 1 ? 'Het nummer dat ik heb' : 'De $n nummers die ik heb', () => _speel(o, doel))],
               radioVan: i.artiest);
         }
       }
     }
-    return _speel(o, waar);
+    return _speel(o, doel);
   }
 
   /// Is dit werk voor hier?
@@ -290,10 +303,10 @@ class Bediening {
       Opdracht(OpdrachtActie.spelen, items: [OpdrachtItem(wat: OpdrachtWat.bibliotheek)], schud: true);
 
   Future<Antwoord> doe(VasteActie a,
-      {int? getal, List<Plek> waar = const [], bool overal = false, bool flink = false}) async {
+      {int? getal, List<Plek> waar = const [], Plek? van, bool overal = false, bool flink = false}) async {
     switch (a) {
       case VasteActie.verplaats:
-        return _verplaats(waar);
+        return _verplaats(waar, van: van);
       case VasteActie.samen:
         return _samen(waar);
       case VasteActie.los:
@@ -452,37 +465,62 @@ class Bediening {
 
   // ── Zones ────────────────────────────────────────────────────────────────
 
-  Future<Antwoord> _verplaats(List<Plek> waar) async {
+  /// De muziek naar [waar], en nergens anders meer. [van]: waar ze vandaan komt, als je dat zei.
+  Future<Antwoord> _verplaats(List<Plek> waar, {Plek? van}) async {
     if (waar.isEmpty) return Antwoord.nee('Naar waar? ${_welkeZones()}');
-    final naar = waar.last.zone;
-    if (waar.length > 1) return _naar(waar.first.zone, naar);
-    final bronnen = [for (final z in d.zones()) if (z.playing && z.id != naar.id) z];
+    if (van != null) return _naar(van.zone, waar);
+    final doel = {for (final p in waar) p.zone.id};
     final nu = _zoneVan(d.gekozen());
-    if (nu != null && nu.id != naar.id && (nu.playing || (bronnen.isEmpty && !naar.playing && nu.speeltIets))) {
-      return _naar(nu, naar);
+    // Noem je er meer, dan kan het in een daarvan al spelen: dan komt de rest erbij.
+    bool telt(ZoneStaat z) => doel.length > 1 || !doel.contains(z.id);
+    final bronnen = [for (final z in d.zones()) if (z.playing && telt(z)) z];
+    final speeltDaar = waar.any((p) => p.zone.playing);
+    if (nu != null && telt(nu) && (nu.playing || (bronnen.isEmpty && !speeltDaar && nu.speeltIets))) {
+      return _naar(nu, waar);
     }
     if (bronnen.isEmpty) {
-      return Antwoord.nee(
-          naar.playing ? 'Het speelt al ${_in(naar.id)}.' : 'Er speelt nergens iets om te verplaatsen.');
+      // Stond het daar op pauze, dan speelt het daar verder.
+      final daar = [for (final p in waar) if (p.zone.speeltIets) p.zone].firstOrNull;
+      return daar == null ? const Antwoord.nee('Er speelt nergens iets om te verplaatsen.') : _naar(daar, waar);
     }
     if (bronnen.length > 1) {
-      return Antwoord(
-          'Er speelt muziek op ${_en([for (final z in bronnen) z.naam])}. Welke moet naar ${naar.naam}?',
-          keuzes: [for (final z in bronnen) Keuze(z.naam, () => _naar(z, naar))]);
+      final namen = doel.length > 1 ? _en([for (final p in waar) p.naam]) : waar.first.zone.naam;
+      return Antwoord('Er speelt muziek op ${_en([for (final z in bronnen) z.naam])}. Welke moet naar $namen?',
+          keuzes: [for (final z in bronnen) Keuze(z.naam, () => _naar(z, waar))]);
     }
-    return _naar(bronnen.single, naar);
+    return _naar(bronnen.single, waar);
   }
 
-  Future<Antwoord> _naar(ZoneStaat van, ZoneStaat naar) async {
-    if (van.id == naar.id) return Antwoord.nee('Het speelt al ${_in(naar.id)}.');
-    if (!naar.online) return Antwoord.nee('${naar.naam} is nu niet bereikbaar.');
+  Future<Antwoord> _naar(ZoneStaat van, List<Plek> waar) async {
+    final samen = waar.length > 1 ? [for (final p in waar) p.id] : const <String>[];
+    final zones = {for (final p in waar) p.zone.id: p.zone}.values.toList();
+    if (zones.any((z) => z.id == van.id)) {
+      // Het speelt al in een van de zones: daar blijft het, en de andere komen erbij.
+      if (!van.playing) {
+        final a = await _opElk(VasteActie.speel, [van.id]);
+        if (!a.gelukt || zones.length == 1) return a;
+      } else if (zones.length == 1) {
+        return Antwoord.nee('Het speelt al ${_meespelers(van.id, samen).waar}.');
+      }
+      final s = await _ookIn(van.id, samen);
+      return Antwoord(['Speelt verder ${s.waar}.', ...s.mis].join('\n'));
+    }
+    final open = [for (final z in zones) if (z.online) z];
+    if (open.isEmpty) return _onbereikbaar([for (final z in zones) z.naam]);
     if (!van.speeltIets) return Antwoord.nee('Op ${van.naam} speelt niets.');
+    final naar = _begintIn(open).id;
     final volgt = d.gekozen() == van.id;
-    final fout = await d.verplaats(van.id, naar.id);
+    final fout = await d.verplaats(van.id, naar);
     if (fout != null) return Antwoord.nee(fout);
-    if (volgt) d.kies(naar.id);
-    return Antwoord('Speelt verder ${_in(naar.id)}; ${van.naam} stopt.');
+    if (volgt) d.kies(naar);
+    if (samen.isEmpty) return Antwoord('Speelt verder ${_in(naar)}; ${van.naam} stopt.');
+    await Future<void>.delayed(d.wacht);
+    final s = await _ookIn(naar, samen);
+    return Antwoord(['Speelt verder ${s.waar}; ${van.naam} stopt.', ...s.mis].join('\n'));
   }
+
+  static Antwoord _onbereikbaar(List<String> namen) =>
+      Antwoord.nee('${_en(namen)} ${namen.length == 1 ? 'is' : 'zijn'} nu niet bereikbaar.');
 
   Future<Antwoord> _samen(List<Plek> waar) async {
     if (waar.isEmpty) return Antwoord.nee('Welke zones samen? ${_welkeZones()}');
@@ -583,29 +621,96 @@ class Bediening {
       final w = waarSpeeltHet();
       return w.zone == null ? _waar(w.vraag, (z) => _speelIn(o, z)) : _speelIn(o, w.zone!);
     }
-    final zone = waar.last.zone.id;
-    final staat = _zoneVan(zone);
-    if (zone != d.hier() && (staat == null || !(staat.online || staat.slaapt))) {
-      return Antwoord.nee('${_naam(zone)} is nu niet bereikbaar.');
+    final open = [for (final p in waar) if (p.zone.id == d.hier() || p.zone.online || p.zone.slaapt) p];
+    if (open.isEmpty) return _onbereikbaar([for (final p in waar) p.naam]);
+    if (waar.length == 1) return _speelIn(o, open.single.zone.id);
+    final zones = {for (final p in open) p.zone.id: p.zone}.values.toList();
+    // Iets bij een rij zetten is geen reden om de muziek van een andere zone te stoppen.
+    if (zones.length > 1 && (o.actie == OpdrachtActie.hierna || o.actie == OpdrachtActie.achteraan)) {
+      return Antwoord('${_en([for (final z in zones) z.naam])} hebben elk hun eigen rij. Bij welke moet het?',
+          keuzes: [for (final z in zones) Keuze(z.naam, () => _speelIn(o, z.id))]);
     }
-    return _speelIn(o, zone);
+    return _speelIn(o, _begintIn(zones).id, samen: [for (final p in waar) p.id]);
+  }
+
+  /// Waar het begint als je meer zones noemt: op een speaker als die erbij is, want die leidt een groep altijd, en
+  /// anders op de eerste. Wie niet samen kan spelen, alleen als er niets anders is.
+  static ZoneStaat _begintIn(List<ZoneStaat> zones) {
+    int rang(ZoneStaat z) => !z.kanGroeperen
+        ? 0
+        : z.id.startsWith('spk:')
+            ? 2
+            : 1;
+    return zones.reduce((a, b) => rang(b) > rang(a) ? b : a);
+  }
+
+  /// Wie van [samen] er nog bij moet in [zone], waar het dan speelt ("op Hal en Kantoor"), en wie niet mee kan.
+  ({List<Plek> erbij, String waar, List<String> mis}) _meespelers(String zone, List<String> samen) {
+    final leider = _zoneVan(zone);
+    if (samen.isEmpty || leider == null) return (erbij: const [], waar: _in(zone), mis: const []);
+    final erbij = <Plek>[];
+    final spelen = <String>[], mis = <String>[];
+    for (final id in samen) {
+      final p = plekken.where((x) => x.id == id).firstOrNull;
+      if (p == null) {
+        mis.add('Een zone die je noemde, is er nu niet.');
+      } else if (p.zone.id == leider.id) {
+        spelen.add(id);
+      } else if (!p.zone.online) {
+        mis.add('${p.naam} is nu niet bereikbaar.');
+      } else if (!p.zone.kanGroeperen) {
+        mis.add('${p.naam} kan niet samen spelen met een andere zone.');
+      } else {
+        spelen.add(id);
+        erbij.add(p);
+      }
+    }
+    // Wie daar al meespeelde, blijft erbij.
+    if (leider.leden.length > 1) {
+      spelen.addAll([for (final l in leider.leden) if (!spelen.contains(l.id)) l.id]);
+    }
+    final namen = [for (final id in spelen) id == d.hier() ? 'dit toestel' : _naam(id)];
+    return (erbij: erbij, waar: 'op ${_en(namen)}', mis: mis);
+  }
+
+  /// Wat nu in [zone] speelt, ook in de rest van [samen]. Tot 18-12-2026 speelde "speel dit in de hal en het kantoor"
+  /// alleen in het kantoor.
+  ///
+  /// Eerst spelen en dan pas samen, niet andersom: zo begint het meteen, hoor je de oude muziek niet nog even in de
+  /// andere zone, en speelt het ook als de andere niet mee wil.
+  Future<({String waar, List<String> mis})> _ookIn(String zone, List<String> samen) async {
+    final m = _meespelers(zone, samen);
+    if (m.erbij.isEmpty) return (waar: m.waar, mis: m.mis);
+    final a = await _groepeer(_zoneVan(zone)!, m.erbij);
+    if (a.gelukt) return (waar: m.waar, mis: m.mis);
+    final zonder = [for (final id in samen) if (!m.erbij.any((p) => p.id == id)) id];
+    return (
+      waar: _meespelers(zone, zonder).waar,
+      mis: [...m.mis, 'Samen met ${_en([for (final p in m.erbij) p.naam])} lukte niet: ${a.tekst}'],
+    );
   }
 
   /// Alles wat je laat spelen gaat naar de gekozen zone, zoals een tik in de app: dan kijk je ook naar waar het speelt.
-  Future<Antwoord> _speelIn(Opdracht o, String zone) async {
+  ///
+  /// [samen]: alle plekken die je noemde, als het er meer zijn. Het begint in [zone], de andere komen erbij ([_ookIn]).
+  Future<Antwoord> _speelIn(Opdracht o, String zone, {List<String> samen = const []}) async {
     void kies() {
       if (d.gekozen() != zone) d.kies(zone);
     }
 
-    final waar = ' ${_in(zone)}';
     if (o.lijst.isNotEmpty && o.items.isEmpty) {
       return _metLijst(o.lijst, (l) async {
         final z = l.alleenHier ? d.hier() : zone;
         if (d.gekozen() != z) d.kies(z);
         final fout = await l.speel(schud: o.schud);
-        return fout == null
-            ? Antwoord('Speelt ${_in(z)}: ${l.naam}${o.schud ? ', door elkaar' : ''}.')
-            : Antwoord.nee(fout);
+        if (fout != null) return Antwoord.nee(fout);
+        var s = (waar: _in(z), mis: const <String>[]);
+        if (samen.isNotEmpty && !l.alleenHier) {
+          // [EigenLijst.speel] wacht niet tot de zone de opdracht heeft.
+          await Future<void>.delayed(d.wacht);
+          s = await _ookIn(z, samen);
+        }
+        return Antwoord(['Speelt ${s.waar}: ${l.naam}${o.schud ? ', door elkaar' : ''}.', ...s.mis].join('\n'));
       });
     }
 
@@ -636,7 +741,7 @@ class Bediening {
           van.isEmpty ? mist.add(i) : alles.addAll(van);
         case OpdrachtWat.nummer:
           final v = zoekEigenNummer(d.nummers(), i);
-          if (v.mogelijk.isNotEmpty) return _vanWie(v.mogelijk, (t) => _speelIn(_vervang(o, i, t), zone));
+          if (v.mogelijk.isNotEmpty) return _vanWie(v.mogelijk, (t) => _speelIn(_vervang(o, i, t), zone, samen: samen));
           if (v.keuze case final t?) {
             alles.add(t);
             continue;
@@ -644,7 +749,7 @@ class Bediening {
           // "Speel kerstmuziek", "speel feest": zo heet een lijst van jou.
           if (o.items.length == 1 && i.artiest.isEmpty) {
             if (_lijstDieZoHeet(i.titel) case final l?) {
-              return _speelIn(Opdracht(o.actie, lijst: l.naam, schud: o.schud), zone);
+              return _speelIn(Opdracht(o.actie, lijst: l.naam, schud: o.schud), zone, samen: samen);
             }
           }
           mist.add(i);
@@ -656,8 +761,17 @@ class Bediening {
     if (alles.isEmpty) {
       if (halen.isNotEmpty) {
         kies();
-        return Antwoord(_haalTekst(halen, _doel(o.actie), waar),
-            halen: Halen(halen, _doel(o.actie), zone: zone), keuzes: _haalPlaten(platen));
+        final m = _meespelers(zone, samen);
+        // Pas samen als het er is: tot dan speelt elke zone door wat ze speelde.
+        Future<String?> daarna() async {
+          await Future<void>.delayed(d.wacht);
+          final s = await _ookIn(zone, samen);
+          return s.mis.isEmpty ? null : s.mis.join(' ');
+        }
+
+        return Antwoord([_haalTekst(halen, _doel(o.actie), ' ${m.waar}'), ...m.mis].join('\n'),
+            halen: Halen(halen, _doel(o.actie), zone: zone, daarna: m.erbij.isEmpty ? null : daarna),
+            keuzes: _haalPlaten(platen));
       }
       if (platen.isNotEmpty) return _platenNiet(platen);
       final wie = mist.firstOrNull?.artiest ?? '';
@@ -685,34 +799,36 @@ class Bediening {
         : opDag
             ? 'je ${alles.length == 1 ? 'nieuwste nummer' : '${alles.length} nieuwste nummers'}'
             : _watUitBib(alles.length, bib.titel, heel: alles.length == gevraagd);
-    final String tekst;
+    final String Function(String waar) tekst;
     if (o.actie == OpdrachtActie.hierna) {
       rij.speelHierna(alles);
-      tekst = 'Hierna$waar: $wat.';
+      tekst = (waar) => 'Hierna $waar: $wat.';
     } else if (o.actie == OpdrachtActie.achteraan) {
       rij.zetAchteraan(alles);
-      tekst = 'Achteraan gezet$waar: $wat.';
+      tekst = (waar) => 'Achteraan gezet $waar: $wat.';
     } else if ((artiest || (bib != null && !opDag) || o.schud) && alles.length > 1) {
       await rij.shuffleAll(alles);
-      tekst = 'Speelt$waar: $wat, door elkaar.';
+      tekst = (waar) => 'Speelt $waar: $wat, door elkaar.';
     } else if (plaat || opDag) {
       await rij.playQueue(alles, 0);
-      tekst = 'Speelt$waar: $wat.';
+      tekst = (waar) => 'Speelt $waar: $wat.';
     } else {
       // Losse nummers: het eerste nu, en de rest van je rij blijft staan.
       await rij.speelNuMetRest(alles.first);
       if (alles.length > 1) rij.speelHierna(alles.sublist(1));
-      tekst = 'Speelt$waar: $wat.';
+      tekst = (waar) => 'Speelt $waar: $wat.';
     }
     final u = _uitgang(zone);
     try {
-      final a = await _na(u, tekst);
-      if (!a.gelukt || (erbij == null && platen.isEmpty)) return a;
+      final a = await _na(u, '');
+      if (!a.gelukt) return a;
+      final s = await _ookIn(zone, samen);
       return Antwoord(
           [
-            tekst,
-            if (erbij != null) _haalTekst(erbij.items, erbij.doel, waar),
+            tekst(s.waar),
+            if (erbij != null) _haalTekst(erbij.items, erbij.doel, ' ${s.waar}'),
             for (final i in platen) '${_plaatNaam(i)} heb je niet.',
+            ...s.mis,
           ].join('\n'),
           halen: erbij,
           keuzes: _haalPlaten(platen));

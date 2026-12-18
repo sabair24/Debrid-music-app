@@ -99,7 +99,7 @@ void main() {
       expect(terug, isNotNull);
 
       final gsm = telefoon();
-      expect(gsm.adoptMirror(terug!.json, updatedAt: terug.bijgewerkt, vanToestel: true), isTrue);
+      expect(gsm.neemKopieOver(terug!.catalogus, updatedAt: terug.bijgewerkt, vanToestel: true), isTrue);
 
       expect(vorm(gsm), vorm(pc));
       expect(gsm.tracks.length, pc.tracks.length);
@@ -111,7 +111,7 @@ void main() {
       await kopie.bewaar(vanDePc());
       final gsm = telefoon();
       final terug = await kopie.lees();
-      gsm.adoptMirror(terug!.json, vanToestel: true);
+      gsm.neemKopieOver(terug!.catalogus, vanToestel: true);
 
       // Waarom allebei: `fromCloudMirror` is wat de balk bovenaan aanzet ("je pc reageert niet"),
       // en `kopieVanToestel` is het verschil tussen "dit kwam over internet" en "dit lag hier al".
@@ -136,7 +136,7 @@ void main() {
       final terug = await kopie.lees();
       expect(terug, isNotNull);
       final gsm = telefoon();
-      expect(gsm.adoptMirror(terug!.json, vanToestel: true), isTrue);
+      expect(gsm.neemKopieOver(terug!.catalogus, vanToestel: true), isTrue);
       expect(vorm(gsm), vorm(pc));
     });
 

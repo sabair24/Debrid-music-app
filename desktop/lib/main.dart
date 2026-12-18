@@ -22292,6 +22292,11 @@ OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
     return null;
   }
 
+  // Noemde je meer zones, dan gaan ze samen zodra het speelt ([Halen.daarna]).
+  Future<void> samen() async {
+    if (await h.daarna?.call() case final mis?) zeg(mis);
+  }
+
   late final OpdrachtWerk werk;
   Future<void> dan(OpdrachtRegel r, Track t) async {
     if (h.doel == HaalDoel.bewaar) return;
@@ -22305,7 +22310,9 @@ OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
         return zeg('"${t.title}" staat in je bibliotheek, maar kwam niet op dit toestel');
       }
     }
-    final elders = hier ? null : (gekozen.opAfstand?.zoneId == h.zone ? gekozen.opAfstand! : gekozen.maak(h.zone));
+    // Ging die zone intussen in een groep op, dan speelt het in die groep.
+    final zone = gekozen?.lijst.zones.where((z) => z.id == h.zone || z.groep.contains(h.zone)).firstOrNull?.id ?? h.zone;
+    final elders = hier ? null : (gekozen.opAfstand?.zoneId == zone ? gekozen.opAfstand! : gekozen.maak(zone));
     final Rijbediening rij = elders ?? speler;
     if (h.doel == HaalDoel.achteraan) {
       rij.zetAchteraan([t]);
@@ -22318,6 +22325,7 @@ OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
       zeg('"${t.title}" staat nu in je bibliotheek');
     } else {
       await rij.speelNuMetRest(t);
+      await samen();
     }
     if (elders != null && !identical(elders, gekozen?.opAfstand)) Timer(const Duration(seconds: 3), elders.dispose);
   }
@@ -22340,7 +22348,11 @@ OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
           }
           if (!context.mounted) return;
           // Het klinkt al terwijl het binnenkwam.
-          if (r.stand == RegelStand.komtEraan || r.stand == RegelStand.speelt) return;
+          if (r.stand == RegelStand.komtEraan || r.stand == RegelStand.speelt) {
+            final nu = speler.current;
+            if (nu != null && trackIdentity(nu.artist, nu.title) == trackIdentity(t.artist, t.title)) unawaited(samen());
+            return;
+          }
           unawaited(dan(r, t));
         },
       );

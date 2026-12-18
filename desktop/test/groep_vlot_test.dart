@@ -205,7 +205,8 @@ void main() {
     test('het toestel haalt bij een ander keuzemerk meteen de echte catalogus, ook in het venster', () {
       final l = bron('lib/library.dart');
       expect(l, contains('    if (res.uitgesteld && !vers && keuze != null && _keuzeMerk != null && keuze != _keuzeMerk) {\n'));
-      expect(l, contains('      return loadRemote(quiet: quiet, vers: true);\n'));
+      // Meteen, niet via [loadRemote]: die zou op deze verversing zelf wachten.
+      expect(l, contains('      return _haalCatalogus(quiet: quiet, vers: true);\n'));
       expect(l, contains('    _keuzeMerk = res.keuzeMerk;\n'));
       final c = bron('lib/lan/client.dart');
       expect(c, contains("    final keuze = res.headers['x-keuze-merk'];\n"));

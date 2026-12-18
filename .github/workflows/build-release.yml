@@ -192,7 +192,7 @@ jobs:
           flutter test --file-reporter=json:"$RUNNER_TEMP/toetsuitslag.json" \
             test/onderbalk_test.dart test/artiestkop_knoppen_test.dart \
             test/uitgave_rij_test.dart \
-            test/offline_test.dart test/catalogus_kopie_test.dart \
+            test/offline_test.dart test/catalogus_kopie_test.dart test/catalogus_hergebruik_test.dart \
             test/lossless_want_test.dart test/bron_venster_test.dart \
             test/terug_test.dart test/binnen_navigator_test.dart \
             test/itemmenu_test.dart \

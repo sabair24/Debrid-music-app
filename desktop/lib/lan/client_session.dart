@@ -1096,7 +1096,7 @@ class ClientSession extends ChangeNotifier {
     }
     final eigen = await kopie.lees();
     if (eigen == null ||
-        !library.adoptMirror(eigen.json, updatedAt: eigen.bijgewerkt, vanToestel: true)) {
+        !library.neemKopieOver(eigen.catalogus, updatedAt: eigen.bijgewerkt, vanToestel: true)) {
       return false;
     }
     _eigenKopieMerk = merk;

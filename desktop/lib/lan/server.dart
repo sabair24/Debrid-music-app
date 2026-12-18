@@ -1019,7 +1019,10 @@ class LanServer {
   Future<void> _bronVerplaatst(String van, String naar, String trackId) async {
     if (van == naar || van.isEmpty || naar.isEmpty) return;
     for (var i = 0; i < 20; i++) {
-      final doel = zones.lijst().where((z) => z.id == naar).firstOrNull;
+      // Ging het doel intussen met een andere zone samen, dan staat het niet meer apart in de lijst maar in die groep
+      // ("zet dit in de hal en het kantoor"). Tot 18-12-2026 speelde de bron dan door.
+      final doel =
+          zones.lijst().where((z) => z.id == naar || (z.id != van && z.groep.contains(naar))).firstOrNull;
       if (doel != null && doel.playing && (trackId.isEmpty || doel.trackId == trackId)) {
         // Twee wegen komen hier (de overdracht zelf, en de melding van wie overnam): maar één keer stoppen.
         if (zones.netVerplaatst(van)) return;

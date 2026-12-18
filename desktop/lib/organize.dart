@@ -175,6 +175,20 @@ final _featSplitRe = RegExp(r'\s*(?:,|&|\+|\band\b|\ben\b|\bx\b)\s*', caseSensit
 /// The credit hides in either field depending on the ripper: sometimes the artist tag carries it,
 /// sometimes the title does ("Telephone (feat. Beyoncé)").
 ({String main, List<String> featured}) splitFeatured(String artist, String title) {
+  // Onthouden, zoals [normKey]: de bibliotheek vraagt dit bij elke verversing voor elk nummer opnieuw (op de Shield
+  // 48 ms per keer). De gasten gaan als kopie mee: wie er een naam bij zet, raakt het onthouden antwoord niet.
+  final k = (artist, title);
+  final al = _gastGeheugen[k];
+  if (al != null) return (main: al.main, featured: [...al.featured]);
+  final vers = _splitFeaturedVers(artist, title);
+  if (_gastGeheugen.length >= kNormGeheugenMax) _gastGeheugen.clear();
+  _gastGeheugen[k] = (main: vers.main, featured: [...vers.featured]);
+  return vers;
+}
+
+final Map<(String, String), ({String main, List<String> featured})> _gastGeheugen = {};
+
+({String main, List<String> featured}) _splitFeaturedVers(String artist, String title) {
   final featured = <String>[];
   var main = artist.trim();
 
@@ -805,10 +819,15 @@ String trackIdentity(String artist, String title) => '${normKey(artist)}|${normK
 /// deze uitgave" terwijl het er wel degelijk op staat. Alleen ACHTER een haakje, dus "Duet" aan het
 /// begin van een titel blijft gewoon staan.
 String zonderFeat(String s) {
-  var uit = s.replaceAll(_featHaakje, ' ');
-  uit = uit.replaceAll(_featStaart, '');
-  return uit.trim();
+  final al = _featGeheugen[s];
+  if (al != null) return al;
+  final uit = s.replaceAll(_featHaakje, ' ').replaceAll(_featStaart, '').trim();
+  if (_featGeheugen.length >= kNormGeheugenMax) _featGeheugen.clear();
+  return _featGeheugen[s] = uit;
 }
+
+/// Onthouden, zoals [normKey]: gevraagd voor elk nummer, bij elke verversing.
+final Map<String, String> _featGeheugen = {};
 
 final _featHaakje = RegExp(
     r'[(\[]\s*(?:duet\s+)?(feat\.?|ft\.?|featuring|with|met)\b[^)\]]*[)\]]',

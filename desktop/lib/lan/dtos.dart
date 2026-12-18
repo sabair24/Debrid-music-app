@@ -425,20 +425,28 @@ class CatalogDto {
   /// hij klaar. Null bij een pc van vóór deze versie — en dan zegt het toestel "werk je pc bij".
   final Map<String, dynamic>? luidheid;
 
+  /// Van elk nummer een merk van alles wat de pc erover zei ([inhoudMerk]), op dezelfde plek als in [tracks]. Is het
+  /// gelijk aan dat van de vorige catalogus, dan veranderde er niets aan dat nummer, en houdt het toestel wat het had
+  /// (`LibraryStore._adoptCatalog`). Null: niet uitgerekend.
+  final List<int>? nummerMerken;
+
   const CatalogDto({
     this.artists = const [],
     this.albums = const [],
     this.tracks = const [],
     this.generatedAt = 0,
     this.luidheid,
+    this.nummerMerken,
   });
 
-  factory CatalogDto.fromJson(Map<String, dynamic> j) => CatalogDto(
+  /// [metMerken]: ook [nummerMerken]. Dat loopt over de hele tekst, dus alleen buiten de tekendraad.
+  factory CatalogDto.fromJson(Map<String, dynamic> j, {bool metMerken = false}) => CatalogDto(
         artists: _list(j['artists'], ArtistDto.fromJson),
         albums: _list(j['albums'], AlbumDto.fromJson),
         tracks: _list(j['tracks'], TrackDto.fromJson),
         generatedAt: _int(j['generatedAt']),
         luidheid: j['luidheid'] is Map ? Map<String, dynamic>.from(j['luidheid'] as Map) : null,
+        nummerMerken: metMerken ? _list(j['tracks'], inhoudMerk) : null,
       );
 
   Map<String, dynamic> toJson() => {
@@ -448,6 +456,40 @@ class CatalogDto {
         'generatedAt': generatedAt,
         if (luidheid != null) 'luidheid': luidheid,
       };
+}
+
+/// Een merk (64 bits, FNV-1a) van een stuk JSON: dezelfde inhoud geeft hetzelfde merk, op elk toestel en na elke start.
+/// [Object.hash] kan dat niet: die begint per proces anders.
+int inhoudMerk(Object? v) => _merk(v, 0xcbf29ce484222325);
+
+int _merk(Object? v, int h) {
+  const p = 0x100000001b3;
+  switch (v) {
+    case null:
+      return (h ^ 1) * p;
+    case bool():
+      return (h ^ (v ? 2 : 3)) * p;
+    case Map():
+      h = (((h ^ 4) * p) ^ v.length) * p;
+      v.forEach((k, w) => h = _merk(w, _merk(k, h)));
+      return h;
+    case List():
+      h = (((h ^ 5) * p) ^ v.length) * p;
+      for (final w in v) {
+        h = _merk(w, h);
+      }
+      return h;
+    case String():
+      h = (((h ^ 6) * p) ^ v.length) * p;
+      for (var i = 0; i < v.length; i++) {
+        h = (h ^ v.codeUnitAt(i)) * p;
+      }
+      return h;
+    case int():
+      return (((((h ^ 7) * p) ^ (v & 0xffffffff)) * p) ^ (v >>> 32)) * p;
+    default:
+      return _merk('$v', (h ^ 8) * p);
+  }
 }
 
 /// Decode a JSON array, skipping anything that isn't an object. A single malformed entry must not

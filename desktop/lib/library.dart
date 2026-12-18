@@ -870,6 +870,9 @@ Map<String, String?> veldenBijTitelherstel({required String titel, String? artie
 /// grens van 3000 hoezen per uur (koppeling.log); die werd daarna verruimd, en de fout bleef.
 String? hoesMerkZonderPlafond(String? merk) => merk?.replaceFirst(RegExp(r'-w\d+$'), '');
 
+/// Zo lang wacht een verversing hoogstens op een die al loopt ([LibraryStore.loadRemote]).
+const Duration kVerversWacht = Duration(seconds: 3);
+
 class LibraryStore extends ChangeNotifier {
   final List<Track> tracks = [];
   List<Album> albums = [];
@@ -4095,7 +4098,10 @@ class LibraryStore extends ChangeNotifier {
     final oud = _remote?.endpoint.serverId ?? '';
     final zelfdePc = client != null && oud.isNotEmpty && client.endpoint.serverId == oud;
     _remote = client;
-    if (!zelfdePc) _catalogEtag = null;
+    if (!zelfdePc) {
+      _catalogEtag = null;
+      _nummersVanVorige.clear();
+    }
   }
 
   /// Zuinig met de catalogus (onderweg, gezet in main.dart): verandert hij, dan hoogstens om de
@@ -4136,12 +4142,38 @@ class LibraryStore extends ChangeNotifier {
   /// Het keuzemerk van de laatst overgenomen catalogus ([CatalogResponse.keuzeMerk]), of null.
   String? _keuzeMerk;
 
-  Future<bool> loadRemote({bool quiet = false, bool naEen304 = false, bool vers = false}) =>
-      _haalCatalogus(quiet: quiet, naEen304: naEen304, vers: vers);
+  Future<bool> loadRemote({bool quiet = false, bool vers = false}) =>
+      _omDeBeurt(() => _haalCatalogus(quiet: quiet, vers: vers));
 
   /// Alleen vragen of de pc er is en of de sleutel nog geldt, zonder de catalogus over te nemen. Voor een tv die als
   /// dienst draait (`ClientSession.sluimert`).
-  Future<bool> kijkNaarPc({bool quiet = false}) => _haalCatalogus(quiet: quiet, alleenKijken: true);
+  Future<bool> kijkNaarPc({bool quiet = false}) =>
+      _omDeBeurt(() => _haalCatalogus(quiet: quiet, alleenKijken: true));
+
+  /// De verversing die nu loopt, en bij welke pc.
+  ///
+  /// [scanning] staat alleen aan bij een luide verversing. Twee stille liepen dus naast elkaar: de tweede vroeg met het
+  /// oude merkteken, kreeg de hele catalogus nog eens en bouwde alles opnieuw op. Gezien op de Shield (18-12-2026):
+  /// twee keer 210 ms, 13 ms na elkaar. Na elkaar kost de tweede alleen een 304.
+  Completer<void>? _beurt;
+  RemoteClient? _beurtVan;
+
+  Future<bool> _omDeBeurt(Future<bool> Function() haal) async {
+    // Een luide die loopt, neemt deze vraag zelf mee ([_rescanQueued]). Een verversing bij een ander adres houdt niets
+    // op: die hangt misschien op een netwerk dat er niet meer is.
+    while (!scanning && _beurt != null && identical(_beurtVan, _remote)) {
+      final klaar = await _beurt!.future.then((_) => true).timeout(kVerversWacht, onTimeout: () => false);
+      if (!klaar) break;
+    }
+    final beurt = _beurt = Completer<void>();
+    _beurtVan = _remote;
+    try {
+      return await haal();
+    } finally {
+      if (identical(_beurt, beurt)) _beurt = null;
+      beurt.complete();
+    }
+  }
 
   Future<bool> _haalCatalogus(
       {bool quiet = false, bool naEen304 = false, bool vers = false, bool alleenKijken = false}) async {
@@ -4200,7 +4232,7 @@ class LibraryStore extends ChangeNotifier {
     final keuze = res.keuzeMerk;
     if (res.uitgesteld && !vers && keuze != null && _keuzeMerk != null && keuze != _keuzeMerk) {
       scanning = false;
-      return loadRemote(quiet: quiet, vers: true);
+      return _haalCatalogus(quiet: quiet, vers: true);
     }
     if (res.uitgesteld) {
       // Er is een nieuwe, maar die komt bij de eerste ronde na [kCatalogusOnderwegElke]: het oude merkteken blijft staan.
@@ -4237,7 +4269,7 @@ class LibraryStore extends ChangeNotifier {
       if (fromCloudMirror && !naEen304) {
         _catalogEtag = null;
         scanning = false;
-        return loadRemote(quiet: quiet, naEen304: true, vers: vers);
+        return _haalCatalogus(quiet: quiet, naEen304: true, vers: vers);
       }
       scanning = false;
       if (!quiet) notifyListeners();
@@ -4260,7 +4292,7 @@ class LibraryStore extends ChangeNotifier {
       _rescanQueued = false;
       final metVers = _rescanVers;
       _rescanVers = false;
-      await loadRemote(quiet: quiet, vers: metVers);
+      await _haalCatalogus(quiet: quiet, vers: metVers);
     }
     return true;
   }
@@ -4274,13 +4306,20 @@ class LibraryStore extends ChangeNotifier {
   /// Refuses to overwrite a live catalogue. Coming back from a lock screen can land this after the
   /// PC has already answered, and replacing a playable library with an unplayable copy of itself
   /// is the one outcome nobody wants.
-  bool adoptMirror(Map<String, dynamic> json, {DateTime? updatedAt, bool vanToestel = false}) {
+  bool adoptMirror(Map<String, dynamic> json, {DateTime? updatedAt, bool vanToestel = false}) =>
+      _neemKopieOver(() => CatalogDto.fromJson(json), updatedAt, vanToestel);
+
+  /// Hetzelfde, voor een kopie die al ontleed is (`CatalogusKopie.lees`).
+  bool neemKopieOver(CatalogDto catalogus, {DateTime? updatedAt, bool vanToestel = false}) =>
+      _neemKopieOver(() => catalogus, updatedAt, vanToestel);
+
+  bool _neemKopieOver(CatalogDto Function() catalogus, DateTime? updatedAt, bool vanToestel) {
     if (!isRemote) return false;
     if (!fromCloudMirror && tracks.isNotEmpty) return false;
     final client = _remote;
     if (client == null) return false;
     try {
-      _adoptCatalog(CatalogDto.fromJson(json), client);
+      _adoptCatalog(catalogus(), client);
     } catch (e) {
       debugPrint('Cloud catalogue unusable: $e');
       return false;
@@ -4292,6 +4331,16 @@ class LibraryStore extends ChangeNotifier {
     notifyListeners();
     return true;
   }
+
+  /// De nummers van de vorige catalogus, op stroompad: het merk van wat de pc erover zei ([CatalogDto.nummerMerken]) en
+  /// wat ervan gemaakt werd. Zegt de pc hetzelfde, dan blijft het staan.
+  ///
+  /// Meestal verandert er één nummer, en dan werden ze alle 2438 opnieuw gemaakt. Op de Shield stond het beeld daar elke
+  /// keer zo'n 120 ms voor stil (18-12-2026), en bij een start twee keer: voor de kopie, en voor de catalogus zelf.
+  ///
+  /// Dat mag omdat alles wat [_trackFromDto] ergens wegschrijft, alleen uit de catalogus komt: op een toestel past
+  /// niets anders die gegevens aan.
+  Map<String, ({int merk, Track nummer, List<VersieInfo>? versies})> _nummersVanVorige = {};
 
   /// Turn what the PC sent into the very same [Track] and [Album] objects a disk scan produces.
   void _adoptCatalog(CatalogDto catalog, RemoteClient client) {
@@ -4316,11 +4365,33 @@ class LibraryStore extends ChangeNotifier {
     _versieTracksVanPc.clear();
     _ankerVanPc.clear();
     traagMeten('catalogus: nummers', () {
-      for (final dto in catalog.tracks) {
-        final t = _trackFromDto(dto, client);
+      final merken = catalog.nummerMerken;
+      final vorige = _nummersVanVorige;
+      final nu = <String, ({int merk, Track nummer, List<VersieInfo>? versies})>{};
+      for (var i = 0; i < catalog.tracks.length; i++) {
+        final dto = catalog.tracks[i];
+        final merk = merken?[i];
+        final eerder = merk == null ? null : vorige[dto.streamPath];
+        final Track t;
+        if (eerder != null && eerder.merk == merk) {
+          t = eerder.nummer;
+          nu[dto.streamPath] = eerder;
+          if (eerder.versies case final vs?) {
+            _versiesVanPc[t.path] = vs;
+            for (final v in vs) {
+              if (v.anker) continue;
+              _versieTracksVanPc[v.track.path] = v.track;
+              _ankerVanPc[v.track.path] = t.path;
+            }
+          }
+        } else {
+          t = _trackFromDto(dto, client);
+          if (merk != null) nu[dto.streamPath] = (merk: merk, nummer: t, versies: _versiesVanPc[t.path]);
+        }
         tracks.add(t);
         byAlbum.putIfAbsent(dto.albumId, () => []).add(t);
       }
+      _nummersVanVorige = nu;
     }, vanafMs: 5);
     // Vanaf de tweede catalogus meldt een nieuwe klaargezette kopie zich (twijfel.dart, [klaarVanPc]).
     traagMeten('catalogus: twijfels', twijfelsVanPcGelezen, vanafMs: 5);
@@ -4681,6 +4752,8 @@ class LibraryStore extends ChangeNotifier {
     for (final d in dtos) {
       final t = _trackFromDto(d, client);
       uit[t.path] = t;
+      // Wat hier stond, kan van een oudere catalogus zijn: de volgende maakt dit nummer gewoon opnieuw.
+      _nummersVanVorige.remove(d.streamPath);
     }
     return uit;
   }

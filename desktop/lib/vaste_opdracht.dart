@@ -44,13 +44,17 @@ enum VasteActie {
 }
 
 class VasteOpdracht {
-  const VasteOpdracht(this.actie, {this.getal, this.zones = const [], this.overal = false, this.flink = false});
+  const VasteOpdracht(this.actie,
+      {this.getal, this.zones = const [], this.van, this.overal = false, this.flink = false});
   final VasteActie actie;
   final int? getal;
 
   /// Welke uit de lijst met zones die je meegaf, op volgnummer en zoals je ze noemde. Leeg: je noemde er geen.
-  /// Bij [VasteActie.verplaats] gaat de muziek naar de laatste; staat er een voor, dan komt ze daarvandaan.
+  /// Bij [VasteActie.verplaats] gaat de muziek naar al deze zones.
   final List<int> zones;
+
+  /// Bij [VasteActie.verplaats]: waar de muziek vandaan komt, als je dat zei ("van de hal naar het kantoor").
+  final int? van;
 
   /// "Pauze overal".
   final bool overal;
@@ -62,6 +66,7 @@ class VasteOpdracht {
   String toString() => [
         actie.name,
         if (getal != null) '$getal',
+        if (van != null) 'van $van',
         if (zones.isNotEmpty) '@${zones.join('+')}',
         if (overal) 'overal',
         if (flink) 'flink',
@@ -242,6 +247,7 @@ VasteOpdracht? leesVasteOpdracht(String zin, {List<Set<String>> zones = const []
           RegExp(r'\bmove (the music|music|it|this)\b', caseSensitive: false), (m) => 'verplaats ${m[1]}'));
   if (woorden.isEmpty || woorden.length > 14) return null;
   final plek = zonesInZin(woorden, zones);
+  final heleZin = woorden;
   woorden = plek.rest;
   final overal = woorden.any(_overal.contains);
   woorden = [for (final w in woorden) if (!_overal.contains(w)) w];
@@ -285,7 +291,20 @@ VasteOpdracht? leesVasteOpdracht(String zin, {List<Set<String>> zones = const []
   if (getallen.isNotEmpty) return null;
   final set = kern.toSet();
   if (plek.zones.isNotEmpty) {
-    if (_zoneActie(set, woorden, plek.zones.length) case final a?) return uit(a);
+    // "Speel dit in de hal": wat nu speelt, daar. In "op dit toestel" hoort "dit" bij het toestel.
+    final dit = [
+      for (final (i, w) in heleZin.indexed)
+        if (_dit.contains(w) && !(i + 1 < heleZin.length && heleZin[i + 1] == 'toestel')) w
+    ].isNotEmpty;
+    switch (_zoneActie(set, woorden, dit: dit)) {
+      case VasteActie.verplaats:
+        final r = _vanEnNaar(heleZin, plek.zones, plek.begin);
+        return r == null ? null : VasteOpdracht(VasteActie.verplaats, zones: r.naar, van: r.van, flink: flink);
+      case final a?:
+        return uit(a);
+      case null:
+        break;
+    }
   }
   if (set.isEmpty) return null;
   final actie = _vormen[(set.toList()..sort()).join(' ')];
@@ -293,7 +312,9 @@ VasteOpdracht? leesVasteOpdracht(String zin, {List<Set<String>> zones = const []
 }
 
 /// "Zet de hal en het kantoor samen", "muziek naar de tv", "haal de hal uit de groep".
-VasteActie? _zoneActie(Set<String> kern, List<String> woorden, int aantal) {
+///
+/// [dit]: de zin gaat over wat nu speelt ("speel dit in de hal").
+VasteActie? _zoneActie(Set<String> kern, List<String> woorden, {required bool dit}) {
   const samen = {'samen', 'groepeer', 'groeperen', 'koppel', 'ook', 'erbij', 'together', 'group'};
   const los = {'los', 'apart', 'ontkoppel', 'ungroup', 'losmaken'};
   const weg = {'verplaats', 'verplaatsen', 'verhuis', 'breng', 'stuur', 'move', 'transfer', 'mee'};
@@ -303,7 +324,6 @@ VasteActie? _zoneActie(Set<String> kern, List<String> woorden, int aantal) {
   if (kern.any(los.contains) || (kern.contains('groep') && kern.contains('uit'))) {
     return enkel({...los, 'groep', 'uit'}) ? VasteActie.los : null;
   }
-  if (aantal > 2) return null;
   if (kern.any(weg.contains)) return enkel(weg) ? VasteActie.verplaats : null;
   final heen = woorden.any(const {'naar', 'to'}.contains);
   final muziek = woorden.any(const {'muziek', 'music', 'geluid'}.contains);
@@ -311,7 +331,49 @@ VasteActie? _zoneActie(Set<String> kern, List<String> woorden, int aantal) {
     // "Speel de muziek verder" zonder "naar" is gewoon weer laten spelen.
     if (heen || !kern.contains('verder')) return VasteActie.verplaats;
   }
+  // Tot 18-12-2026 was "speel dit in de hal" een druk op play in de hal: daar speelde dan iets anders, of niets.
+  if (dit && kern.every(const {'speel', 'verder', 'en', 'aan', 'laat'}.contains)) return VasteActie.verplaats;
   return null;
+}
+
+const _dit = {'dit', 'deze', 'this'};
+
+/// Bij het verplaatsen: welke zone geeft de muziek ("van de hal"), en welke krijgen ze ("naar de hal en het kantoor")?
+/// Null als dat niet duidelijk is.
+///
+/// Het woordje ervoor telt. Na "en" of een komma is het zoals bij de zone ervoor. Staat er geen ("verplaats de hal naar
+/// het kantoor"), dan is het waar ze vandaan komt, als er verderop wel een "naar" staat.
+({int? van, List<int> naar})? _vanEnNaar(List<String> w, List<int> zones, List<int> begin) {
+  const lid = {'de', 'het', 'een', 'mijn', "m'n", 'mn', 'men', 'the', 'my'};
+  const heen = {'naar', 'to'}, uit = {'van', 'vanuit', 'uit', 'from'}, in_ = {'in', 'op', 'bij', 'on', 'at'};
+  const hier = {'hier', 'hierheen', 'here'};
+  final rol = <String>[];
+  for (var k = 0; k < zones.length; k++) {
+    // Het begin kan al bij "en" of "in" liggen ("de hal en"): eerst naar het woord van de zone zelf.
+    var i = begin[k];
+    while (i + 1 < w.length && _nietEenZone.contains(w[i])) {
+      i++;
+    }
+    final zelf = w[i];
+    do {
+      i--;
+    } while (i >= 0 && lid.contains(w[i]));
+    final voor = i < 0 ? '' : w[i];
+    final keten = voor == 'en' || voor == 'and' || (k > 0 && i >= begin[k - 1] && !hier.contains(zelf));
+    rol.add(uit.contains(voor)
+        ? 'van'
+        : heen.contains(voor) || (hier.contains(zelf) && !keten)
+            ? 'naar'
+            : in_.contains(voor)
+                ? 'in'
+                : keten && k > 0
+                    ? rol.last
+                    : '');
+  }
+  final heeftNaar = rol.contains('naar');
+  final van = [for (final (k, z) in zones.indexed) if (rol[k] == 'van' || (rol[k].isEmpty && heeftNaar)) z];
+  final naar = [for (final z in zones) if (!van.contains(z)) z];
+  return van.length > 1 || naar.isEmpty ? null : (van: van.firstOrNull, naar: naar);
 }
 
 /// Welke zones noemt deze zin, en wat blijft er over? "Zet de hal en het kantoor samen" → hal, kantoor.
@@ -319,8 +381,10 @@ VasteActie? _zoneActie(Set<String> kern, List<String> woorden, int aantal) {
 /// Een zone mag bij haar naam genoemd worden, bij een stuk ervan ("de Move" voor Sonos Move) of bij wat ze is: "de
 /// KEF" heet bij haar fabriek "LS50 Wireless II-1729d" en "mijn Mac" "macbookprosaber.local". Past een woord op twee
 /// zones, dan telt het niet.
-({List<int> zones, List<String> rest}) zonesInZin(List<String> woorden, List<Set<String>> zones) {
-  if (zones.isEmpty) return (zones: const [], rest: woorden);
+///
+/// `begin`: waar elke zone in de zin begint.
+({List<int> zones, List<int> begin, List<String> rest}) zonesInZin(List<String> woorden, List<Set<String>> zones) {
+  if (zones.isEmpty) return (zones: const [], begin: const [], rest: woorden);
   final weg = <int>{};
   final plek = <int, int>{};
   // De langste stukken eerst: "sonos move" vóór "sonos".
@@ -338,9 +402,13 @@ VasteActie? _zoneActie(Set<String> kern, List<String> woorden, int aantal) {
       weg.addAll([for (var k = i; k < i + lengte; k++) k]);
     }
   }
-  if (plek.isEmpty) return (zones: const [], rest: woorden);
+  if (plek.isEmpty) return (zones: const [], begin: const [], rest: woorden);
   final uit = plek.keys.toList()..sort((a, b) => plek[a]!.compareTo(plek[b]!));
-  return (zones: uit, rest: [for (var i = 0; i < woorden.length; i++) if (!weg.contains(i)) woorden[i]]);
+  return (
+    zones: uit,
+    begin: [for (final z in uit) plek[z]!],
+    rest: [for (var i = 0; i < woorden.length; i++) if (!weg.contains(i)) woorden[i]],
+  );
 }
 
 /// Woorden die in een zin staan zonder dat je een zone bedoelt, ook al heet er een zo.
