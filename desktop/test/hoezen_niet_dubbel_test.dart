@@ -14,6 +14,7 @@ import 'package:debridmusic/library.dart';
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/paths.dart';
 import 'package:debridmusic/settings.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -28,6 +29,9 @@ class _Pc {
 
   /// Van deze albums koos de eigenaar daarna een andere hoes.
   final Set<int> andereKeuze = {};
+
+  /// Deze albums hebben geen gekozen hoes, zoals 81 van Sabers 1448: de catalogus noemt dan geen merkteken.
+  final Set<int> zonderKeuze = {};
 
   /// Zolang dit niet af is, antwoordt de pc niet op een vraag om een hoes.
   Future<void>? hoesWacht;
@@ -48,7 +52,7 @@ class _Pc {
               'title': 'Album $i',
               'trackCount': 1,
               'addedMs': 1000 + i,
-              'artTag': merk(i),
+              if (!zonderKeuze.contains(i)) 'artTag': merk(i),
             },
         ],
         'tracks': [
@@ -183,5 +187,28 @@ void main() {
     for (var i = 0; i < pc.aantal; i++) {
       expect(nieuw['Album $i']!.cover, pc.hoes(i), reason: 'Album $i');
     }
+  });
+
+  test('DE KERN: ook een hoes zonder merkteken wordt nog nagevraagd als een nieuwe catalogus de ronde afbrak', () async {
+    // De catalogus zegt voor zo'n plaat niet of haar hoes veranderde; alleen de navraag merkt het. Brak een nieuwe catalogus
+    // de ronde af, dan had de plaat haar hoes al van schijf, en sloeg de volgende ronde haar over: een warme start begint
+    // altijd zo, dus het toestel hield de oude hoes voorgoed.
+    final pc = _Pc(200)..zonderKeuze.addAll([for (var i = 150; i < 200; i++) i]);
+    await eersteKeer(pc);
+    pc.andereKeuze.addAll(pc.zonderKeuze);
+    final lib = await toestel(pc);
+    final oud = opTitel(lib);
+    final ronde = lib.loadRemoteCovers(settings);
+    for (var i = 0; i < 400 && oud.values.where((a) => a.cover != null).length < 30; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(oud.values.where((a) => a.cover != null).length, lessThan(200), reason: 'de ronde was nog bezig');
+    pc.versie++;
+    expect(await lib.loadRemote(), isTrue);
+    unawaited(lib.loadRemoteCovers(settings));
+    await ronde;
+    final nieuw = opTitel(lib);
+    final fout = [for (var i = 0; i < pc.aantal; i++) if (!listEquals(nieuw['Album $i']!.cover, pc.hoes(i))) i];
+    expect(fout, isEmpty, reason: 'deze platen houden hun oude hoes');
   });
 }

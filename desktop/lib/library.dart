@@ -4740,6 +4740,13 @@ class LibraryStore extends ChangeNotifier {
   /// De hoeveelste catalogus er staat. Een hoezenronde die op een vorige begon, houdt op ([_hoezenRondeOpPc]).
   int _catalogusNr = 0;
 
+  /// De hoezen die van schijf kwamen en nog niet bij de pc nagevraagd zijn, op het pad van hun eerste nummer.
+  ///
+  /// Draagt een plaat geen merkteken in de catalogus, dan weet alleen de navraag of haar hoes nog klopt. Breekt een nieuwe
+  /// catalogus de ronde af, dan heeft de plaat haar hoes al, en sloeg de volgende ronde haar over. Een warme start begint
+  /// altijd zo, dus het toestel hield een achterhaalde hoes voorgoed (18-12-2026).
+  final Set<String> _nogNavragen = {};
+
   Future<void> loadRemoteCovers(AppSettings settings) {
     _hoesInstellingen = settings;
     final bezig = _remoteCoverSweep;
@@ -4891,7 +4898,10 @@ class LibraryStore extends ChangeNotifier {
     // — en juist daar mogen twee toestellen het niet oneens zijn.
     final wachtrij = [
       for (final a in albums)
-        if (a.cover == null || (_remoteAlbums[a]?.artTag ?? '').isNotEmpty) a
+        if (a.cover == null ||
+            (_remoteAlbums[a]?.artTag ?? '').isNotEmpty ||
+            (a.tracks.isNotEmpty && _nogNavragen.contains(a.tracks.first.path)))
+          a
     ];
     var volgende = 0;
     // Wat het netwerk deed. Zonder deze twee is een hoezenronde die HELEMAAL mislukt niet te
@@ -4920,7 +4930,11 @@ class LibraryStore extends ChangeNotifier {
     // bovenaan Start vullen, en zet meteen neer wat er ligt. Een achterhaalde keuze van de pc
     // (`verouderd`) komt er niet op: die wacht op de navraag, zoals voorheen.
     final volgorde = hoesVolgorde(wachtrij);
-    final uitSchijf = <Album, Uint8List>{};
+    final uitSchijf = <Album, Uint8List>{
+      // Van schijf gelezen door een ronde die afgebroken werd: hetzelfde beeld, alleen de navraag nog. Zie [_nogNavragen].
+      for (final a in wachtrij)
+        if (a.enriched case final b? when a.tracks.isNotEmpty && _nogNavragen.contains(a.tracks.first.path)) a: b,
+    };
     final bewaardeMerken = <Album, String>{};
     var gelezen = 0;
     // Wat er op het scherm staat eerst ([hoesVoorrang]), dan de rest in de vaste volgorde.
@@ -4971,6 +4985,7 @@ class LibraryStore extends ChangeNotifier {
       if (cached != null && ref != null && pcKentMerken) {
         gevraagd++;
         final antwoord = await client.artAls(ref, bewaard, maxZijde: kHoesPlafond);
+        if (antwoord != null && album.tracks.isNotEmpty) _nogNavragen.remove(album.tracks.first.path);
         // Een lege 304 telt hier als geslaagd, en dat is geen boekhoudkundige truc: de vraag die
         // `hoezenMislukt` stelt is "antwoordt de pc nog?". Een bibliotheek die volledig in de cache
         // staat vraagt hier alleen maar na, krijgt alleen maar 304'jes, en zou anders bij elke
@@ -5103,6 +5118,7 @@ class LibraryStore extends ChangeNotifier {
       final c = await enricher.cached(album);
       if (c == null) return true;
       uitSchijf[album] = c;
+      if (album.tracks.isNotEmpty) _nogNavragen.add(album.tracks.first.path);
       album.enriched = c;
       _onthoudHoes(album, c);
       // Wat op het scherm staat meteen, de rest gebundeld per 24.
