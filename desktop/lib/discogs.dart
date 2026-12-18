@@ -2831,6 +2831,10 @@ extension DiscogsArtwork on DiscogsService {
   /// Alles vergeten. Voor toetsen.
   static void vergeetGelezenVoorToets() => _gelezen.clear();
 
+  /// Laat de gelezen scans los: op een tv zonder scherm kijkt niemand ernaar (main.dart, `geefGeheugenVrij`). Ze staan
+  /// op schijf.
+  static void geefVrij() => _gelezen.clear();
+
   Future<ReleaseArt?> _readArt(Directory dir) async {
     final al = _uitGeheugen(dir.path);
     if (al != null) return al;

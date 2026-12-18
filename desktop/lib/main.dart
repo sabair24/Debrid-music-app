@@ -279,7 +279,7 @@ import 'soort_rechtzetting.dart' show leesRechtzettingen, wisRechtzettingen;
 import 'vinylspoor.dart' show Stiltemeter, bekendeStilte, stilteVan, uitlijningVan;
 import 'versie_terugzetter.dart';
 import 'soortjacht.dart' show CdjachtStand, Soortvragen, gezochtVoor, soortvraagUitgave;
-import 'lan/vaste_naam.dart' show kPcHost;
+import 'lan/vaste_naam.dart' show kPcHost, pcNummerId;
 import 'dataverbruik.dart';
 import 'ui/dataverbruik_info.dart';
 import 'torbox.dart';
@@ -307,6 +307,7 @@ import 'ui/langzame_draai.dart';
 import 'ui/leeg.dart';
 import 'ui/maten.dart';
 import 'ui/paginawas.dart';
+import 'ui/pas_met_scherm.dart';
 import 'ui/plaattegel.dart';
 import 'ui/skelet.dart';
 import 'ui/logo_midden.dart';
@@ -566,6 +567,31 @@ Future<void> _flushStores(LibraryStore library) async {
   } catch (e) {
     debugPrint('Could not write the album index on the way out: $e');
   }
+}
+
+/// Geef op een tv terug wat niemand nu nodig heeft: bij het verlaten van de app, en als het toestel om geheugen vraagt.
+///
+/// De hoezen die het laatst in beeld waren blijven ([_kHoezenDieBlijven]), zodat het scherm er bij het terugkomen meteen
+/// staat. Al het andere staat op de schijf van het toestel. Zie [LibraryStore.begrensHoezen] voor het waarom.
+Future<void> geefGeheugenVrij(LibraryStore library, PlayerStore player) async {
+  library.geefHoezenVrij(speelt: player.current, over: _kHoezenDieBlijven);
+  if (!PasMetScherm.erIsEen) {
+    DiscogsArtwork.geefVrij();
+    CoverEnricher.geefVrij();
+    PaintingBinding.instance.imageCache.clear();
+  }
+  await ruimGeheugenOp();
+}
+
+const _kHoezenDieBlijven = 8 << 20;
+
+/// Android vraagt om geheugen (MainActivity, en Ontvanger.kt als er geen scherm is).
+class _Geheugendruk with WidgetsBindingObserver {
+  _Geheugendruk(this.geefVrij);
+  final Future<void> Function() geefVrij;
+
+  @override
+  void didHaveMemoryPressure() => unawaited(geefVrij());
 }
 
 /// Alles wat af moet zijn voordat het proces weggaat.
@@ -1229,6 +1255,8 @@ Future<void> main([List<String> args = const []]) async {
   final dsp = DspWinkel();
   await dsp.laad();
   DspWinkel.huidige = dsp;
+  // Een tv houdt alleen de hoezen vast die in beeld zijn of net waren. Zie [LibraryStore.begrensHoezen].
+  if (isTv && !mode.owner) library.begrensHoezen(settings, scherm: () => PasMetScherm.erIsEen);
   player = PlayerStore()
     ..volumeStand = (() => dsp.standVoor(dsp.uitgangNu))
     ..resolver = online.resolveRadio
@@ -1549,6 +1577,29 @@ Future<void> main([List<String> args = const []]) async {
     // Slaapt de Shield en speelt er niets, dan geen catalogusrondes: zijn netwerk is nu open, en de pc verandert de
     // catalogus om de paar tellen (bij elke download).
     session.rust = () => !player.playing && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    if (!mode.owner) {
+      // Alleen een dienst, zonder scherm en zonder muziek: dan blijft de bibliotheek op schijf ([ClientSession.sluimert]).
+      session.bibliotheekOverbodig = () => !player.playing && !PasMetScherm.erIsEen;
+      var scherm = PasMetScherm.erIsEen;
+      AppLifecycleListener(onStateChange: (_) {
+        final nu = PasMetScherm.erIsEen;
+        if (nu == scherm) return;
+        scherm = nu;
+        if (!nu) return;
+        // De hoezenronde stopt zonder scherm; hier gaat hij verder waar hij was.
+        unawaited(session.bibliotheekNodig().then((_) => library.loadRemoteCovers(settings)).catchError((Object e) {
+          debugPrint('bibliotheek laden bij het openen: $e');
+        }));
+      });
+      player.addListener(() {
+        if (player.playing && session.sluimert) {
+          unawaited(session.bibliotheekNodig().catchError((Object e) {
+            debugPrint('bibliotheek laden bij het spelen: $e');
+          }));
+        }
+      });
+      WidgetsBinding.instance.addObserver(_Geheugendruk(() => geefGeheugenVrij(library, player)));
+    }
   }
 
   // What "the library changed" means differs: the PC rescans its disk, a client asks the PC for
@@ -2747,6 +2798,7 @@ Future<void> main([List<String> args = const []]) async {
     volumeBewaren = Timer(const Duration(seconds: 1), () => unawaited(settings.save()));
   };
   player.addListener(verder.spelerVeranderd);
+  if (isTv && !mode.owner) verder.vooraf = session.bibliotheekNodig;
   AppLifecycleListener(onResume: () => unawaited(verder.kijkNu()));
   if (mode.owner) {
     unawaited(sharing.applySettings());
@@ -2942,7 +2994,10 @@ Future<void> main([List<String> args = const []]) async {
       unawaited(_naVoorgrond(session));
       unawaited(netStore.ververs());
     },
-    onHide: () => unawaited(_flushStores(library)),
+    onHide: () {
+      unawaited(_flushStores(library));
+      if (isTv && !mode.owner) unawaited(geefGeheugenVrij(library, player));
+    },
     onPause: () => unawaited(_flushStores(library)),
     onDetach: () => unawaited(afsluiten(library, soulseek)),
     // Windows afsluiten stuurt GEEN vensterklik. Wie de pc uitzet met de app open kreeg dus nooit de
@@ -3015,7 +3070,8 @@ Future<void> main([List<String> args = const []]) async {
         ChangeNotifierProvider<ClientSession>.value(value: session),
         ChangeNotifierProvider<CloudSession>.value(value: cloud),
       ],
-      child: const DebridApp(),
+      // Een tv draait ook als dienst zonder scherm: dan geen interface. Zie [PasMetScherm].
+      child: isTv ? const PasMetScherm(child: DebridApp()) : const DebridApp(),
     ),
   );
 
@@ -3283,6 +3339,19 @@ Future<void> main([List<String> args = const []]) async {
       // De zones: één open lijn naar de pc, die elke wijziging meteen brengt — ook de stand voor "Hier
       // verder luisteren", zodat die niet meer tot vier seconden achterloopt. Zie zone_lijst.dart.
       final zoneLog = WarmLog('$logDir${Platform.pathSeparator}zones.log');
+      // Een opdracht noemt nummers met hun id van de pc: op een tv moet de bibliotheek er dan zijn. Elke opdracht wacht
+      // daarop, ook een die geen nummers noemt — anders haalt "volume" het "speel" ervoor in.
+      Future<void> voerZoneOpdrachtUit(Map<String, dynamic> op) async {
+        if (isTv) {
+          try {
+            await session.bibliotheekNodig();
+          } catch (e) {
+            debugPrint('bibliotheek laden voor een opdracht: $e');
+          }
+        }
+        await zoneUitvoerder.voerUit(op);
+      }
+
       final zoneLijn = ZoneVerbinding(
         lijst: zoneLijst,
         client: () => library.remote,
@@ -3292,7 +3361,7 @@ Future<void> main([List<String> args = const []]) async {
         tv: isTv,
         opStand: (p, v) => unawaited(verder.opStand(p, verzoek: v)),
         // Een ander toestel bedient dit toestel als zone.
-        opOpdracht: (op) => unawaited(zoneUitvoerder.voerUit(op)),
+        opOpdracht: (op) => unawaited(voerZoneOpdrachtUit(op)),
         // Een nummer opende op een ander toestel of een speaker: onthouden, en in de shuffle hier naar achteren — behalve
         // wie een groep volgt, die speelt de rij van de leider (samen.dart).
         opGeopend: (id, dev, at) {
@@ -3408,7 +3477,19 @@ Future<void> main([List<String> args = const []]) async {
       Future<void> herstel() async {
         if (hersteld) return;
         hersteld = true;
-        await player.restore(library.trackByPath);
+        // Alleen een dienst op een tv ([ClientSession.sluimert]): dan is er geen bibliotheek, en komen de nummers van de
+        // wachtrij uit de kopie op schijf. Zo blijft "afspelen" op de afstandsbediening hervatten waar je was.
+        final los = <String, Track>{};
+        if (session.sluimert) {
+          final ids = {for (final p in await bewaardeWachtrijPaden()) ?pcNummerId(p)};
+          final gelezen = await session.kopie.leesNummers(ids);
+          for (final t in library.nummersVanPc(gelezen.nummers).values) {
+            if (pcNummerId(t.path) case final id?) los[id] = t;
+          }
+          // Kwam er intussen muziek binnen, dan die laten staan.
+          if (player.current != null) return;
+        }
+        await player.restore((p) => library.trackByPath(p) ?? los[pcNummerId(p)]);
       }
 
       if (endpoint != null) {
@@ -9200,6 +9281,7 @@ const _kTegelCdWissel = Duration(milliseconds: 180);
 
 class _TegelCdState extends State<_TegelCd> {
   Uint8List? _scan;
+  Uint8List? _etiket;
 
   @override
   void initState() {
@@ -9231,6 +9313,9 @@ class _TegelCdState extends State<_TegelCd> {
   Widget build(BuildContext context) {
     final m = widget.maat;
     final scan = _scan;
+    // Op een tv kan de hoes intussen uit het geheugen zijn ([LibraryStore.begrensHoezen]): dan blijft het etiket staan.
+    final etiket = _etiket = widget.album.cover ?? _etiket;
+    if (etiket == null) return SizedBox.square(dimension: m);
     return AnimatedSwitcher(
       duration: _kTegelCdWissel,
       child: scan == null
@@ -9238,7 +9323,7 @@ class _TegelCdState extends State<_TegelCd> {
               key: const ValueKey('tegel-cd-getekend'),
               // Het etiket op de decodeermaat van de hoes: één decodering voor allebei. De tegel
               // tekent de cd op 0,96 van zijn eigen maat.
-              child: TegelSchijf(etiket: widget.album.cover!, maat: m, decodeerBreedte: decodeWidth(m / .96)),
+              child: TegelSchijf(etiket: etiket, maat: m, decodeerBreedte: decodeWidth(m / .96)),
             )
           : SizedBox.square(
               key: const ValueKey('tegel-cd-scan'),
@@ -9257,7 +9342,7 @@ class _TegelCdState extends State<_TegelCd> {
                       cacheWidth: decodeWidth(m),
                       gaplessPlayback: true,
                       errorBuilder: (_, __, ___) =>
-                          TegelSchijf(etiket: widget.album.cover!, maat: m, decodeerBreedte: decodeWidth(m / .96))),
+                          TegelSchijf(etiket: etiket, maat: m, decodeerBreedte: decodeWidth(m / .96))),
                 ),
               ),
             ),
@@ -9282,14 +9367,14 @@ class AlbumCard extends StatelessWidget {
     // Een tegel als blok in een meetronde ([MeetBlok]).
     return MeetBlok('Albumtegel', child: AlbumTegel(
       hoes: (maat) {
-        // Staat hij op het scherm zonder hoes, dan haalt de ronde hem eerst (zie [LibraryStore.hoesVoorrang]).
-        if (a.cover == null) context.read<LibraryStore>().hoesVoorrang(a);
+        // Staat hij op het scherm zonder hoes, dan haalt de ronde hem eerst (zie [LibraryStore.hoesVan]).
+        final hoes = context.read<LibraryStore>().hoesVan(a);
         // Met een merkje rechtsboven als de hele plaat op dit toestel staat (Saber, 28-10-2026: "merkje overal"). Grijs
         // als de pc weg is en er geen nummer van hier staat (29-10-2026).
         return NietHierGrijs(
           paden: [for (final t in a.tracks) t.path],
           child: Stack(children: [
-            cover(a.cover, size: maat),
+            cover(hoes, size: maat),
             Positioned(top: 6, right: 6, child: OpToestelMerk(paden: [for (final t in a.tracks) t.path], rond: true)),
           ]),
         );
@@ -10284,6 +10369,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
     // Vanuit build en niet vanuit initState, want `album` wordt per build opnieuw opgezocht (een
     // download die landt herschikt de groepering). Het kost niets: [_kleurUitHoes] stopt meteen als het
     // om dezelfde bytes gaat, en dat is bij elke volgende build zo.
+    lib.hoesVan(album);
     if (!_kopGafHoes) _kleurUitHoes(album.correctedCover ?? album.cover);
     // De bovenkant van de was, voor de glazen balk hieronder. Uit hetzelfde verloop en niet nog eens
     // apart uitgerekend, want dan lopen die twee uiteen zodra er aan de was gesleuteld wordt — en dat
@@ -11514,7 +11600,7 @@ class _MetadataEditorState extends State<MetadataEditor> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  cover(_pickedCover ?? widget.album.cover, size: 88),
+                  cover(_pickedCover ?? context.read<LibraryStore>().hoesVan(widget.album), size: 88),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
@@ -12297,9 +12383,10 @@ class _ArtistsViewState extends State<ArtistsView> {
     // De rasterbouwer deed `_source.firstWhere((a) => a.artist == name)` — een lineaire zoektocht
     // over ruim 260 albums, PER CEL. Met een stuk of twintig zichtbare cellen zijn dat vijfduizend
     // vergelijkingen per scrollbeeld, en op 120 Hz gebeurt dat honderdtwintig keer per seconde.
-    final hoesVanArtiest = <String, Uint8List?>{};
+    // De plaat en niet haar hoes: op een tv wordt die pas gelezen als de tegel in beeld komt ([LibraryStore.hoesVan]).
+    final plaatVanArtiest = <String, Album>{};
     for (final a in _source) {
-      hoesVanArtiest.putIfAbsent(a.artist, () => a.cover);
+      plaatVanArtiest.putIfAbsent(a.artist, () => a);
     }
     if (artists.isEmpty && gekozen == null) {
       return Center(child: Text('Geen artiesten gevonden.', style: TextStyle(color: _muted)));
@@ -12373,7 +12460,8 @@ class _ArtistsViewState extends State<ArtistsView> {
               final name = artists[i];
               // De albumhoes is alleen nog de terugval: het portret zoekt [ArtiestPortret] zelf, ook
               // op een gsm en een tv (Saber, 17-10-2026).
-              final art = hoesVanArtiest[name];
+              final plaat = plaatVanArtiest[name];
+              final art = plaat == null ? null : widget.lib.hoesVan(plaat);
               return _ArtistCard(
                 name: name,
                 image: art,
@@ -18202,7 +18290,7 @@ class _StaatOokOpBladState extends State<StaatOokOpBlad> {
 
 /// Eén plaat in "Staat ook op…". De naam tot twee regels: op een gsm brak "Nine Track Mind (Special Edition)" anders af.
 Widget _staatOokOpRegel(BuildContext context, Track t, Plaatregel p, Album? eigen) {
-  final hoes = eigen?.cover;
+  final hoes = eigen == null ? null : context.read<LibraryStore>().hoesVan(eigen);
   return ListTile(
     onTap: () => _toonItemMenu(context, _staatOokOpMenu(context, t, p, eigen)),
     leading: hoes != null
@@ -20206,7 +20294,22 @@ class VerzamelingPoster extends StatefulWidget {
 class _VerzamelingPosterState extends State<VerzamelingPoster> {
   Uint8List? _bron;
 
-  Uint8List? get _eersteHoes => widget.albums.where((a) => a.cover != null).firstOrNull?.cover;
+  bool get _begrensd => context.read<LibraryStore?>()?.hoezenBegrensd ?? false;
+
+  /// Tot drie platen met een hoes. Op een tv ligt niet elke hoes in het geheugen ([LibraryStore.begrensHoezen]): daar
+  /// de eerste drie platen, en die vragen hun hoes.
+  List<Album> get _metHoes {
+    final bib = context.read<LibraryStore?>();
+    if (bib == null || !bib.hoezenBegrensd) {
+      return widget.albums.where((a) => a.cover != null).take(3).toList();
+    }
+    return [
+      for (final a in widget.albums.take(3))
+        if (bib.hoesVan(a) != null) a,
+    ];
+  }
+
+  Uint8List? get _eersteHoes => _metHoes.firstOrNull?.cover;
 
   @override
   void initState() {
@@ -20221,7 +20324,8 @@ class _VerzamelingPosterState extends State<VerzamelingPoster> {
   }
 
   void _bereken() {
-    final b = _eersteHoes;
+    // Op een tv kan de hoes uit het geheugen zijn: dan blijft de kleur die er al was.
+    final b = _eersteHoes ?? (_begrensd ? _bron : null);
     _bron = b;
     if (b == null || _posterKleuren[b] != null) return;
     unawaited(kleurBuitenDeTekendraad(b).then((k) {
@@ -20233,12 +20337,10 @@ class _VerzamelingPosterState extends State<VerzamelingPoster> {
   @override
   Widget build(BuildContext context) {
     final m = widget.maat;
-    final b = _eersteHoes;
+    final hoezen = _metHoes;
+    // Is hij net uit het geheugen, dan houdt de poster zijn kleur.
+    final b = hoezen.firstOrNull?.cover ?? _bron;
     final achter = posterKleur(widget.naam, b == null ? null : _posterKleuren[b]?.argb);
-    final hoezen = [
-      for (final a in widget.albums)
-        if (a.cover != null) a,
-    ].take(3).toList();
     final klein = m * .2;
     return Container(
       key: ValueKey('verzameling-poster-${widget.naam}'),
@@ -26442,7 +26544,8 @@ final zoekRecent = ZoekRecent(bestand: () => '$appDir${Platform.pathSeparator}zo
 Widget suggestieBeeld(BuildContext context, Suggestie s, double maat) {
   final rond = s.soort == SuggestieSoort.artiest;
   if (s.eigen && rond) return ArtiestPortret(naam: s.titel, maat: maat, hoek: maat / 2, terugvalUrl: s.beeldUrl);
-  final hoes = s.album?.cover;
+  final plaat = s.album;
+  final hoes = plaat == null ? null : context.read<LibraryStore>().hoesVan(plaat);
   if (s.eigen && hoes != null) return cover(hoes, size: maat, radius: 7);
   return _netCover(s.beeldUrl, size: maat, radius: 7, circle: rond);
 }
@@ -29200,10 +29303,7 @@ class _HomeStartViewState extends State<HomeStartView> {
             // Eén label per rij: dezelfde plaat kan in "Recent toegevoegd" én in een decennium staan.
             final tag = 'hoes:${context.read<LibraryStore>().uidOf(albums[i])}@$rij';
             return _card(
-                (() {
-                  if (albums[i].cover == null) context.read<LibraryStore>().hoesVoorrang(albums[i]);
-                  return cover(albums[i].cover, size: kTegelHoes);
-                })(),
+                cover(context.read<LibraryStore>().hoesVan(albums[i]), size: kTegelHoes),
                 titel?.call(albums[i]) ?? albums[i].title, albums[i].artist,
                 () => openPagina(context, (_) => AlbumDetailPage(album: albums[i], heroTag: tag)),
                 artist: albums[i].artist,
@@ -37357,7 +37457,7 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
               plaat: a.plaat,
               jaar: a.plaat == null ? null : a.year,
               size: hoes,
-              fallback: a.cover,
+              fallback: bib.hoesVan(a),
               chosen: a.correctedCover,
               trackCount: a.tracks.length,
               pinned: bib.pinnedRelease(a) ?? persingUitHerkomst(a.resolvedFrom).release,
@@ -39032,7 +39132,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // en dat was bij Lionel Richie de hoes van "Tuskegee". Saber op 11-10-2026: "zoals geboren of
     // kindertijd, moet je als dat kan baby en of kinder afbeeldingen tonen". Zie [geboortefoto].
     final bytes = eigen?.correctedCover ??
-        eigen?.cover ??
+        (eigen == null ? null : context.read<LibraryStore>().hoesVan(eigen)) ??
         (punt.soort == Jaarsoort.plaat
             ? null
             : punt.soort == Jaarsoort.geboorte
@@ -39101,7 +39201,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
         );
 
     final plaat = eigenPerSleutel[discoKey(afdeling.kop)];
-    final hoes = plaat?.correctedCover ?? plaat?.cover;
+    final hoes = plaat == null ? null : plaat.correctedCover ?? context.read<LibraryStore>().hoesVan(plaat);
     if (hoes != null) {
       return AspectRatio(aspectRatio: 1, child: vlak(hoes));
     }
@@ -39156,7 +39256,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                 plaat: eigen.plaat,
                 jaar: eigen.plaat == null ? null : eigen.year,
                 size: hoes,
-                fallback: eigen.cover,
+                fallback: bib.hoesVan(eigen),
                 chosen: eigen.correctedCover,
                 trackCount: eigen.tracks.length,
                 pinned: bib.pinnedRelease(eigen) ?? persingUitHerkomst(eigen.resolvedFrom).release,
@@ -47190,7 +47290,7 @@ class _MoveTrackDialogState extends State<MoveTrackDialog> {
                         border: Border.all(color: sel ? _accent : Colors.transparent),
                       ),
                       child: Row(children: [
-                        cover(a.cover, size: 34, radius: 5),
+                        cover(context.read<LibraryStore>().hoesVan(a), size: 34, radius: 5),
                         const SizedBox(width: 9),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -47747,7 +47847,7 @@ class _PickAlbumDialogState extends State<PickAlbumDialog> {
                       padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(color: _panel2, borderRadius: BorderRadius.circular(8)),
                       child: Row(children: [
-                        cover(a.cover, size: 34, radius: 5),
+                        cover(context.read<LibraryStore>().hoesVan(a), size: 34, radius: 5),
                         const SizedBox(width: 9),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -796,12 +796,20 @@ class ClientSession extends ChangeNotifier {
     // Met het ONTHOUDEN adres: de paden van de kopie wijzen naar de pc. Blijkt hieronder een ander
     // adres te werken, dan vervangt de catalogus van de pc deze kopie, met de goede paden.
     RemoteClient? voorlopig;
+    _sluimert = false;
     if (library.tracks.isEmpty) {
       await _doorgeverVoor(endpoint);
       voorlopig = _clientVoor(endpoint);
       library.remote = voorlopig;
       applyMediaResolver(voorlopig.authorized);
-      if (await _toonEigenKopie()) unawaited(meld());
+      // Een tv die alleen als dienst draait: de bibliotheek blijft op schijf ([sluimert]). Alleen als er een kopie ligt,
+      // anders was er straks niets om meteen te tonen.
+      if (bibliotheekOverbodig != null && await kopie.merk() != null) _sluimert = bibliotheekOverbodig!();
+      if (_sluimert) {
+        unawaited(meld());
+      } else if (await _toonEigenKopie()) {
+        unawaited(meld());
+      }
     }
 
     // Ook bij een verse koppeling als er nog "zoekt" staat: anders telt de regel vanaf het moment dat
@@ -865,10 +873,14 @@ class ClientSession extends ChangeNotifier {
       if (audiodb.isNotEmpty) settings.audiodbKey = audiodb;
     });
 
-    loading = true;
-    notifyListeners();
-    await _refresh(first: true);
-    loading = false;
+    if (_sluimert) {
+      await _refresh();
+    } else {
+      loading = true;
+      notifyListeners();
+      await _refresh(first: true);
+      loading = false;
+    }
     notifyListeners();
 
     // Covers after the grid is on screen, not before it.
@@ -877,6 +889,45 @@ class ClientSession extends ChangeNotifier {
     await meld();
     // De sleutels zijn er doorgaans al; een pc die niet antwoordde heeft hier al zijn time-out gehad.
     await sleutels.timeout(const Duration(seconds: 2), onTimeout: () {});
+  }
+
+  /// Heeft nu niemand de bibliotheek nodig? Gezet in main.dart, alleen op een tv: geen scherm, en er speelt niets.
+  bool Function()? bibliotheekOverbodig;
+
+  /// Draait dit toestel alleen als dienst, met de bibliotheek nog op schijf?
+  ///
+  /// **Waarom (Saber, 18-12-2026).** Op de Shield draait de app altijd door, om muziek te kunnen ontvangen, en het systeem
+  /// start hem na elke keer afsluiten opnieuw als dienst. Dan laadde hij de hele catalogus, voor een scherm dat er niet
+  /// was: gemeten 35 tot 40 MB, bovenop de hoezen. Nu is hij dan alleen verbonden. [bibliotheekNodig] laadt de rest,
+  /// zodra er een scherm is, muziek binnenkomt of een andere zone iets vraagt.
+  bool get sluimert => _sluimert;
+  bool _sluimert = false;
+  Future<void>? _wordtWakker;
+
+  /// De bibliotheek laden als die er nog niet is. Klaar zodra er iets staat: de kopie op dit toestel, zonder op de pc te
+  /// wachten; de verse catalogus komt erna, zoals bij een gewone start.
+  Future<void> bibliotheekNodig() {
+    if (!_sluimert) return _wordtWakker ?? Future<void>.value();
+    _sluimert = false;
+    // Een blok en geen pijl: zie `artistArt` in enrichment.dart.
+    return _wordtWakker = _laadAlsnog().whenComplete(() {
+      _wordtWakker = null;
+    });
+  }
+
+  Future<void> _laadAlsnog() async {
+    _log('bibliotheek laden: er is een scherm, of er speelt muziek');
+    loading = true;
+    notifyListeners();
+    final staat = await _toonEigenKopie();
+    Future<void> vers() async {
+      await _refresh(first: true);
+      loading = false;
+      notifyListeners();
+      unawaited(library.loadRemoteCovers(settings));
+    }
+
+    staat ? unawaited(vers()) : await vers();
   }
 
   /// Hoogstens één keer per zitting een nieuwe sleutel halen.
@@ -970,7 +1021,8 @@ class ClientSession extends ChangeNotifier {
   /// Ask the PC for anything new. Cheap: the ETag means an unchanged library costs a 304.
   Future<void> _refresh({bool first = false}) async {
     try {
-      final changed = await library.loadRemote(quiet: !first);
+      final changed =
+          _sluimert ? await library.kijkNaarPc(quiet: !first) : await library.loadRemote(quiet: !first);
       // Alleen wissen als het ECHT lukte. `loadRemote` gooit niet — hij geeft `false` terug en zet
       // de reden op de winkel. Dit stond er onvoorwaardelijk, dus `lastError` was altijd null en het
       // instellingenscherm bleef groen terwijl elke poll een 401 kreeg.
@@ -1013,17 +1065,19 @@ class ClientSession extends ChangeNotifier {
       // veranderd was — tijdens een download dus om de vijftien seconden.
       final vers = library.laatsteCatalogusBytes;
       if (changed && vers != null) unawaited(kopie.bewaarBytes(vers));
+      // Daarna heeft niemand ze nog nodig: drie tot zeven megabyte die tot de volgende catalogus bleef liggen.
+      library.laatsteCatalogusBytes = null;
       // Ook de kopie tonen als de pc weigert. "Er staan geen nummers in de lijst" was de vervanger
       // voor "de pc doet het niet", en die twee lopen uiteen zodra er ooit iets geladen is: dan blijft
       // een lijst staan waar je op kunt tikken en die stil niets doet.
-      if (library.tracks.isEmpty || library.geenVerbinding != null) await _fillFromMirror();
+      if (!_sluimert && (library.tracks.isEmpty || library.geenVerbinding != null)) await _fillFromMirror();
     } catch (e) {
       lastError = e.toString();
       _meldToestand('pc antwoordt niet: $e');
       _pcStil();
       // The PC did not answer. Show the cloud copy rather than nothing — you can browse, and put
       // downloads in the queue for when it wakes up.
-      await _fillFromMirror();
+      if (!_sluimert) await _fillFromMirror();
     }
   }
 
@@ -1144,6 +1198,11 @@ class ClientSession extends ChangeNotifier {
   /// voorgrond gebeurt is prima: dat is een handvol keer per dag, niet elke vijftien seconden.
   Future<void> refreshNow() async {
     _sleutelGevraagd = false;
+    if (_sluimert) {
+      // Er kwam iets bij op de pc, maar er kijkt niemand: dat staat er straks vanzelf bij.
+      if (bibliotheekOverbodig?.call() ?? false) return;
+      return bibliotheekNodig();
+    }
     // Stond de pc als "antwoordt niet", dan eerst de andere adressen — anders was ook deze knop
     // alleen een nieuwe poging op een adres dat op 5G niets is.
     if (library.geenVerbinding == GeenVerbinding.pcStil) await _zoekAnderAdres(meteen: true);

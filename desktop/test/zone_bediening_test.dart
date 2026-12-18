@@ -704,7 +704,8 @@ void main() {
     test('de pc voert opdrachten voor zijn eigen zone uit; een toestel die over zijn lijn', () {
       final main = lees('lib/main.dart');
       expect(main, contains('s.bijZoneOpdracht = zoneUitvoerder.voerUit;'));
-      expect(main, contains('opOpdracht: (op) => unawaited(zoneUitvoerder.voerUit(op)),'));
+      expect(main, contains('opOpdracht: (op) => unawaited(voerZoneOpdrachtUit(op)),'));
+      expect(main, contains('        await zoneUitvoerder.voerUit(op);\n      }'), reason: 'op een tv na het laden van de bibliotheek');
       expect(main, contains("'volume': player.volume.round(),"));
       expect(main,
           contains("volume: player.volume.round(),\n          alleenZone: m.alleenZone,\n          versiePad: player.speelPad ?? '',\n"));

@@ -209,7 +209,7 @@ void main() {
   });
 
   test('het etiket van de cd deelt zijn decodering met de hoes', () {
-    expect(hoofd, contains('TegelSchijf(etiket: widget.album.cover!, maat: m, decodeerBreedte: decodeWidth(m / .96))'));
+    expect(hoofd, contains('TegelSchijf(etiket: etiket, maat: m, decodeerBreedte: decodeWidth(m / .96))'));
   });
 
   test('de tegel laat de echte cd-scan zien, van schijf en met het gat van de albumpagina', () {
