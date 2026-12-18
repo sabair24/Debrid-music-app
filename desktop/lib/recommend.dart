@@ -7,6 +7,7 @@ import 'aanbevolen.dart'
         kAanbevolenVoorraad,
         kAanbevolenVoorraadPerArtiest,
         kiesNummers,
+        losseZaden,
         rangschikKandidaten,
         verdeelOverZaden;
 
@@ -340,8 +341,16 @@ class RecommendService {
     final vast = _vast[artistKey(name)];
     if (vast != null) return vast;
     final j = await _get('$_base/search/artist?q=${Uri.encodeComponent(name)}&limit=10');
-    return pickArtist((j?['data'] as List?) ?? const [], name);
+    final hits = (j?['data'] as List?) ?? const [];
+    final id = pickArtist(hits, name);
+    for (final h in hits) {
+      if (h is Map && h['id'] == id && h['nb_fan'] is num) _fans[name] = (h['nb_fan'] as num).toInt();
+    }
+    return id;
   }
+
+  /// Hoeveel luisteraars Deezer telt bij wie er voor een naam gekozen werd ([_artistId]) — zie [losseZaden].
+  final Map<String, int> _fans = {};
 
   /// Namen die voor deze dienst vastliggen op één Deezer-artiest — zie [zetArtiest].
   final Map<String, int> _vast = {};
@@ -798,8 +807,14 @@ class RecommendService {
   /// al hebt (pop: Michael Jackson, Whitney Houston) leverde haast niets nieuws, en dan vulde één zaad met onbekende
   /// verwanten (Khaled: raï) de hele rij. Zo'n zaad zoekt een stap verder: de verwanten van zijn eerste [verder]
   /// verwanten, ook die je al hebt.
+  ///
+  /// [binnen]: alleen voor een verzameling — de [artistKey]s van wie erin zit. Dan tellen zaden waarvan Deezer de
+  /// verwanten duidelijk verkeerd heeft niet mee ([losseZaden]).
   Future<List<RecTrack>> ontdekVoorJou(List<({String naam, double gewicht})> zaden, Set<String> bezit,
-      {int kandidaten = kAanbevolenKandidaten, int max = kAanbevolenVoorraad, int verder = 4}) async {
+      {int kandidaten = kAanbevolenKandidaten,
+      int max = kAanbevolenVoorraad,
+      int verder = 4,
+      Set<String>? binnen}) async {
     Future<List<({int id, String naam})>> verwantVan(int id) async {
       final rel = ((await _get('$_base/artist/$id/related?limit=20'))?['data'] as List?) ?? const [];
       return [
@@ -816,6 +831,11 @@ class RecommendService {
         }(),
     ]);
     final eerste = {for (final (zaad, lijst) in verwant) zaad: lijst};
+    if (binnen != null) {
+      final los = losseZaden(eerste, fans: _fans, binnen: binnen);
+      eerste.removeWhere((zaad, _) => los.contains(zaad));
+      zaden = [for (final z in zaden) if (!los.contains(z.naam)) z];
+    }
     var rang = rangschikKandidaten(eerste, gewicht: {for (final z in zaden) z.naam: z.gewicht}, bezit: bezit);
     final quotum = zaden.isEmpty ? 0 : (kandidaten / zaden.length).ceil();
     final tekort = [for (final z in zaden) if (rang.where((k) => k.via.contains(z.naam)).length < quotum) z];

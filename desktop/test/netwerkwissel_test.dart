@@ -60,6 +60,22 @@ void main() {
       });
     });
 
+    test('zonder netwerk begonnen: het eerste netwerk dat er komt, is een wissel', () {
+      // Een Shield na een stroomonderbreking: de app staat er eerder dan de wifi.
+      fakeAsync((t) {
+        final bron = StreamController<NetwerkGebeurtenis>();
+        final wissels = <String>[];
+        final w = Netwerkwacht(bron: bron.stream, bijWissel: (w) async => wissels.add(w))..start();
+        bron.add(_weg);
+        t.elapse(const Duration(seconds: 5));
+        expect(w.geenNetwerk, isTrue);
+        bron.add(_wifi);
+        t.elapse(const Duration(seconds: 1));
+        expect(wissels, [_wifi.toString()]);
+        expect(w.geenNetwerk, isFalse);
+      });
+    });
+
     test('een wissel tijdens een keuze gaat niet verloren', () {
       fakeAsync((t) {
         final bron = StreamController<NetwerkGebeurtenis>();
@@ -149,14 +165,32 @@ void main() {
   group('waar het aan het toestel vastzit', () {
     String lees(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
+    const map = 'android/app/src/main/kotlin/com/debridmusic/app';
+
     test('Android: één keer per proces, met de applicatiecontext, en alleen echte wissels', () {
-      final kt = lees('android/app/src/main/kotlin/com/debridmusic/app/MainActivity.kt');
-      expect(kt, contains('EventChannel(flutterEngine.dartExecutor.binaryMessenger, "debridmusic/netwerk")'));
-      expect(kt, contains('if (netwerkGeregistreerd) return'));
-      expect(kt, contains('context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE)'));
+      final kt = lees('$map/Netwerkwacht.kt');
+      expect(kt, contains('EventChannel(boodschapper, "debridmusic/netwerk")'));
+      expect(kt, contains('if (geregistreerd) return'));
+      expect(kt, contains('context.applicationContext'));
       expect(kt, contains('registerDefaultNetworkCallback'));
       expect(kt, contains('if (laatste[sleutel] == stand) return'),
           reason: 'anders wordt elke verandering in signaalsterkte een nieuwe keuze');
+    });
+
+    test('Android: met scherm én zonder (de Shield) aangesloten', () {
+      expect(lees('$map/MainActivity.kt'),
+          contains('Netwerkwacht.sluitAan(applicationContext, flutterEngine.dartExecutor.binaryMessenger)'));
+      final zonder = lees('$map/Ontvanger.kt');
+      expect(zonder.substring(zonder.indexOf('private fun zorgVoorEngine()')),
+          contains('Netwerkwacht.sluitAan(applicationContext, boodschapper)'));
+    });
+
+    test('Android: wie begint te luisteren, krijgt eerst wat er nu is — ook een tweede, en ook "geen netwerk"', () {
+      // Anders is de eerste echte wissel voor [Netwerkwacht] de beginstand, en gebeurt er niets.
+      final kt = lees('$map/Netwerkwacht.kt');
+      final luister = kt.substring(kt.indexOf('override fun onListen'), kt.indexOf('override fun onCancel'));
+      expect(luister, contains('watErNuIs().forEach { events?.success(it) }'));
+      expect(kt, contains('if (cm.activeNetwork == null) meld("standaard-weg", null, null, null)'));
     });
 
     test('iOS en macOS: dezelfde naam, dezelfde wacht', () {
@@ -169,7 +203,7 @@ void main() {
     });
 
     test('Dart luistert op die naam, en de wacht hangt aan de sessie', () {
-      expect(lees('lib/netwerkwissel.dart'), contains("EventChannel('debridmusic/netwerk')"));
+      expect(lees('lib/netwerkwissel.dart'), contains("MethodChannel('debridmusic/netwerk')"));
       final hoofd = lees('lib/main.dart');
       expect(hoofd, contains('bron: netwerkGebeurtenissen(),'));
       expect(hoofd, contains('await session.netwerkVeranderd(waarom);'));

@@ -52,8 +52,10 @@ void main() {
         reason: 'een scope met alleen onzichtbare elementen gaf de selectie aan iets dat je niet ziet '
             '(lege Favorieten, Shield, 16-10-2026)');
     final landing = stuk('FocusNode? _landingsplek(', '\n  }\n');
-    expect(landing, contains('scherm.overlaps(r)'),
+    expect(landing, contains('if (onthouden != null && _opScherm(onthouden)) return null;'),
         reason: 'wat onthouden was mag alleen winnen als het in beeld staat');
+    expect(bron, contains('bool _opScherm(FocusNode n) => tvDeelInBeeld(n) > 0;'),
+        reason: 'en achter het zwevende menu is niet in beeld');
     expect(landing, contains('scope.focusedChild'),
         reason: 'terug naar waar je in een lange lijst was blijft het eerste antwoord');
     // Van onderen (de spelerbalk) recht omhoog; vanuit de bovenbalk het eerste element links (Saber,

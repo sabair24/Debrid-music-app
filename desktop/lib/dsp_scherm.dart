@@ -15,7 +15,7 @@ import 'dsp.dart';
 import 'dsp_winkel.dart';
 import 'navigatie.dart' show volleRoute;
 import 'player.dart';
-import 'tv.dart' show isTv, schuifOpTv, tvOverscan;
+import 'tv.dart' show isTv, rijRand, schuifOpTv, tvOverscan;
 import 'ui/kleuren.dart';
 
 /// "−2,5 dB" / "+1,0 dB" / "±0 dB": met een echte min en een komma, zoals Gelijk volume.
@@ -226,7 +226,7 @@ class _DspSchermState extends State<DspScherm> {
                   children: [
                     SwitchListTile(
                       key: const ValueKey('dsp-bypass'),
-                      contentPadding: EdgeInsets.zero,
+                      contentPadding: rijRand,
                       title: const Text('Bypass', style: TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text('Alles onbewerkt, op elk apparaat — om te vergelijken.',
                           style: TextStyle(color: kGedempt, fontSize: 12)),
@@ -502,7 +502,7 @@ class _ProfielBewerker extends StatelessWidget {
           _BandKaart(index: i, band: p.banden[i], opWijzig: (b) => opWijzig(p.metBand(i, b))),
         SwitchListTile(
           key: const ValueKey('dsp-hoogdoorlaat'),
-          contentPadding: EdgeInsets.zero,
+          contentPadding: rijRand,
           title: const Text('Hoogdoorlaat (24 dB/oct Linkwitz-Riley)', style: TextStyle(fontSize: 13)),
           subtitle: Text('Haalt het diepste laag weg, zodat een kleine speaker niet overstuurt.',
               style: TextStyle(color: kGedempt, fontSize: 11.5)),
@@ -794,7 +794,7 @@ class _SonosKaart extends StatelessWidget {
             onChanged: bezig ? null : (v) => unawaited(opZet(treble: v.round())),
           ),
           SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+            contentPadding: rijRand,
             title: const Text('Loudness', style: TextStyle(fontSize: 13)),
             value: k.loudness,
             onChanged: bezig ? null : (v) => unawaited(opZet(loudness: v)),
@@ -887,7 +887,7 @@ Future<void> toonDspSnelblad(BuildContext context,
                 ]),
                 SwitchListTile(
                   key: const ValueKey('dsp-snel-bypass'),
-                  contentPadding: EdgeInsets.zero,
+                  contentPadding: rijRand,
                   title: const Text('Bypass'),
                   subtitle: Text('Alles onbewerkt, om te vergelijken.', style: TextStyle(color: kGedempt, fontSize: 12)),
                   value: dsp.bypass,

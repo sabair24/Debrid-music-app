@@ -73,7 +73,7 @@ void main() {
     // Anders spring je vanuit het midden van een lijst meteen naar de balk, en is bladeren stuk.
     final start = bron.indexOf('KeyEventResult _tvSprong');
     expect(start, greaterThan(-1));
-    final body = bron.substring(start, start + 1400);
+    final body = bron.substring(start, bron.indexOf('\n  }\n', start));
     expect(body.indexOf('scope.requestFocus'), greaterThan(-1));
     // Via [tvPijlStap] (17-10-2026): focusInDirection, zonder de knoppen die nog geen plek hebben.
     expect(body.indexOf('tvPijlStap('), allOf(greaterThan(-1), lessThan(body.indexOf('scope.requestFocus'))));

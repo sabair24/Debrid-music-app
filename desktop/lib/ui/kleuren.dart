@@ -76,6 +76,10 @@ Color get kBovenop => Thema.licht ? const Color(0xFFFFFFFF) : const Color(0xFF2B
 /// Scheidingslijnen en randen.
 Color get kLijn => Thema.licht ? const Color(0xFFD6CEC0) : const Color(0xFF2A2F3F);
 
+/// De lijn onder een tekstlink. Uit de kleur van de letters en niet [kLijn]: een onderstreping ligt óver de letters, en in
+/// de kleur van de achtergrond sneed ze de staarten van g, j en y af ("Slijngaard" op de artiestpagina, 18-12-2026).
+Color get kLinkLijn => kTekst.withValues(alpha: .32);
+
 /// Een scheiding die er hoort te zijn zonder dat je hem opmerkt: tussen twee regels in een lijst.
 Color get kLijnZacht => Thema.licht ? const Color(0xFFE4DDD1) : const Color(0xFF1E222E);
 

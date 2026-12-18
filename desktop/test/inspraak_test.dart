@@ -126,8 +126,12 @@ void main() {
       poort.nee = 'recht';
       geluid.clear();
       expect(luister(tijd, () {}), (null, true));
-      expect(oor.fout, contains('microfoon niet gebruiken'));
+      expect(oor.fout, allOf(contains('microfoon niet gebruiken'), contains('instellingen')));
       expect(geluid, isEmpty, reason: 'er is nooit geluisterd');
+      // Eén keer nee: Android vraagt het gewoon nog eens (Shield, 18-12-2026).
+      poort.nee = 'rechtnogeens';
+      expect(luister(tijd, () {}), (null, true));
+      expect(oor.fout, allOf(contains('nog eens'), contains('Toestaan'), isNot(contains('instellingen'))));
       poort.nee = null;
       expect(luister(tijd, () {
         poort.luistert();
@@ -324,6 +328,13 @@ void main() {
       expect('Inspraak.vanBuiten()'.allMatches(lees('ios/Runner/SceneDelegate.swift')), hasLength(2),
           reason: 'uit het niets, en terwijl de app al liep');
       expect(lees('macos/Runner/AppDelegate.swift'), contains('override func applicationDockMenu('));
+    });
+
+    test('Android: na één nee nog eens vragen, pas daarna de instellingen', () {
+      final k = lees('android/app/src/main/kotlin/com/debridmusic/app/Inspraak.kt');
+      expect(k, contains('activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)'));
+      expect(k, contains('result.success(if (nogEens) "rechtnogeens" else "recht")'));
+      expect(k, contains('zonderAntwoord = uitslag.isEmpty()'));
     });
 
     test('Android: het recht, en de herkenner zichtbaar', () {

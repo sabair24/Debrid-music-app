@@ -195,6 +195,10 @@ double dialogHeight(BuildContext context, double preferred) {
 EdgeInsets get tvOverscan =>
     isTv ? const EdgeInsets.symmetric(horizontal: 48, vertical: 27) : EdgeInsets.zero;
 
+/// Links en rechts in een rij van een lijst (schakelaar, vinkje). Op een tv licht de hele rij op, en zonder deze ruimte
+/// stond de tekst tegen de rand van dat vak (18-12-2026). Elders begint de tekst waar de rest van de pagina begint.
+EdgeInsets get rijRand => isTv ? const EdgeInsets.symmetric(horizontal: 14) : EdgeInsets.zero;
+
 /// Was de laatste bediening met toetsen (pijlen, Tab) en niet met de muis of een vinger? Gezet door de app ([merkInvoer]).
 bool _metToetsen = false;
 
@@ -244,6 +248,7 @@ class Pressable extends StatefulWidget {
     this.focusScale,
     this.vastePlek = true,
     this.schuifInBeeld = true,
+    this.schaduwOpFocus = true,
   });
 
   final Widget child;
@@ -294,6 +299,11 @@ class Pressable extends StatefulWidget {
   /// dat zelf regelt — de kop van de artiestpagina gaat in zijn geheel naar boven zodra de selectie
   /// erin komt, en een link die zichzelf daarna nog naar zijn vaste plek trekt, schuift hem weer weg.
   final bool schuifInBeeld;
+
+  /// Op een tv een schaduw onder het hele vlak zodra de selectie erop staat. Goed voor een dichte kaart; een tegel met een
+  /// titel onder de hoes zet hem uit en geeft de schaduw aan de hoes (`TegelLicht`), anders ligt hij als een zwarte vlek
+  /// achter de titel (Shield, 18-12-2026, de discografie op de artiestpagina).
+  final bool schaduwOpFocus;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -452,7 +462,7 @@ class _PressableState extends State<Pressable> {
                     ? (isTv ? null : [BoxShadow(color: _ring.withValues(alpha: .45), blurRadius: 18, spreadRadius: 1)])
                     // Een hoes krijgt geen kader (zie [ringOnFocus]); op een tv tilt hij wél op: een
                     // schaduw eronder, zodat de groei leest als "naar je toe" en niet als een sprong.
-                    : isTv && widget.scaleOnFocus
+                    : isTv && widget.scaleOnFocus && widget.schaduwOpFocus
                         ? const [BoxShadow(color: Color(0x99000000), blurRadius: 26, offset: Offset(0, 10))]
                         : null,
           ),
@@ -605,6 +615,10 @@ double get tileFocusScale => isTv ? 1.14 : 1.06;
 /// Hoe lang een hoes op een tv over het groeien doet. Zie [Pressable].
 const kTvFocusGroei = Duration(milliseconds: 200);
 
+/// Ruimte boven een raster met hoezen onder een kop. Een gekozen tegel groeit ook naar boven, en lag op Verzamelingen over
+/// de kop en de knoppen heen (Shield, 18-12-2026).
+double get tvTegelLucht => isTv ? 16 : 0;
+
 /// Hoeveel een kaart over de volle breedte groeit met de selectie op een tv ("Zeg wat je wil
 /// horen"). Een hoes groeit 14 %; een kaart van 860 punten zou dan 120 punten het scherm uit lopen.
 const double kTvKaartGroei = 1.03;
@@ -659,6 +673,31 @@ class _TekstLinkState extends State<TekstLink> {
         },
         child: widget.bouw(isTv && _gekozen),
       );
+}
+
+/// De markering boven op een gekleurd vak in een `InkWell`.
+///
+/// Een `InkWell` tekent zijn selectie op het vel eronder. Heeft het kind een eigen kleur, dan ligt die er overheen, en op
+/// een tv zag je niet waar je stond: een filter op "Online zoeken", een opengeklapt nummer (18-12-2026). Zet dit tussen
+/// de `InkWell` en zijn gekleurde kind. [aan] uit als het kind nu geen kleur heeft: dan is de gewone markering te zien.
+class TvMarkering extends StatelessWidget {
+  const TvMarkering({super.key, this.hoek = 8, this.aan = true, required this.child});
+
+  final double hoek;
+  final bool aan;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isTv) return child;
+    final gekozen = aan && (Focus.maybeOf(context)?.hasPrimaryFocus ?? false);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+          color: gekozen ? kTvSelectieGlas : Colors.transparent, borderRadius: BorderRadius.circular(hoek)),
+      child: child,
+    );
+  }
 }
 
 /// De letters van een [TekstLink]: gekozen wit met een witte lijn eronder, anders [basis].
@@ -798,9 +837,9 @@ ScrollPosition? _kopErboven(ScrollableState lijst) {
 /// punten omhoog en gleed hij daarna terug. Een sprong en een terugweg voor een stap die niets hoefde.
 ///
 /// Hier dus geen sprong. Een [Pressable] die zelf schuift ([Pressable.schuifInBeeld]) regelt het
-/// helemaal; voor al het andere (een InkWell, een veld) schuift dezelfde `ensureVisible` als die van
-/// Flutter, maar in 220 ms. Na het beeld: de selectie wordt pas in een microtaak doorgegeven, en pas
-/// dan weet een [Pressable] dat hij hem heeft.
+/// helemaal; al het andere (een InkWell, een knop, een veld) brengt [tvInZicht] in beeld, in 220 ms. Na
+/// het beeld: de selectie wordt pas in een microtaak doorgegeven, en pas dan weet een [Pressable] dat hij
+/// hem heeft.
 void tvFocusZonderSprong(
   FocusNode node, {
   ScrollPositionAlignmentPolicy? alignmentPolicy,
@@ -815,15 +854,217 @@ void tvFocusZonderSprong(
   WidgetsBinding.instance.ensureVisualUpdate();
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!ctx.mounted || !node.hasPrimaryFocus) return;
-    if (schuiftZelf(ctx)) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: alignment ?? 1,
-      alignmentPolicy: alignmentPolicy ?? ScrollPositionAlignmentPolicy.explicit,
-      duration: duration ?? const Duration(milliseconds: 220),
-      curve: curve ?? Curves.easeOutCubic,
-    );
+    if (!schuiftZelf(ctx)) tvInZicht(ctx, duur: duration ?? const Duration(milliseconds: 220));
   });
+}
+
+/// Schuift elke lijst rond [context] net zo ver dat het element te zien is, en nooit achter het zwevende menu.
+///
+/// **Waarom (Shield, 18-12-2026).** Flutters `ensureVisible` brengt iets tot tegen de rand van zijn lijst, en bij een
+/// pagina die onder het menu door loopt ligt die rand erachter. Op een albumpagina ging de selectie zo met omhoog van
+/// "Lees meer" naar "Bronnen voor album": achter het menu, en de pagina bewoog niet.
+///
+/// Is het element al te zien, dan blijft alles staan. Ga je omhoog en past het ook met de pagina helemaal bovenaan, dan gaat
+/// ze daarheen: een knop in de kop hoort bij de titel erboven.
+void tvInZicht(BuildContext context, {Duration duur = const Duration(milliseconds: 220)}) {
+  RenderObject? doel = context.findRenderObject();
+  var lijst = Scrollable.maybeOf(context);
+  RenderObject? overgeslagen;
+  while (lijst != null && doel != null && doel.attached) {
+    final pos = lijst.position;
+    final buiten = Scrollable.maybeOf(lijst.context);
+    if (buiten != null && _schuiftNiet(pos)) {
+      overgeslagen = lijst.context.findRenderObject();
+      lijst = buiten;
+      continue;
+    }
+    final kopErboven = _kopErboven(lijst);
+    final viewport = RenderAbstractViewport.maybeOf(overgeslagen ?? doel);
+    overgeslagen = null;
+    if (viewport != null && pos.hasContentDimensions && pos.hasPixels) {
+      final balk = buiten == null && pos.axis == Axis.vertical ? _onderDeBalk(context, viewport) : 0.0;
+      final naar = inZichtDoel(
+        nu: pos.pixels,
+        bovenrand: viewport.getOffsetToReveal(doel, 0).offset - balk,
+        onderrand: viewport.getOffsetToReveal(doel, 1).offset,
+        min: pos.minScrollExtent,
+        max: pos.maxScrollExtent,
+        helemaalTerug: pos.axis == Axis.vertical,
+        lucht: balk > 0 ? kTvLucht : 0,
+      );
+      if (kopErboven != null && naar <= pos.minScrollExtent + .5) {
+        // Bovenaan de lijst: de kop bepaalt waar hij staat (zie [tvVastePlek]).
+      } else {
+        if ((naar - pos.pixels).abs() > .5) pos.animateTo(naar, duration: duur, curve: Curves.easeOutCubic);
+        if (kopErboven != null) return;
+      }
+    }
+    doel = lijst.context.findRenderObject();
+    lijst = buiten;
+  }
+}
+
+/// Hoeveel lucht [tvInZicht] laat tussen het zwevende menu en het element.
+const double kTvLucht = 16;
+
+/// De stand waarin een element te zien is, zo dicht mogelijk bij [nu].
+///
+/// [bovenrand] is de stand waarbij het net onder de bovenrand (of het menu) staat, [onderrand] die waarbij het net boven
+/// de onderrand staat: ertussen is het helemaal te zien. Is het hoger dan het beeld, dan telt de bovenkant.
+@visibleForTesting
+double inZichtDoel({
+  required double nu,
+  required double bovenrand,
+  required double onderrand,
+  required double min,
+  required double max,
+  bool helemaalTerug = false,
+  double lucht = 0,
+}) {
+  if (nu <= bovenrand && nu >= onderrand) return nu;
+  final omhoog = nu > bovenrand;
+  final naar = (omhoog ? bovenrand - lucht : (onderrand > bovenrand ? bovenrand : onderrand)).clamp(min, max).toDouble();
+  return omhoog && helemaalTerug && onderrand <= min ? min : naar;
+}
+
+/// De pagina waar [hier] in staat terug naar haar begin: wie met omhoog het menu bereikt, ziet de titel er weer bij, en
+/// omlaag landt straks op de eerste rij en niet op een die nog half achter het menu zit.
+void tvNaarBegin(FocusNode hier, {Duration duur = const Duration(milliseconds: 220)}) {
+  final ctx = hier.context;
+  if (ctx == null) return;
+  for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
+    final pos = s.position;
+    if (pos.axis != Axis.vertical || !pos.hasContentDimensions || !pos.hasPixels) continue;
+    if (pos.pixels > pos.minScrollExtent + .5) {
+      pos.animateTo(pos.minScrollExtent, duration: duur, curve: Curves.easeOutCubic);
+    }
+  }
+}
+
+/// Hoeveel van [n] er te zien is, van 0 (niets) tot 1: niet achter het zwevende menu, niet buiten zijn lijst of het scherm.
+double tvDeelInBeeld(FocusNode n) {
+  final ctx = n.context;
+  final vak = n.rect;
+  if (ctx == null || !ctx.mounted || vak.isEmpty) return 0;
+  final scherm = View.of(ctx);
+  var zicht = Offset.zero & (scherm.physicalSize / scherm.devicePixelRatio);
+  for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
+    final ro = s.context.findRenderObject();
+    if (ro is RenderBox && ro.hasSize) zicht = zicht.intersect(ro.localToGlobal(Offset.zero) & ro.size);
+  }
+  final balk = BalkRuimte.van(ctx);
+  if (zicht.top < balk) zicht = Rect.fromLTRB(zicht.left, balk, zicht.right, zicht.bottom);
+  final deel = vak.intersect(zicht);
+  if (deel.width <= 0 || deel.height <= 0) return 0;
+  // Iets dat hoger is dan het beeld, kan nooit helemaal te zien zijn.
+  final hoogst = vak.height < zicht.height ? vak.height : zicht.height;
+  return (deel.width / vak.width) * (deel.height / hoogst);
+}
+
+/// Is [n] van het scherm, maar staat hij in de pagina die je ziet? Dan is hij niet kwijt: de pagina schuift nog naar hem
+/// toe, en een pijl brengt je gewoon verder.
+///
+/// **Waarom (Shield, 18-12-2026).** Snel omhoog drukken op Start, Tracks of een artiest sprong naar het menu, met de pagina
+/// nog halverwege. De selectie loopt dan even voor de pagina uit, en het vangnet in de schil hield haar voor kwijt.
+bool tvOnderweg(FocusNode n) {
+  final ctx = n.context;
+  if (ctx == null || !ctx.mounted || n is FocusScopeNode || nietOpgemaakt(n)) return false;
+  if (ModalRoute.of(ctx)?.isCurrent == false) return false;
+  return _staandVenster(n) != null;
+}
+
+/// De staande lijst waar [n] in staat (de binnenste), of null.
+ScrollableState? _staandVenster(FocusNode n) {
+  final ctx = n.context;
+  if (ctx == null) return null;
+  for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
+    if (s.position.axis == Axis.vertical) return s;
+  }
+  return null;
+}
+
+/// Hoe lang een scherm de tijd krijgt om zelf te zeggen waar de selectie begint ([TvSelectieWacht]): de overgang van een
+/// venster duurt 150 tot 300 ms, en een `autofocus` komt daarin.
+const Duration kTvSelectieNa = Duration(milliseconds: 350);
+
+/// Op een tv: wat de selectie heeft is te zien, en er ís altijd een selectie.
+///
+/// **Waarom (Shield, 18-12-2026).** Twee dingen die elk scherm zelf goed moest doen en die daarom telkens ergens misgingen:
+///  * een selectie die er zonder pijl komt (uit het menu de pagina in, na Terug) stond achter het zwevende menu;
+///  * een venster dat openging (Instellingen, Speaker & Room) had nergens een selectie tot je een pijl drukte, en die
+///    eerste pijl koos dan iets.
+///
+/// Dit kijkt mee bij elke wissel. Schuift de pagina al ([tvVastePlek]), dan wacht hij tot ze stilstaat en doet alleen iets
+/// als het dan nog niet te zien is. Waar [kTvSelectieNa] later nog niets de selectie heeft, krijgt het eerste element haar;
+/// een scherm met een eigen `autofocus` is dan al klaar. Buiten een tv is dit gewoon [child].
+class TvSelectieWacht extends StatefulWidget {
+  const TvSelectieWacht({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<TvSelectieWacht> createState() => _TvSelectieWachtState();
+}
+
+class _TvSelectieWachtState extends State<TvSelectieWacht> {
+  Timer? _leeg;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isTv) FocusManager.instance.addListener(_opFocus);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_opFocus);
+    _leeg?.cancel();
+    super.dispose();
+  }
+
+  void _opFocus() {
+    _leeg?.cancel();
+    final hier = FocusManager.instance.primaryFocus;
+    if (hier == null) return;
+    if (hier is FocusScopeNode) {
+      _leeg = Timer(kTvSelectieNa, () {
+        if (mounted && hier.hasPrimaryFocus) _eersteIn(hier)?.requestFocus();
+      });
+      return;
+    }
+    _kijk(hier);
+  }
+
+  /// Na het beeld, en pas als de pagina stilstaat.
+  void _kijk(FocusNode n) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = n.context;
+      if (!mounted || !n.hasPrimaryFocus || ctx == null || !ctx.mounted) return;
+      for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
+        if (s.position.isScrollingNotifier.value) {
+          _kijk(n);
+          return;
+        }
+      }
+      if (_staandVenster(n) != null && tvDeelInBeeld(n) < .6) tvInZicht(ctx);
+    });
+  }
+
+  /// Het eerste element dat te zien is, van boven naar beneden en van links naar rechts.
+  FocusNode? _eersteIn(FocusScopeNode scope) {
+    final te = [
+      for (final n in scope.traversalDescendants)
+        if (n is! FocusScopeNode && n.canRequestFocus && !nietOpgemaakt(n) && tvDeelInBeeld(n) > .6) n,
+    ];
+    if (te.isEmpty) return null;
+    return te.reduce((a, b) {
+      if ((a.rect.center.dy - b.rect.center.dy).abs() > 24) return a.rect.center.dy < b.rect.center.dy ? a : b;
+      return a.rect.left <= b.rect.left ? a : b;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Brengt de [Pressable] rond [ctx] zichzelf in beeld? Alleen als HIJ de selectie heeft: een knop
@@ -995,10 +1236,18 @@ class DubbelOk {
 /// Zulke knoppen tellen voor deze ene stap niet mee (even `skipTraversal`, daarna meteen terug). Wie
 /// echt dichtbij ligt, staat binnen het voorraadstuk en heeft zijn ware plek; verder dan dat ga je
 /// met een pijl nooit in één stap.
+///
+/// Links en rechts blijven bovendien in de rij ([_naast]). Staat er niets meer naast je, dan neemt Flutter het
+/// dichtstbijzijnde erboven of eronder: rechts voorbij de laatste artiest landde op de Shield (18-12-2026) op een genre
+/// boven beeld, en OK filterde dan zonder dat je het zag.
 bool tvPijlStap(FocusNode hier, TraversalDirection richting) {
+  // Een andere pijl dan waar nog stappen op wachten ([tvSchuifVerder]): die horen bij waar je net wegging. Rechts aan het
+  // eind van een rij en dan omlaag zette de wachtende stap in de rij eronder, en je stond op de tweede hoes (18-12-2026).
+  if (_verderStappen > 0 && richting != _verderRichting) _verderStappen = 0;
+  final opzij = richting == TraversalDirection.left || richting == TraversalDirection.right;
   final weg = <FocusNode>[
     for (final n in hier.nearestScope?.traversalDescendants ?? const <FocusNode>[])
-      if (!identical(n, hier) && nietOpgemaakt(n)) n,
+      if (!identical(n, hier) && (nietOpgemaakt(n) || (opzij && n is! FocusScopeNode && !_naast(hier, n)))) n,
   ];
   for (final n in weg) {
     n.skipTraversal = true;
@@ -1009,13 +1258,36 @@ bool tvPijlStap(FocusNode hier, TraversalDirection richting) {
       knop?.requestFocus();
       return knop != null;
     }
-    (_overgeslagenRij(hier, richting) ?? _ingangVanRaster(hier, richting))?.requestFocus();
+    (_overgeslagenRij(hier, richting) ?? _ingangVanRaster(hier, richting) ?? _regelVanKnop(hier, richting))
+        ?.requestFocus();
     return true;
   } finally {
     for (final n in weg) {
       n.skipTraversal = false;
     }
   }
+}
+
+/// Staat [n] op dezelfde hoogte als [hier]? Of in een kolom ernaast: een lijst naast je is met rechts te bereiken, ook als
+/// wat erin staat hoger of lager begint.
+bool _naast(FocusNode hier, FocusNode n) {
+  final a = hier.rect, b = n.rect;
+  if (_zelfdeHoogte(a, b)) return true;
+  final lijstA = _staandVenster(hier), lijstB = _staandVenster(n);
+  if (identical(lijstA, lijstB)) return false;
+  final vakA = _vak(lijstA) ?? a, vakB = _vak(lijstB) ?? b;
+  return _zelfdeHoogte(vakA, vakB) && (vakA.right <= vakB.left + 1 || vakB.right <= vakA.left + 1);
+}
+
+/// Minstens een kwart van de laagste van de twee: twee rijen die elkaar net raken, tellen niet.
+bool _zelfdeHoogte(Rect a, Rect b) {
+  final samen = (a.bottom < b.bottom ? a.bottom : b.bottom) - (a.top > b.top ? a.top : b.top);
+  return samen > (a.height < b.height ? a.height : b.height) / 4;
+}
+
+Rect? _vak(ScrollableState? lijst) {
+  final ro = lijst?.context.findRenderObject();
+  return ro is RenderBox && ro.hasSize ? ro.localToGlobal(Offset.zero) & ro.size : null;
 }
 
 /// De rijen die nu op het scherm staan (`TvRij`, ui/tv_rij.dart), voor [_overgeslagenRij].
@@ -1097,15 +1369,47 @@ List<FocusNode> _knoppenInRegel(FocusNode regel) {
   ]..sort((a, b) => a.rect.left.compareTo(b.rect.left));
 }
 
-/// De pijl naar rechts op een regel met knoppen erin ([_eersteInDeRegel]). Links en rechts gaan verder langs Flutter zelf;
-/// alleen hier grijpt de app in, over alles heen, dus ook in een venster.
-KeyEventResult tvRegelIn(KeyEvent e) {
+/// De regel zelf, als een stap omhoog of omlaag op een knop ERIN landde, of null.
+///
+/// Van "Shuffle alles" op Favorieten kwam je met omlaag op het hartje van het eerste nummer, want dat staat er recht
+/// onder: één OK te veel, en het was geen favoriet meer (Shield, 18-12-2026). Wie al op zo'n knop staat, blijft in zijn
+/// kolom: van hartje naar hartje.
+FocusNode? _regelVanKnop(FocusNode hier, TraversalDirection richting) {
+  if (richting != TraversalDirection.down && richting != TraversalDirection.up) return null;
+  final doel = hier.nearestScope?.focusedChild;
+  if (doel == null || doel is FocusScopeNode || identical(doel, hier)) return null;
+  final regel = _regelOm(doel);
+  return regel == null || identical(regel, hier) || _regelOm(hier) != null ? null : regel;
+}
+
+/// De kiesbare regel waar knop [n] in staat ([_knoppenInRegel]), of null.
+FocusNode? _regelOm(FocusNode n) {
+  for (final a in n.ancestors) {
+    if (a is FocusScopeNode) return null;
+    if (a.canRequestFocus && !a.skipTraversal && _knoppenInRegel(a).contains(n)) return a;
+  }
+  return null;
+}
+
+/// Links en rechts op een tv, over de hele app heen, dus ook in een venster: in de rij ([_naast]), een regel met knoppen in
+/// ([_eersteInDeRegel]), en in een rij die nog gebouwd wordt telt elke druk ([tvSchuifVerder]). Is er niets meer naast je,
+/// dan blijft de selectie staan.
+///
+/// Niet in een tekstveld (daar verzetten ze de cursor), en niet zolang nog niets de selectie heeft: dan kiest Flutter.
+/// Wat zelf iets met links en rechts doet (een schuif, de hoes op Nu speelt) krijgt de toets eerder.
+KeyEventResult tvOpzij(KeyEvent e) {
+  final richting = switch (e.logicalKey) {
+    LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+    LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+    _ => null,
+  };
   final hier = FocusManager.instance.primaryFocus;
-  if (!isTv || e is KeyUpEvent || e.logicalKey != LogicalKeyboardKey.arrowRight || hier == null) {
+  if (!isTv || e is KeyUpEvent || richting == null || hier == null || hier is FocusScopeNode) {
     return KeyEventResult.ignored;
   }
-  if (_eersteInDeRegel(hier) == null) return KeyEventResult.ignored;
-  return tvPijlStap(hier, TraversalDirection.right) ? KeyEventResult.handled : KeyEventResult.ignored;
+  if (TvTextFieldEscape.editingText()) return KeyEventResult.ignored;
+  if (!tvPijlStap(hier, richting)) tvSchuifVerder(hier, richting);
+  return KeyEventResult.handled;
 }
 
 /// Rechts op een regel waar niets meer naast staat: de eerste knop erin. Flutter zoekt alleen voorbij de rechterrand, en
@@ -1134,24 +1438,26 @@ const double kTvVerderVanaf = 160;
 /// plek, of het focusverzoek met `ensureVisible`), en daarmee komt de rij eronder binnen het
 /// voorraadstuk. Zonder dit leverden tien snelle pijlen op de Shield twee rijen op (19-10-2026,
 /// proef b12070).
+///
+/// Opzij net zo, in de rij waar je staat: daar zocht de pijl anders iets naast een hoes die nog niet gebouwd was.
 bool tvSchuifVerder(FocusNode hier, TraversalDirection richting) {
-  if (richting != TraversalDirection.down && richting != TraversalDirection.up) return false;
   final ctx = hier.context;
   if (ctx == null) return false;
-  // De buitenste staande lijst: de pagina. Een rij in de pagina schuift opzij, niet omlaag.
+  final staand = richting == TraversalDirection.down || richting == TraversalDirection.up;
+  // Omlaag de buitenste staande lijst: de pagina. Opzij de binnenste liggende: de rij waar je in staat.
   ScrollableState? pagina;
   for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
-    if (s.position.axis == Axis.vertical) pagina = s;
+    if (s.position.axis == (staand ? Axis.vertical : Axis.horizontal) && (staand || pagina == null)) pagina = s;
   }
   var pos = pagina?.position;
   if (pos == null || !pos.hasContentDimensions || !pos.hasPixels) return false;
-  final omlaag = richting == TraversalDirection.down;
+  final omlaag = richting == TraversalDirection.down || richting == TraversalDirection.right;
   // Onder een meeschuivende kop ([NestedScrollView]) is de kop de buitenste, en die is al weg zodra je in de lijst staat.
   // Hoe ver de pagina nog kan, zegt dan de lijst.
-  for (var s = Scrollable.maybeOf(ctx); s != null; s = Scrollable.maybeOf(s.context)) {
+  for (var s = staand ? Scrollable.maybeOf(ctx) : null; s != null; s = Scrollable.maybeOf(s.context)) {
     if (_kopErboven(s) != null && _nogRuimte(s.position, omlaag) > 0) pos = s.position;
   }
-  final bezig = _verderStappen > 0 && _verderOmlaag == omlaag && identical(_verderPos, pos);
+  final bezig = _verderStappen > 0 && _verderRichting == richting && identical(_verderPos, pos);
   // Aan het eind en stil: dan komt er niets meer, ook niet voor stappen die nog wachtten. Zonder die laatste voorwaarde
   // hield snel doordrukken zichzelf vast: elke pijl gaf het wachten een nieuwe seconde, en de spelerbalk kwam nooit
   // (17-12-2026).
@@ -1161,7 +1467,7 @@ bool tvSchuifVerder(FocusNode hier, TraversalDirection richting) {
     return false;
   }
   _verderPos = pos;
-  _verderOmlaag = omlaag;
+  _verderRichting = richting;
   _verderBeelden = 0;
   _verderStappen = bezig ? _verderStappen + 1 : 1;
   // Staat de pagina stil, dan komt er vanzelf niets bij: zelf een stuk verder. Onder het laatste album van een artiest
@@ -1172,7 +1478,7 @@ bool tvSchuifVerder(FocusNode hier, TraversalDirection richting) {
     pos.animateTo((pos.pixels + (omlaag ? stuk : -stuk)).clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble(),
         duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
   }
-  if (!bezig) _volgendeStap(richting);
+  if (!bezig) _volgendeStap(richting, ++_verderBeurt);
   return true;
 }
 
@@ -1180,10 +1486,10 @@ double _nogRuimte(ScrollPosition pos, bool omlaag) =>
     omlaag ? pos.maxScrollExtent - pos.pixels : pos.pixels - pos.minScrollExtent;
 
 /// Na het volgende beeld: een wachtende stap zetten als de rij er is, anders nog een beeld wachten.
-void _volgendeStap(TraversalDirection richting) {
+void _volgendeStap(TraversalDirection richting, int beurt) {
   WidgetsBinding.instance.ensureVisualUpdate();
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (_verderStappen <= 0) return;
+    if (_verderStappen <= 0 || beurt != _verderBeurt) return;
     final nu = FocusManager.instance.primaryFocus;
     if (nu != null && tvPijlStap(nu, richting)) {
       _verderStappen--;
@@ -1192,16 +1498,18 @@ void _volgendeStap(TraversalDirection richting) {
       _verderStappen = 0;
       return;
     }
-    if (_verderStappen > 0) _volgendeStap(richting);
+    if (_verderStappen > 0) _volgendeStap(richting, beurt);
   });
 }
 
 /// Hoeveel beelden een wachtende stap op zijn rij wacht voor hij vervalt (een seconde op 60 Hz).
 const int kTvVerderGeduld = 60;
 
-/// De pagina waar stappen op wachten, in welke richting, hoeveel, en hoe lang al.
+/// De pagina waar stappen op wachten, in welke richting, hoeveel, en hoe lang al. [_verderBeurt] telt de keren dat het
+/// wachten opnieuw begon: de vorige keer mag dan geen stap meer zetten.
 ScrollPosition? _verderPos;
-bool _verderOmlaag = true;
+TraversalDirection? _verderRichting;
+int _verderBeurt = 0;
 int _verderStappen = 0;
 int _verderBeelden = 0;
 

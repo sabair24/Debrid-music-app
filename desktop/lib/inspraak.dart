@@ -273,7 +273,10 @@ class Inspraak extends ChangeNotifier {
   }
 
   static String _inWoorden(String code) => switch (code) {
-        'niets' => 'Ik hoorde niets. Tik op de microfoon en zeg het nog eens.',
+        'niets' => 'Ik hoorde niets. ${isTv ? 'Druk' : 'Tik'} op de microfoon en zeg het nog eens.',
+        // Android vraagt het nog een keer; pas na een tweede nee is het iets voor de instellingen.
+        'rechtnogeens' => 'De app mag je microfoon nog niet gebruiken. ${isTv ? 'Druk' : 'Tik'} nog eens op de microfoon en '
+            'kies “Toestaan”.',
         'recht' => 'De app mag je microfoon niet gebruiken. Dat zet je aan in de instellingen van je toestel.',
         'herkenner' =>
           'De spraakherkenning van je toestel mag de microfoon niet gebruiken. Geef ze aan de Google-app, in de '

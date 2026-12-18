@@ -425,7 +425,7 @@ class _Keuzes extends StatelessWidget {
           ],
         ),
         SwitchListTile(
-          contentPadding: EdgeInsets.zero,
+          contentPadding: rijRand,
           dense: true,
           title: const Text('Albums als geheel', style: TextStyle(fontSize: 12.5)),
           subtitle: Text(

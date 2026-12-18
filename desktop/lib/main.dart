@@ -47,6 +47,7 @@ import 'ui/berichten_scherm.dart';
 import 'per_nummer_zoeker.dart';
 import 'ui/kopfoto.dart';
 import 'ui/zoek_paneel.dart';
+import 'ui/zone_icoon.dart';
 import 'zoek_suggesties.dart';
 import 'uploaderberichten.dart';
 import 'ui/kopbewerker.dart';
@@ -4018,8 +4019,10 @@ class DebridApp extends StatelessWidget {
             data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.35)),
             // Het woord bij een pictogram, over alles heen: ook over een menu of een venster.
             child: TvOnderschriftLaag(
-              child: Focus(
-                  canRequestFocus: false, skipTraversal: true, onKeyEvent: (_, e) => tvRegelIn(e), child: inhoud),
+              child: TvSelectieWacht(
+                child: Focus(
+                    canRequestFocus: false, skipTraversal: true, onKeyEvent: (_, e) => tvOpzij(e), child: inhoud),
+              ),
             ),
           );
         }
@@ -4159,6 +4162,10 @@ class DebridApp extends StatelessWidget {
         outlinedButtonTheme: OutlinedButtonThemeData(style: _focusOutlineRand),
         iconButtonTheme: IconButtonThemeData(style: _focusOutline),
         chipTheme: isTv ? tvKeuzevakjes : null,
+        // Het vak dat oplicht als je op zo'n rij staat: ronde hoeken, zoals elke kaart. Zie ook [rijRand].
+        listTileTheme: isTv
+            ? ListTileThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(kHoek12)))
+            : null,
         // Een schuifknopje op een tv: uit stond er een harde witte lijn omheen, aan een zwart bolletje op paars.
         switchTheme: isTv
             ? SwitchThemeData(
@@ -4369,13 +4376,21 @@ double _balkBoven(BuildContext context) =>
 double _breedeBalkHoogte(BuildContext context) =>
     64 + tvOverscan.top + (_isTouch ? MediaQuery.viewPaddingOf(context).top : 0);
 
+/// Hoeveel de strook achter het zwevende menu op een tv onder het menu door loopt om weg te vloeien. Zonder dat hield ze
+/// op in zes punten, en stond er bij het scrollen een harde lijn tussen het vlak achter het menu en de vervaagde hoes
+/// eronder (Shield, 18-12-2026).
+double get _strookUitloop => isTv ? 14 : 0;
+
 /// Het glas van de albumbalk, gekoppeld aan hoe ver de lijst eronder geschoven is.
 ///
 /// Apart gezet zodat alléén de balk opnieuw getekend wordt bij het scrollen. Zou dit met een
 /// `NotificationListener` rond de hele pagina gaan, dan werd bij elke scrollstap de complete
 /// tracklijst opnieuw gebouwd — op een lange plaat is dat merkbaar, en op een Shield fataal.
 class _MeeschuivendGlas extends StatelessWidget {
-  const _MeeschuivendGlas({required this.tint, required this.rol});
+  const _MeeschuivendGlas({required this.tint, required this.rol, this.uitloop = 0});
+
+  /// Hoeveel van de hoogte onderaan dient om weg te vloeien in de pagina ([_strookUitloop]).
+  final double uitloop;
 
   final Color tint;
   final ScrollController rol;
@@ -4415,7 +4430,7 @@ class _MeeschuivendGlas extends StatelessWidget {
             // hoog en eindigt de capsule op 69, dus met 14 loste hij al op ónder de capsule en las je
             // daar nog een regel van de biografie (Shield, 17-10-2026).
             dichtTot: isTv && c.maxHeight.isFinite && c.maxHeight > 0
-                ? ((c.maxHeight - 6) / c.maxHeight).clamp(.66, .97)
+                ? ((c.maxHeight - 6 - uitloop) / c.maxHeight).clamp(.6, .97)
                 : .66),
       ),
     );
@@ -4726,7 +4741,7 @@ class _HomeShellState extends State<HomeShell> {
   /// focus staan waar hij stond, en dan doet de pijl niets — precies de klacht die dit oplost.
   KeyEventResult _tvSprong(KeyEvent e, LogicalKeyboardKey pijl, TraversalDirection richting,
       List<FocusScopeNode> naar) {
-    if (!isTv || e is! KeyDownEvent || e.logicalKey != pijl) return KeyEventResult.ignored;
+    if (!isTv || e is KeyUpEvent || e.logicalKey != pijl) return KeyEventResult.ignored;
     // Een scope zonder iets om op te staan NIET eerst laten proberen: daar zegt Flutter "gelukt" en
     // geeft hij de focus aan zichzelf. Zie [focusZonderDoel] — zo zat je op de Shield vast op de lege
     // pagina "Op dit toestel" (15-10-2026).
@@ -4739,10 +4754,13 @@ class _HomeShellState extends State<HomeShell> {
     if (hier != null && _tvInhoud.hasFocus && tvSchuifVerder(hier, richting)) {
       return KeyEventResult.handled;
     }
+    // Ingedrukt houden brengt je tot het eind van de pagina en niet ongemerkt eruit: daarvoor druk je opnieuw.
+    if (e is KeyRepeatEvent) return KeyEventResult.handled;
     final vanwaar = FocusManager.instance.primaryFocus?.rect;
     final uitBalk = _tvBalk.hasFocus;
     for (final scope in naar) {
       if (_heeftZichtbaar(scope)) {
+        if (identical(scope, _tvBalk) && _tvInhoud.hasFocus && hier != null) tvNaarBegin(hier);
         scope.requestFocus();
         _landingsplek(scope, richting, vanwaar, links: uitBalk)?.requestFocus();
         break;
@@ -4751,11 +4769,8 @@ class _HomeShellState extends State<HomeShell> {
     return KeyEventResult.handled;
   }
 
-  /// Staat [n] (een deel van) in beeld?
-  bool _opScherm(FocusNode n) {
-    final r = n.rect;
-    return r.width > 0 && r.height > 0 && (Offset.zero & MediaQuery.sizeOf(context)).overlaps(r);
-  }
+  /// Staat [n] (een deel van) in beeld? Achter het zwevende menu telt niet ([tvDeelInBeeld]).
+  bool _opScherm(FocusNode n) => tvDeelInBeeld(n) > 0;
 
   /// Staat er in [scope] iets om op te staan dat ook in beeld is?
   ///
@@ -4792,24 +4807,24 @@ class _HomeShellState extends State<HomeShell> {
       final actief = _tvKnoppen.actief(_view);
       if (actief != null && actief.context != null && actief.canRequestFocus) return actief;
     }
-    final scherm = Offset.zero & MediaQuery.sizeOf(context);
-    bool zichtbaar(FocusNode n) {
-      final r = n.rect;
-      return r.width > 0 && r.height > 0 && scherm.overlaps(r);
-    }
-
     // Wat `requestFocus` zou herstellen, tot op het echte element: een route is zelf ook een scope.
     FocusNode? onthouden = scope.focusedChild;
     while (onthouden is FocusScopeNode) {
       onthouden = onthouden.focusedChild;
     }
-    if (onthouden != null && zichtbaar(onthouden)) return null;
+    if (onthouden != null && _opScherm(onthouden)) return null;
 
-    final kandidaten = [
+    // Liefst wat goed te zien is: uit het menu landde je op een rij die er nog half achter zat (Shield, 18-12-2026).
+    final inBeeld = [
       for (final n in scope.traversalDescendants)
-        if (n is! FocusScopeNode && zichtbaar(n)) n,
+        if (n is! FocusScopeNode && _opScherm(n)) n,
     ];
-    if (kandidaten.isEmpty) return null;
+    if (inBeeld.isEmpty) return null;
+    final goed = [
+      for (final n in inBeeld)
+        if (tvDeelInBeeld(n) > .5) n,
+    ];
+    final kandidaten = goed.isEmpty ? inBeeld : goed;
     // In de spelerbalk de eerste keer op speel/pauze. Recht onder waar je vandaan kwam was de ene keer de kleine naam
     // van de artiest en de andere keer "volgende" (17-12-2026), en die slaat een nummer over met één druk te veel.
     if (identical(scope, _tvSpeler)) {
@@ -4838,6 +4853,18 @@ class _HomeShellState extends State<HomeShell> {
     final x = vanwaar?.center.dx ?? 0;
     rij.sort((a, b) => (a.rect.center.dx - x).abs().compareTo((b.rect.center.dx - x).abs()));
     return rij.first;
+  }
+
+  /// Na Terug naar Start staat de selectie op Start in het menu, zoals bij het openen van de app ([_tvBeginOpStart]). Wat
+  /// haar had, hoorde bij het tabblad dat net verdween: er stond nergens iets tot je een pijl drukte (Shield, 18-12-2026).
+  void _tvNaarTabblad() {
+    if (!isTv) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tab = _tvKnoppen.voor(_view);
+      if (!mounted || tab.context == null) return;
+      _tvBalk.requestFocus();
+      tab.requestFocus();
+    });
   }
 
   /// OK op een tabblad: de pagina in, op de eerste rij die in beeld staat. Na dit beeld, want de
@@ -4997,7 +5024,16 @@ class _HomeShellState extends State<HomeShell> {
     final hier = FocusManager.instance.primaryFocus;
     // Ook een selectie op iets dat niet in beeld staat: dan ziet niemand waar hij is, en een pijl
     // brengt hem naar een buur die evenmin in beeld staat.
-    if (!focusZonderDoel(hier, wortel: FocusManager.instance.rootScope) && _opScherm(hier!)) return false;
+    if (!focusZonderDoel(hier, wortel: FocusManager.instance.rootScope)) {
+      if (_opScherm(hier!)) return false;
+      // Loopt de selectie voor de pagina uit, dan is ze niet kwijt: een pijl gaat gewoon verder. Snel omhoog sprong hier
+      // naar het menu, met de pagina nog halverwege (Shield, 18-12-2026). OK wacht tot je ziet wat je kiest.
+      if (tvOnderweg(hier)) {
+        final ok = e.logicalKey == LogicalKeyboardKey.select || e.logicalKey == LogicalKeyboardKey.enter;
+        if (ok) tvInZicht(hier.context!);
+        return ok;
+      }
+    }
     // Alleen als er geen dialoog of menu boven de pagina staat: daar hoort de focus te blijven.
     if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (_tvBalk.traversalDescendants.isEmpty) return false;
@@ -5440,64 +5476,58 @@ class _HomeShellState extends State<HomeShell> {
     );
     final woorden = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _panel,
-        title: const Text('Zoeken', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-        content: SizedBox(
-          width: dialogWidth(ctx, 900),
-          child: ZoekSuggesties(
+      builder: (ctx) => TvZoekVenster(
+        kleur: _panel,
+        acties: [
+          if (_q.isNotEmpty) TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Wissen')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuleren')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctl.text.trim()), child: const Text('Zoeken')),
+        ],
+        child: ZoekSuggesties(
+          controller: ctl,
+          focus: veld,
+          bron: bron,
+          recent: zoekRecent,
+          stuur: stuur,
+          tv: true,
+          inline: true,
+          beeld: suggestieBeeld,
+          opKies: (s, _, beeld) {
+            zoekRecent.voegToe(ctl.text);
+            Navigator.pop(ctx);
+            kiesSuggestie(context, s, null, beeld);
+          },
+          opZoek: (t) {
+            zoekRecent.voegToe(t);
+            Navigator.pop(ctx, t.trim());
+          },
+          // De dialoog blijft open na ⬇: je kan er nog een halen.
+          knop: (_, s) => suggestieKnop(context, s),
+          opLang: (s, _) {
+            zoekRecent.voegToe(ctl.text);
+            Navigator.pop(ctx);
+            toonSuggestieMenu(context, s);
+          },
+          zoekTekst: (t) => 'Zoek in je bibliotheek op “$t”',
+          opRecent: (t) => ctl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length)),
+          child: TextField(
             controller: ctl,
-            focus: veld,
-            bron: bron,
-            recent: zoekRecent,
-            stuur: stuur,
-            tv: true,
-            inline: true,
-            beeld: suggestieBeeld,
-            opKies: (s, _, beeld) {
-              zoekRecent.voegToe(ctl.text);
-              Navigator.pop(ctx);
-              kiesSuggestie(context, s, null, beeld);
-            },
-            opZoek: (t) {
-              zoekRecent.voegToe(t);
-              Navigator.pop(ctx, t.trim());
-            },
-            // De dialoog blijft open na ⬇: je kan er nog een halen.
-            knop: (_, s) => suggestieKnop(context, s),
-            opLang: (s, _) {
-              zoekRecent.voegToe(ctl.text);
-              Navigator.pop(ctx);
-              toonSuggestieMenu(context, s);
-            },
-            zoekTekst: (t) => 'Zoek in je bibliotheek op “$t”',
-            opRecent: (t) => ctl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length)),
-            child: TextField(
-              controller: ctl,
-              focusNode: veld,
-              autofocus: true,
-              groupId: stuur.groep,
-              style: const TextStyle(fontSize: 16),
-              decoration: InputDecoration(
-                hintText: 'Artiest, album of nummer…',
-                hintStyle: TextStyle(color: _muted),
-              ),
-              // De "klaar"-toets van de afstandsbediening sluit het toetsenbord en wijst de eerste rij aan: dat is "Zoek in je
-              // bibliotheek", dus nog eens OK doet wat deze toets eerst meteen deed. Pijltjes lopen door de suggesties.
-              textInputAction: TextInputAction.search,
-              onSubmitted: (v) {
-                if (!stuur.naarEerste()) Navigator.pop(ctx, v.trim());
-              },
+            focusNode: veld,
+            autofocus: true,
+            groupId: stuur.groep,
+            style: const TextStyle(fontSize: 16),
+            decoration: InputDecoration(
+              hintText: 'Artiest, album of nummer…',
+              hintStyle: TextStyle(color: _muted),
             ),
+            // De "klaar"-toets van de afstandsbediening sluit het toetsenbord en wijst de eerste rij aan: dat is "Zoek in je
+            // bibliotheek", dus nog eens OK doet wat deze toets eerst meteen deed. Pijltjes lopen door de suggesties.
+            textInputAction: TextInputAction.search,
+            onSubmitted: (v) {
+              if (!stuur.naarEerste()) Navigator.pop(ctx, v.trim());
+            },
           ),
         ),
-        actions: [
-          if (_q.isNotEmpty)
-            TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Wissen')),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuleren')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctl.text.trim()), child: const Text('Zoeken')),
-        ],
       ),
     );
     ctl.dispose();
@@ -5837,6 +5867,7 @@ class _HomeShellState extends State<HomeShell> {
           // De sectie zelf.
           case TerugActie.naarStart:
             _gaNaar(startSectie);
+            _tvNaarTabblad();
           // Bestaat hier niet: `canPop` hierboven staat dan al aan, dus Flutter heeft de pop zelf
           // afgehandeld en `didPop` was waar.
           case TerugActie.appVerlaten:
@@ -8673,9 +8704,7 @@ class _ToestelAfspeellijsten extends StatelessWidget {
       padding: onderOp(context, EdgeInsets.symmetric(horizontal: isCompact(context) ? 18 : 28)),
       children: [
         for (final r in rijen)
-          Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(10)),
+          _regelKaart(
             child: ListTile(
               leading: Icon(Icons.queue_music_rounded, color: _accent),
               title: Text(r.lijst.name, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -10627,8 +10656,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
               top: 0,
               left: 0,
               right: 0,
-              height: ruimte,
-              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol)),
+              height: ruimte + _strookUitloop,
+              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol, uitloop: _strookUitloop)),
             ),
         ],
       ),
@@ -12694,8 +12723,8 @@ class _PersonPageState extends State<PersonPage> {
               top: 0,
               left: 0,
               right: 0,
-              height: BalkRuimte.van(context),
-              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol)),
+              height: BalkRuimte.van(context) + _strookUitloop,
+              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol, uitloop: _strookUitloop)),
             ),
         ],
       ),
@@ -13309,6 +13338,31 @@ class _ArtistLineState extends State<ArtistLine> {
 /// a big target; a remote has to stop on both, and the small one is almost never what you meant.
 Widget _maybeFocusable(Widget child) => isTv ? ExcludeFocus(child: child) : child;
 
+/// Een tegel met een hoes of een foto en een naam eronder. Op een tv groeit hij met de selectie, zoals elke hoes (Saber,
+/// 16-10-2026: "iets groter + schaduw"); elders een gewone [InkWell], die ook het aanwijzen met een muis toont.
+Widget _hoesKnop({required VoidCallback onTap, required double hoek, required Widget child}) => isTv
+    ? Pressable(
+        onPressed: onTap,
+        borderRadius: BorderRadius.circular(hoek),
+        ringOnFocus: false,
+        schaduwOpFocus: false,
+        child: child,
+      )
+    : InkWell(onTap: onTap, borderRadius: BorderRadius.circular(hoek), child: child);
+
+/// Een kaart met een regel erin die je kan kiezen. Een [Material] en geen gekleurd vak: een [ListTile] tekent zijn
+/// selectie op het vel eronder, en een gekleurd vak ertussen dekte die af. Op de Shield stond de selectie op een
+/// afspeellijst en zag je niets (18-12-2026).
+Widget _regelKaart({required Widget child}) => Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: _panel,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
+    );
+
 Widget _artistLine(({String main, List<String> featured}) who, TextStyle style) {
   final names = [if (who.main.trim().isNotEmpty) who.main.trim(), ...who.featured];
   if (names.isEmpty) return const SizedBox.shrink();
@@ -13318,6 +13372,45 @@ Widget _artistLine(({String main, List<String> featured}) who, TextStyle style) 
   // a list that can be ten thousand rows long. The names stay clickable — ExcludeFocus takes them
   // out of the highlight's path, not out of the app.
   return isTv ? ExcludeFocus(child: line) : line;
+}
+
+/// Hoeveel namen er op één regel van [ruimte] passen, als elke naam behalve de laatste er voluit op staat.
+///
+/// Elke naam kreeg een even groot deel van de regel. In de spelerbalk op de Shield stond er dan "Da… · Ch… · Jo…": niet
+/// één te lezen (18-12-2026). Nu gaat de eerste voor, en staat achteraan hoeveel er nog zijn. De laatste die getoond
+/// wordt mag inkorten, zolang er [minstens] van te zien is. [punt] en [meer] zijn de breedtes van " · " en "+2".
+@visibleForTesting
+int namenOpEenRegel(List<double> breed,
+    {required double punt, required double meer, required double minstens, required double ruimte}) {
+  // Een punt speling: de tekst zelf rondt anders af dan de meting.
+  var over = ruimte - 1;
+  for (var i = 0; i < breed.length; i++) {
+    final nodig = (i == 0 ? 0 : punt) + breed[i];
+    final rest = i == breed.length - 1 ? 0.0 : meer;
+    if (nodig + rest > over) {
+      if (i == 0) return 1;
+      // Deze past niet helemaal: tonen als er genoeg van te lezen is.
+      return over - punt - rest >= math.min(minstens, breed[i]) ? i + 1 : i;
+    }
+    over -= nodig;
+  }
+  return breed.length;
+}
+
+/// Waar een regel eindigt als stukken van [breed] na elkaar staan en afbreken op [ruimte], zoals een `Wrap` dat doet: van elk
+/// stuk of er na hem een nieuwe regel begint. Het laatste stuk telt niet mee.
+@visibleForTesting
+List<bool> breektNa(List<double> breed, double ruimte) {
+  final uit = List.filled(breed.length, false);
+  var x = 0.0;
+  for (var i = 0; i < breed.length; i++) {
+    if (i > 0 && x + breed[i] > ruimte) {
+      uit[i - 1] = true;
+      x = 0;
+    }
+    x += breed[i];
+  }
+  return uit;
 }
 
 /// A row of artist names, each tappable. Takes the names as-is — the caller decides who's on it.
@@ -13383,8 +13476,25 @@ class _ArtistNamesState extends State<ArtistNames> {
       );
 
   /// Het scheidingsteken tussen twee namen.
-  Widget _punt() =>
-      Text(' · ', style: widget.style.copyWith(color: widget.style.color?.withValues(alpha: .5)));
+  ///
+  /// Niet [zichtbaar] houdt hij zijn plaats: aan het eind van een regel hoort geen punt ("Kurt Elling ·", Shield,
+  /// 18-12-2026), en zonder zijn breedte kwam de volgende naam er alsnog naast, zonder punt ertussen.
+  Widget _punt({bool zichtbaar = true}) => Text(' · ',
+      style: widget.style
+          .copyWith(color: zichtbaar ? widget.style.color?.withValues(alpha: .5) : Colors.transparent));
+
+  /// Hoe breed [tekst] staat in de stijl van deze namen.
+  double _breed(BuildContext context, String tekst) {
+    final p = TextPainter(
+        text: TextSpan(text: tekst, style: DefaultTextStyle.of(context).style.merge(widget.style)),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: TextDirection.ltr,
+        maxLines: 1)
+      ..layout();
+    final b = p.width;
+    p.dispose();
+    return b;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -13399,6 +13509,13 @@ class _ArtistNamesState extends State<ArtistNames> {
       // dan de regel er weer dwars overheen lopen, in plaats van in te korten.
       return LayoutBuilder(builder: (context, ruimte) {
         final maxBreedte = ruimte.maxWidth.isFinite ? ruimte.maxWidth : double.infinity;
+        final punt = names.length > 1 ? _breed(context, ' · ') : 0.0;
+        final breekt = names.length > 1
+            ? breektNa([
+                for (var i = 0; i < names.length; i++)
+                  math.min(maxBreedte, _breed(context, names[i]) + (i < names.length - 1 ? punt : 0)),
+              ], maxBreedte)
+            : const [false];
         return Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
@@ -13409,7 +13526,7 @@ class _ArtistNamesState extends State<ArtistNames> {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(child: _naam(names[i])),
                   if (i < names.length - 1)
-                    _punt()
+                    _punt(zichtbaar: !breekt[i])
                   else if (widget.achter.isNotEmpty)
                     const SizedBox(width: kRuimte8),
                 ]),
@@ -13419,16 +13536,31 @@ class _ArtistNamesState extends State<ArtistNames> {
         );
       });
     }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < names.length; i++) ...[
-          if (i > 0) _punt(),
-          Flexible(child: _naam(names[i])),
-        ],
-      ],
-    );
+    if (names.length < 2) return _opEenRegel(names.length, 0);
+    return LayoutBuilder(builder: (context, ruimte) {
+      if (!ruimte.maxWidth.isFinite) return _opEenRegel(names.length, 0);
+      double breed(String tekst) => _breed(context, tekst);
+      final meer = breed(' +9');
+      if (ruimte.maxWidth < 2 * meer) return _opEenRegel(1, 0);
+      final toon = namenOpEenRegel([for (final n in names) breed(n)],
+          punt: breed(' · '), meer: meer, minstens: breed('Abcd…'), ruimte: ruimte.maxWidth);
+      return _opEenRegel(toon, names.length - toon);
+    });
   }
+
+  /// De eerste [toon] namen; alleen de laatste kort in. [verborgen] staat er als "+2" achter.
+  Widget _opEenRegel(int toon, int verborgen) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < toon; i++) ...[
+            if (i > 0) _punt(),
+            if (i < toon - 1) _naam(widget.names[i]) else Flexible(child: _naam(widget.names[i])),
+          ],
+          if (verborgen > 0)
+            Text(' +$verborgen',
+                maxLines: 1, style: widget.style.copyWith(color: widget.style.color?.withValues(alpha: .7))),
+        ],
+      );
 }
 
 /// [T] uit de providers, of null als er geen is (een widgettoets die alleen het nodige opzet).
@@ -13965,16 +14097,6 @@ class _BalkMidden extends StatelessWidget {
     );
   }
 }
-
-/// Het icoon van een soort zone.
-IconData zoneIcoon(ZoneSoort s) => switch (s) {
-      ZoneSoort.pc => Icons.desktop_windows_rounded,
-      ZoneSoort.mac => Icons.laptop_mac_rounded,
-      ZoneSoort.gsm => Icons.smartphone_rounded,
-      ZoneSoort.tablet => Icons.tablet_mac_rounded,
-      ZoneSoort.tv => Icons.tv_rounded,
-      ZoneSoort.speaker => Icons.speaker_rounded,
-    };
 
 /// "Speelt op: … ▾" (Saber, 21-10-2026): bovenaan Nu speelt, en als icoon in de brede spelerbalk. Opent
 /// het [ZoneBlad]: wat elk toestel en elke speaker speelt, met "Hier verder" vanaf elke zone. Er staat
@@ -14967,7 +15089,7 @@ Future<void> _kiesGroep(BuildContext context, ZoneStaat leider) async {
                         CheckboxListTile(
                           key: ValueKey('zone-groep-lid-$id'),
                           value: keuze.contains(id),
-                          contentPadding: EdgeInsets.zero,
+                          contentPadding: rijRand,
                           controlAffinity: ListTileControlAffinity.leading,
                           secondary: Icon(zoneIcoon(soortVan(id)), size: 20, color: _muted),
                           title: Text(naamVan(id), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
@@ -15507,9 +15629,7 @@ class _AfspeellijstRij extends StatelessWidget {
     final lijsten = context.watch<Afspeellijsten>();
     final lijst = lijsten.byId(id);
     if (lijst == null) return const SizedBox.shrink();
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(10)),
+    return _regelKaart(
       child: ListTile(
         leading: lijst.ai == null
             ? Icon(Icons.queue_music_rounded, color: _accent)
@@ -15766,7 +15886,7 @@ class _AfspeellijstPaginaState extends State<AfspeellijstPagina> {
               },
               itemBuilder: (_, i) => ListTile(
                 key: ValueKey('${nummers[i].path}#$i'),
-                contentPadding: EdgeInsets.zero,
+                contentPadding: rijRand,
                 leading: cover(lib.coverForTrack(nummers[i]), size: 40, radius: 6),
                 title: Text(nummers[i].title,
                     maxLines: titelRegels(context),
@@ -19964,7 +20084,7 @@ class _AanbevolenAllesPagina extends StatelessWidget {
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: kGoot),
+            padding: EdgeInsets.fromLTRB(kGoot, tvTegelLucht, kGoot, 0),
             sliver: SliverLayoutBuilder(
               builder: (context, c) => SliverGrid(
                 gridDelegate: tegelRaster(context, c.crossAxisExtent),
@@ -20243,8 +20363,9 @@ class VerzamelingenView extends StatelessWidget {
                         : '${namen.length} ${namen.length == 1 ? 'verzameling' : 'verzamelingen'}',
                     style: TextStyle(color: _muted, fontSize: isTv ? 14 : 12.5)),
                 GlasKnop(
+                  // Geen autofocus: dit is een tabblad, en wie er in het menu langs schuift, raakte de selectie eraan kwijt
+                  // (Shield, 18-12-2026). Met OK of omlaag kom je de pagina in.
                   key: const ValueKey('verzameling-nieuw'),
-                  autofocus: isTv,
                   onPressed: () => nieuweVerzameling(context),
                   icoon: Icons.add_rounded,
                   label: 'Nieuwe verzameling',
@@ -20258,7 +20379,7 @@ class VerzamelingenView extends StatelessWidget {
         // verzamelingen stonden eronder (17-12-2026). De knop staat dan bij "Nieuwe verzameling".
         SliverToBoxAdapter(child: _AiVoorstelKaarten(alleenNieuws: isTv)),
         SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: kGoot),
+          padding: EdgeInsets.fromLTRB(kGoot, tvTegelLucht, kGoot, 0),
           sliver: SliverLayoutBuilder(
             builder: (context, c) => SliverGrid(
               gridDelegate: tegelRaster(context, c.crossAxisExtent),
@@ -20417,7 +20538,6 @@ class _AiVoorstelKaartenState extends State<_AiVoorstelKaarten> {
             else
               FilledButton.tonalIcon(
                 key: const ValueKey('verzameling-ai'),
-                autofocus: isTv && v.open.isEmpty && !widget.alleenNieuws,
                 onPressed: kan ? () => unawaited(vraagVerzamelvoorstellen(context)) : null,
                 icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                 label: Text(v.voorstellen.isEmpty && v.correcties.isEmpty
@@ -20817,7 +20937,8 @@ Future<List<RecTrack>> meerVanVerzameling(String naam, List<Track> nummers, Set<
   final lijst = zaden.isEmpty
       ? Future.value(const <RecTrack>[])
       : (rec ?? RecommendService())
-          .ontdekVoorJou(zaden, bezit, kandidaten: 30, max: 24)
+          .ontdekVoorJou(zaden, bezit,
+              kandidaten: 30, max: 24, binnen: {for (final t in nummers) artistKey(hoofdartiest(t.artist))})
           .catchError((Object _) => const <RecTrack>[]);
   _meerVanVerzameling[sleutel] = (ms: nu, lijst: lijst);
   return lijst;
@@ -20882,7 +21003,7 @@ class _MeerVanVerzamelingState extends State<_MeerVanVerzameling> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: kGoot),
+              padding: EdgeInsets.fromLTRB(kGoot, tvTegelLucht, kGoot, 0),
               sliver: SliverLayoutBuilder(
                 builder: (context, c) => SliverGrid(
                   gridDelegate: tegelRaster(context, c.crossAxisExtent),
@@ -30104,7 +30225,7 @@ class _NieuwMeerPaginaState extends State<NieuwMeerPagina> {
                 for (final w in weekAlbums) ...[
                   SliverToBoxAdapter(child: SectieKop(w.kop, bij: '${w.items.length}')),
                   SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: kGoot),
+                    padding: EdgeInsets.fromLTRB(kGoot, tvTegelLucht, kGoot, 0),
                     sliver: SliverLayoutBuilder(
                       builder: (context, c) => SliverGrid(
                         gridDelegate: tegelRaster(context, c.crossAxisExtent),
@@ -32181,7 +32302,7 @@ class _KwaliteitViewState extends State<KwaliteitView> {
           for (final v in lijst)
             CheckboxListTile(
               dense: true,
-              contentPadding: EdgeInsets.zero,
+              contentPadding: rijRand,
               controlAffinity: ListTileControlAffinity.leading,
               value: !_terugNiet.contains(v.geparkeerd),
               onChanged: (gekozen) => setState(() => gekozen == true
@@ -32959,7 +33080,7 @@ Widget _filterChipsRow(QFilter current, ValueChanged<QFilter> onChanged) => Padd
               child: InkWell(
                 onTap: () => onChanged(f),
                 borderRadius: BorderRadius.circular(20),
-                child: Container(
+                child: TvMarkering(hoek: 20, child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   decoration: BoxDecoration(
                     color: sel ? _accent : _panel,
@@ -32969,7 +33090,7 @@ Widget _filterChipsRow(QFilter current, ValueChanged<QFilter> onChanged) => Padd
                   child: Text(f.label,
                       style: TextStyle(
                           color: sel ? Colors.white : _muted, fontSize: 12, fontWeight: FontWeight.w600)),
-                ),
+                )),
               ),
             );
           }),
@@ -32996,7 +33117,7 @@ Widget _bronChipsRow(
         child: InkWell(
           onTap: doen,
           borderRadius: BorderRadius.circular(20),
-          child: Container(
+          child: TvMarkering(hoek: 20, child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
               color: sel ? _accent2.withValues(alpha: .22) : _panel,
@@ -33008,7 +33129,7 @@ Widget _bronChipsRow(
                     color: sel ? kFel : _muted,
                     fontSize: 12,
                     fontWeight: sel ? FontWeight.w600 : FontWeight.w400)),
-          ),
+          )),
         ),
       );
   return Padding(
@@ -35269,7 +35390,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
             setState(() => _tidalAlbumExpanded = open ? null : i);
             if (!open && viaTidaler) unawaited(_laadTidalAlbum(a.id));
           },
-          child: Container(
+          child: TvMarkering(hoek: 8, aan: open, child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 1),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             decoration: BoxDecoration(
@@ -35317,7 +35438,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                     color: open ? _accent : _muted),
               ],
             ),
-          ),
+          )),
         ),
         if (open && !viaTidaler)
           Padding(padding: const EdgeInsets.only(bottom: 8), child: SourcesView(query: a.sourceQuery)),
@@ -35444,7 +35565,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
       children: [
         InkWell(
           onTap: () => setState(() => _tidalExpanded = open ? null : i),
-          child: Container(
+          child: TvMarkering(hoek: 8, aan: open, child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 1),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             decoration: BoxDecoration(color: open ? _panel : Colors.transparent, borderRadius: BorderRadius.circular(8)),
@@ -35482,7 +35603,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                 Icon(open ? Icons.expand_less_rounded : Icons.travel_explore_rounded, size: 18, color: open ? _accent : _muted),
               ],
             ),
-          ),
+          )),
         ),
         if (open) Padding(padding: const EdgeInsets.only(bottom: 8), child: SourcesView(query: t.sourceQuery)),
       ],
@@ -35546,16 +35667,18 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
             height: 158,
             child: ListView.separated(
               key: const PageStorageKey('online-artiesten'),
+              // Op een tv groeit de gekozen tegel buiten de rij: niet afknippen.
+              clipBehavior: isTv ? Clip.none : Clip.hardEdge,
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
               itemCount: _artists.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (_, i) {
                 final a = _artists[i];
-                return InkWell(
+                return _hoesKnop(
                   onTap: () =>
                       openPagina(context, (_) => ArtistBrowsePage(a)),
-                  borderRadius: BorderRadius.circular(12),
+                  hoek: 12,
                   child: SizedBox(
                     width: 116,
                     child: Column(
@@ -35600,15 +35723,17 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
             height: 186,
             child: ListView.separated(
               key: const PageStorageKey('online-albums'),
+              // Op een tv groeit de gekozen tegel buiten de rij: niet afknippen.
+              clipBehavior: isTv ? Clip.none : Clip.hardEdge,
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
               itemCount: _albumHits.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (_, i) {
                 final h = _albumHits[i];
-                return InkWell(
+                return _hoesKnop(
                   onTap: () => openPagina(context, (_) => AlbumBrowsePage(h.artist, h.album)),
-                  borderRadius: BorderRadius.circular(12),
+                  hoek: 12,
                   child: SizedBox(
                     width: 132,
                     child: Column(
@@ -35657,7 +35782,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
       children: [
         InkWell(
           onTap: () => setState(() => _trackExpanded = open ? null : i),
-          child: Container(
+          child: TvMarkering(hoek: 8, aan: open, child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 1),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             decoration:
@@ -35701,7 +35826,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                 Icon(open ? Icons.expand_less_rounded : Icons.chevron_right_rounded, color: _muted),
               ],
             ),
-          ),
+          )),
         ),
         if (open) Padding(padding: const EdgeInsets.only(bottom: 8), child: SourcesView(query: t.query)),
       ],
@@ -37612,7 +37737,7 @@ class EditorialeKop extends StatelessWidget {
                                         // met een witte lijn is dan het verschil.
                                         color: isTv ? kGedempt : null,
                                         decoration: TextDecoration.underline,
-                                        decorationColor: kLijn,
+                                        decorationColor: kLinkLijn,
                                       ),
                                       gekozen)),
                             ),
@@ -38289,11 +38414,11 @@ class _AlbumInfoPanelState extends State<AlbumInfoPanel> {
                   for (var i = 0; i < facts.length; i++) ...[
                     if (i > 0) Text('·', style: TextStyle(color: _muted, fontSize: 12.5)),
                     if (genres.contains(facts[i]))
-                      InkWell(
-                        onTap: () => openPagina(context, (_) => StylePage(facts[i])),
-                        borderRadius: BorderRadius.circular(4),
-                        child: Text(facts[i],
-                            style: TextStyle(color: _accent2, fontSize: 12.5)),
+                      // Met InkWell was op een tv niet te zien op welk genre je stond (18-12-2026).
+                      TekstLink(
+                        onPressed: () => openPagina(context, (_) => StylePage(facts[i])),
+                        bouw: (gekozen) => Text(facts[i],
+                            style: tvLinkStijl(TextStyle(color: _accent2, fontSize: 12.5), gekozen)),
                       )
                     else
                       Text(facts[i], style: TextStyle(color: _muted, fontSize: 12.5)),
@@ -39690,7 +39815,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                                 fontSize: 11.5,
                                 color: isTv ? kGedempt : null,
                                 decoration: TextDecoration.underline,
-                                decorationColor: kLijn,
+                                decorationColor: kLinkLijn,
                               ),
                               gekozen),
                         ),
@@ -39706,7 +39831,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
               SliverToBoxAdapter(
                   child: _sectionTitle(blokTitel(blok.soort), '${blok.rijen.length}')),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(_marge, 0, _marge, 24),
+                padding: EdgeInsets.fromLTRB(_marge, isTv ? 8 : 0, _marge, 24),
                 // Ingeklapt twee rijen, met "Toon alle" eronder — zie [zichtbaarInBlok]. De albums
                 // niet: daar kijk je als eerste, en een studioplaat achter een knop is er een te veel.
                 sliver: SliverLayoutBuilder(builder: (context, c) {
@@ -39720,9 +39845,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                   final knop = !altijdOpen && ingeklapt < blok.rijen.length;
                   return SliverMainAxisGroup(slivers: [
                     SliverGrid(
-                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                           maxCrossAxisExtent: 180,
-                          mainAxisSpacing: 14,
+                          mainAxisSpacing: _discoRijen,
                           crossAxisSpacing: 14,
                           childAspectRatio: .74),
                       delegate: SliverChildBuilderDelegate(
@@ -39732,7 +39857,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                     if (knop)
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.only(top: 12),
+                          padding: EdgeInsets.only(top: isTv ? 24 : 12),
                           child: Align(
                             alignment: Alignment.centerLeft,
                             // Een [TekstLink], zoals "Toon alles" hierboven: op een tv wit en
@@ -39749,7 +39874,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                                       fontSize: 12.5,
                                       color: isTv ? kGedempt : null,
                                       decoration: TextDecoration.underline,
-                                      decorationColor: kLijn,
+                                      decorationColor: kLinkLijn,
                                     ),
                                     gekozen),
                               ),
@@ -39854,8 +39979,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
               top: 0,
               left: 0,
               right: 0,
-              height: ruimte,
-              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol)),
+              height: ruimte + _strookUitloop,
+              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol, uitloop: _strookUitloop)),
             ),
         ],
       ),
@@ -39979,8 +40104,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     }
     // Meer dan 4000 persingen (The Beatles): wat er staat klopt, maar er kan een plaat ontbreken.
     final onvolledig = v != null && !v.volledig;
-    const raster = SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 180, mainAxisSpacing: 14, crossAxisSpacing: 14, childAspectRatio: .74);
+    final raster = SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 180, mainAxisSpacing: _discoRijen, crossAxisSpacing: 14, childAspectRatio: .74);
     return [
       SliverToBoxAdapter(
           key: const ValueKey('vinyl-sectie'),
@@ -40010,7 +40135,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
               ),
             ),
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(_marge, 0, _marge, 24),
+              padding: EdgeInsets.fromLTRB(_marge, isTv ? 8 : 0, _marge, 24),
               sliver: SliverLayoutBuilder(builder: (context, c) {
                 final ingeklapt = zichtbaarInBlok(
                     aantal: platen.length, kolommen: kolommenVoor(c.crossAxisExtent), open: false);
@@ -40025,7 +40150,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                   if (knop)
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.only(top: 12),
+                        padding: EdgeInsets.only(top: isTv ? 24 : 12),
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: TekstLink(
@@ -40037,7 +40162,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                                     fontSize: 12.5,
                                     color: isTv ? kGedempt : null,
                                     decoration: TextDecoration.underline,
-                                    decorationColor: kLijn,
+                                    decorationColor: kLinkLijn,
                                   ),
                                   gekozen),
                             ),
@@ -40109,6 +40234,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       onPressed: () => openPagina(context, (_) => AlbumBrowsePage(widget.artist.name, al)),
       borderRadius: BorderRadius.circular(12),
       ringOnFocus: false,
+      schaduwOpFocus: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -40164,6 +40290,10 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// zesendertig punten verschil tussen de titel en de platen die eronder horen. In een ontwerp dat
   /// het van één rechte linkerlijn moet hebben is dat geen detail.
   double get _marge => isCompact(context) ? 18.0 : (isTablet(context) ? 28.0 : 56.0);
+
+  /// Tussen twee rijen platen. Op een tv groeit een gekozen tegel: zijn jaartal lag op de rij eronder, de hoes tegen de kop
+  /// erboven, en "Toon alle 23" tegen het jaartal (Shield, 18-12-2026).
+  double get _discoRijen => isTv ? 26 : 14;
 
   Widget _sectionTitle(String title, String count) {
     final smal = isCompact(context);
@@ -40935,7 +41065,10 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
           // Bovenaan niet zodra de balk zweeft (sinds 16-10-2026 ook op een tv): die ruimte zit al in
           // [ruimte], en met de marge erbij werd de lijst 27 punten onder de bovenrand afgesneden in
           // plaats van onder de capsule door te schuiven.
-          minimum: ruimte > 0 ? tvOverscan.copyWith(top: 0) : tvOverscan,
+          //
+          // Onderaan ook niet: de spelerbalk staat er altijd onder en houdt die marge al. De nummers hielden anders op
+          // boven een lege strook (Shield, 18-12-2026).
+          minimum: tvOverscan.copyWith(top: ruimte > 0 ? 0 : null, bottom: 0),
         bottom: false,
         // Niet bovenaan als de balk zweeft: de pagina loopt er juist onderdoor.
         top: ruimte == 0,
@@ -41075,8 +41208,8 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
               top: 0,
               left: 0,
               right: 0,
-              height: ruimte,
-              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol)),
+              height: ruimte + _strookUitloop,
+              child: IgnorePointer(child: _MeeschuivendGlas(tint: _bg, rol: _rol, uitloop: _strookUitloop)),
             ),
         ],
       ),
@@ -41091,7 +41224,7 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
       children: [
         InkWell(
           onTap: () => _toggle(i),
-          child: Container(
+          child: TvMarkering(hoek: 0, aan: open, child: Container(
             // Op een tv zijn de knoppen al 48 hoog: met nog elf erboven en eronder pasten er vier nummers op het scherm.
             padding: EdgeInsets.symmetric(horizontal: 24, vertical: isTv ? 2 : 11),
             color: open ? _panel : Colors.transparent,
@@ -41186,7 +41319,7 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
                     size: 18, color: open ? _accent : _muted),
               ],
             ),
-          ),
+          )),
         ),
         if (open)
           Padding(
@@ -45188,7 +45321,7 @@ class _ReleaseGalleryState extends State<ReleaseGallery> {
                     child: InkWell(
                       onTap: () => setState(() => _filter = f),
                       borderRadius: BorderRadius.circular(999),
-                      child: Container(
+                      child: TvMarkering(hoek: 999, child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                         decoration: BoxDecoration(
                           color: _filter == f ? _accent : kInkt.withValues(alpha: .06),
@@ -45199,7 +45332,7 @@ class _ReleaseGalleryState extends State<ReleaseGallery> {
                                 fontSize: 12,
                                 color: _filter == f ? Colors.white : _muted,
                                 fontWeight: _filter == f ? FontWeight.w600 : FontWeight.w400)),
-                      ),
+                      )),
                     ),
                   ),
               ]),
@@ -45638,7 +45771,7 @@ class UitgaveRij extends StatelessWidget {
   Widget build(BuildContext context) => InkWell(
         onTap: onKiezen,
         borderRadius: BorderRadius.circular(10),
-        child: Container(
+        child: TvMarkering(hoek: 10, child: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: vastgezet
@@ -45655,7 +45788,7 @@ class UitgaveRij extends StatelessWidget {
                         : Colors.transparent),
           ),
           child: _binnenkant(context),
-        ),
+        )),
       );
 
   /// Eén uitgave als rij — op een breed scherm op één regel, op een telefoon op twee.
@@ -46253,7 +46386,7 @@ class _AssignScansDialogState extends State<AssignScansDialog> {
   Widget _roleChip(String text, {required bool on, required VoidCallback onTap}) => InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
-        child: Container(
+        child: TvMarkering(hoek: 999, child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: on ? _accent : kInkt.withValues(alpha: .06),
@@ -46264,7 +46397,7 @@ class _AssignScansDialogState extends State<AssignScansDialog> {
                   fontSize: 10.5,
                   color: on ? Colors.white : _muted,
                   fontWeight: on ? FontWeight.w600 : FontWeight.w400)),
-        ),
+        )),
       );
 }
 
@@ -47048,7 +47181,7 @@ class _MoveTrackDialogState extends State<MoveTrackDialog> {
                   return InkWell(
                     onTap: () => _pick(a),
                     borderRadius: BorderRadius.circular(8),
-                    child: Container(
+                    child: TvMarkering(hoek: 8, child: Container(
                       margin: const EdgeInsets.only(bottom: 5),
                       padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(
@@ -47072,7 +47205,7 @@ class _MoveTrackDialogState extends State<MoveTrackDialog> {
                           ]),
                         ),
                       ]),
-                    ),
+                    )),
                   );
                 },
               ),
@@ -47082,7 +47215,7 @@ class _MoveTrackDialogState extends State<MoveTrackDialog> {
               value: _moveFiles,
               onChanged: (v) => setState(() => _moveFiles = v ?? true),
               dense: true,
-              contentPadding: EdgeInsets.zero,
+              contentPadding: rijRand,
               controlAffinity: ListTileControlAffinity.leading,
               title: const Text('Bestand mee verplaatsen', style: TextStyle(fontSize: 13)),
               subtitle: Text(
@@ -47609,7 +47742,7 @@ class _PickAlbumDialogState extends State<PickAlbumDialog> {
                   return InkWell(
                     onTap: () => Navigator.of(context).pop(a),
                     borderRadius: BorderRadius.circular(8),
-                    child: Container(
+                    child: TvMarkering(hoek: 8, child: Container(
                       margin: const EdgeInsets.only(bottom: 5),
                       padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(color: _panel2, borderRadius: BorderRadius.circular(8)),
@@ -47629,7 +47762,7 @@ class _PickAlbumDialogState extends State<PickAlbumDialog> {
                           ]),
                         ),
                       ]),
-                    ),
+                    )),
                   );
                 },
               ),
@@ -48204,7 +48337,7 @@ class _TitelRechtzettenDialogState extends State<TitelRechtzettenDialog> {
                   value: _gastMee,
                   onChanged: (v) => setState(() => _gastMee = v),
                   activeThumbColor: _accent,
-                  contentPadding: EdgeInsets.zero,
+                  contentPadding: rijRand,
                   dense: true,
                   title: const Text('Gastnaam naar het artiestveld',
                       style: TextStyle(fontSize: 13)),
@@ -48433,7 +48566,7 @@ class _AlleTitelsDialogState extends State<AlleTitelsDialog> {
                 value: _gastMee,
                 onChanged: (v) => setState(() => _gastMee = v),
                 activeThumbColor: _accent,
-                contentPadding: EdgeInsets.zero,
+                contentPadding: rijRand,
                 dense: true,
                 title: const Text('Gastnamen naar het artiestveld',
                     style: TextStyle(fontSize: 13)),
@@ -49246,7 +49379,7 @@ class _MergeAlbumsDialogState extends State<MergeAlbumsDialog> {
               value: _moveFiles,
               onChanged: (v) => setState(() => _moveFiles = v ?? true),
               dense: true,
-              contentPadding: EdgeInsets.zero,
+              contentPadding: rijRand,
               controlAffinity: ListTileControlAffinity.leading,
               title: const Text('Bestanden mee verplaatsen', style: TextStyle(fontSize: 13)),
               subtitle: Text('Uit: alleen de indeling verandert, de mappen blijven zoals ze zijn.',
@@ -49366,7 +49499,7 @@ class _StylePageState extends State<StylePage> {
         if (mine.isNotEmpty) ...[
           SliverToBoxAdapter(child: _sectionTitle('In mijn bibliotheek', '${mine.length}')),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
+            padding: EdgeInsets.fromLTRB(24, tvTegelLucht, 24, 18),
             sliver: SliverLayoutBuilder(
               builder: (context, c) => SliverGrid(
                 gridDelegate: tegelRaster(context, c.crossAxisExtent, maxBreedte: 175, tussen: 18, extra: 2),
@@ -49461,8 +49594,8 @@ class _OnlineAlbumCard extends StatelessWidget {
   const _OnlineAlbumCard(this.hit);
 
   @override
-  Widget build(BuildContext context) => InkWell(
-        borderRadius: BorderRadius.circular(10),
+  Widget build(BuildContext context) => _hoesKnop(
+        hoek: 10,
         onTap: () => openPagina(context, (_) => AlbumBrowsePage(hit.artist, hit.album)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
@@ -49767,7 +49900,7 @@ class StroomkwaliteitKeuze extends StatelessWidget {
           if (_isTouch) ...[
             const SizedBox(height: 4),
             SwitchListTile(
-              contentPadding: EdgeInsets.zero,
+              contentPadding: rijRand,
               dense: true,
               value: settings.stroomAdaptief,
               onChanged: (aan) {
@@ -49829,7 +49962,7 @@ class StroomkwaliteitKeuze extends StatelessWidget {
             // Saber, 02-11-2026: wat er op de pc binnenkomt, vanzelf hier (nieuw_op_toestel.dart).
             SwitchListTile(
               key: const ValueKey('instelling-nieuw-op-toestel'),
-              contentPadding: EdgeInsets.zero,
+              contentPadding: rijRand,
               value: settings.nieuwOpToestel,
               title: const Text('Nieuwe nummers vanzelf op dit toestel', style: TextStyle(fontSize: 13.5)),
               subtitle: Text(
@@ -49844,7 +49977,7 @@ class StroomkwaliteitKeuze extends StatelessWidget {
             if (settings.nieuwOpToestel)
               ListTile(
                 key: const ValueKey('instelling-nieuw-grens'),
-                contentPadding: EdgeInsets.zero,
+                contentPadding: rijRand,
                 dense: true,
                 title: Text('Tot ${settings.nieuwOpToestelGB} GB', style: const TextStyle(fontSize: 13.5)),
                 subtitle: Text('Daarna een waarschuwing in Op dit toestel.', style: TextStyle(color: _muted, fontSize: 11.5)),
@@ -49857,7 +49990,7 @@ class StroomkwaliteitKeuze extends StatelessWidget {
                 valueListenable: scansVoorafHier?.stand ?? ValueNotifier(null),
                 builder: (context, stand, _) => SwitchListTile(
                   key: const ValueKey('instelling-scans-vooraf'),
-                  contentPadding: EdgeInsets.zero,
+                  contentPadding: rijRand,
                   value: settings.scansVooraf,
                   title: const Text('Hoezen en scans vooraf op dit toestel', style: TextStyle(fontSize: 13.5)),
                   subtitle: Text(
@@ -50014,7 +50147,7 @@ class VroegLuisterenKeuze extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     return SwitchListTile(
-      contentPadding: EdgeInsets.zero,
+      contentPadding: rijRand,
       dense: true,
       value: settings.vroegLuisteren,
       onChanged: (aan) async {

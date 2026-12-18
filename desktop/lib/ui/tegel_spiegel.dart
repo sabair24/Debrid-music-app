@@ -28,6 +28,7 @@ import 'package:flutter/widgets.dart';
 
 import '../artwork.dart' show decodeWidth;
 import '../meetronde.dart' show zonderVoorMeting;
+import '../tv.dart' show isTv, kTvFocusGroei;
 import 'maten.dart';
 
 /// Hoe hoog de spiegeling is, als deel van de hoes: zoals onder de grote hoes op Nu speelt.
@@ -278,11 +279,18 @@ class TegelLicht extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Stack(clipBehavior: Clip.none, children: [
-        spiegelOnderHoes(bron: spiegel, maat: maat, hoek: hoek),
-        DecoratedBox(
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(hoek), boxShadow: kSchaduwTegel),
-          child: child,
-        ),
-      ]);
+  Widget build(BuildContext context) {
+    // Op een tv tilt de gekozen tegel op ([Pressable]), en dan hoort de diepere schaduw onder de hoes, zoals bij een
+    // `AlbumTegel`. De knop eromheen draagt de selectie; luisteren naar die plek is genoeg.
+    final aan = isTv && (Focus.maybeOf(context)?.hasPrimaryFocus ?? false);
+    final vorm = BoxDecoration(
+        borderRadius: BorderRadius.circular(hoek), boxShadow: aan ? kSchaduwTegelAan : kSchaduwTegel);
+    return Stack(clipBehavior: Clip.none, children: [
+      spiegelOnderHoes(bron: spiegel, maat: maat, hoek: hoek),
+      if (isTv)
+        AnimatedContainer(duration: kTvFocusGroei, curve: Curves.easeOutCubic, decoration: vorm, child: child)
+      else
+        DecoratedBox(decoration: vorm, child: child),
+    ]);
+  }
 }

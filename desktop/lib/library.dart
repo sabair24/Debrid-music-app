@@ -1899,6 +1899,11 @@ class LibraryStore extends ChangeNotifier {
   Future<void>? _plaatWerk;
   bool _plaatWerkOpnieuw = false;
 
+  /// De ronde die nu loopt, of null. Voor een toets die op de ronde van [rebuildAlbums] zelf wil wachten: [zoekPlatenOp]
+  /// begint er een als er geen loopt, en dan bewijst de toets niet meer dat het vanzelf ging.
+  @visibleForTesting
+  Future<void>? get plaatWerk => _plaatWerk;
+
   /// Na [_byBase]: welke artiest+titel over meer dan één plaat verdeeld moet worden. Wat de gebruiker samenvoegde of per
   /// jaar liet scheiden, beslist hij zelf ([_groupKey]).
   void _deelOpPlaten() {

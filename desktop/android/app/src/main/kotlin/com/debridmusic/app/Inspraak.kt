@@ -63,7 +63,11 @@ class Inspraak(private val activity: Activity, boodschapper: BinaryMessenger) {
                             begin(talen, woorden, stilte)
                             result.success(null)
                         } else {
-                            result.success("recht")
+                            // Mag Android het nog eens vragen? Dan hoeft niemand naar de instellingen (Shield, 18-12-2026).
+                            // Zonder antwoord (het venster ging weg) is dat ook zo: dan is er niets geweigerd.
+                            val nogEens = zonderAntwoord ||
+                                activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                            result.success(if (nogEens) "rechtnogeens" else "recht")
                         }
                     }
                 }
@@ -81,6 +85,9 @@ class Inspraak(private val activity: Activity, boodschapper: BinaryMessenger) {
         }
     }
 
+    /** Ging het venster van Android weg zonder ja of nee? Dan is de uitslag leeg. */
+    private var zonderAntwoord = false
+
     private fun metRecht(dan: (Boolean) -> Unit) {
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             dan(true)
@@ -96,6 +103,7 @@ class Inspraak(private val activity: Activity, boodschapper: BinaryMessenger) {
         if (code != KVRAAG) return
         val dan = naRecht ?: return
         naRecht = null
+        zonderAntwoord = uitslag.isEmpty()
         dan(uitslag.isNotEmpty() && uitslag[0] == PackageManager.PERMISSION_GRANTED)
     }
 

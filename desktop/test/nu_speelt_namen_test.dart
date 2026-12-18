@@ -14,6 +14,7 @@
 /// is precies wat deze toets aftast — vandaag zou hij zakken, straks niet meer.
 library;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -71,6 +72,61 @@ void main() {
     });
   });
 
+  // De spelerbalk op de Shield (18-12-2026): elke naam kreeg een derde van de ruimte, en dus stond er "Da… · Ch… · Jo…":
+  // geen van de drie te lezen.
+  group('te weinig plaats op één regel: de eerste naam voluit', () {
+    const trio = ['Daddy DJ', 'Christophe Willem', 'Jocelyn Brown'];
+    Rect vak(WidgetTester t, String naam) => t.getRect(find.text(naam));
+    bool voluit(WidgetTester t, String naam) =>
+        !t.renderObject<RenderParagraph>(find.descendant(of: find.text(naam), matching: find.byType(RichText))).didExceedMaxLines;
+
+    testWidgets('DE KERN: de eerste naam staat er helemaal, en wat niet past is geteld', (t) async {
+      await t.pumpWidget(inVak(const ArtistNames(names: trio, style: _stijl), breedte: 190));
+      expect(t.takeException(), isNull);
+      expect(voluit(t, 'Daddy DJ'), isTrue);
+      expect(find.text('Jocelyn Brown'), findsNothing);
+      expect(find.text(' +2'), findsOneWidget);
+    });
+
+    testWidgets('is er nog plaats voor een stuk van de tweede, dan staat dat er ook', (t) async {
+      await t.pumpWidget(inVak(const ArtistNames(names: trio, style: _stijl), breedte: 300));
+      expect(t.takeException(), isNull);
+      expect(voluit(t, 'Daddy DJ'), isTrue);
+      expect(voluit(t, 'Christophe Willem'), isFalse);
+      expect(find.text(' +1'), findsOneWidget);
+      expect(vak(t, 'Christophe Willem').right, lessThanOrEqualTo(t.getRect(find.byType(ArtistNames)).right));
+    });
+
+    testWidgets('past alles, dan staat alles er, en niet breder dan nodig', (t) async {
+      await t.pumpWidget(inVak(const Align(child: ArtistNames(names: trio, style: _stijl)), breedte: 780));
+      for (final n in trio) {
+        expect(voluit(t, n), isTrue, reason: n);
+      }
+      expect(find.textContaining('+'), findsNothing);
+      expect(t.getSize(find.byType(Row).last).width, lessThan(700));
+    });
+
+    testWidgets('één naam die te lang is, kort in', (t) async {
+      await t.pumpWidget(inVak(const ArtistNames(names: ['Christophe Willem', 'Zaho'], style: _stijl), breedte: 120));
+      expect(t.takeException(), isNull);
+      expect(voluit(t, 'Christophe Willem'), isFalse);
+      expect(find.text(' +1'), findsOneWidget);
+    });
+
+    testWidgets('in een heel smal vak loopt het ook niet over', (t) async {
+      await t.pumpWidget(inVak(const ArtistNames(names: trio, style: _stijl), breedte: 30));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('in een rij zonder vaste breedte gaat het ook', (t) async {
+      await t.pumpWidget(inVak(
+          const SingleChildScrollView(scrollDirection: Axis.horizontal, child: ArtistNames(names: trio, style: _stijl)),
+          breedte: 120));
+      expect(t.takeException(), isNull);
+      expect(voluit(t, 'Jocelyn Brown'), isTrue);
+    });
+  });
+
   group('de twee vormen blijven uit elkaar', () {
     testWidgets('omvouwen geeft een Wrap, standaard een Row', (tester) async {
       await tester.pumpWidget(inVak(
@@ -99,6 +155,28 @@ void main() {
       final hoogte = tester.getSize(find.byType(ArtistNames)).height;
       expect(hoogte, greaterThan(30),
           reason: 'drie lange namen passen niet op 300 punten, dus hoort er een tweede regel');
+    });
+  });
+
+  group('geen losse punt aan het eind van een regel (Shield, 18-12-2026)', () {
+    test('waar een regel breekt', () {
+      expect(breektNa([100, 100, 100], 250), [false, true, false]);
+      expect(breektNa([100, 100, 100], 300), [false, false, false], reason: 'past precies');
+      expect(breektNa([300, 300], 250), [true, false]);
+      expect(breektNa([], 250), isEmpty);
+    });
+
+    testWidgets('DE KERN: een punt staat alleen tussen twee namen op dezelfde regel', (tester) async {
+      for (final breedte in [200.0, 300.0, 420.0, 600.0, 900.0]) {
+        await tester.pumpWidget(inVak(ArtistNames(names: drie, style: _stijl, omvouwen: true), breedte: breedte));
+        await tester.pump();
+        final regels = [for (final n in drie) tester.getTopLeft(find.text(n)).dy];
+        final punten = tester.widgetList<Text>(find.text(' · ')).toList();
+        expect(punten, hasLength(drie.length - 1));
+        for (var i = 0; i < punten.length; i++) {
+          expect(punten[i].style!.color != Colors.transparent, regels[i] == regels[i + 1], reason: 'na ${drie[i]} op $breedte breed');
+        }
+      }
     });
   });
 
