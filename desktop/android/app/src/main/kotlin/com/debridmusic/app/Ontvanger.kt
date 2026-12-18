@@ -11,6 +11,7 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -218,6 +219,24 @@ class OntvangerDienst : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Het toestel heeft geheugen nodig: geef het door aan Dart, dat zijn caches loslaat (main.dart, `_Geheugendruk`).
+     *
+     * FlutterActivity doet dit ook, maar alleen als er een scherm is. Zonder scherm kreeg de app het nooit te horen, en
+     * was afsluiten het enige wat Android overbleef: negen keer in een uur op 17-12-2026.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Het scherm ging weg: dat meldt Flutter zelf al.
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        try {
+            FlutterEngineCache.getInstance().get(AudioServicePlugin.getFlutterEngineId())
+                ?.systemChannel?.sendMemoryPressureWarning()
+        } catch (e: Exception) {
+            Log.w(LOG, "geheugendruk niet doorgegeven: ${e.javaClass.simpleName}")
+        }
+    }
+
     private fun maakMelding(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
@@ -335,6 +354,12 @@ fun registreerWekker(context: Context, boodschapper: BinaryMessenger) {
             "slaapt" -> result.success(Wekker.slaapt(app))
             "magVoorgrond" -> result.success(Wekker.magVoorgrond(app))
             "wek" -> result.success(Wekker.wek(app))
+            "ruimOp" -> {
+                // Na het loslaten in Dart, en niet ervoor: alleen dan valt er iets op te ruimen.
+                FlutterEngineCache.getInstance().get(AudioServicePlugin.getFlutterEngineId())
+                    ?.dartExecutor?.notifyLowMemoryWarning()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

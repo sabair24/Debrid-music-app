@@ -312,6 +312,8 @@ jobs:
             test/cast_receiver_test.dart \
             test/catalog_mirror_test.dart test/catalog_search_test.dart \
             test/catalog_test.dart test/client_session_test.dart \
+            test/hoezenkast_test.dart test/tv_geheugen_test.dart test/tv_sluimer_test.dart \
+            test/tv_pas_met_scherm_test.dart test/tv_vrijgeven_test.dart \
             test/cloud_session_test.dart test/correctie_dubbele_regel_test.dart \
             test/correcties_hoofdletters_test.dart test/corrections_durability_test.dart \
             test/cover_consistency_test.dart test/credit_overleeft_schijf_test.dart \

@@ -21,9 +21,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'lan/dtos.dart';
 import 'paths.dart';
 
 /// Hoeft de kopie op het toestel niet opnieuw gelezen en overgenomen te worden? Alleen als het scherm al een kopie
@@ -87,6 +89,37 @@ class CatalogusKopie {
       debugPrint('Catalogus op dit toestel onleesbaar: $e');
       return null;
     }
+  }
+
+  /// Alleen de nummers met deze [ids], en hun albums. Voor een tv die als dienst draait: die heeft de wachtrij van de
+  /// vorige keer nodig en niet de hele bibliotheek (`ClientSession.sluimert`).
+  ///
+  /// Op een andere draad gelezen en ontleed: wat daar aan geheugen bij komt kijken, gaat met die draad weer weg.
+  Future<({List<TrackDto> nummers, List<AlbumDto> albums})> leesNummers(Set<String> ids) async {
+    if (ids.isEmpty) return (nummers: const <TrackDto>[], albums: const <AlbumDto>[]);
+    final pad = _bestand.path;
+    try {
+      return await Isolate.run(() => _alleen(pad, ids));
+    } catch (e) {
+      debugPrint('Wachtrij uit de catalogus van dit toestel niet gelezen: $e');
+      return (nummers: const <TrackDto>[], albums: const <AlbumDto>[]);
+    }
+  }
+
+  static ({List<TrackDto> nummers, List<AlbumDto> albums}) _alleen(String pad, Set<String> ids) {
+    final json = jsonDecode(File(pad).readAsStringSync()) as Map<String, dynamic>;
+    final nummers = [
+      for (final t in json['tracks'] as List)
+        if (t is Map<String, dynamic> && ids.contains(t['id'])) TrackDto.fromJson(t),
+    ];
+    final albums = {for (final t in nummers) t.albumId};
+    return (
+      nummers: nummers,
+      albums: [
+        for (final a in json['albums'] as List)
+          if (a is Map<String, dynamic> && albums.contains(a['id'])) AlbumDto.fromJson(a),
+      ],
+    );
   }
 
   /// Een goedkoop merk van wat er ligt (lengte en tijdstip), zonder het te lezen. Null als er niets ligt.

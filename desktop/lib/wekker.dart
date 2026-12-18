@@ -35,6 +35,15 @@ Future<Map<String, dynamic>?> wekToestel() async {
   }
 }
 
+/// Vraag Dart om nu op te ruimen wat net losgelaten is. Zonder scherm tekent er niets, en dan doet hij dat uit zichzelf
+/// pas als er weer iets bij moet: het geheugen bleef van de app terwijl er niets meer in stond (18-12-2026).
+Future<void> ruimGeheugenOp() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await _kanaal.invokeMethod<void>('ruimOp');
+  } catch (_) {/* dan later, vanzelf */}
+}
+
 /// De opdrachten van een andere zone die muziek laten beginnen: daarvoor moet een slapende tv wakker. Pauze, volume
 /// of "hierna" wekken niemand.
 const kWekOpdrachten = {'play', 'speel', 'nu', 'radio', 'neemOver', 'jump', 'tussendoor'};

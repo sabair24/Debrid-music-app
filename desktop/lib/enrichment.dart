@@ -1443,6 +1443,16 @@ class CoverEnricher {
     }
   }
 
+  /// Ligt de hoes van [a] hier? Zoals [cached], zonder hem te lezen.
+  Future<bool> ligtOpSchijf(Album a) async {
+    try {
+      final f = _cacheFile(a);
+      return await f.exists() && await f.length() > 100;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Uint8List?> cachedArtist(String name) async {
     final f = _artistFile(name);
     if (!await f.exists()) return null;
@@ -1556,6 +1566,14 @@ class CoverEnricher {
 
   /// Alles vergeten. Voor toetsen.
   static void vergeetArtiestGelezenVoorToets() => _artiestGelezen.clear();
+
+  /// Laat alle gelezen beelden los: op een tv zonder scherm kijkt niemand ernaar (main.dart, `geefGeheugenVrij`). Ze
+  /// staan op schijf.
+  static void geefVrij() {
+    _artiestGelezen.clear();
+    _portretGelezen.clear();
+    _digitaalGelezen.clear();
+  }
 
   /// Wie tegelijk om dezelfde naam vraagt, wacht op hetzelfde antwoord.
   ///
