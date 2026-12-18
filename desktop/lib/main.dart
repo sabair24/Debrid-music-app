@@ -7529,6 +7529,19 @@ class _TvTopBarState extends State<TvTopBar> {
     if (oud.view != widget.view) _toonActief();
   }
 
+  /// Na een update start de Shield de app zonder scherm, met een beeld van 0 breed. Het midden van "Start" kwam dan op de
+  /// linkerrand, en bleef daar toen het echte scherm er was: er stond "tart" (Shield, 18-12-2026). Dus opnieuw zodra de
+  /// maat van het scherm verandert.
+  Size? _schermmaat;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final maat = MediaQuery.sizeOf(context);
+    if (_schermmaat != null && maat != _schermmaat) _toonActief();
+    _schermmaat = maat;
+  }
+
   /// Het tabblad van de pagina waar je bent, in beeld. Na Terug naar Start stond "Start" buiten de
   /// balk als je eerder rechts in de balk was geweest: dan zag je niet waar je was (gemeld op
   /// 15-10-2026, gezien op de Shield op 16-10-2026).

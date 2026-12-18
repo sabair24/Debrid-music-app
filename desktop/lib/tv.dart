@@ -1051,10 +1051,19 @@ class _TvSelectieWachtState extends State<TvSelectieWacht> {
   }
 
   /// Het eerste element dat te zien is, van boven naar beneden en van links naar rechts.
+  ///
+  /// Nooit een tekstveld: dat opent het toetsenbord zonder dat iemand erom vroeg. En Terug haalt je net uit zo'n veld
+  /// ([TvTextFieldEscape]): zette dit je er weer in, dan ging het toetsenbord dicht en open en kwam je het zoekvenster nooit
+  /// meer uit (Shield, 18-12-2026).
   FocusNode? _eersteIn(FocusScopeNode scope) {
     final te = [
       for (final n in scope.traversalDescendants)
-        if (n is! FocusScopeNode && n.canRequestFocus && !nietOpgemaakt(n) && tvDeelInBeeld(n) > .6) n,
+        if (n is! FocusScopeNode &&
+            n.canRequestFocus &&
+            !TvTextFieldEscape.isTekstveld(n) &&
+            !nietOpgemaakt(n) &&
+            tvDeelInBeeld(n) > .6)
+          n,
     ];
     if (te.isEmpty) return null;
     return te.reduce((a, b) {
@@ -1609,8 +1618,11 @@ class TvTextFieldEscape extends StatefulWidget {
   /// Asked of the focused node's own context rather than of a flag, because `SelectableText` builds
   /// an `EditableText` too — and that one is the worse trap of the two: it takes the arrows without
   /// even opening a keyboard to explain why nothing moves.
-  static bool editingText() {
-    final ctx = FocusManager.instance.primaryFocus?.context;
+  static bool editingText() => isTekstveld(FocusManager.instance.primaryFocus);
+
+  /// Is [n] de plek waar je typt?
+  static bool isTekstveld(FocusNode? n) {
+    final ctx = n?.context;
     return ctx != null && ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
