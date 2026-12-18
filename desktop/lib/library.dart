@@ -4295,6 +4295,7 @@ class LibraryStore extends ChangeNotifier {
 
   /// Turn what the PC sent into the very same [Track] and [Album] objects a disk scan produces.
   void _adoptCatalog(CatalogDto catalog, RemoteClient client) {
+    _catalogusNr++;
     // Gelijk volume: de stand van de pc. ALTIJD zetten, ook op null — een oudere pc of opnieuw
     // koppelen moet een oude status wissen. Hier komen de live weg en de catalogus-kopie samen.
     zetLuidheidStatusVanPc(catalog.luidheid);
@@ -4736,6 +4737,9 @@ class LibraryStore extends ChangeNotifier {
   /// Met deze vlag draait er ná de lopende ronde nog één over de lijst zoals die dán is.
   bool _hoesRondeOpnieuw = false;
 
+  /// De hoeveelste catalogus er staat. Een hoezenronde die op een vorige begon, houdt op ([_hoezenRondeOpPc]).
+  int _catalogusNr = 0;
+
   Future<void> loadRemoteCovers(AppSettings settings) {
     _hoesInstellingen = settings;
     final bezig = _remoteCoverSweep;
@@ -4861,6 +4865,19 @@ class LibraryStore extends ChangeNotifier {
   Future<void> _hoezenRondeOpPc(RemoteClient client, AppSettings settings) async {
     final enricher = CoverEnricher(settings);
     var since = 0;
+
+    // Kwam er intussen een nieuwe catalogus, dan zijn de albums van deze ronde nergens meer te zien: ophouden, en meteen
+    // verder met de nieuwe. Wat al gelezen was, gaat mee ([_adoptCatalog]).
+    //
+    // **Waarom (18-12-2026).** Deze ronde las gewoon door, en de volgende las alles nog eens voor de nieuwe albums. Een
+    // warme start begint altijd zo: eerst de kopie op het toestel, dan de verse catalogus. Gemeten op een Mac: 378 MB
+    // hoezen in het geheugen, van 190 MB — de oude albums blijven nog lang in gebruik (scans_vooraf.dart), en
+    // [_hoesPerPad] hield de eerste kopie vast.
+    final catalogusNr = _catalogusNr;
+    bool ingehaald() {
+      if (catalogusNr == _catalogusNr) return false;
+      return _hoesRondeOpnieuw = true;
+    }
 
     // Niet alleen de albums ZONDER hoes.
     //
@@ -5052,6 +5069,7 @@ class LibraryStore extends ChangeNotifier {
     Completer<void>? schijfVrij;
 
     ({Album album, bool voorrang, bool gelezen})? volgendeAlbum({required bool ookGewoon}) {
+      if (ingehaald()) return null;
       while (_voorrang.isNotEmpty) {
         final pad = _voorrang.first;
         _voorrang.remove(pad);
@@ -5079,7 +5097,7 @@ class LibraryStore extends ChangeNotifier {
       if (merk.isNotEmpty) {
         final bewaard = await enricher.bewaardMerk(album);
         bewaardeMerken[album] = bewaard;
-        if (bewaard != merk) return true;
+        if (hoesMerkZonderPlafond(bewaard) != merk) return true;
       }
       if (album.zekereHoes != null) return false;
       final c = await enricher.cached(album);
@@ -5140,6 +5158,7 @@ class LibraryStore extends ChangeNotifier {
     // Wat er op het scherm staat eerst, ook bij de pc: wat de leesronde niet van schijf kon halen en
     // wat er sinds de leesronde in beeld kwam ([hoesVoorrang]). Dan de rest in de vaste volgorde.
     ({Album album, bool voorrang})? volgendeVoorPc() {
+      if (ingehaald()) return null;
       while (_voorrang.isNotEmpty) {
         final pad = _voorrang.first;
         _voorrang.remove(pad);
