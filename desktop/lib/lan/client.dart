@@ -213,7 +213,7 @@ CatalogDto? _ontleedCatalogusDto(Uint8List bytes) {
   final d = _ontleedCatalogus(bytes);
   if (d == null) return null;
   try {
-    return CatalogDto.fromJson(d);
+    return CatalogDto.fromJson(d, metMerken: true);
   } catch (_) {
     return null;
   }

@@ -345,6 +345,23 @@ void main() {
       expect(eigen, hasLength(1));
     });
 
+    // 18-12-2026, "speel dit in de hal en het kantoor": verplaatst naar de ene, en meteen samen met de andere.
+    test('DE VAL: gaat het doel meteen in een groep op, dan stopt de bron toch', () async {
+      final eigen = pcPauzeert();
+      final pc = server.zones.pcId;
+      final t = DateTime.now().millisecondsSinceEpoch;
+      server.state.applyOps([_melding('t1', at: t)], deviceId: pc, deviceName: 'THUIS');
+      server.zones
+        ..gezien('ipad-1', naam: 'iPad')
+        ..gezien('mac-1', naam: 'Mac');
+      await meld('ipad-1', 'iPad', _melding('t1', at: t + 100, overname: pc, playing: false));
+      server.zones.zetToestelGroep('mac-1', ['ipad-1']);
+      await meld('mac-1', 'Mac', _melding('t1', at: t + 200));
+      expect([for (final z in server.zones.lijst()) z.id], isNot(contains('dev:ipad-1')), reason: 'de iPad volgt de Mac');
+      await wachtOp(() => eigen.isNotEmpty);
+      expect(eigen.single['cmd'], 'verplaatst');
+    });
+
     // Saber, 23-10-2026: "let er ook op als er naar een andere zone wordt verstuurd, dat de zone die niet meer actief
     // is, ook daadwerkelijk stopt met muziek spelen".
     test('speelt de bron na "verplaatst" nog, dan vraagt de pc het opnieuw — hoogstens vier keer', () async {

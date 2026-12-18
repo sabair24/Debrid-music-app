@@ -76,13 +76,17 @@ class CatalogusKopie {
   }
 
   /// Wat er ligt, met wanneer het geschreven is. Null als er niets is of het onleesbaar is.
-  Future<({Map<String, dynamic> json, DateTime bijgewerkt})?> lees() async {
+  ///
+  /// Op een andere draad gelezen en ontleed, zoals het antwoord van de pc (`ontleedCatalogusDto`): op de Shield kostte
+  /// dat bij elke start tientallen milliseconden van het beeld.
+  Future<({CatalogDto catalogus, DateTime bijgewerkt})?> lees() async {
     try {
       final f = _bestand;
       if (!await f.exists()) return null;
-      final decoded = jsonDecode(await f.readAsString());
-      if (decoded is! Map<String, dynamic>) return null;
-      return (json: decoded, bijgewerkt: await f.lastModified());
+      final pad = f.path;
+      final catalogus = await Isolate.run(() => _alles(pad));
+      if (catalogus == null) return null;
+      return (catalogus: catalogus, bijgewerkt: await f.lastModified());
     } catch (e) {
       // Een onleesbare kopie is een lege kopie. Hij wordt bij de eerstvolgende verbinding met de pc
       // gewoon opnieuw geschreven.
@@ -104,6 +108,11 @@ class CatalogusKopie {
       debugPrint('Wachtrij uit de catalogus van dit toestel niet gelezen: $e');
       return (nummers: const <TrackDto>[], albums: const <AlbumDto>[]);
     }
+  }
+
+  static CatalogDto? _alles(String pad) {
+    final json = jsonDecode(File(pad).readAsStringSync());
+    return json is Map<String, dynamic> ? CatalogDto.fromJson(json, metMerken: true) : null;
   }
 
   static ({List<TrackDto> nummers, List<AlbumDto> albums}) _alleen(String pad, Set<String> ids) {

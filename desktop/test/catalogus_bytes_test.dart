@@ -94,7 +94,7 @@ void main() {
       await kopie.bewaarBytes(_bytes(vanDePc));
       final terug = await kopie.lees();
       expect(terug, isNotNull);
-      expect(terug!.json['albums'], vanDePc['albums']);
+      expect([for (final a in terug!.catalogus.albums) (a.id, a.title)], [('a1', 'Whigfield')]);
     });
 
     test('een lege lijst bytes schrijft niets', () async {
@@ -113,7 +113,7 @@ void main() {
         ]
       }));
       final terug = await kopie.lees();
-      expect((terug!.json['albums'] as List).length, 1);
+      expect([for (final a in terug!.catalogus.albums) a.title], ['Later']);
     });
   });
 }
