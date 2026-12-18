@@ -28,11 +28,13 @@ void main() {
 
   test('de hoezen op het scherm gaan voor', () {
     final lib = File('lib/library.dart').readAsStringSync();
-    expect(lib, contains('if (c == null && album != null) hoesVoorrang(album);'),
+    expect(lib, contains('return album == null ? null : hoesVan(album);'),
         reason: 'spelerbalk, verderbalk en wachtrij vragen hun hoes via coverForTrack');
+    final begin = lib.indexOf('Uint8List? hoesVan(Album a) {');
+    expect(lib.substring(begin, begin + 200), contains('if (c == null) {\n      hoesVoorrang(a);'));
     final hoofd = File('lib/main.dart').readAsStringSync();
-    expect(hoofd, contains('if (a.cover == null) context.read<LibraryStore>().hoesVoorrang(a);'), reason: 'Albums');
-    expect(hoofd, contains('if (albums[i].cover == null) context.read<LibraryStore>().hoesVoorrang(albums[i]);'),
+    expect(hoofd, contains('final hoes = context.read<LibraryStore>().hoesVan(a);'), reason: 'Albums');
+    expect(hoofd, contains('cover(context.read<LibraryStore>().hoesVan(albums[i]), size: kTegelHoes)'),
         reason: 'de rijen op Start');
   });
 }

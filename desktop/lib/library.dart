@@ -34,6 +34,7 @@ import 'echtheid.dart';
 import 'echtheid_meter.dart';
 import 'echtheid_oordelen.dart';
 import 'haperlog.dart';
+import 'hoezenkast.dart';
 import 'nultoets_meter.dart' show alleNultoetsen;
 import 'integriteit.dart' show kapotSleutels, onthoudHeelheid;
 import 'luidheid_winkel.dart' show onthoudLuidheidVanPc, zetLuidheidStatusVanPc;
@@ -1357,10 +1358,21 @@ class LibraryStore extends ChangeNotifier {
   /// The album cover for a track (covers live on the Album, not the Track).
   Uint8List? coverForTrack(Track t) {
     final album = _albumByPath[t.path];
-    final c = album?.cover;
-    // Gevraagd en er nog niet: dan staat hij op het scherm (spelerbalk, verderbalk, wachtrij), en
-    // haalt de hoezenronde hem vóór de rest. Zie [hoesVoorrang].
-    if (c == null && album != null) hoesVoorrang(album);
+    return album == null ? null : hoesVan(album);
+  }
+
+  /// De hoes van [a] voor op het scherm.
+  ///
+  /// Is hij er niet, dan komt hij vóór de rest ([hoesVoorrang]). En op een tv telt deze vraag als "in beeld": daar ligt
+  /// niet elke hoes in het geheugen ([begrensHoezen]), en wat het langst niet gevraagd werd gaat het eerst weg.
+  Uint8List? hoesVan(Album a) {
+    final c = a.cover;
+    if (c == null) {
+      hoesVoorrang(a);
+    } else if (hoezenBegrensd && a.tracks.isNotEmpty) {
+      _hoesPerPad.raak(a.tracks.first.path);
+      _persingPerPad.raak(a.tracks.first.path);
+    }
     return c;
   }
 
@@ -1371,11 +1383,204 @@ class LibraryStore extends ChangeNotifier {
   /// had gelezen landde op de oude, en dan stond er even niets en begon de ronde opnieuw — op de
   /// Shield gefilmd op 18-10-2026: de hoes in de verderbalk kwam na 7,5 s, verdween, en kwam terug.
   /// Hiermee neemt de nieuwe catalogus alles mee wat er al was, ook wat er tijdens het ophalen bij kwam.
-  final Map<String, Uint8List> _hoesPerPad = {};
+  ///
+  /// Op een tv ligt hier hoogstens [kTvHoezenPlafond] ([begrensHoezen]); daarbuiten alles, zoals altijd.
+  late final HoezenKast _hoesPerPad = HoezenKast(bijWeg: (pad, bytes) {
+    final a = _albumByPath[pad];
+    if (a == null) return;
+    if (identical(a.enriched, bytes)) a.enriched = null;
+    if (identical(a.embeddedCover, bytes)) a.embeddedCover = null;
+  });
+
+  /// Hetzelfde voor de hoes van een herkende persing ([Album.resolvedCover]), op een tv: die komt van de albumpagina en
+  /// van de warmer, en bleef anders van elke bezochte plaat liggen.
+  late final HoezenKast _persingPerPad = HoezenKast(bijWeg: (pad, bytes) {
+    final a = _albumByPath[pad];
+    if (a == null || !identical(a.resolvedCover, bytes)) return;
+    a.resolvedCover = null;
+    a.resolvedFrom = null;
+  });
 
   void _onthoudHoes(Album a, Uint8List bytes) {
     if (a.tracks.isNotEmpty) _hoesPerPad[a.tracks.first.path] = bytes;
   }
+
+  /// Zoveel hoezen houdt een tv in het geheugen: ruim honderdvijftig platen (gemiddeld 143 KB), dus een paar schermen
+  /// raster heen en terug. En van herkende persingen, die groter zijn, [kTvPersingenPlafond].
+  static const kTvHoezenPlafond = 24 << 20;
+  static const kTvPersingenPlafond = 12 << 20;
+
+  /// Ligt hier alleen wat in beeld is of net was? Zie [begrensHoezen].
+  bool get hoezenBegrensd => _hoesPerPad.plafond != null;
+
+  /// Hoeveel bytes hoezen er nu in het geheugen liggen (alleen zinvol als [hoezenBegrensd]).
+  @visibleForTesting
+  int get hoezenInGeheugen => _hoesPerPad.bytes + _persingPerPad.bytes;
+
+  /// Is er een scherm te zien? Zo niet, dan haalt de hoezenronde niets op ([_hoezenNaarSchijf]).
+  bool Function() _hoezenScherm = () => true;
+
+  /// Houd niet van elk album de hoes in het geheugen, maar alleen wat in beeld is of net was. Voor een tv.
+  ///
+  /// **Waarom (18-12-2026).** De Shield heeft 3 GB, en speelt ook video. De app hield er 450 tot 836 MB vast, en het
+  /// systeem sloot hem telkens af. Gemeten met de Dart VM-service: 375 MB daarvan waren hoezen, van elk van de 1448
+  /// albums, na een warme start twee keer — ook als er alleen een dienst draaide zonder scherm. Nu staan ze op de schijf
+  /// van het toestel (dat deden ze al), en leest [hoesVan] wat in beeld komt. [scherm] zegt of er iets te zien is:
+  /// zonder scherm haalt de hoezenronde niets op.
+  void begrensHoezen(AppSettings settings, {int plafond = kTvHoezenPlafond, required bool Function() scherm}) {
+    _hoesInstellingen = settings;
+    _hoezenScherm = scherm;
+    _hoesPerPad.plafond = plafond;
+    _persingPerPad.plafond = kTvPersingenPlafond;
+  }
+
+  /// Laat hoezen los tot er hoogstens [over] bytes liggen: naar de achtergrond, of het toestel heeft geheugen nodig.
+  /// Die van [speelt] blijft. Wat weer in beeld komt, leest [hoesVan] van schijf. Doet niets zonder [begrensHoezen].
+  void geefHoezenVrij({Track? speelt, int over = 0}) {
+    if (!hoezenBegrensd) return;
+    final album = speelt == null ? null : _albumByPath[speelt.path];
+    final blijft = {if (album != null && album.tracks.isNotEmpty) album.tracks.first.path};
+    _hoesPerPad.krimp(over, behalve: blijft);
+    _persingPerPad.krimp(0, behalve: blijft);
+    for (final a in albums) {
+      if (identical(a, album) || a.resolvedCover == null) continue;
+      a.resolvedCover = null;
+      a.resolvedFrom = null;
+    }
+  }
+
+  /// Na een nieuwe catalogus zijn de albums nieuwe objecten, en kan het eerste nummer van een plaat een ander zijn: de
+  /// hoezen staan weer onder het goede pad, en wat bij geen plaat meer hoort gaat eruit. Anders bleef zo'n hoes liggen
+  /// zonder dat het plafond hem nog kon weghalen.
+  void _hoezenNaCatalogus() {
+    if (!hoezenBegrensd) return;
+    _hoesPerPad.herschik((pad, bytes) {
+      final a = _albumByPath[pad];
+      return a != null && (identical(a.enriched, bytes) || identical(a.embeddedCover, bytes))
+          ? a.tracks.first.path
+          : null;
+    });
+    _persingPerPad.herschik((pad, bytes) {
+      final a = _albumByPath[pad];
+      return a != null && identical(a.resolvedCover, bytes) ? a.tracks.first.path : null;
+    });
+  }
+
+  // ── Een tv: de hoes komt als hij in beeld komt ─────────────────────────────
+
+  /// Wat in beeld is en nog geen hoes heeft, in volgorde van vragen. Hoogstens [_kLoketMax]: wie snel door het raster
+  /// gaat, heeft de platen van een paar schermen terug niet meer nodig.
+  final LinkedHashSet<String> _loket = LinkedHashSet();
+  final Set<String> _loketBezig = {};
+  static const _kLoketMax = 60;
+  static const _kLoketTegelijk = 6;
+
+  /// Niet op dit toestel en niet bij de pc: hoe vaak er al gevraagd is. Dan wacht hij op [_loketHerkansing], anders
+  /// vroeg elke hertekening hem opnieuw.
+  final Map<String, int> _loketMis = {};
+  Timer? _loketHerkansing;
+  Timer? _loketMelding;
+
+  void _vraagAanLoket(String pad) {
+    if (_loketBezig.contains(pad) || _loketMis.containsKey(pad) || _hoesInstellingen == null) return;
+    _loket.add(pad);
+    while (_loket.length > _kLoketMax) {
+      _loket.remove(_loket.first);
+    }
+    _bedienLoket();
+  }
+
+  void _bedienLoket() {
+    while (_loket.isNotEmpty && _loketBezig.length < _kLoketTegelijk) {
+      final pad = _loket.first;
+      _loket.remove(pad);
+      _loketBezig.add(pad);
+      unawaited(_hoesVoorScherm(pad).catchError((Object e) {
+        debugPrint('hoes voor het scherm: $e');
+        return false;
+      }).then((gelukt) {
+        _loketBezig.remove(pad);
+        if (_hoezenDicht) return;
+        if (gelukt) {
+          _loketMis.remove(pad);
+        } else {
+          _loketMist(pad);
+        }
+        _bedienLoket();
+      }));
+    }
+  }
+
+  /// Eén hoes: van de schijf van dit toestel als hij daar ligt en nog de gekozen hoes is, anders van de pc.
+  Future<bool> _hoesVoorScherm(String pad) async {
+    final a = _albumByPath[pad];
+    final settings = _hoesInstellingen;
+    if (a == null || settings == null || a.cover != null) return true;
+    final enricher = CoverEnricher(settings);
+    final merk = _remoteAlbums[a]?.artTag ?? '';
+    await _hoesSchrijft[pad];
+    var bytes = merk.isEmpty || hoesMerkZonderPlafond(await enricher.bewaardMerk(a)) == merk
+        ? await enricher.cached(a)
+        : null;
+    if (bytes == null) {
+      final client = _remote;
+      final ref = _remoteAlbums[a]?.artRef;
+      if (client == null || ref == null) return false;
+      final antwoord = await _haaltHoes(() => client.artAls(ref, '', maxZijde: kHoesPlafond));
+      bytes = antwoord?.bytes;
+      if (bytes == null || bytes.isEmpty) return false;
+      await _bewaarHoes(enricher, a, pad, bytes, antwoord?.etag ?? merk);
+    }
+    // Intussen kan er een nieuwe catalogus zijn: dan is dit album een ander object, of weg.
+    final nu = _albumByPath[pad];
+    if (_hoezenDicht || nu == null || nu.plaat != a.plaat || nu.cover != null) return true;
+    nu.enriched = bytes;
+    _onthoudHoes(nu, bytes);
+    _meldHoezen();
+    return true;
+  }
+
+  /// De hoezen die nu naar schijf geschreven worden, op pad. Wie er een wil lezen of schrijven, wacht erop: het loket en
+  /// [_hoezenNaarSchijf] lopen naast elkaar, en een half geschreven jpg is een half beeld.
+  final Map<String, Future<void>> _hoesSchrijft = {};
+
+  Future<void> _bewaarHoes(CoverEnricher enricher, Album a, String pad, Uint8List bytes, String merk) async {
+    await _hoesSchrijft[pad];
+    final werk = () async {
+      await enricher.putCached(a, bytes);
+      // Pas na het beeld zelf: een afgebroken schrijfbeurt mag niet zeggen dat hij bij is.
+      if (merk.isNotEmpty) await enricher.schrijfMerk(a, merk);
+    }();
+    _hoesSchrijft[pad] = werk;
+    try {
+      await werk;
+    } finally {
+      if (identical(_hoesSchrijft[pad], werk)) _hoesSchrijft.remove(pad);
+    }
+  }
+
+  void _loketMist(String pad) {
+    final n = _loketMis[pad] = (_loketMis[pad] ?? 0) + 1;
+    if (n > hoesHerkansingen.length || (_loketHerkansing?.isActive ?? false)) return;
+    _loketHerkansing = Timer(hoesHerkansingen[n - 1], () {
+      for (final e in [..._loketMis.entries]) {
+        final a = _albumByPath[e.key];
+        if (e.value <= hoesHerkansingen.length && a != null && a.cover == null) _loket.add(e.key);
+      }
+      _bedienLoket();
+    });
+  }
+
+  /// De hoezen die net binnenkwamen op het scherm, samen: elke melding bouwt elk scherm opnieuw op dat naar de
+  /// bibliotheek kijkt. Er veranderde geen nummer, dus [standVersie] blijft staan.
+  void _meldHoezen() {
+    if (_loketMelding?.isActive ?? false) return;
+    _loketMelding = Timer(const Duration(milliseconds: 50), () {
+      if (!_hoezenDicht) traagMeten('hoezen melden', super.notifyListeners);
+    });
+  }
+
+  bool _hoezenDicht = false;
 
   /// Albums die nu op het scherm staan zonder hoes, in volgorde van vragen: de lopende hoezenronde
   /// leest die eerst. Op pad, want het album kan intussen een nieuw object zijn.
@@ -1389,6 +1594,7 @@ class LibraryStore extends ChangeNotifier {
   /// pas laat bij het album dat speelde. Nu meldt wat getekend wordt zijn album, en dat komt eerst.
   void hoesVoorrang(Album a) {
     if (!isRemote || a.cover != null || a.tracks.isEmpty) return;
+    if (hoezenBegrensd) return _vraagAanLoket(a.tracks.first.path);
     _voorrang.add(a.tracks.first.path);
   }
 
@@ -1438,11 +1644,15 @@ class LibraryStore extends ChangeNotifier {
   void stopHoesHerkansing() {
     _hoesHerkansing?.cancel();
     _hoesHerkansing = null;
+    _loketHerkansing?.cancel();
+    _loketHerkansing = null;
   }
 
   @override
   void dispose() {
     stopHoesHerkansing();
+    _hoezenDicht = true;
+    _loketMelding?.cancel();
     super.dispose();
   }
 
@@ -2736,6 +2946,7 @@ class LibraryStore extends ChangeNotifier {
         if (_zelfdeHoes(a.resolvedCover, bytes) && a.resolvedFrom == from) continue;
         a.resolvedCover = bytes;
         a.resolvedFrom = from;
+        if (hoezenBegrensd) _persingPerPad[a.tracks.first.path] = bytes;
         // Only a traced sleeve is kept: it belongs to a named pressing, so it is a fact about the
         // record. A by-name guess is not, and one saved guess would outrank the files forever.
         if (settings != null) {
@@ -2744,6 +2955,7 @@ class LibraryStore extends ChangeNotifier {
       } else {
         if (_zelfdeHoes(a.enriched, bytes)) continue;
         a.enriched = bytes;
+        if (hoezenBegrensd) _onthoudHoes(a, bytes);
       }
       changed = true;
     }
@@ -3924,7 +4136,15 @@ class LibraryStore extends ChangeNotifier {
   /// Het keuzemerk van de laatst overgenomen catalogus ([CatalogResponse.keuzeMerk]), of null.
   String? _keuzeMerk;
 
-  Future<bool> loadRemote({bool quiet = false, bool naEen304 = false, bool vers = false}) async {
+  Future<bool> loadRemote({bool quiet = false, bool naEen304 = false, bool vers = false}) =>
+      _haalCatalogus(quiet: quiet, naEen304: naEen304, vers: vers);
+
+  /// Alleen vragen of de pc er is en of de sleutel nog geldt, zonder de catalogus over te nemen. Voor een tv die als
+  /// dienst draait (`ClientSession.sluimert`).
+  Future<bool> kijkNaarPc({bool quiet = false}) => _haalCatalogus(quiet: quiet, alleenKijken: true);
+
+  Future<bool> _haalCatalogus(
+      {bool quiet = false, bool naEen304 = false, bool vers = false, bool alleenKijken = false}) async {
     final client = _remote;
     if (client == null) return false;
     if (scanning) {
@@ -3943,12 +4163,13 @@ class LibraryStore extends ChangeNotifier {
         : (onbediend?.call() ?? false)
             ? kCatalogusOnbediendElke
             : null;
-    final alleenMerk = !vers &&
-        venster != null &&
-        _catalogEtag != null &&
-        !fromCloudMirror &&
-        laatst != null &&
-        DateTime.now().difference(laatst) < venster;
+    final alleenMerk = alleenKijken ||
+        !vers &&
+            venster != null &&
+            _catalogEtag != null &&
+            !fromCloudMirror &&
+            laatst != null &&
+            DateTime.now().difference(laatst) < venster;
     try {
       res = await client.catalog(etag: _catalogEtag, alleenMerk: alleenMerk);
     } catch (e) {
@@ -3983,6 +4204,13 @@ class LibraryStore extends ChangeNotifier {
     }
     if (res.uitgesteld) {
       // Er is een nieuwe, maar die komt bij de eerste ronde na [kCatalogusOnderwegElke]: het oude merkteken blijft staan.
+      scanning = false;
+      if (!quiet) notifyListeners();
+      return false;
+    }
+    if (alleenKijken) {
+      // Een pc die "alleen het merkteken" niet kent, stuurde hem toch: niet overnemen, en ook zijn merkteken niet
+      // onthouden — dan zou de volgende vraag "niets veranderd" krijgen bij een lege bibliotheek.
       scanning = false;
       if (!quiet) notifyListeners();
       return false;
@@ -4171,6 +4399,7 @@ class LibraryStore extends ChangeNotifier {
       ]);
 
     traagMeten('catalogus: indexen', _rebuildTrackIndexes, vanafMs: 5);
+    _hoezenNaCatalogus();
     // Ook hier, en niet alleen bij een schijfscan. Deze weg bouwt de platen voor de TELEFOON, en die
     // krijgt zijn ingebakken hoezen van de pc — dus krijgt hij dezelfde verkeerde verzamelhoes te
     // zien. Gemeld op 06-09-2026: *"kan ik die nieuwe fucties ook doen op de andere platformen ?
@@ -4442,6 +4671,19 @@ class LibraryStore extends ChangeNotifier {
   /// Wat de PC als handmatige rij-toewijzing kent, op het pad zoals dit toestel het noemt.
   final Map<String, String> _rijenVanPc = {};
 
+  /// Deze nummers van de pc zoals ze in de bibliotheek zouden staan, op pad — zonder de bibliotheek zelf. Voor de
+  /// wachtrij van een tv die als dienst draait (`ClientSession.sluimert`).
+  Map<String, Track> nummersVanPc(Iterable<TrackDto> dtos) {
+    final client = _remote;
+    if (client == null) return const {};
+    final uit = <String, Track>{};
+    for (final d in dtos) {
+      final t = _trackFromDto(d, client);
+      uit[t.path] = t;
+    }
+    return uit;
+  }
+
   Track _trackFromDtoMet(TrackDto d, String pad) => Track(
         path: pad,
         title: d.title,
@@ -4529,10 +4771,87 @@ class LibraryStore extends ChangeNotifier {
   Future<void> _loadRemoteCovers(AppSettings settings) async {
     final client = _remote;
     if (client == null) return;
+    if (hoezenBegrensd) return _hoezenNaarSchijf(client, settings);
     enriching = true;
     notifyListeners();
     try {
       await _hoezenRondeOpPc(client, settings);
+    } finally {
+      enriching = false;
+      notifyListeners();
+    }
+  }
+
+  /// Wat deze zitting al bij de pc gehaald of nagevraagd is ([_hoezenNaarSchijf]): pad en gekozen merkteken.
+  final Set<(String, String)> _nagevraagd = {};
+
+  /// De hoezenronde van een tv: elke hoes op de schijf van dit toestel, en geen enkele in het geheugen.
+  ///
+  /// Zo staat een plaat er meteen als je erlangs bladert, ook als de pc slaapt, zonder dat ze alle 1448 in het geheugen
+  /// liggen ([begrensHoezen]). Alleen met een scherm: als dienst op de achtergrond heeft niemand er iets aan, en dan
+  /// begint de ronde bij terugkomen (main.dart). Elke plaat één keer per zitting, tenzij de pc een andere hoes koos; dat
+  /// deed de gewone ronde ook voor wat er al stond. Komt er een andere hoes voor een plaat in beeld, dan wisselt die
+  /// meteen.
+  Future<void> _hoezenNaarSchijf(RemoteClient client, AppSettings settings) async {
+    // Er is een nieuwe catalogus of een nieuw nummer, of de pc is terug: wat er niet was, mag opnieuw gevraagd worden.
+    _loketMis.clear();
+    final werk = [
+      for (final a in hoesVolgorde(albums))
+        if (a.tracks.isNotEmpty && !_nagevraagd.contains((a.tracks.first.path, _remoteAlbums[a]?.artTag ?? ''))) a,
+    ];
+    if (werk.isEmpty || !_hoezenScherm()) return;
+    final enricher = CoverEnricher(settings);
+    enriching = true;
+    notifyListeners();
+    var volgende = 0, gevraagd = 0, gelukt = 0;
+    // Een oudere pc kent geen merktekens: dan is navragen elke hoes opnieuw ophalen. Zie [_hoezenRondeOpPc].
+    var pcKentMerken = true;
+
+    Future<void> werker() async {
+      while (volgende < werk.length && _hoezenScherm() && !_hoezenDicht) {
+        final a = werk[volgende++];
+        final ref = _remoteAlbums[a]?.artRef;
+        // Geen ref meer: er kwam intussen een nieuwe catalogus, en daarna draait er nog een ronde.
+        if (ref == null) continue;
+        final pad = a.tracks.first.path;
+        final merk = _remoteAlbums[a]?.artTag ?? '';
+        final bewaard = await enricher.bewaardMerk(a);
+        final verouderd = merk.isNotEmpty && hoesMerkZonderPlafond(bewaard) != merk;
+        final ligt = !verouderd && await enricher.ligtOpSchijf(a);
+        if (ligt && !pcKentMerken) continue;
+        gevraagd++;
+        Future<({bool ongewijzigd, Uint8List? bytes, String? etag})?> vraag() =>
+            client.artAls(ref, ligt ? bewaard : '', maxZijde: kHoesPlafond);
+        final antwoord = ligt ? await vraag() : await _haaltHoes(vraag);
+        // Geen antwoord of geen hoes: de volgende ronde opnieuw.
+        if (antwoord == null) continue;
+        gelukt++;
+        if (antwoord.etag == null) pcKentMerken = false;
+        final bytes = antwoord.bytes;
+        if (bytes != null && bytes.isNotEmpty) {
+          await _bewaarHoes(enricher, a, pad, bytes, antwoord.etag ?? merk);
+          final nu = _albumByPath[pad];
+          if (nu != null && nu.plaat == a.plaat && nu.cover != null) {
+            // In beeld of net geweest, en het is een andere. Zie `verouderd` in [_hoezenRondeOpPc].
+            if (verouderd) {
+              nu.correctedCover = null;
+              nu.resolvedCover = null;
+            }
+            nu.embeddedCover = null;
+            nu.enriched = bytes;
+            _onthoudHoes(nu, bytes);
+            _meldHoezen();
+          }
+        } else if ((antwoord.etag ?? '').isNotEmpty && antwoord.etag != bewaard) {
+          await enricher.schrijfMerk(a, antwoord.etag!);
+        }
+        _nagevraagd.add((pad, merk));
+      }
+    }
+
+    try {
+      await Future.wait([for (var i = 0; i < _kLoketTegelijk; i++) werker()]);
+      hoezenMislukt = gevraagd > 0 && gelukt == 0;
     } finally {
       enriching = false;
       notifyListeners();

@@ -61,6 +61,6 @@ void main() {
   test('aangesloten: de tegel van een verzameling is de poster, geen hoes van één plaat', () {
     final m = _bron('lib/main.dart');
     expect(m, contains('    hoes: (maat) => VerzamelingPoster(naam: naam, albums: albums, maat: maat),'));
-    expect(m, contains('    ].take(3).toList();'));
+    expect(m, contains('widget.albums.where((a) => a.cover != null).take(3).toList()'));
   });
 }

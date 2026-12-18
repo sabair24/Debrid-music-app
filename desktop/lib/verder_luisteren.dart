@@ -371,6 +371,10 @@ class VerderLuisteren extends ChangeNotifier {
     }
   }
 
+  /// Vóór een verzoek dat hier muziek laat beginnen: op een tv die alleen als dienst draait, staat de bibliotheek dan nog
+  /// op schijf, en kent [VerderBron.nummer] geen enkel nummer (`ClientSession.bibliotheekNodig`).
+  Future<void> Function()? vooraf;
+
   /// Een nieuwe stand van de pc.
   Future<void> opStand(Map<String, dynamic>? stand, {Map<String, dynamic>? verzoek}) async {
     final nu = _nu;
@@ -391,6 +395,7 @@ class VerderLuisteren extends ChangeNotifier {
     }
     if (verzoekVoorMij(verzoek, mijnId: bron.mijnId, nuMs: nu, alGedaanOp: _verzoekOp)) {
       _verzoekOp = (verzoek!['at'] as num?)?.toInt() ?? nu;
+      if (vooraf case final f?) await f();
       final a = aanbodUit({...verzoek, 'updatedAt': _verzoekOp},
           mijnId: bron.mijnId, nuMs: nu, ikSpeel: false, nummer: bron.nummer);
       if (a != null) {

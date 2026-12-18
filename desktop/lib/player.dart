@@ -16,6 +16,7 @@ import 'models.dart';
 import 'naklok.dart';
 import 'paths.dart';
 import 'schudvolgorde.dart';
+import 'tv.dart' show isTv;
 import 'vaste_keuze.dart' show sleutelVoor;
 import 'versies.dart' show VersieInfo;
 import 'vooruithalen.dart';
@@ -1206,6 +1207,12 @@ class PlayerStore extends ChangeNotifier
       // En de leesbuffer van de stroom zelf omhoog (standaard 128 kB): op een schokkerige
       // verbinding scheelt dat het aantal keren dat er helemaal niets binnenkomt.
       await p.setProperty('stream-buffer-size', '4MiB');
+      // Een tv heeft weinig geheugen en leest van de pc in hetzelfde huis: de helft vooruit, en kort terug. De rest van
+      // de toestellen houdt de 64 MB van [_player], vooruit én terug (18-12-2026, de Shield: 40 MB na tien nummers).
+      if (isTv) {
+        await p.setProperty('demuxer-max-bytes', '${32 << 20}');
+        await p.setProperty('demuxer-max-back-bytes', '${8 << 20}');
+      }
       // De draad weer oppakken als de lijn wegvalt. Zie [kStroomHerstelOpties] voor de meting.
       // Dit gaat naar de STROOM-laag (`stream-lavf-o`); media_kit zet zelf alleen `demuxer-lavf-o`,
       // dus er wordt hier niets van hem overschreven.
@@ -4685,6 +4692,26 @@ class PlayerStore extends ChangeNotifier
     _proef?.dispose();
     super.dispose();
   }
+}
+
+/// De paden in de wachtrij die [PlayerStore.restore] zo terugzet, uit de bestanden in [map]. Leeg als er niets ligt.
+///
+/// Voor een tv die alleen als dienst draait: die laadt dan niet zijn hele bibliotheek om één wachtrij klaar te zetten
+/// (`ClientSession.sluimert`).
+Future<Set<String>> bewaardeWachtrijPaden([String? map]) async {
+  final uit = <String>{};
+  Future<Map<String, dynamic>?> lees(String naam) async {
+    final f = File('${map ?? appDir}${Platform.pathSeparator}$naam');
+    return await f.exists() ? jsonDecode(await f.readAsString()) as Map<String, dynamic> : null;
+  }
+
+  try {
+    final rij = await lees('resume_queue.json');
+    uit.addAll(((rij?['order'] as List?) ?? const []).whereType<String>());
+    final plek = await lees('resume_pos.json');
+    if (plek?['path'] case final String p when p.isNotEmpty) uit.add(p);
+  } catch (_) {/* een half geschreven bestand: dan wat er gelezen is, zoals restore zelf */}
+  return uit;
 }
 
 /// Wat de spelerbalk en Nu speelt van een speler lezen en kunnen — de speler van dit toestel
