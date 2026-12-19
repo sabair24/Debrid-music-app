@@ -779,10 +779,11 @@ void main() {
           reason: 'meteen, niet pas na de catalogus');
       await klaar;
 
-      expect(c.edits.single['op'], 'artistArt');
+      // Alles van deze artiest in één keer (artiestfoto.dart), en daarna niet de hele catalogus (19-12-2026).
+      expect(c.edits.single['op'], 'artiestVak');
       expect(c.edits.single['artist'], 'Portishead');
-      expect(c.edits.single['kind'], 'portrait');
-      expect(c.edits.single['url'], 'https://ergens/portret.jpg');
+      expect(c.edits.single['vak'], {'portrait': 'https://ergens/portret.jpg'});
+      expect(c.requests.where((r) => r.startsWith('/api/catalog')).length, 1, reason: 'alleen die van het begin');
     });
 
     test('DE KERN: een tv die niemand bedient, haalt de catalogus niet bij elke verandering (21-11-2026)', () async {
@@ -843,10 +844,9 @@ void main() {
       await klaar;
 
       final e = c.edits.single;
-      expect(e['op'], 'artistKop');
+      expect(e['op'], 'artiestVak');
       expect(e['artist'], 'Portishead');
-      expect(e['scherm'], 'tv');
-      expect(e['waarde'], '0.620,0.310,1.250,380');
+      expect(e['vak'], {'kop_tv': '0.620,0.310,1.250,380'});
       expect(e.containsKey('url'), isFalse, reason: 'een url gaat van buiten door de adrescontrole');
     });
 

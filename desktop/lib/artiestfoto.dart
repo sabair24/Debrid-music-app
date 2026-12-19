@@ -18,6 +18,10 @@ import 'lan/vaste_naam.dart' show kPcHost;
 /// Waar een foto komt te staan. Saber koos één foto die de app overal op maat snijdt, "per plek iets anders kan".
 enum Fotoplek { alle, breed, staand, rond }
 
+/// Een andere foto voor één artiest, zoals de pc haar doorgeeft: de sleutel van de artiest, zijn hele vak, en het merk van alle
+/// keuzes ervoor en erna (`LibraryStore.fotoMerk`).
+typedef ArtiestFotoWissel = ({String sleutel, Map<String, String> vak, String van, String naar});
+
 /// Hoeveel foto's er bij "Eerder gekozen" blijven staan, en hoeveel verwijderde de app onthoudt.
 const int kEerderHoogstens = 5, kNooitMeerHoogstens = 60;
 

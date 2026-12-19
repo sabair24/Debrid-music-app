@@ -90,7 +90,10 @@ Future<Uint8List?> haalFotoVanWeb(String adres,
 
 class FotoKast {
   FotoKast(this._map, {Future<Uint8List?> Function(String adres)? haalWeb})
-      : _haalWeb = haalWeb ?? ((a) => haalFotoVanWeb(a));
+      : _haalWeb = haalWeb ?? ((a) => vanWeb(a));
+
+  /// Hoe een kast een foto van het web haalt; een toets zet hier iets anders, anders vraagt ze het echte internet.
+  static Future<Uint8List?> Function(String adres) vanWeb = haalFotoVanWeb;
 
   final String Function() _map;
   final Future<Uint8List?> Function(String adres) _haalWeb;

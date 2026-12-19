@@ -3387,6 +3387,8 @@ Future<void> main([List<String> args = const []]) async {
           final t = verder.bron.nummer(id);
           if (t != null) player.schuifNaarAchteren({t.path});
         },
+        // Een andere artiestfoto, op welk toestel ook gekozen: meteen ook hier.
+        opArtiestVak: library.neemArtiestVakOver,
         log: zoneLog.line,
       );
       zoneLijst.addListener(() => verder.lijn(zoneLijst.verbonden));

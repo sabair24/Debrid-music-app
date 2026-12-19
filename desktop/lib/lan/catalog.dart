@@ -429,25 +429,19 @@ class LanCatalog {
     // Alleen de keuzes ([CatalogSnapshot.keuzeMerk]): dezelfde velden als hieronder, zonder wat vanzelf verandert.
     final keuzes = _Fnv();
     for (final a in artistList) {
-      // Alleen wie er een HEEFT: een nieuwe artiest of plaat zonder keuze laat het merk staan (anders haalde een
-      // onbediende tv bij elk geland nummer weer de hele catalogus, en dat was het haperen van 21-11-2026).
-      if (a.artChoice.isNotEmpty) keuzes.add('${a.id}:${a.artChoice.entries.map((e) => '${e.key}=${e.value}').join(',')}');
       fingerprint
         ..add(a.id)
         ..add(a.name)
         ..add('${a.albumCount}')
-        // A picked portrait is not a track change either.
-        ..add(a.artChoice.entries.map((e) => '${e.key}=${e.value}').join(','))
         // En de tags: anders krijgt een toestel een 304 en hoort het ze nooit.
         ..add(a.tags.join(','));
     }
-    // De foto van wie alleen te gast is: ook een eigen keuze, en geen enkel nummer verandert erdoor.
-    for (final g in gastKunst.entries) {
-      final merk = 'G${g.key}:${g.value.entries.map((e) => '${e.key}=${e.value}').join(',')}';
-      keuzes.add(merk);
-      fingerprint.add(merk);
-    }
+    // De gekozen artiestfoto's tellen NIET mee in deze twee: die hebben hun eigen deel achteraan ([LibraryStore.fotoMerk]), dat
+    // een toestel na een melding over de lijn zelf bijwerkt. Anders haalde elk toestel na elke foto 3,6 MB op.
+    final foto = library.fotoMerk;
     for (final a in albums) {
+      // Alleen wie er een HEEFT: een nieuwe plaat zonder keuze laat het merk staan (anders haalde een onbediende tv bij elk
+      // geland nummer weer de hele catalogus, en dat was het haperen van 21-11-2026).
       if ((a.artTag ?? '').isNotEmpty || a.artRoles.isNotEmpty) {
         keuzes.add('${a.id}:${a.artTag ?? ''}:${a.artRoles.entries.map((e) => '${e.key}=${e.value}').join(',')}');
       }
@@ -506,8 +500,8 @@ class LanCatalog {
       trackById: trackById,
       albumById: albumById,
       artistNameById: artistNameById,
-      etag: '"${tracks.length}-${fingerprint.value}"',
-      keuzeMerk: keuzes.value,
+      etag: '"${tracks.length}-${fingerprint.value}-$foto"',
+      keuzeMerk: '${keuzes.value}-$foto',
     );
   }
 }
