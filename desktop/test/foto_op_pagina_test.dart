@@ -73,7 +73,47 @@ void main() {
   test('Google begint bij grote afbeeldingen, met de woorden erin', () {
     final u = googleAfbeeldingen('Beyoncé & Jay-Z');
     expect(u.host, 'www.google.com');
-    expect(u.queryParameters, {'udm': '2', 'tbs': 'isz:l', 'q': 'Beyoncé & Jay-Z'});
+    expect(u.queryParameters, {'udm': '2', 'imgsz': 'l', 'q': 'Beyoncé & Jay-Z'});
+    expect(googleAfbeeldingen('Aqua', staand: true).queryParameters, {'udm': '2', 'imgsz': 'l', 'imgar': 't', 'q': 'Aqua'});
+  });
+
+  test('een andere vorm houdt de woorden die je op de pagina zelf intikte', () {
+    String q(String? nu, {bool staand = true}) =>
+        googleAndereVorm(nu == null ? null : Uri.parse(nu), '3 Doors Down', staand: staand).queryParameters['q']!;
+    expect(q('https://www.google.be/search?q=3+doors+down+band&udm=2'), '3 doors down band');
+    expect(q(null), '3 Doors Down');
+    expect(q('https://www.google.com/search?q=+'), '3 Doors Down');
+    expect(q('https://www.site.be/zoek?q=schoenen'), '3 Doors Down', reason: 'je was op een andere site');
+    expect(q('https://nepgoogle.com/search?q=x'), '3 Doors Down');
+    expect(googleAndereVorm(null, 'Aqua', staand: false).queryParameters.containsKey('imgar'), isFalse);
+  });
+
+  testWidgets('de knop "Staand" past naast de titel op een smalle gsm, en wisselt', (t) async {
+    t.view.physicalSize = const Size(360, 780);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final gekozen = <bool>[];
+    for (final staand in [true, false]) {
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () {}),
+            title: const Text('Zoek een foto', style: TextStyle(fontSize: 16)),
+            actions: [
+              StaandKnop(staand: staand, wissel: gekozen.add),
+              IconButton(icon: const Icon(Icons.close_rounded), onPressed: () {}),
+            ],
+          ),
+        ),
+      ));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(t.getRect(find.byKey(const ValueKey('zoek-staand'))).left,
+          greaterThan(t.getRect(find.text('Zoek een foto')).right));
+      await t.tap(find.byKey(const ValueKey('zoek-staand')));
+      await t.pumpAndSettle();
+    }
+    expect(gekozen, [false, true]);
   });
 
   group('de volle foto', () {
