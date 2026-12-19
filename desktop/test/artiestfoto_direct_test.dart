@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:debridmusic/artiestfoto.dart';
+import 'package:debridmusic/artiestfoto_haler.dart';
 import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/beeldvorm.dart';
 import 'package:debridmusic/lan/client.dart';
@@ -12,6 +14,7 @@ import 'package:debridmusic/models.dart';
 import 'package:debridmusic/settings.dart';
 import 'package:debridmusic/zone_lijst.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 /// Saber, 19-12-2026: "als ik een foto kies of bewerk op gelijk welke platform dat het overal aanpast en vlot het moet
 /// direct overal goed staan". Een echte server, twee toestellen met een open lijn, en geteld hoe vaak ze de hele catalogus
@@ -157,6 +160,25 @@ void main() {
     await server.stop();
     await expectLater(mac.zetArtiestVak('Portishead', metFoto(const {}, b)), throwsA(isA<RemoteException>()));
     expect(mac.chosenArtistArt('Portishead', kSoortLiggend), a, reason: 'een foto die nergens bewaard is, mag er niet staan');
+  });
+
+  test('Bewaar: hij staat er meteen, zonder hem terug te halen', () async {
+    artiestFotoHaler = ArtiestFotoHaler(pc: () => mac.remote);
+    addTearDown(() => artiestFotoHaler = ArtiestFotoHaler());
+    final foto = Uint8List.fromList(img.encodeJpg(img.Image(width: 600, height: 700)));
+    await bewaarArtiestFoto(mac, 'Portishead', a, foto, kop: kopFotoLang(tv: false));
+    expect(artiestFotoHaler.inGeheugen(a, lang: kopFotoLang(tv: false)), same(foto), reason: 'de grote kop');
+    expect(artiestFotoHaler.inGeheugen(a, lang: kPortretLang), isNotNull, reason: 'de rondjes');
+    expect(await pc.fotoKast().lees(fotoHash(a)), foto, reason: 'het origineel op de pc');
+  });
+
+  test('een eigen foto die de pc niet aanneemt, wordt geen keuze; van een site haalt de pc hem zelf', () async {
+    final geenFoto = Uint8List(200);
+    await expectLater(
+        bewaarArtiestFoto(mac, 'Portishead', eigenFotoAdres('c' * 40), geenFoto, kop: 3840), throwsA(isA<RemoteException>()));
+    expect(pc.artiestVak('Portishead'), isEmpty, reason: 'anders overal een foto die nergens ligt');
+    await bewaarArtiestFoto(mac, 'Portishead', a, geenFoto, kop: 3840);
+    expect(pc.chosenArtistArt('Portishead', kSoortLiggend), a);
   });
 
   test('het bestand op de pc', () async {
