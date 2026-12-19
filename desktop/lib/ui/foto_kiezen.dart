@@ -16,7 +16,6 @@ import 'package:provider/provider.dart';
 import '../artiestfoto.dart';
 import '../artiestfoto_bronnen.dart';
 import '../artiestfoto_haler.dart';
-import '../artiestfoto_kast.dart';
 import '../artwork.dart' show decodeWidth;
 import '../beeldvorm.dart';
 import '../booklet.dart' show imageSize;
@@ -27,6 +26,7 @@ import '../library.dart';
 import '../rutracker_login.dart' show rutrackerVensterKan;
 import '../settings.dart';
 import '../tv.dart';
+import '../voorbeeldfoto.dart';
 import 'foto_zoeken.dart';
 import 'kleuren.dart';
 import 'kopbewerker.dart';
@@ -96,6 +96,21 @@ class _FotoKiezenState extends State<FotoKiezen> {
   String? _fout;
   final _link = TextEditingController();
 
+  final _rij = VoorbeeldRij();
+
+  /// De echte maat van een foto die al in een tegel staat. Alleen voor het cijfer eronder: de volgorde blijft die van daarvoor,
+  /// anders verspringen de tegels onder je hand.
+  final _echt = <String, (int, int)>{};
+
+  /// De foto voor een tegel. Is dat meteen de foto zelf, dan meten we hem ook: TheAudioDB, Deezer en Discogs noemen geen maat,
+  /// of een ronde.
+  Future<Uint8List?> _tegelfoto(String adres) async {
+    final b = await _rij.haal(adres);
+    final m = b == null ? null : imageSize(b);
+    if (m != null && mounted && _echt[adres] != (m.w, m.h)) setState(() => _echt[adres] = (m.w, m.h));
+    return b;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -115,6 +130,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
   @override
   void dispose() {
     unawaited(_bron?.cancel());
+    _rij.sluit();
     _link.dispose();
     super.dispose();
   }
@@ -122,7 +138,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
   /// Een bron die geen maat geeft: zelf meten in plaats van "maat onbekend". Hoogstens zes, want dat is telkens een foto halen.
   Future<void> _meetOnbekende() async {
     for (final f in _fotos.where((f) => !f.maatBekend).take(6).toList()) {
-      final b = await FotoKast.vanWeb(f.adres);
+      final b = await _rij.haal(f.adres);
       final m = b == null ? null : imageSize(b);
       if (!mounted) return;
       if (m == null) continue;
@@ -131,7 +147,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
   }
 
   (int, int)? _maatVan(String adres) {
-    if (_maten[fotoHash(adres)] case final m?) return m;
+    if (_maten[fotoHash(adres)] ?? _echt[adres] case final m?) return m;
     for (final f in _fotos) {
       if (f.adres == adres && f.maatBekend) return (f.breedte, f.hoogte);
     }
@@ -337,7 +353,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
               borderRadius: BorderRadius.circular(8),
               child: Stack(fit: StackFit.expand, children: [
                 ColoredBox(color: kPaneelHoog),
-                vanPc ? _VanPc(key: ValueKey(f.adres), adres: f.adres, fit: BoxFit.contain) : _VanWeb(adres: f.voorbeeld),
+                _Beeld(key: ValueKey(f.adres), adres: vanPc ? f.adres : f.voorbeeld, haal: vanPc ? _vanPc : _tegelfoto),
                 if (_haalt == f.adres)
                   const ColoredBox(
                       color: Colors.black54,
@@ -348,7 +364,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
             ),
           ),
           const SizedBox(height: 5),
-          _maat(f.maatBekend ? (f.breedte, f.hoogte) : _maatVan(f.adres)),
+          _maat(_echt[f.adres] ?? (f.maatBekend ? (f.breedte, f.hoogte) : _maatVan(f.adres))),
           Text(fotoBron(f.adres),
               maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, height: 1.25, color: kGedempt)),
         ]),
@@ -405,9 +421,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
             color: kPaneelHoog,
             child: adres == null
                 ? Icon(Icons.person_off_outlined, color: kGedempt, size: 34)
-                : vanPc
-                    ? _VanPc(key: ValueKey(adres), adres: adres, fit: BoxFit.cover)
-                    : _VanWeb(adres: adres, fit: BoxFit.cover),
+                : _Beeld(key: ValueKey(adres), adres: adres, haal: vanPc ? _vanPc : _tegelfoto, fit: BoxFit.cover),
           ),
         ),
         const SizedBox(width: 14),
@@ -622,56 +636,59 @@ class _FotoKiezenState extends State<FotoKiezen> {
         );
 }
 
-/// Een foto rechtstreeks van de site: een kandidaat staat nog niet op de pc.
-class _VanWeb extends StatelessWidget {
-  const _VanWeb({required this.adres, this.fit = BoxFit.contain});
-
-  final String adres;
-  final BoxFit fit;
-
-  @override
-  Widget build(BuildContext context) => Image.network(
-        adres,
-        fit: fit,
-        alignment: const Alignment(0, -.4),
-        cacheWidth: decodeWidth(190),
-        errorBuilder: (_, __, ___) => Icon(Icons.broken_image_outlined, color: kGedempt, size: 24),
-        frameBuilder: (_, kind, frame, meteen) => meteen
-            ? kind
-            : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 220), child: kind),
-      );
-}
-
 /// Een gekozen foto, zoals elk scherm hem krijgt: van de pc. Zo zie je hem ook als de site weg is.
-class _VanPc extends StatefulWidget {
-  const _VanPc({super.key, required this.adres, required this.fit});
+Future<Uint8List?> _vanPc(String adres) => artiestFotoHaler.haal(adres, lang: kPortretLang);
+
+/// Een foto in het venster: [haal] geeft hem, van de pc of van de site (een kandidaat staat nog niet op de pc). Lukt het niet,
+/// dan staat er een knop om het nog eens te vragen in plaats van een leeg vak.
+class _Beeld extends StatefulWidget {
+  const _Beeld({super.key, required this.adres, required this.haal, this.fit = BoxFit.contain});
 
   final String adres;
+  final Future<Uint8List?> Function(String adres) haal;
   final BoxFit fit;
 
   @override
-  State<_VanPc> createState() => _VanPcState();
+  State<_Beeld> createState() => _BeeldState();
 }
 
-class _VanPcState extends State<_VanPc> {
-  late Future<Uint8List?> _beeld = artiestFotoHaler.haal(widget.adres, lang: kPortretLang);
+class _BeeldState extends State<_Beeld> {
+  late Future<Uint8List?> _beeld = widget.haal(widget.adres);
 
   @override
-  void didUpdateWidget(_VanPc oud) {
+  void didUpdateWidget(_Beeld oud) {
     super.didUpdateWidget(oud);
-    if (oud.adres != widget.adres) _beeld = artiestFotoHaler.haal(widget.adres, lang: kPortretLang);
+    if (oud.adres != widget.adres) _beeld = widget.haal(widget.adres);
   }
+
+  Widget _nietGelukt() => Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey('opnieuw-${widget.adres}'),
+          onTap: () => setState(() {
+            _beeld = widget.haal(widget.adres);
+          }),
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.refresh_rounded, color: kGedempt, size: 24),
+              const SizedBox(height: 4),
+              Text('Opnieuw', style: TextStyle(color: kGedempt, fontSize: 12)),
+            ]),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
         future: _beeld,
         builder: (_, s) {
-          final b = s.data;
-          if (b == null) {
-            return s.connectionState == ConnectionState.done
-                ? Icon(Icons.broken_image_outlined, color: kGedempt, size: 24)
-                : const SizedBox.shrink();
+          // Eerst kijken of het klaar is: na "Opnieuw" houdt een FutureBuilder het oude antwoord nog vast.
+          if (s.connectionState != ConnectionState.done) {
+            // Stil en geen wieltje: dat tekent zestig keer per seconde, en dan komt de foto zelf trager binnen.
+            return Icon(Icons.image_outlined, color: kGedempt.withValues(alpha: .35), size: 24);
           }
+          final b = s.data;
+          if (b == null) return _nietGelukt();
           return Image.memory(b,
               fit: widget.fit,
               alignment: const Alignment(0, -.4),

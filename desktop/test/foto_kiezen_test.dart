@@ -167,6 +167,26 @@ void main() {
     expect(op('kop-opslaan'), findsOneWidget, reason: 'toch kiezen mag');
   });
 
+  testWidgets('een foto die eerst niet komt, heeft een knop om het opnieuw te vragen', (t) async {
+    final later = web.remove(groot)!;
+    await open(t);
+    final knop = find.descendant(of: tegel(groot), matching: find.byKey(const ValueKey('opnieuw-$groot')));
+    expect(knop, findsOneWidget, reason: 'geen leeg vak');
+    expect(find.descendant(of: tegel(groot), matching: find.byType(Image)), findsNothing);
+    web[groot] = later;
+    await tik(t, knop);
+    expect(knop, findsNothing);
+    expect(find.descendant(of: tegel(groot), matching: find.byType(Image)), findsOneWidget);
+    expect(op('kop-opslaan'), findsNothing, reason: 'de voorvertoning ging niet open');
+  });
+
+  testWidgets('onder een foto staat zijn echte maat, niet wat de bron erover zegt', (t) async {
+    web[groot] = foto(1400, 1500);
+    await open(t);
+    expect(find.descendant(of: tegel(groot), matching: find.textContaining('1400 × 1500')), findsOneWidget);
+    expect(find.descendant(of: tegel(groot), matching: find.textContaining('2000')), findsNothing);
+  });
+
   testWidgets('verwijderen vraagt het elke keer: een andere foto', (t) async {
     await t.runAsync(() => lib.zetArtiestVak(wie, metFoto(const {}, nieuw)));
     await open(t);

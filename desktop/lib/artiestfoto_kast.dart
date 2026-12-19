@@ -70,19 +70,33 @@ Future<bool> _wijstNaarInternet(Uri u, ZoekOp zoekOp) async {
   return waar.isNotEmpty && waar.every(_opHetInternet);
 }
 
+/// Hoe lang we wachten als een site zegt dat het te druk is, voor we het opnieuw vragen.
+const kWeigerWacht = [Duration(milliseconds: 1500), Duration(seconds: 4), Duration(seconds: 8)];
+
+/// Wie er vraagt. Wikimedia weigert een naamloze vrager eerder: gemeten op 19-12-2026, dezelfde reeks foto's om en om gevraagd,
+/// kreeg een gewone Dart-app na 13 foto's "429 Too Many Requests" en deze naam pas na 20.
+const kFotoKenmerk = 'DebridMusic/1.0 ( https://github.com/sabair24/Debrid-music-app )';
+
 /// Een foto van het web, met hoogstens [kFotoHoogstensBytes] en [stappen] doorverwijzingen. Null als het niet lukt.
 /// [van] is de pagina waar hij op stond: veel sites geven een foto alleen aan wie van hun eigen pagina komt.
+/// Is het daar te druk (429 of 503), dan wachten we zoals in [opnieuw] en vragen we het nog eens.
 Future<Uint8List?> haalFotoVanWeb(String adres,
-    {http.Client? client, ZoekOp? zoekOp, String? van, String? kenmerk, int stappen = 5}) async {
+    {http.Client? client,
+    ZoekOp? zoekOp,
+    String? van,
+    String? kenmerk,
+    int stappen = 5,
+    List<Duration> opnieuw = kWeigerWacht}) async {
   final c = client ?? http.Client();
   final wijs = zoekOp ?? (client == null ? InternetAddress.lookup : null);
   try {
     var u = Uri.tryParse(adres);
+    var poging = 0;
     for (var i = 0; i <= stappen && u != null; i++) {
       if (!fotoAdresMag(u) || (wijs != null && !await _wijstNaarInternet(u, wijs))) return null;
       final req = http.Request('GET', u)
         ..followRedirects = false
-        ..headers['User-Agent'] = kenmerk ?? 'DebridMusic/0.1'
+        ..headers['User-Agent'] = kenmerk ?? kFotoKenmerk
         ..headers['Accept'] = 'image/jpeg,image/png,image/webp,image/*;q=0.8';
       if (van != null) req.headers['Referer'] = van;
       final res = await c.send(req).timeout(const Duration(seconds: 12));
@@ -90,6 +104,16 @@ Future<Uint8List?> haalFotoVanWeb(String adres,
         final naar = res.headers['location'];
         unawaited(res.stream.drain<void>().catchError((Object _) {}));
         u = naar == null ? null : u.resolve(naar);
+        continue;
+      }
+      if ((res.statusCode == 429 || res.statusCode == 503) && poging < opnieuw.length) {
+        unawaited(res.stream.drain<void>().catchError((Object _) {}));
+        final gevraagd = int.tryParse(res.headers['retry-after'] ?? '') ?? 0;
+        // Langer dan tien seconden wacht niemand op een foto; dan liever nog een keer voor niets gevraagd.
+        final eigen = opnieuw[poging++];
+        final wacht = Duration(seconds: gevraagd.clamp(0, 10));
+        await Future<void>.delayed(wacht > eigen ? wacht : eigen);
+        i--; // dit was geen doorverwijzing
         continue;
       }
       if (res.statusCode != 200) return null;

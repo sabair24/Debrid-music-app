@@ -34,6 +34,22 @@ void main() {
       expect(uit.map((i) => i.adres), ['wiki', 'deezer', 'discogs', 'discogs2', 'onbekend']);
     });
 
+    test('haarscherp is haarscherp: een groter stadion gaat niet voor de groep zelf', () {
+      WikiPortret foto(String bestand, int b, int h) =>
+          WikiPortret(bestand: bestand, url: bestand, voorbeeld: bestand, breedte: b, hoogte: h, maker: '', licentie: '');
+      final wiki = naamEerst([
+        foto('File:Little Caesars Arena 2018.jpg', 3840, 2880),
+        foto('File:3 Doors Down at 29 Palms.jpg', 3840, 2560),
+        foto('File:3_Doors_Down_live.jpg', 1600, 1200),
+      ], '3 Doors Down');
+      final uit = scherpsteEerst([for (final p in wiki) FotoKandidaat(p.bestand, p.breedte, p.hoogte)]);
+      expect(uit.map((f) => f.adres), [
+        'File:3 Doors Down at 29 Palms.jpg',
+        'File:Little Caesars Arena 2018.jpg',
+        'File:3_Doors_Down_live.jpg',
+      ]);
+    });
+
     test('de bron onder de tegel', () {
       expect(fotoBron('https://i.discogs.com/x.jpeg'), 'Discogs');
       expect(fotoBron('https://r2.theaudiodb.com/images/media/artist/fanart/x.jpg'), 'TheAudioDB');
@@ -45,13 +61,14 @@ void main() {
   });
 
   group('Wikipedia: wat Commons teruggeeft', () {
-    Map<String, dynamic> pagina(String titel, String mime, int b, int h, {int? tb, int? th}) => {
+    Map<String, dynamic> pagina(String titel, String mime, int b, int h, {int? tb, int? th, int bytes = 400000}) => {
           'title': titel,
           'imageinfo': [
             {
               'mime': mime,
               'width': b,
               'height': h,
+              'size': bytes,
               'url': 'https://upload.wikimedia.org/wikipedia/commons/a/ab/${titel.substring(5)}',
               if (tb != null) 'thumburl': 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/x/1920px-x.jpg',
               if (tb != null) 'thumbwidth': tb,
@@ -64,7 +81,7 @@ void main() {
           ],
         };
 
-    test('DE KERN: de maat van wat de kop krijgt, een voorbeeld van 400, in de gevraagde volgorde', () {
+    test('DE KERN: de maat van wat de kop krijgt, een voorbeeld van 500, in de gevraagde volgorde', () {
       final info = {
         'query': {
           'pages': [
@@ -75,9 +92,59 @@ void main() {
       };
       final uit = portrettenUitInfo(info, ['File:A.jpg', 'File:B.jpg']);
       expect(uit.map((p) => p.bestand), ['File:A.jpg', 'File:B.jpg']);
-      expect((uit.first.breedte, uit.first.hoogte), (1920, 1280), reason: 'de miniatuur, niet het origineel');
-      expect(uit.first.voorbeeld, contains('/500px-'), reason: 'Wikimedia weigert 400 (gemeten 19-10-2026)');
+      expect((uit.first.breedte, uit.first.hoogte), (3000, 2000), reason: 'het origineel: de kop leest tot 3840 breed');
+      expect(uit.first.url, 'https://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg');
+      expect((uit.last.breedte, uit.last.hoogte), (3840, 4800), reason: 'breder dan de kop leest: de miniatuur van 3840');
+      expect(uit.last.url, 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/B.jpg/3840px-B.jpg');
+      for (final p in uit) {
+        expect(p.voorbeeld, contains('/500px-'), reason: 'Wikimedia weigert 400 (gemeten 19-10-2026)');
+      }
       expect(uit.first.vermelding, 'Foto: Arun · CC BY-SA 4.0 · Wikimedia Commons');
+    });
+
+    // 3 Doors Down, 19-12-2026: onder een hoes van 640 bij 640 stond "1920 × 1920 Haarscherp", want Wikimedia noemt sinds kort
+    // bij elke foto de breedte die je vroeg, en geeft dan gewoon het kleine origineel.
+    Map<String, dynamic> opgeblazen(String naam, int b, int h) {
+      final p = pagina('File:$naam', 'image/jpeg', b, h, tb: 1920, th: (h * 1920 / b).round());
+      final ii = (p['imageinfo'] as List).single as Map;
+      ii['url'] = '${ii['url']}?utm_source=commons.wikimedia.org&utm_content=original';
+      ii['thumburl'] = '${ii['url']}&utm_content=thumbnail_unscaled';
+      return p;
+    }
+
+    test('een kleine foto houdt zijn echte maat, ook als Wikimedia er 1920 bij zet', () {
+      final uit = portrettenUitInfo({
+        'query': {
+          'pages': [opgeblazen('Hoes.jpg', 640, 640), opgeblazen('Snipper.jpg', 219, 293)]
+        }
+      }, ['File:Hoes.jpg', 'File:Snipper.jpg']);
+      expect(uit.map((p) => p.bestand), ['File:Hoes.jpg'], reason: '219 × 293 is geen foto voor een kop');
+      expect((uit.single.breedte, uit.single.hoogte), (640, 640));
+      expect(fotoOordeel(uit.single.breedte, uit.single.hoogte), FotoOordeel.teKlein);
+      expect(uit.single.url, 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Hoes.jpg', reason: 'de staart verandert telkens');
+      expect(uit.single.voorbeeld, 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Hoes.jpg/500px-Hoes.jpg');
+    });
+
+    test('een loodzwaar origineel gaat als miniatuur van 1920', () {
+      final uit = portrettenUitInfo({
+        'query': {
+          'pages': [pagina('File:Zwaar.JPG', 'image/jpeg', 3125, 4688, tb: 1920, th: 2880, bytes: 19 * 1024 * 1024)]
+        }
+      }, ['File:Zwaar.JPG']);
+      expect((uit.single.breedte, uit.single.hoogte), (1920, 2880));
+      expect(uit.single.url, 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Zwaar.JPG/1920px-Zwaar.JPG');
+    });
+
+    test('een naam die Commons zelf inkort: de miniatuur die hij noemt, met haar eigen maat', () {
+      final lang = '${'a' * 170}.jpg';
+      final uit = portrettenUitInfo({
+        'query': {
+          'pages': [pagina('File:$lang', 'image/jpeg', 6000, 4000, tb: 1920, th: 1280)]
+        }
+      }, ['File:$lang']);
+      expect(uit.single.url, 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/x/1920px-x.jpg');
+      expect((uit.single.breedte, uit.single.hoogte), (1920, 1280));
+      expect(uit.single.voorbeeld, 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/x/500px-x.jpg');
     });
 
     test('een origineel smaller dan 1920 heeft geen miniatuur: dan het origineel', () {
@@ -123,7 +190,7 @@ void main() {
     final main = File('lib/main.dart').readAsStringSync();
     expect(main, contains('kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes)'));
     final bronnen = File('lib/artiestfoto_bronnen.dart').readAsStringSync();
-    expect(bronnen, contains('WikiFotoService().portretten(artiest)'));
+    expect(bronnen, contains('WikiFotoService(tussenpoos: kWikiVlot).portretten(artiest)'));
     expect(bronnen, contains('enr.deezerFotoAdres(artiest)'));
     expect(bronnen, contains('enr.artistArt(artiest)'));
     expect(bronnen, contains('DiscogsService(settings).artist(artiest)'));
