@@ -140,6 +140,8 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/aanbevolen',
     // "Genoeg" voor een plaat of artiest (twijfel.dart; Saber, 28-11-2026), ook onderweg.
     '/api/genoeg',
+    // Hoe groot je gekozen artiestfoto's echt zijn (artiestfoto_kast.dart): alleen getallen.
+    '/api/artiestfotomaten',
   };
   // TIDAL ook (Saber, 23-10-2026: "ik moet ook buitenshuis kunnen zoeken en downloaden"); ophalen telt mee in het
   // quotum voor downloads, zoals Soulseek.
@@ -1626,6 +1628,11 @@ class LanServer {
     if (path.startsWith('/kandidaat/')) return _kandidaat(req);
     if (path.startsWith('/art/')) return _art(req);
     if (path.startsWith('/api/artiestfoto/')) return _artiestFoto(req);
+    if (path == '/api/artiestfotomaten') {
+      return _json(res, {
+        for (final MapEntry(key: hash, value: (w, h)) in (await library.fotoMaten()).entries) hash: [w, h],
+      });
+    }
     if (path.startsWith('/waarom/')) return _waarom(req);
 
     res.statusCode = HttpStatus.notFound;

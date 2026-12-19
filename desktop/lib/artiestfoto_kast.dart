@@ -117,6 +117,25 @@ class FotoKast {
   Future<Uint8List?> lees(String hash) async => geldigeHash(hash) ? _leesBestand(_bestand(hash)) : null;
   Future<bool> heeft(String hash) async => geldigeHash(hash) && await _bestand(hash).exists();
 
+  /// Hoe groot het origineel is, of null als het hier niet ligt. Alleen het begin van het bestand: daar staat de maat.
+  Future<({int w, int h})?> maat(String hash) async {
+    if (!geldigeHash(hash)) return null;
+    if (_maten[hash] case final m?) return m;
+    RandomAccessFile? f;
+    try {
+      f = await _bestand(hash).open();
+      final m = imageSize(await f.read(512 * 1024));
+      if (m != null) _maten[hash] = m;
+      return m;
+    } catch (_) {
+      return null;
+    } finally {
+      await f?.close();
+    }
+  }
+
+  final _maten = <String, ({int w, int h})>{};
+
   /// Bewaar [b] onder [hash]. Wat er al ligt, blijft liggen: dezelfde sleutel is dezelfde foto. Null als het goed is, en
   /// anders waarom niet.
   Future<String?> bewaar(String hash, Uint8List b) async {

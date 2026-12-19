@@ -2627,6 +2627,18 @@ class LibraryStore extends ChangeNotifier {
         for (final vak in _artistArtChoice.values) ...{...gekozenFotos(vak), ...eerdereFotos(vak)},
       };
 
+  /// Hoe groot elke gekozen foto echt is, per hash van het adres: gemeten op de pc, want alleen die heeft het origineel.
+  Future<Map<String, (int, int)>> fotoMaten() async {
+    final client = _remote;
+    if (isRemote) return client == null ? const {} : await client.artiestFotoMaten();
+    final uit = <String, (int, int)>{};
+    for (final u in alleFotoAdressen()) {
+      final h = fotoHash(u);
+      if (await _fotoKast.maat(h) case final m?) uit[h] = (m.w, m.h);
+    }
+    return uit;
+  }
+
   /// Het adres van de gekozen (of eerder gekozen) foto met deze [hash], of null: de pc haalt alleen op wat hier gekozen is.
   String? gekozenFotoAdres(String hash) {
     for (final vak in _artistArtChoice.values) {

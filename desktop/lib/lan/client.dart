@@ -618,6 +618,21 @@ class RemoteClient {
     }
   }
 
+  /// De echte maat van elke gekozen artiestfoto, per hash. Leeg bij een pc die dat nog niet kent.
+  Future<Map<String, (int, int)>> artiestFotoMaten() async {
+    try {
+      final res = await _http.get(_api('/api/artiestfotomaten'), headers: _headers).timeout(const Duration(seconds: 20));
+      if (res.statusCode != 200) return const {};
+      final j = jsonDecode(utf8.decode(res.bodyBytes));
+      return {
+        for (final MapEntry(:key, :value) in (j as Map<String, dynamic>).entries)
+          if (value case [final int w, final int h]) key: (w, h),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// Een foto naar de pc sturen, zodat elk toestel hem daar vandaan krijgt.
   Future<void> stuurArtiestFoto(String hash, Uint8List bytes) async {
     final http.Response res;

@@ -10,7 +10,8 @@ import 'dart:typed_data';
 
 import 'artiestfoto.dart';
 import 'artiestfoto_kast.dart';
-import 'lan/client.dart' show RemoteClient;
+import 'lan/client.dart' show RemoteClient, RemoteException;
+import 'library.dart';
 
 /// Hoe groot een foto voor een rondje of een kaart is, en voor een kop: [pc] tekent van de schijf, een tv is 1920 breed, en
 /// een gsm of iPad heeft aan 2560 genoeg (de kop decodeert tot die breedte).
@@ -71,6 +72,21 @@ class ArtiestFotoHaler {
     });
   }
 
+  /// Het origineel van een foto die je bekijkt maar nog niet koos. Op de pc blijft er dan niets van liggen.
+  Future<Uint8List?> origineel(String adres) async {
+    final hash = fotoHash(adres);
+    final kast = _kast();
+    final al = kast != null ? await kast.lees(hash) : await _pc()?.artiestFoto(hash, lang: kFotoTrap.last);
+    if (al != null && waaromGeenFoto(al) == null) return al;
+    return isEigenFoto(adres) ? null : FotoKast.vanWeb(adres);
+  }
+
+  /// Een foto die hier al in het geheugen zit, klaarleggen voor de kop en de rondjes: dan staat hij er meteen na Bewaar.
+  void leg(String adres, Uint8List bytes, {required int kop}) {
+    _onthoud(_sleutel(adres, kop), bytes);
+    _onthoud(_sleutel(adres, kPortretLang), bytes);
+  }
+
   Future<Uint8List?> _haal(String adres, String s, int lang) async {
     final kast = _kast();
     if (kast != null) {
@@ -113,4 +129,25 @@ Future<({int nieuw, int weg})> vulFotoKast(FotoKast kast, Iterable<String> adres
     await Future<void>.delayed(pauze);
   }
   return (nieuw: nieuw, weg: weg);
+}
+
+/// Bewaar [bytes] als de foto van [artiest]: eerst het origineel naar de pc, dan pas de keuze. Elk toestel dat de keuze hoort,
+/// kan de foto dan meteen bij de pc halen. Gooit een leesbare fout als het niet lukt.
+Future<void> bewaarArtiestFoto(LibraryStore lib, String artiest, String adres, Uint8List bytes,
+    {Fotoplek plek = Fotoplek.alle, Map<String, String> koppen = const {}, required int kop}) async {
+  final hash = fotoHash(adres);
+  try {
+    final client = lib.remote;
+    if (lib.isRemote) {
+      if (client == null) throw const RemoteException('De pc is niet bereikbaar.');
+      await client.stuurArtiestFoto(hash, bytes);
+    } else if (await lib.fotoKast().bewaar(hash, bytes) case final nee?) {
+      throw RemoteException(nee);
+    }
+  } on RemoteException {
+    // Van een site kan de pc hem ook zelf halen. Een eigen foto staat alleen hier: zonder pc is er niets bewaard.
+    if (isEigenFoto(adres)) rethrow;
+  }
+  artiestFotoHaler.leg(adres, bytes, kop: kop);
+  await lib.zetArtiestVak(artiest, metFoto(lib.artiestVak(artiest), adres, plek: plek, koppen: koppen));
 }
