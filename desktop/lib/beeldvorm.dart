@@ -138,6 +138,9 @@ enum KopScherm { pc, tv, gsm, staand }
 /// `artist_art_choice.json`, en zo met de catalogus mee naar elk toestel (zie [kArtSoorten]).
 String kopSoort(KopScherm s) => 'kop_${s.name}';
 
+/// Hetzelfde, met null voor het rondje.
+String kopVakSoort(KopScherm? s) => s == null ? kSoortKopRond : kopSoort(s);
+
 /// Hoe jij de kop voor één soort scherm hebt ingesteld.
 ///
 /// [fx] en [fy] zijn het punt in de foto (0..1) dat op de vaste plek in de kop komt — rechts van de

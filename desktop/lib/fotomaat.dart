@@ -33,6 +33,36 @@ double? oprekOpGsm(int b, int h) => oprek(b, h, vakB: kGsmKopBreedte, vakH: kGsm
 /// Wordt deze foto op een gsm onscherp? Onbekende maat: geen merk (dat zou gokken zijn).
 bool onscherpOpGsm(int b, int h) => (oprekOpGsm(b, h) ?? 0) > kOnscherpVanaf;
 
+/// Hoe een foto van deze maat er op je schermen uitziet, in vier woorden (Saber, 19-12-2026: "met altijd de hoge resolutie
+/// indicatie eronder").
+enum FotoOordeel {
+  haarscherp('Haarscherp'),
+  scherp('Scherp genoeg'),
+  zacht('Wordt wat zacht'),
+  teKlein('Te klein');
+
+  const FotoOordeel(this.woord);
+  final String woord;
+}
+
+/// Het scherm waar hij het slechtst uitkomt, telt: het is één foto voor al je schermen. De pc rekt hoogstens
+/// [_pcRektTot] keer op (`kScherpTot`) en maakt hem daarna liever kleiner, dus daar telt het minder zwaar.
+double? slechtsteOprek(int b, int h) {
+  final gsm = oprekOpGsm(b, h), pc = oprek(b, h, vakB: kPcKopBreedte, vakH: kPcKopHoogte);
+  return gsm == null || pc == null ? null : math.max(gsm, pc / _pcRektTot);
+}
+
+const _pcRektTot = 1.25;
+
+/// Null als de maat nog niet bekend is.
+FotoOordeel? fotoOordeel(int b, int h) => switch (slechtsteOprek(b, h)) {
+      null => null,
+      <= 1.15 => FotoOordeel.haarscherp,
+      <= 1.9 => FotoOordeel.scherp,
+      <= kOnscherpVanaf => FotoOordeel.zacht,
+      _ => FotoOordeel.teKlein,
+    };
+
 /// De scherpste eerst: wat het minst opgerekt wordt in de kop waar dit vak voor is. Een onbekende
 /// maat achteraan, en verder blijft de volgorde zoals hij was (stabiel).
 List<DiscogsImage> opScherpte(List<DiscogsImage> beelden, {required bool breed}) {

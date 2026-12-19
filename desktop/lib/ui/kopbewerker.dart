@@ -14,7 +14,9 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 
+import '../artiestfoto.dart' show Fotoplek;
 import '../beeldvorm.dart';
+import '../fotomaat.dart';
 import 'kleuren.dart';
 import 'kop_logo.dart';
 import 'kopfoto.dart';
@@ -32,19 +34,37 @@ import 'typografie.dart';
 ///
 /// Op een gsm is het kader sinds 27-10-2026 alleen de foto met de naam erop (`kGsmKopFoto`, 440): de feiten
 /// en de knoppen staan daar onder de foto.
-({Size maat, double balk, bool smal}) kopKader(KopScherm s) => switch (s) {
+({Size maat, double balk, bool smal}) kopKader(KopScherm? s) => switch (s) {
+      null => (maat: const Size(360, 360), balk: 0, smal: true),
       KopScherm.pc => (maat: const Size(1440, 700), balk: 64, smal: false),
       KopScherm.tv => (maat: const Size(960, 435), balk: 75, smal: false),
       KopScherm.gsm => (maat: const Size(411, 440), balk: 0, smal: true),
       KopScherm.staand => (maat: const Size(834, 828), balk: 88, smal: false),
     };
 
-String kopSchermNaam(KopScherm s) => switch (s) {
+String kopSchermNaam(KopScherm? s) => switch (s) {
+      null => 'Rondje',
       KopScherm.pc => 'Pc · Mac · iPad',
       KopScherm.tv => 'Tv',
       KopScherm.gsm => 'Gsm',
       KopScherm.staand => 'iPad rechtop',
     };
+
+/// Waar een foto voor is, in gewone woorden.
+String fotoplekNaam(Fotoplek p) => switch (p) {
+      Fotoplek.alle => 'Overal',
+      Fotoplek.breed => 'Pc · Mac · tv',
+      Fotoplek.staand => 'Gsm · iPad rechtop',
+      Fotoplek.rond => 'Rondje',
+    };
+
+/// De kleur van een oordeel over de maat, naast het woord: kleur alleen zegt niet genoeg.
+Color oordeelKleur(FotoOordeel o) => leesbaar(switch (o) {
+      FotoOordeel.haarscherp => const Color(0xFF4CC38A),
+      FotoOordeel.scherp => const Color(0xFF7FBF6A),
+      FotoOordeel.zacht => const Color(0xFFE8A33D),
+      FotoOordeel.teKlein => const Color(0xFFE5645A),
+    });
 
 /// De bewerker. [huidig] is wat er per scherm bewaard is (null = de app kiest zelf); [bewaar] krijgt
 /// per veranderd scherm de nieuwe instelling (null = weer zelf laten kiezen).
@@ -58,7 +78,33 @@ class KopBewerker extends StatefulWidget {
     this.begin = KopScherm.pc,
     this.bronMaat,
     this.logo,
-  });
+  })  : bewaarFoto = null,
+        plek = Fotoplek.alle,
+        vorige = const {},
+        huidigRond = null;
+
+  /// Een foto bekijken voor hij bewaard wordt (Saber, 19-12-2026): dezelfde foto op elk scherm en in het rondje, en met één
+  /// knop alles bewaard. [vorige] is hoe de kop er met de oude foto uitzag: de uitsnede hoort bij die foto en gaat weg, maar
+  /// "toon de naam" en de hoogte horen bij het scherm en blijven.
+  const KopBewerker.foto({
+    super.key,
+    required this.naam,
+    required this.beeld,
+    required this.bewaarFoto,
+    this.huidig = const {},
+    this.huidigRond,
+    this.vorige = const {},
+    this.plek = Fotoplek.alle,
+    this.begin = KopScherm.pc,
+    this.bronMaat,
+    this.logo,
+  }) : bewaar = null;
+
+  /// Bewaart de foto voor die plek, met de uitsneden (`kop_pc` → waarde, leeg = de app kiest).
+  final Future<void> Function(Fotoplek plek, Map<String, String> koppen)? bewaarFoto;
+  final Map<KopScherm, KopInstelling?> vorige;
+  final KopInstelling? huidigRond;
+  final Fotoplek plek;
 
   final String naam;
   final Uint8List beeld;
@@ -70,7 +116,7 @@ class KopBewerker extends StatefulWidget {
   /// rekende de bewerker dan met 16:9, en tekende hij een staande foto uitgerekt.
   final Size? bronMaat;
   final Map<KopScherm, KopInstelling?> huidig;
-  final Future<void> Function(KopScherm scherm, KopInstelling? instelling) bewaar;
+  final Future<void> Function(KopScherm scherm, KopInstelling? instelling)? bewaar;
   final KopScherm begin;
 
   @override
@@ -78,38 +124,85 @@ class KopBewerker extends StatefulWidget {
 }
 
 class _KopBewerkerState extends State<KopBewerker> {
-  late KopScherm _scherm = widget.begin;
+  /// Het scherm dat je bewerkt; null is het rondje.
+  late KopScherm? _scherm = _schermen.contains(widget.begin) ? widget.begin : _schermen.first;
+  late Fotoplek _plek = widget.plek;
+
+  bool get _foto => widget.bewaarFoto != null;
+
+  List<KopScherm?> get _schermen => !_foto
+      ? KopScherm.values
+      : switch (_plek) {
+          Fotoplek.alle => [...KopScherm.values, null],
+          Fotoplek.breed => const [KopScherm.pc, KopScherm.tv],
+          Fotoplek.staand => const [KopScherm.gsm, KopScherm.staand],
+          Fotoplek.rond => const [null],
+        };
+
+  void _kiesPlek(Fotoplek p) => setState(() {
+        _plek = p;
+        if (!_schermen.contains(_scherm)) _scherm = _schermen.contains(widget.begin) ? widget.begin : _schermen.first;
+      });
 
   /// Wat je hebt veranderd en nog niet bewaard, per scherm. Een sleutel met null = "Herstel".
-  final Map<KopScherm, KopInstelling?> _bewerkt = {};
+  final Map<KopScherm?, KopInstelling?> _bewerkt = {};
   FotoBlik? _blik;
+
+  /// Is er naar de foto gekeken? Tot dan weet de app niet waar het gezicht staat, en mag er niets bewaard worden.
+  bool _bekeken = false;
   bool _bezig = false;
 
   @override
   void initState() {
     super.initState();
     _blik = bekendeBlik(widget.beeld);
+    _bekeken = _blik != null;
     if (_blik == null) {
-      bekijkFoto(widget.beeld).then((b) {
-        if (mounted && b != null) setState(() => _blik = b);
+      bekijkFoto(widget.beeld).then((b) => b, onError: (Object _) => null).then((b) {
+        if (!mounted) return;
+        setState(() {
+          _blik = b ?? _blik;
+          _bekeken = true;
+        });
       });
     }
   }
 
-  KopInstelling? _instellingVan(KopScherm s) => _bewerkt.containsKey(s) ? _bewerkt[s] : widget.huidig[s];
+  KopInstelling? _instellingVan(KopScherm? s) {
+    if (_bewerkt.containsKey(s)) return _bewerkt[s];
+    if (s == null) return widget.huidigRond;
+    if (widget.huidig[s] case final i?) return i;
+    final oud = widget.vorige[s];
+    if (oud == null || !(oud.naam || oud.hoogte != null)) return null;
+    final k = kopKader(s);
+    final vak = Size(k.maat.width, (oud.hoogte ?? k.maat.height - k.balk) + k.balk);
+    return _vanzelf(s, vak, k.balk, k.smal).met(naam: oud.naam, hoogte: oud.hoogte);
+  }
 
   /// De instelling om mee te beginnen als je gaat slepen: de bewaarde, of anders precies wat de app nu
   /// zelf kiest — zodat de foto bij de eerste beweging niet verspringt.
-  KopInstelling _beginVan(KopScherm s, Size vak, double balk, bool smal) {
-    final i = _instellingVan(s);
-    if (i != null) return i;
-    final blik = _blik;
-    final maat = _maat;
-    final plek = KopFoto.plekVoor(
-        vak: vak, maat: maat, blik: blik, instelling: null, smal: smal, bovenRand: balk, maxSchaal: _grens(s, vak, maat));
-    final p = puntOpDoel(vak: vak, plek: plek, doel: doelInVak(kopDoel(smal: smal), vak, balk));
+  KopInstelling _beginVan(KopScherm? s, Size vak, double balk, bool smal) =>
+      _instellingVan(s) ?? _vanzelf(s, vak, balk, smal);
+
+  KopInstelling _vanzelf(KopScherm? s, Size vak, double balk, bool smal) {
+    final plek = _plekVan(s, vak, balk, smal, null);
+    final p = puntOpDoel(vak: vak, plek: plek, doel: doelVan(s, vak, balk, smal));
     return KopInstelling(fx: p.x, fy: p.y);
   }
+
+  /// Waar de foto op scherm [s] komt: dezelfde som als de echte kop en het echte rondje.
+  Rect _plekVan(KopScherm? s, Size vak, double balk, bool smal, KopInstelling? i) => KopFoto.plekVoor(
+      vak: vak,
+      maat: _maat,
+      blik: _blik,
+      instelling: i,
+      smal: smal,
+      bovenRand: balk,
+      maxSchaal: _grens(s, vak, _maat),
+      rond: s == null);
+
+  static Offset doelVan(KopScherm? s, Size vak, double balk, bool smal) =>
+      s == null ? kRondDoel : doelInVak(kopDoel(smal: smal), vak, balk);
 
   Size get _maat => _blik?.maat ?? widget.bronMaat ?? const Size(16, 9);
 
@@ -117,8 +210,8 @@ class _KopBewerkerState extends State<KopBewerker> {
   /// kop; op de gsm en de tv vullend. Het kader is altijd even breed, het scherm niet: hoeveel pixels de echte
   /// kop breed is, komt van dit toestel als je het scherm bewerkt waar je op zit, en is anders een schatting
   /// (een iPad tekent twee pixels per punt).
-  double? _grens(KopScherm s, Size vak, Size maat) {
-    if (s == KopScherm.gsm || s == KopScherm.tv) return null;
+  double? _grens(KopScherm? s, Size vak, Size maat) {
+    if (s == null || s == KopScherm.gsm || s == KopScherm.tv) return null;
     final pixels = s == widget.begin
         ? MediaQuery.sizeOf(context).width * (MediaQuery.maybeDevicePixelRatioOf(context) ?? 1)
         : vak.width * (s == KopScherm.staand ? 2 : 1);
@@ -131,16 +224,9 @@ class _KopBewerkerState extends State<KopBewerker> {
   /// muis, en op een gsm is een kleine stap met een knop preciezer dan met je duim.
   void _stap(Offset richting, Size vak, double balk, bool smal) {
     final start = _beginVan(_scherm, vak, balk, smal);
-    final plek = KopFoto.plekVoor(
-            vak: vak,
-            maat: _maat,
-            blik: _blik,
-            instelling: start,
-            smal: smal,
-            bovenRand: balk,
-            maxSchaal: _grens(_scherm, vak, _maat))
+    final plek = _plekVan(_scherm, vak, balk, smal, start)
         .shift(Offset(richting.dx * vak.width * .03, richting.dy * vak.height * .03));
-    final p = puntOpDoel(vak: vak, plek: plek, doel: doelInVak(kopDoel(smal: smal), vak, balk));
+    final p = puntOpDoel(vak: vak, plek: plek, doel: doelVan(_scherm, vak, balk, smal));
     _zet(start.met(fx: p.x, fy: p.y));
   }
 
@@ -160,8 +246,12 @@ class _KopBewerkerState extends State<KopBewerker> {
   Future<void> _opslaan() async {
     setState(() => _bezig = true);
     try {
-      for (final e in _bewerkt.entries) {
-        if (e.value != widget.huidig[e.key]) await widget.bewaar(e.key, e.value);
+      if (widget.bewaarFoto case final bewaar?) {
+        await bewaar(_plek, {for (final s in _schermen) kopVakSoort(s): _instellingVan(s)?.schrijf() ?? ''});
+      } else {
+        for (final MapEntry(key: s, value: i) in _bewerkt.entries) {
+          if (s != null && i != widget.huidig[s]) await widget.bewaar!(s, i);
+        }
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -171,146 +261,281 @@ class _KopBewerkerState extends State<KopBewerker> {
     }
   }
 
+  /// Alle schermen naast elkaar, klein, zoals de foto er nu staat. Tik er een aan om hem daar bij te stellen.
+  Widget _strook() {
+    const hoog = 62.0;
+    return SizedBox(
+      height: hoog + 24,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final s in _schermen)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: InkWell(
+                key: ValueKey('kop-scherm-${s?.name ?? 'rond'}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(() => _scherm = s),
+                child: Builder(builder: (_) {
+                  final k = kopKader(s);
+                  final i = _instellingVan(s);
+                  final vak = Size(k.maat.width, (i?.hoogte ?? (k.maat.height - k.balk)) + k.balk);
+                  final schaal = hoog / vak.height;
+                  final plek = _plekVan(s, vak, k.balk, k.smal, i);
+                  final aan = s == _scherm;
+                  return Column(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: vak.width * schaal,
+                      height: hoog,
+                      foregroundDecoration: BoxDecoration(
+                        shape: s == null ? BoxShape.circle : BoxShape.rectangle,
+                        borderRadius: s == null ? null : BorderRadius.circular(6),
+                        border: Border.all(color: aan ? kAccent : kGedempt.withValues(alpha: .25), width: aan ? 2 : 1),
+                      ),
+                      child: s == null
+                          ? _RondVoorbeeld(beeld: widget.beeld, plek: plek, schaal: schaal)
+                          : ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: _Voorbeeld(
+                                  naam: widget.naam,
+                                  beeld: widget.beeld,
+                                  plek: plek,
+                                  vak: vak,
+                                  balk: k.balk,
+                                  smal: k.smal,
+                                  tv: s == KopScherm.tv,
+                                  logo: (i?.naam ?? false) ? null : _bruikbaarLogo,
+                                  schaal: schaal),
+                            ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(s == KopScherm.pc && _foto ? 'Pc · Mac' : kopSchermNaam(s),
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(fontSize: 11, height: 1.2, color: aan ? kTekst : kGedempt)),
+                  ]);
+                }),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _kopToont(KopInstelling? i, Size vak, double balk, bool smal) =>
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('Kop toont', style: TextStyle(color: kGedempt, fontSize: 12)),
+        for (final metNaam in const [false, true])
+          ChoiceChip(
+            key: ValueKey(metNaam ? 'kop-toont-naam' : 'kop-toont-logo'),
+            label: Text(metNaam ? 'Naam' : 'Logo'),
+            selected: (i?.naam ?? false) == metNaam,
+            onSelected: (_) => _zet((i ?? _beginVan(_scherm, vak, balk, smal)).met(naam: metNaam)),
+          ),
+      ]);
+
+  /// "2357 × 2560 · Haarscherp", in de kleur die erbij hoort.
+  Widget _maatregel() {
+    final m = widget.bronMaat;
+    if (m == null) return const SizedBox.shrink();
+    final o = fotoOordeel(m.width.round(), m.height.round());
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: '${m.width.round()} × ${m.height.round()}'),
+        if (o != null)
+          TextSpan(text: ' · ${o.woord}', style: TextStyle(color: oordeelKleur(o), fontWeight: FontWeight.w600)),
+      ]),
+      key: const ValueKey('kop-maat'),
+      style: TextStyle(color: kGedempt, fontSize: 12.5),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final kader = kopKader(_scherm);
     final i = _instellingVan(_scherm);
     final hoogte = i?.hoogte ?? (kader.maat.height - kader.balk);
     final vak = Size(kader.maat.width, hoogte + kader.balk);
-    final veranderd = _bewerkt.entries.any((e) => e.value != widget.huidig[e.key]);
+    final veranderd = _foto || _bewerkt.entries.any((e) => e.value != widget.huidig[e.key]);
+    final scherm = MediaQuery.sizeOf(context);
+    // Een gsm die je dwars houdt: de foto links en de bediening ernaast. Onder elkaar bleef er voor de foto niets over.
+    final laag = scherm.height < 520 && scherm.width > scherm.height;
+    final krap = scherm.width < 600;
+
+    final titel = Text(_foto ? 'Zo komt hij te staan' : 'Kop aanpassen',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700));
+    final wie = Text(widget.naam, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kGedempt));
+    final kop = Row(children: [
+      if (krap || laag)
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [titel, wie]))
+      else ...[titel, const SizedBox(width: 12), Expanded(child: wie)],
+      IconButton(
+          tooltip: 'Sluiten', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.of(context).pop(false)),
+    ]);
+    final uitleg = Text(
+        _foto
+            ? 'De app heeft hem al op het gezicht gesneden. Niet goed? Sleep de foto, of maak hem groter of kleiner.'
+            : 'Sleep de foto in elke richting, opzij ook voorbij de rand · scroll, knijp of − en + om hem groter '
+                'of kleiner te maken · sleep de onderrand voor de hoogte. Elk scherm apart.',
+        style: TextStyle(color: kGedempt, fontSize: 12));
+    final schermen = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (_foto) ...[
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          for (final p in Fotoplek.values)
+            ChoiceChip(
+              key: ValueKey('foto-plek-${p.name}'),
+              label: Text(fotoplekNaam(p)),
+              selected: p == _plek,
+              onSelected: (_) => _kiesPlek(p),
+            ),
+        ]),
+        const SizedBox(height: 12),
+        _strook(),
+      ] else
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          for (final s in _schermen)
+            ChoiceChip(
+              key: ValueKey('kop-scherm-${s!.name}'),
+              label: Text(kopSchermNaam(s) + (_instellingVan(s) == null ? '' : ' ·  eigen')),
+              selected: s == _scherm,
+              onSelected: (_) => setState(() => _scherm = s),
+            ),
+        ]),
+      // Logo of naam, per scherm (Saber, 27-10-2026): alleen als TheAudioDB een bruikbaar logo heeft.
+      if (_bruikbaarLogo != null && _scherm != null) ...[
+        const SizedBox(height: 8),
+        _kopToont(i, vak, kader.balk, kader.smal),
+      ],
+    ]);
+    final beeld = LayoutBuilder(builder: (_, c) {
+      // Het kader zo groot als past, met ruimte onder voor de greep van de onderrand.
+      final schaal = math.min(c.maxWidth / vak.width, (c.maxHeight - 24) / vak.height).clamp(.05, 1.0);
+      return Center(
+        child: SizedBox(
+          width: vak.width * schaal,
+          height: vak.height * schaal + 24,
+          child: _Kader(
+            key: ValueKey('kop-kader-${_scherm?.name ?? 'rond'}'),
+            naam: widget.naam,
+            beeld: widget.beeld,
+            blik: _blik,
+            bronMaat: widget.bronMaat,
+            instelling: i,
+            vak: vak,
+            balk: kader.balk,
+            smal: kader.smal,
+            tv: _scherm == KopScherm.tv,
+            rond: _scherm == null,
+            logo: (i?.naam ?? false) ? null : _bruikbaarLogo,
+            maxSchaal: _grens(_scherm, vak, _maat),
+            schaal: schaal,
+            begin: () => _beginVan(_scherm, vak, kader.balk, kader.smal),
+            wijzig: _zet,
+          ),
+        ),
+      );
+    });
+    final stappen = Wrap(spacing: 2, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      IconButton(
+          key: const ValueKey('kop-kleiner'),
+          tooltip: 'Kleiner',
+          icon: const Icon(Icons.zoom_out_rounded),
+          onPressed: () => _zoomStap(1 / 1.1, vak, kader.balk, kader.smal)),
+      Text('${((i?.zoom ?? 1) * 100).round()} %', style: TextStyle(color: kGedempt, fontSize: 12)),
+      IconButton(
+          key: const ValueKey('kop-groter'),
+          tooltip: 'Groter',
+          icon: const Icon(Icons.zoom_in_rounded),
+          onPressed: () => _zoomStap(1.1, vak, kader.balk, kader.smal)),
+      const SizedBox(width: 12),
+      for (final (sleutel, icoon, tip, richting) in const [
+        ('kop-links', Icons.arrow_back_rounded, 'Naar links', Offset(-1, 0)),
+        ('kop-omhoog', Icons.arrow_upward_rounded, 'Omhoog', Offset(0, -1)),
+        ('kop-omlaag', Icons.arrow_downward_rounded, 'Omlaag', Offset(0, 1)),
+        ('kop-rechts', Icons.arrow_forward_rounded, 'Naar rechts', Offset(1, 0)),
+      ])
+        IconButton(
+            key: ValueKey(sleutel),
+            tooltip: tip,
+            icon: Icon(icoon),
+            onPressed: () => _stap(richting, vak, kader.balk, kader.smal)),
+    ]);
+    final herstel = Row(mainAxisSize: MainAxisSize.min, children: [
+      TextButton.icon(
+        key: const ValueKey('kop-herstel'),
+        icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+        label: const Text('Herstel'),
+        // Terug naar wat de app zelf kiest, op de gezichten — voor dit scherm.
+        onPressed: i == null ? null : () => setState(() => _bewerkt[_scherm] = null),
+      ),
+      const SizedBox(width: 6),
+      // Krimpt op een gsm, waar de bewerker sinds 27-10-2026 ook opengaat.
+      Flexible(
+        child: Text(i == null ? 'De app kiest zelf, op de gezichten' : 'Zelf ingesteld',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kGedempt, fontSize: 12)),
+      ),
+    ]);
+    final knoppen = Row(mainAxisSize: MainAxisSize.min, children: [
+      TextButton(
+          onPressed: () => Navigator.of(context).pop(false), child: Text(_foto ? 'Andere foto' : 'Annuleren')),
+      const SizedBox(width: 8),
+      FilledButton(
+        key: const ValueKey('kop-opslaan'),
+        onPressed: veranderd && !_bezig && (!_foto || _bekeken) ? _opslaan : null,
+        child: Text(_bezig ? 'Bewaren…' : (_foto ? 'Bewaar' : 'Opslaan')),
+      ),
+    ]);
+    final onder = krap || laag
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            herstel,
+            Align(alignment: Alignment.centerRight, child: knoppen),
+          ])
+        : Row(children: [Expanded(child: Align(alignment: Alignment.centerLeft, child: herstel)), knoppen]);
+
     return Dialog(
       backgroundColor: kPaneel,
+      insetPadding: EdgeInsets.all(krap || laag ? 8 : 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: SizedBox(
-        width: math.min(MediaQuery.sizeOf(context).width - 48, 1100),
-        height: math.min(MediaQuery.sizeOf(context).height - 48, 820),
+        width: math.min(scherm.width - 16, 1100),
+        height: math.min(scherm.height - 16, 820),
         child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                const Text('Kop aanpassen', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(widget.naam,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kGedempt)),
-                ),
-                const Spacer(),
-                IconButton(
-                    tooltip: 'Sluiten',
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).pop(false)),
-              ]),
-              const SizedBox(height: 4),
-              Text(
-                  'Sleep de foto in elke richting, opzij ook voorbij de rand · scroll, knijp of − en + om hem groter '
-                  'of kleiner te maken · sleep de onderrand voor de hoogte. Elk scherm apart.',
-                  style: TextStyle(color: kGedempt, fontSize: 12)),
-              const SizedBox(height: 14),
-              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                for (final s in KopScherm.values)
-                  ChoiceChip(
-                    key: ValueKey('kop-scherm-${s.name}'),
-                    label: Text(kopSchermNaam(s) + (_instellingVan(s) == null ? '' : ' ·  eigen')),
-                    selected: s == _scherm,
-                    onSelected: (_) => setState(() => _scherm = s),
+          padding: EdgeInsets.all(krap || laag ? 14 : 20),
+          child: laag
+              ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: beeld),
+                  const SizedBox(width: 14),
+                  SizedBox(
+                    width: math.min(scherm.width * .46, 380),
+                    child: SingleChildScrollView(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        kop,
+                        if (_foto) _maatregel(),
+                        const SizedBox(height: 10),
+                        schermen,
+                        stappen,
+                        onder,
+                      ]),
+                    ),
                   ),
-                // Logo of naam, per scherm (Saber, 27-10-2026): alleen als TheAudioDB een bruikbaar logo heeft.
-                if (_bruikbaarLogo != null) ...[
-                  const SizedBox(width: 12),
-                  Text('Kop toont', style: TextStyle(color: kGedempt, fontSize: 12)),
-                  for (final metNaam in const [false, true])
-                    ChoiceChip(
-                      key: ValueKey(metNaam ? 'kop-toont-naam' : 'kop-toont-logo'),
-                      label: Text(metNaam ? 'Naam' : 'Logo'),
-                      selected: (i?.naam ?? false) == metNaam,
-                      onSelected: (_) => _zet((i ?? _beginVan(_scherm, vak, kader.balk, kader.smal)).met(naam: metNaam)),
-                    ),
-                ],
-              ]),
-              const SizedBox(height: 14),
-              Expanded(
-                child: LayoutBuilder(builder: (_, c) {
-                  // Het kader zo groot als past, met ruimte onder voor de greep van de onderrand.
-                  final schaal = math.min(c.maxWidth / vak.width, (c.maxHeight - 24) / vak.height).clamp(.05, 1.0);
-                  return Center(
-                    child: SizedBox(
-                      width: vak.width * schaal,
-                      height: vak.height * schaal + 24,
-                      child: _Kader(
-                        key: ValueKey('kop-kader-${_scherm.name}'),
-                        naam: widget.naam,
-                        beeld: widget.beeld,
-                        blik: _blik,
-                        bronMaat: widget.bronMaat,
-                        instelling: i,
-                        vak: vak,
-                        balk: kader.balk,
-                        smal: kader.smal,
-                        tv: _scherm == KopScherm.tv,
-                        logo: (i?.naam ?? false) ? null : _bruikbaarLogo,
-                        maxSchaal: _grens(_scherm, vak, _maat),
-                        schaal: schaal,
-                        begin: () => _beginVan(_scherm, vak, kader.balk, kader.smal),
-                        wijzig: _zet,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 10),
-              Wrap(spacing: 2, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                IconButton(
-                    key: const ValueKey('kop-kleiner'),
-                    tooltip: 'Kleiner',
-                    icon: const Icon(Icons.zoom_out_rounded),
-                    onPressed: () => _zoomStap(1 / 1.1, vak, kader.balk, kader.smal)),
-                Text('${((i?.zoom ?? 1) * 100).round()} %', style: TextStyle(color: kGedempt, fontSize: 12)),
-                IconButton(
-                    key: const ValueKey('kop-groter'),
-                    tooltip: 'Groter',
-                    icon: const Icon(Icons.zoom_in_rounded),
-                    onPressed: () => _zoomStap(1.1, vak, kader.balk, kader.smal)),
-                const SizedBox(width: 12),
-                for (final (sleutel, icoon, tip, richting) in const [
-                  ('kop-links', Icons.arrow_back_rounded, 'Naar links', Offset(-1, 0)),
-                  ('kop-omhoog', Icons.arrow_upward_rounded, 'Omhoog', Offset(0, -1)),
-                  ('kop-omlaag', Icons.arrow_downward_rounded, 'Omlaag', Offset(0, 1)),
-                  ('kop-rechts', Icons.arrow_forward_rounded, 'Naar rechts', Offset(1, 0)),
                 ])
-                  IconButton(
-                      key: ValueKey(sleutel),
-                      tooltip: tip,
-                      icon: Icon(icoon),
-                      onPressed: () => _stap(richting, vak, kader.balk, kader.smal)),
-              ]),
-              const SizedBox(height: 6),
-              Row(children: [
-                TextButton.icon(
-                  key: const ValueKey('kop-herstel'),
-                  icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                  label: const Text('Herstel'),
-                  // Terug naar wat de app zelf kiest, op de gezichten — voor dit scherm.
-                  onPressed: i == null ? null : () => setState(() => _bewerkt[_scherm] = null),
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    kop,
+                    if (_foto) ...[_maatregel(), const SizedBox(height: 4)],
+                    uitleg,
+                    const SizedBox(height: 14),
+                    schermen,
+                    const SizedBox(height: 14),
+                    Expanded(child: beeld),
+                    const SizedBox(height: 10),
+                    stappen,
+                    const SizedBox(height: 6),
+                    onder,
+                  ],
                 ),
-                const SizedBox(width: 6),
-                // Krimpt op een gsm, waar de bewerker sinds 27-10-2026 ook opengaat.
-                Flexible(
-                  child: Text(i == null ? 'De app kiest zelf, op de gezichten' : 'Zelf ingesteld',
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kGedempt, fontSize: 12)),
-                ),
-                const Spacer(),
-                TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annuleren')),
-                const SizedBox(width: 8),
-                FilledButton(
-                  key: const ValueKey('kop-opslaan'),
-                  onPressed: veranderd && !_bezig ? _opslaan : null,
-                  child: Text(_bezig ? 'Bewaren…' : 'Opslaan'),
-                ),
-              ]),
-            ],
-          ),
         ),
       ),
     );
@@ -330,6 +555,7 @@ class _Kader extends StatefulWidget {
     required this.balk,
     required this.smal,
     required this.tv,
+    required this.rond,
     required this.logo,
     required this.maxSchaal,
     required this.schaal,
@@ -344,7 +570,7 @@ class _Kader extends StatefulWidget {
   final KopInstelling? instelling;
   final Size vak;
   final double balk, schaal;
-  final bool smal, tv;
+  final bool smal, tv, rond;
   final Uint8List? logo;
   final double? maxSchaal;
   final KopInstelling Function() begin;
@@ -368,12 +594,14 @@ class _KaderState extends State<_Kader> {
       instelling: i,
       smal: widget.smal,
       bovenRand: widget.balk,
-      maxSchaal: widget.maxSchaal);
+      maxSchaal: widget.maxSchaal,
+      rond: widget.rond);
 
   /// De foto verschuiven met [delta] punten op het scherm (dus [delta] / schaal in het kader).
   void _schuif(KopInstelling vanaf, Offset delta) {
     final plek = _plek(vanaf).shift(delta / widget.schaal);
-    final p = puntOpDoel(vak: widget.vak, plek: plek, doel: doelInVak(kopDoel(smal: widget.smal), widget.vak, widget.balk));
+    final doel = widget.rond ? kRondDoel : doelInVak(kopDoel(smal: widget.smal), widget.vak, widget.balk);
+    final p = puntOpDoel(vak: widget.vak, plek: plek, doel: doel);
     widget.wijzig(vanaf.met(fx: p.x, fy: p.y));
   }
 
@@ -415,23 +643,26 @@ class _KaderState extends State<_Kader> {
               borderRadius: BorderRadius.circular(8),
               child: MouseRegion(
                 cursor: SystemMouseCursors.move,
-                child: _Voorbeeld(
-                  naam: widget.naam,
-                  beeld: widget.beeld,
-                  plek: _plek(widget.instelling),
-                  vak: widget.vak,
-                  balk: widget.balk,
-                  smal: widget.smal,
-                  tv: widget.tv,
-                  logo: widget.logo,
-                  schaal: s,
-                ),
+                child: widget.rond
+                    ? _RondVoorbeeld(beeld: widget.beeld, plek: _plek(widget.instelling), schaal: s, rand: true)
+                    : _Voorbeeld(
+                        naam: widget.naam,
+                        beeld: widget.beeld,
+                        plek: _plek(widget.instelling),
+                        vak: widget.vak,
+                        balk: widget.balk,
+                        smal: widget.smal,
+                        tv: widget.tv,
+                        logo: widget.logo,
+                        schaal: s,
+                      ),
               ),
             ),
           ),
         ),
       ),
-      // De greep van de onderrand: omlaag slepen maakt de kop hoger.
+      // De greep van de onderrand: omlaag slepen maakt de kop hoger. Een rondje is altijd even hoog als breed.
+      if (!widget.rond)
       MouseRegion(
         cursor: SystemMouseCursors.resizeUpDown,
         child: GestureDetector(
@@ -454,6 +685,43 @@ class _KaderState extends State<_Kader> {
               ),
             ),
           ),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// De foto in het vierkant van een kaart, met de cirkel van het rondje in Nu speelt erover.
+class _RondVoorbeeld extends StatelessWidget {
+  const _RondVoorbeeld({required this.beeld, required this.plek, required this.schaal, this.rand = false});
+
+  final Uint8List beeld;
+  final Rect plek;
+  final double schaal;
+
+  /// Groot: het hele vierkant, met de cirkel erop getekend. Klein: alleen de cirkel.
+  final bool rand;
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
+    final foto = Stack(fit: StackFit.expand, children: [
+      ColoredBox(color: kAchtergrond),
+      Positioned.fromRect(
+        rect: Rect.fromLTWH(plek.left * schaal, plek.top * schaal, plek.width * schaal, plek.height * schaal),
+        child: Image.memory(beeld,
+            fit: BoxFit.fill,
+            cacheWidth: decodeerBreedte(plek.width * schaal * dpr),
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => const SizedBox()),
+      ),
+    ]);
+    if (!rand) return ClipOval(child: foto);
+    return Stack(fit: StackFit.expand, children: [
+      foto,
+      IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white70, width: 1.5)),
         ),
       ),
     ]);
