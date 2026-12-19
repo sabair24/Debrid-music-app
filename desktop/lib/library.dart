@@ -2646,6 +2646,22 @@ class LibraryStore extends ChangeNotifier {
     return (url == null || url.isEmpty) ? null : url;
   }
 
+  /// De gekozen foto's van de pc, per [artistKey], behalve voor de sleutels in [behalve] — voor de catalogus.
+  ///
+  /// **Waarom (Saber, 19-12-2026: "het lukt niet om de artiest foto te veranderen op mac").** De catalogus draagt een
+  /// keuze bij de artiest zelf, en daar staat alleen wie een eigen plaat heeft. Pat Krimson staat er alleen als gast
+  /// ("Nunca Feat. Pat Krimson"): de pc bewaarde zijn foto, en elk toestel raakte hem bij de volgende catalogus kwijt.
+  Map<String, Map<String, String>> artistArtBuiten(Set<String> behalve) => {
+        for (final MapEntry(key: wie, value: keuzes) in _artistArtChoice.entries)
+          if (!behalve.contains(wie))
+            if ({
+              for (final soort in kArtSoorten)
+                if (keuzes[soort] case final url? when url.isNotEmpty) soort: url,
+            }
+                case final vak when vak.isNotEmpty)
+              wie: vak,
+      };
+
   /// De achtergrond die bij DEZE SCHERMVORM hoort, met de terugval erin.
   ///
   /// Eén plek waar de volgorde staat, want hij is bewust asymmetrisch — zie [achtergrondSoorten].
@@ -4462,7 +4478,9 @@ class LibraryStore extends ChangeNotifier {
       ..addEntries([
         for (final a in catalog.artists)
           if (a.artChoice.isNotEmpty) MapEntry(artistKey(a.name), a.artChoice),
-      ]);
+      ])
+      // En van wie alleen te gast is ([artistArtBuiten]); een pc van vóór 3.9.826 stuurt er geen.
+      ..addAll(catalog.gastKunst);
     _remoteArtistTags
       ..clear()
       ..addEntries([

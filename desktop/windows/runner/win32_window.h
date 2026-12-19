@@ -39,6 +39,10 @@ class Win32Window {
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
 
+  // Het eerste tonen zet het venster klein in de taakbalk, en het eerste openen daarna is groot.
+  // Voor een start door Windows zelf (lib/opstarten_met_windows.dart). Vóór Create.
+  void StartKlein(bool klein) { klein_starten_ = klein; }
+
   // Release OS resources associated with window.
   void Destroy();
 
@@ -91,6 +95,12 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+
+  // Zie StartKlein.
+  bool klein_starten_ = false;
+
+  // Wie er vooraan stond toen we klein startten.
+  HWND vorige_voorgrond_ = nullptr;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

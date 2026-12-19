@@ -126,6 +126,7 @@ import 'artiest_tags.dart';
 import 'radiosfeer.dart';
 import 'versiecontrole.dart';
 import 'discogs.dart';
+import 'dit_nummer.dart';
 import 'dsp.dart' show VolumeStand, metEq, zonderEq;
 import 'dsp_scherm.dart';
 import 'dsp_winkel.dart';
@@ -298,6 +299,8 @@ import 'zoek_geheugen.dart';
 import 'updater.dart';
 import 'hartslag.dart';
 import 'herstart.dart';
+import 'opstarten_met_windows.dart';
+import 'ui/opstart_keuze.dart';
 import 'ui/binnenkomst.dart';
 import 'ui/kleuren.dart';
 import 'ui/nl_woorden.dart';
@@ -464,6 +467,10 @@ int titelRegels(BuildContext context) => isCompact(context) ? 3 : 1;
 /// versleutelde ingang voor buiten er niet meer op. Niet in 47980–47990: die houdt Windows vast.
 const _instancePort = 47829;
 
+/// Startte Windows de app bij het aanmelden (opstarten_met_windows.dart)? Dan blijft het venster dicht tot het eerste
+/// beeld, en zet de runner het klein in de taakbalk; het eerste openen is groot (`Win32Window::Show`).
+bool _kleinGestart = false;
+
 /// Eén regel in start.log, voor wat er gebeurt vóór er een logboek van de app bestaat (het slot na een herstart).
 void _startRegel(String r) {
   try {
@@ -493,11 +500,15 @@ Future<bool> _claimSingleInstance({ServerSocket? vroeg}) async {
         WarmLog('$appDir${Platform.pathSeparator}start.log')
             .line('tweede start opgevangen — dit venster naar voren, geen nieuwe kopie');
       } catch (_) {/* observing must never break the observed */}
+      // Klein gestart en nog geen eerste beeld: dan is het venster nog dicht, en opent het hier groot.
+      final nogDicht = _kleinGestart && !await venster.isVisible();
       await venster.show();
       await venster.focus();
+      if (nogDicht) await venster.maximize();
     });
     return true;
   }
+  if (_kleinGestart && await slotIsBezet(_instancePort)) return false;
   try {
     final s = await Socket.connect(InternetAddress.loopbackIPv4, _instancePort,
         timeout: const Duration(seconds: 2));
@@ -790,6 +801,8 @@ Future<void> main([List<String> args = const []]) async {
   // Before anything reads a setting or a cache: on iOS the app's own folder cannot be worked out
   // from the environment, it has to be asked for.
   await initAppPaths();
+  _kleinGestart = Platform.isWindows && args.contains(kMetWindowsVlag);
+  if (_kleinGestart) _startRegel('gestart door Windows bij het aanmelden ($kMetWindowsVlag): klein in de taakbalk');
   // Na een herstart (herstart.dart) houdt de vorige kopie het slot nog even vast terwijl ze stopt: eerst daarop
   // wachten, vóór er hieronder iets opruimt, inleest of logt — anders werken er even twee kopieën in dezelfde map.
   final vroegSlot = _isDesktop && args.contains(kNaHerstartVlag)
@@ -906,6 +919,7 @@ Future<void> main([List<String> args = const []]) async {
         titleBarStyle: TitleBarStyle.hidden,
       ),
       () async {
+        if (_kleinGestart) return;
         await venster.show();
         await venster.focus();
       },
@@ -3084,7 +3098,9 @@ Future<void> main([List<String> args = const []]) async {
   //
   // Na een update opende hij toch klein (04-10-2026, twee keer). Elke poging en de stand in de
   // seconden erna komen daarom in start.log; zie [vulVensterNaEersteBeeld].
-  if (_isDesktop) {
+  //
+  // Niet als Windows de app startte: maximaliseren zou het venster openen.
+  if (_isDesktop && !_kleinGestart) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(vulVensterNaEersteBeeld(
         isGemaximaliseerd: venster.isMaximized,
@@ -22655,8 +22671,12 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
         return _toon(a);
       }
       if (!wortel.mounted) return;
-      final o = await _vraagOpdracht(wortel, verstaan == null ? zin : verstaan.voorModel(_klinktZo(wortel, verstaan)),
-          getypt: verstaan == null);
+      var vraag = verstaan == null ? zin : verstaan.voorModel(_klinktZo(wortel, verstaan));
+      // "Download dit album", "speel alles van deze artiest": het model weet niet wat er speelt.
+      if (_ditSpeelt(bediening.nuSpeelt()?.track) case final nu?) {
+        vraag = leesDit(vraag, nu: nu)?.ingevuld(nu, enkel: const {DitSoort.artiest, DitSoort.album}) ?? vraag;
+      }
+      final o = await _vraagOpdracht(wortel, vraag, getypt: verstaan == null);
       _zinnenLog('  model: $o');
       if (await bediening.voer(o, zin: zin) case final a?) {
         if (!a.alsRadio || zelfGekozen || !mounted) return _toon(a);
@@ -22809,13 +22829,51 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
     );
   }
 
+  /// [t] voor [leesDit], of null als er niets speelt.
+  static DitSpeelt? _ditSpeelt(Track? t) =>
+      t == null || t.artist.trim().isEmpty || t.title.trim().isEmpty
+          ? null
+          : (artiest: t.artist, titel: t.title, album: t.album);
+
+  /// "Maak een radio van dit liedje" (Saber, 19-12-2026, kreeg pop): dezelfde radio als "Radio vanaf hier", daar waar
+  /// het speelt. Zonder model, dus meteen.
+  void _radioVanDit(({Track track, String zone}) nu, DitZin dit) {
+    final wortel = _wortel;
+    final t = nu.track;
+    final artiest = dit.soort == DitSoort.artiest;
+    _zinnenLog('  zelf herkend: radio van ${artiest ? t.artist : '${t.artist} — ${t.title}'}');
+    Navigator.pop(context);
+    final zone = _misschien<GekozenZone>(wortel);
+    if (zone != null && zone.gekozen != nu.zone) zone.kies(nu.zone);
+    unawaited(startRadio(wortel, t.artist,
+        titel: artiest ? null : t.title,
+        zaad: artiest || wortel.read<LibraryStore>().gedeeldId(t.path) == null ? null : t,
+        manueel: dit.manueel));
+  }
+
   Future<void> _denk() async {
+    var zin = widget.ctl.text;
+    final nu = Bediening(_bedieningDiensten(_wortel)).nuSpeelt();
+    final speelt = _ditSpeelt(nu?.track);
+    if (leesDit(zin, nu: speelt) case final dit?) {
+      if (nu != null && speelt != null) {
+        if (dit.enkelRadio) return _radioVanDit(nu, dit);
+        zin = dit.ingevuld(speelt);
+        _zinnenLog('  ingevuld: “$zin”');
+      } else if (dit.enkelRadio) {
+        setState(() {
+          _bezig = false;
+          _fout = 'Er speelt nu niets. Zet het liedje op, of zeg de titel en de artiest erbij.';
+        });
+        return;
+      }
+    }
     setState(() {
       _bezig = true;
       _fout = null;
     });
     try {
-      final o = await _vraagRadioplan(context, widget.ctl.text);
+      final o = await _vraagRadioplan(context, zin);
       if (!mounted) return;
       setState(() {
         _bezig = false;
@@ -22999,10 +23057,14 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
 
   /// Een AI-lijst: het blad dicht en het scherm van de lijst open, met deze zin.
   void _maakLijst() {
-    final zin = widget.ctl.text.trim();
+    var zin = widget.ctl.text.trim();
     if (zin.isEmpty) {
       setState(() => _fout = 'Typ eerst wat voor lijst je wil.');
       return;
+    }
+    // "Een lijst met nummers zoals dit".
+    if (_ditSpeelt(Bediening(_bedieningDiensten(_wortel)).nuSpeelt()?.track) case final nu?) {
+      zin = leesDit(zin, nu: nu)?.ingevuld(nu) ?? zin;
     }
     final nav = Navigator.of(context);
     nav.pop();
@@ -43100,6 +43162,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             builder: (_) => Glasproef(hoes: context.read<PlayerStore>().currentCover))),
                       ),
                     ),
+                    // Alleen op een Windows-pc (Saber, 19-12-2026).
+                    if (Platform.isWindows) const OpstartKeuze(),
                     const SizedBox(height: 12),
                     _field('TorBox API-sleutel', _torbox, obscure: true),
                     // Alleen op de pc: daar draait aria2c. Op een gsm stond hier "Deze pc kan zelf geen

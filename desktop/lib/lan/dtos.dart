@@ -430,6 +430,10 @@ class CatalogDto {
   /// (`LibraryStore._adoptCatalog`). Null: niet uitgerekend.
   final List<int>? nummerMerken;
 
+  /// De gekozen foto's van wie geen eigen plaat heeft en dus niet in [artists] staat, per `artistKey`
+  /// (`LibraryStore.artistArtBuiten`).
+  final Map<String, Map<String, String>> gastKunst;
+
   const CatalogDto({
     this.artists = const [],
     this.albums = const [],
@@ -437,6 +441,7 @@ class CatalogDto {
     this.generatedAt = 0,
     this.luidheid,
     this.nummerMerken,
+    this.gastKunst = const {},
   });
 
   /// [metMerken]: ook [nummerMerken]. Dat loopt over de hele tekst, dus alleen buiten de tekendraad.
@@ -447,6 +452,14 @@ class CatalogDto {
         generatedAt: _int(j['generatedAt']),
         luidheid: j['luidheid'] is Map ? Map<String, dynamic>.from(j['luidheid'] as Map) : null,
         nummerMerken: metMerken ? _list(j['tracks'], inhoudMerk) : null,
+        gastKunst: {
+          for (final e in (j['gastKunst'] as Map? ?? const {}).entries)
+            if (e.value case final Map vak)
+              '${e.key}': {
+                for (final f in vak.entries)
+                  if (f.value is String) '${f.key}': f.value as String,
+              },
+        },
       );
 
   Map<String, dynamic> toJson() => {
@@ -455,6 +468,7 @@ class CatalogDto {
         'tracks': [for (final t in tracks) t.toJson()],
         'generatedAt': generatedAt,
         if (luidheid != null) 'luidheid': luidheid,
+        if (gastKunst.isNotEmpty) 'gastKunst': gastKunst,
       };
 }
 
