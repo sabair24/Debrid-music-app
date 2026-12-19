@@ -282,7 +282,13 @@ void main() {
     test('de artiestkop tekent zijn foto met KopFoto, met de instelling van dit soort scherm', () {
       expect(bron, contains('child: grijs(KopFoto('));
       expect(bron, contains('uitsnede: lib.kopVoor(widget.artist.name, kopSchermVan(context)),'));
-      expect(bron, contains('minHeight: (eigenHoogte ??'));
+      // Dezelfde som en dezelfde waas als het voorbeeld in "Kop aanpassen" (19-12-2026): zie kop_voorbeeld_test.
+      final bewerker = File('lib/ui/kopbewerker.dart').readAsStringSync();
+      expect(bron, contains('minHeight: kopHoogte(kopSchermVan(context),'));
+      expect(bewerker, contains('kopHoogte(s, breedte: v.maat.width'));
+      expect(bron, contains('...kopWaas(smal: smal, tv: isTv, balk: bovenBloed, zacht: bloedZacht),'));
+      expect(bewerker, contains('...kopWaas('));
+      expect(bewerker, isNot(contains('LinearGradient(')), reason: 'geen eigen kopie van de waas');
       final kop = bron.substring(bron.indexOf('class EditorialeKop '), bron.indexOf('child: grijs(KopFoto('));
       expect(kop, isNot(contains('alignment: const Alignment(0, -.35)')),
           reason: 'de vaste uitlijning die de hoofden afsneed');

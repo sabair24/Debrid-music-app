@@ -15,6 +15,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:debridmusic/tv.dart' show kTvOverscan;
+import 'package:debridmusic/ui/kopwaas.dart' show kopMarge;
+
 void main() {
   late final String hoofd = File('lib/main.dart').readAsStringSync();
   late final String navigatie = File('lib/navigatie.dart').readAsStringSync();
@@ -93,8 +96,9 @@ void main() {
     final k = hoofd.indexOf('class EditorialeKop ');
     expect(k, greaterThan(-1), reason: 'EditorialeKop is hernoemd of verdwenen');
     final kop = hoofd.substring(k, hoofd.indexOf('\nclass ', k + 10));
-    expect(kop, contains('+ tvOverscan.left'),
+    expect(kop, contains('kopMarge(breedte, tv: isTv)'),
         reason: 'de naam en de feiten in de kop horen binnen wat een tv laat zien');
+    expect(kopMarge(960, tv: true), greaterThanOrEqualTo(kTvOverscan.left + 28));
   });
 
   test('de metaregel van een online album knipt niet meer af', () {

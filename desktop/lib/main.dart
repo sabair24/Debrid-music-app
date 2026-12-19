@@ -48,6 +48,9 @@ import 'ui/artiest_portret.dart';
 import 'ui/foto_kiezen.dart';
 import 'ui/wazige_fotos.dart';
 import 'ui/kopfoto.dart';
+import 'ui/kopnaam.dart';
+import 'ui/kopwaas.dart';
+import 'ui/tvkop.dart';
 import 'ui/zoek_paneel.dart';
 import 'ui/zone_icoon.dart';
 import 'zoek_suggesties.dart';
@@ -37639,14 +37642,6 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
   }
 }
 
-/// Hoeveel punten van een tv-scherm er tussen de zwevende balk en de spelerbalk liggen: 540 min 75
-/// voor de balk min 105 voor de spelerbalk. Zo hoog is de kop van de artiestpagina daar minstens.
-const double kTvKopZicht = 360;
-
-/// Hoe hoog de foto bovenaan de artiestpagina op een gsm is, met de naam erop — de feiten en de knoppen staan
-/// eronder (het ontwerp van 27-10-2026). Een eigen hoogte uit "Kop aanpassen" gaat voor.
-const double kGsmKopFoto = 440;
-
 /// Voor welk soort scherm de kop hier getekend wordt — welke van de instellingen telt (zie
 /// [KopScherm]). Een iPad en een Mac tellen als pc: ze hebben dezelfde brede kop met de naam links —
 /// behalve een iPad die je rechtop houdt, die heeft zijn eigen ([KopScherm.staand]).
@@ -37660,7 +37655,13 @@ KopScherm kopSchermVan(BuildContext context) {
 
 /// Open "Kop aanpassen" voor [naam], met [beeld] — de foto die de kop nu toont — en [logo], het logo van
 /// TheAudioDB als dat er is (dan kies je ook of de kop het logo of de naam toont).
-Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld, {Uint8List? logo}) {
+///
+/// [kopHoog] is hoe hoog de kop op de pagina nu staat, met de balk erbij: staat er veel tekst in, dan is hij hoger dan de foto
+/// vraagt, en het voorbeeld hoort dat te weten.
+///
+/// [feiten] is wat er onder de naam staat: op een tv staat dat naast de foto, en het voorbeeld toont het.
+Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld,
+    {Uint8List? logo, double? kopHoog, TvFeiten? feiten}) {
   final lib = context.read<LibraryStore>();
   return showDialog<void>(
     context: context,
@@ -37670,6 +37671,8 @@ Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld,
       huidig: {for (final s in KopScherm.values) s: lib.kopVoor(naam, s)},
       bewaar: (s, i) => lib.setKop(naam, s, i),
       begin: kopSchermVan(context),
+      kopHoog: kopHoog,
+      feiten: feiten,
       logo: logo,
       bronMaat: switch (imageSize(beeld)) {
         (:final w, :final h) => Size(w.toDouble(), h.toDouble()),
@@ -37704,42 +37707,6 @@ Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld,
 /// Dat de laatste trap meeging is het gevolg van de eerste: dat ronde portret bestónd alleen als
 /// terugval voor artiesten zónder cutout. Met de cutout weg zou hij bij iedereen verschijnen, en
 /// dan is er nog steeds een tweede figuur.
-/// De regels van een artiestnaam in de kop, in hoofdletters.
-///
-/// Eén regel zolang hij in [breedte] past; anders gaat er per regel zoveel woorden mee als er passen,
-/// elke volgende regel [inspring] smaller. Nooit midden in een woord: een woord dat alleen al te breed
-/// is, krijgt een eigen regel (de kop laat het dan krimpen).
-@visibleForTesting
-List<String> naamRegels(String naam, TextStyle stijl, double breedte,
-    {double inspring = 0, TextScaler schaal = TextScaler.noScaling}) {
-  final woorden = naam.trim().toUpperCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-  if (woorden.isEmpty) return const [''];
-  if (!breedte.isFinite || breedte <= 0) return [woorden.join(' ')];
-  double breed(String tekst) {
-    final tp = TextPainter(
-        text: TextSpan(text: tekst, style: stijl), textDirection: TextDirection.ltr, textScaler: schaal, maxLines: 1)
-      ..layout();
-    final w = tp.width;
-    tp.dispose();
-    return w;
-  }
-
-  final regels = <String>[];
-  var huidig = '';
-  for (final w in woorden) {
-    final proef = huidig.isEmpty ? w : '$huidig $w';
-    final ruimte = regels.isEmpty ? breedte : breedte - inspring;
-    if (huidig.isEmpty || breed(proef) <= ruimte) {
-      huidig = proef;
-    } else {
-      regels.add(huidig);
-      huidig = w;
-    }
-  }
-  regels.add(huidig);
-  return regels;
-}
-
 class EditorialeKop extends StatelessWidget {
   const EditorialeKop({
     super.key,
@@ -37806,14 +37773,14 @@ class EditorialeKop extends StatelessWidget {
   Widget build(BuildContext context) {
     final breedte = MediaQuery.sizeOf(context).width;
     final smal = isCompact(context);
-    final tablet = isTablet(context);
-    // Plus de zijmarge van de tv. De artiestpagina geeft die hier niet meer mee, zodat de foto tot
-    // de rand loopt; de tekst hoort wel binnen wat een tv laat zien. Elders is hij nul.
-    final marge = (smal ? 18.0 : (tablet ? 28.0 : 56.0)) + tvOverscan.left;
+    final marge = kopMarge(breedte, tv: isTv);
     // Op een tv de maat uit de ontwerpschets, 46. Een Shield is 960 punten breed en kreeg daardoor
     // de maat van een iPad (84) — en vergroot alle tekst nog eens 1,35 keer: letters van 113 punten,
     // een vijfde van het scherm (Saber, 16-10-2026: "naam text is veel te groot"; hij koos de helft).
-    final naamGrootte = isTv ? kTvArtiestNaam : artiestNaamGrootte(breedte);
+    final naamGrootte = isTv
+        ? tvNaamGrootte(
+            naam, tvTekstBreed(breedte), MediaQuery.textScalerOf(context), DefaultTextStyle.of(context).style)
+        : artiestNaamGrootte(breedte);
 
     // Eén beeld en niet twee. Hier stond een BEELDLADDER — de artiest vrijstaand uitgeknipt
     // (`cutout`, anders `clearart`), en als die er niet was een rond portret rechtsonder. Saber
@@ -37851,44 +37818,9 @@ class EditorialeKop extends StatelessWidget {
       final l? when !(uitsnede?.naam ?? false) && heeftDoorzichtigheid(l) => l,
       _ => null,
     };
-    final logoHoogte = isTv || smal ? 64.0 : (breedte >= 1280 ? 104.0 : 88.0);
+    final logoHoogte = kopLogoHoogte(breedte, tv: isTv);
 
-    // Een eigen hoogte nooit hoger dan het venster, met de spelerbalk eronder: anders staan de knoppen onder
-    // de vouw. Bij Claude François stond er 1357 (Saber, 27-10-2026) — ingesteld toen een hogere kop nog lege
-    // ruimte onder de knoppen gaf, en sinds de tekst onderaan staat een foto van 1421 punten hoog op een
-    // venster van 1352.
-    final eigenHoogte = switch (uitsnede?.hoogte) {
-      final h? => math.min(h, math.max(KopInstelling.kHoogteVanaf, MediaQuery.sizeOf(context).height - bovenBloed - 110)),
-      null => null,
-    };
-
-    final naamTekst = LayoutBuilder(builder: (context, c) {
-      final stijl = kDisplay.copyWith(
-        fontSize: naamGrootte,
-        letterSpacing: -naamGrootte * .027,
-        color: naamKleur,
-      );
-      final regels = naamRegels(naam, stijl, c.maxWidth,
-          inspring: naamGrootte * .52, schaal: MediaQuery.textScalerOf(context));
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < regels.length; i++)
-            Padding(
-              padding: EdgeInsets.only(left: i == 0 ? 0 : naamGrootte * .52),
-              // Krimpen in plaats van afkappen: een woord dat alleen al te breed is
-              // ("AND THE WAILE…" op een gsm van 46 punten). Een naam die je niet
-              // helemaal kunt lezen is geen kop.
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(regels[i], maxLines: 1, style: stijl),
-              ),
-            ),
-        ],
-      );
-    });
+    final naamTekst = KopNaam(naam: naam, grootte: naamGrootte, kleur: naamKleur);
 
     // De tekst in twee stukken: wat op de foto staat (de naam of het logo) en wat eronder komt (de echte
     // naam, de feiten en de knoppen). Op een gsm staat het tweede deel onder de foto, op de achtergrond;
@@ -37897,21 +37829,9 @@ class EditorialeKop extends StatelessWidget {
     // Geen "[ Artiest ]" meer boven de naam (Saber, 27-10-2026, op het ontwerp: "dit moet weg"), en dus ook
     // niet de 150 punten (op een gsm 104) tussen dat kopje en de naam: nu de tekst onderaan staat, was dat
     // gat lege ruimte.
+    //
+    // Op een tv een eigen kolom, naast de foto: zie [TvKopTekst].
     final opDeFoto = <Widget>[
-      if (isTv) ...[
-        Padding(
-          padding: EdgeInsets.only(left: 10 + tvOverscan.left + 44 + 12 - marge),
-          // Op een tv de echte naam op deze regel, naast de terugknop, en niet onder de
-          // naam. Daar kostte hij 31 punten, en bij een naam van twee regels ("MICHAEL /
-          // JACKSON", met "Michael Joseph Jackson" eronder) stond Radio daardoor bij het
-          // openen half onder de spelerbalk (Shield, 17-10-2026) — terwijl de keuze was:
-          // alles van de kop in één scherm. Zonder echte naam een lege regel: de naam hoort
-          // onder de terugknop, niet ernaast.
-          child: Text(echteNaam?.trim() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: kOpschrift),
-        ),
-        // Zestien en niet tien: de letters van de naam raakten de terugknop.
-        const SizedBox(height: 16),
-      ],
       // De naam. Geen laatste trap nodig als er geen beeld is: dan draagt hij het
       // kader alleen, en dat is een compositie in plaats van een gat.
       // Eén regel als de naam past, anders afgebroken tussen woorden met elke volgende
@@ -37923,14 +37843,14 @@ class EditorialeKop extends StatelessWidget {
           logo: logo,
           kleur: naamKleur,
           hoogte: logoHoogte,
-          breedte: smal ? double.infinity : (isTv ? 420 : 520),
+          breedte: smal ? double.infinity : (isTv ? tvTekstBreed(breedte) : 520),
           terugval: naamTekst,
         )
       else
         naamTekst,
     ];
     final onderDeFoto = <Widget>[
-      if (!isTv && echteNaam != null && echteNaam!.trim().isNotEmpty) ...[
+      if (echteNaam != null && echteNaam!.trim().isNotEmpty) ...[
         const SizedBox(height: 12),
         Padding(
           // Ingesprongen onder de naam in letters, het ritme van de ingesprongen regels; onder een logo niet.
@@ -37939,15 +37859,13 @@ class EditorialeKop extends StatelessWidget {
         ),
       ],
 
-      SizedBox(height: smal ? 20 : (isTv ? 10 : 30)),
+      SizedBox(height: smal ? 20 : 30),
       // De rechtermarge hield ruimte vrij voor de figuur die hier stond. Nu er niets
       // meer rechts staat, mag de feitenstrook de breedte hebben — maar niet de hele:
       // vier kolommen over tweeduizend punten lezen als losse eilanden. Een derde vrij
-      // laten houdt ze bij elkaar, en de foto blijft daar zichtbaar. Op een tv minder:
-      // daar is het scherm geen tweeduizend punten, en elke regel feiten die er
-      // bijkomt, duwt Radio onder de spelerbalk.
+      // laten houdt ze bij elkaar, en de foto blijft daar zichtbaar.
       Padding(
-        padding: EdgeInsets.only(right: smal ? 0 : breedte * (isTv ? .12 : .30)),
+        padding: EdgeInsets.only(right: smal ? 0 : breedte * .30),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -37956,10 +37874,10 @@ class EditorialeKop extends StatelessWidget {
             // wees hem aan op 06-09-2026: hij loopt dwars door de kop en langs de
             // artiest, en hij scheidt niets wat niet al door de witruimte gescheiden is.
             // De sectiekoppen hebben er wél een — daar staat hij tússen twee blokken.
-            SizedBox(height: isTv ? 0 : 19),
+            const SizedBox(height: 19),
             Wrap(
-              spacing: isTv ? 32 : 40,
-              runSpacing: isTv ? 8 : 16,
+              spacing: 40,
+              runSpacing: 16,
               children: [
                 if (soort != null && soort!.trim().isNotEmpty)
                   _Feit('Soort', tekst: soort),
@@ -37975,18 +37893,12 @@ class EditorialeKop extends StatelessWidget {
                         spacing: 12,
                         children: [
                           for (final g in groepen.take(3))
-                            // Niet zelf schuiven: de kop gaat in zijn geheel naar boven
-                            // zodra de selectie erin komt (zie de artiestpagina).
                             TekstLink(
                               onPressed: onGroep == null ? null : () => onGroep!(g),
-                              schuifInBeeld: false,
                               bouw: (gekozen) => Text(g,
                                   style: tvLinkStijl(
                                       kTekstNormaal.copyWith(
                                         fontSize: 13.5,
-                                        // Op een tv grijs tot hij de selectie heeft: wit
-                                        // met een witte lijn is dan het verschil.
-                                        color: isTv ? kGedempt : null,
                                         decoration: TextDecoration.underline,
                                         decorationColor: kLinkLijn,
                                       ),
@@ -38001,9 +37913,7 @@ class EditorialeKop extends StatelessWidget {
       ),
 
       if (actions.isNotEmpty) ...[
-        // Op een tv krap: zie tv_kop_past_test — met 16 en de ruimtes hierboven eindigde Radio
-        // bij Michael Jackson 3 punten boven de spelerbalk.
-        SizedBox(height: smal ? 18 : (isTv ? 12 : 26)),
+        SizedBox(height: smal ? 18 : 26),
         // Een Wrap, om exact de reden die in [ArtistHero] staat: drie knoppen naast
         // elkaar passen niet op 411 punten, en een knop die van het vak afloopt vangt
         // geen tik meer.
@@ -38037,7 +37947,9 @@ class EditorialeKop extends StatelessWidget {
           //
           // Op een gsm is dit sinds 27-10-2026 alleen de foto met de naam erop ([kGsmKopFoto]); de feiten en de
           // knoppen staan eronder, op de achtergrond.
-          minHeight: (eigenHoogte ?? (smal ? kGsmKopFoto : (isTv ? kTvKopZicht : (breedte * .40).clamp(340.0, 620.0)))) +
+          // Dezelfde som als het kader in "Kop aanpassen" ([kopHoogte]).
+          minHeight: kopHoogte(kopSchermVan(context),
+                  breedte: breedte, hoogte: MediaQuery.sizeOf(context).height, balk: bovenBloed, instelling: uitsnede) +
               bovenBloed,
           // En de volle breedte, EXPLICIET. Dit stond nergens: een `Stack` meet zich aan zijn
           // niet-gepositioneerde kinderen, en `Positioned.fill` telt daarin niet mee. Op de pagina
@@ -38090,92 +38002,15 @@ class EditorialeKop extends StatelessWidget {
                   },
                   instelling: uitsnede,
                   bovenRand: bovenBloed,
+                  // Op een tv naast de tekst ([tvKopPlek]).
+                  tv: isTv,
                   // Scherp op de pc, de Mac en de iPad (Saber, 27-10-2026: "waarom worden foto's zo uitgerokken");
                   // op de gsm en de tv vullend, zoals hij koos op 19-10.
                   scherpTot: smal || isTv ? null : kScherpTot,
                 )),
               ),
-            // Het verloop hieronder begint ONDER de balk, niet bovenaan het vak. Het is afgesteld op
-            // waar de naam en de knoppen staan, en die schuiven met [bovenBloed] mee omlaag — dus
-            // zakt het verloop mee, en is alles onder de balk precies wat het was.
-            //
-            // Dat verloop rekent in PROCENTEN van de kop, en dat was de lege ruimte uit Sabers schermafdruk: een
-            // hogere kop kreeg evenveel meer vervaagd niets. Het blijft alleen op een tv, waar de kop vast is.
-            // Elders een vaste strook onderaan, achter de knoppen: hoger is meer foto.
-            if (isTv)
-              Positioned(
-                top: bovenBloed,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    // Eén sterkte, en dat is de lichte. Hier stonden er twee — een donkere voor
-                    // artiesten zónder uitgeknipte figuur, omdat de foto dan zelf het onderwerp werd.
-                    // Nu er nooit meer een figuur voor staat zou die donkere de norm worden, en dat
-                    // is niet wat gevraagd is: "hou enkel de achtergrond image in volle breedte lijk
-                    // het is" — en zoals het IS, is deze. De leesbaarheid van de naam hangt niet aan
-                    // dit verloop maar aan het verloop van links hieronder.
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        paginaWaas(0x44, donker: Colors.black),
-                        paginaWaas(0x66, donker: Colors.black),
-                        paginaWaas(0xDB),
-                        kAchtergrond,
-                        kAchtergrond,
-                      ],
-                      // De laatste kleur TWEE keer, en dat is de reden: met één stop op 1 is de
-                      // onderrand pas op de allerlaatste rij dekkend, en dan blijft er van de foto
-                      // een paar procent over dat als een streep over het scherm loopt. Vanaf .92 is
-                      // het gewoon de achtergrond.
-                      stops: const [0, .30, .58, .92, 1],
-                    ),
-                  ),
-                ),
-              )
-            else
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: smal ? 170 : 160,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [paginaWaas(0x00), paginaWaas(0xDB), kAchtergrond],
-                      stops: const [0, .6, 1],
-                    ),
-                  ),
-                ),
-              ),
-            // Achter de zwevende balk: de donkere rand die de pillen, de tellingen en de
-            // vensterknoppen leesbaar houdt — zie [randAchterDeBalk]. Hij eindigt op de 27 procent
-            // waar het verloop hierboven begint, zodat er geen naad over de foto loopt.
-            // Op het oude verloop uitkomen alleen op een tv: elders ligt er onder de balk gewoon foto.
-            if (bovenBloed > 0) randAchterDeBalk(bovenBloed, naarWaas: isTv, zacht: bloedZacht),
-            // En van links, zodat de letters altijd op een rustige ondergrond staan — ook als de
-            // foto daar toevallig licht is.
-            if (!smal)
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                      // Sterker dan op een tv: zonder het verloop over de hele kop draagt dit alleen de tekst.
-                      colors: isTv
-                          ? [kAchtergrond, paginaWaas(0x59), paginaWaas(0x00)]
-                          : [paginaWaas(0xF0), paginaWaas(0xB8), paginaWaas(0x00)],
-                      stops: isTv ? const [0, .44, .74] : const [0, .38, .60],
-                    ),
-                  ),
-                ),
-              ),
-
+            // De waas, uit dezelfde lijst als het voorbeeld in "Kop aanpassen" ([kopWaas]).
+            ...kopWaas(smal: smal, tv: isTv, balk: bovenBloed, zacht: bloedZacht),
 
             // Omlaag met [bovenBloed]: het vak begint achter de balk, de tekst hoort eronder.
             // Op een gsm onder de ronde terugknop (8 + 44 punten): op 44 viel "[ Artiest ]" er half
@@ -38189,10 +38024,29 @@ class EditorialeKop extends StatelessWidget {
             // Het kopje staat daar NAAST de terugknop van de pagina (8 punten onder de balk, 44
             // hoog, vanaf 10 + de zijmarge) en niet eronder: een naam van twee regels ("MICHAEL /
             // JACKSON") duwde Radio anders net onder de spelerbalk.
-            tekst(
-              smal ? opDeFoto : [...opDeFoto, ...onderDeFoto],
-              EdgeInsets.fromLTRB(marge, (smal ? 60 : (isTv ? 18 : 56)) + bovenBloed, marge, smal ? 14 : (isTv ? 14 : 28)),
-            ),
+            if (isTv)
+              Padding(
+                padding: EdgeInsets.fromLTRB(marge, kTvTekstBoven + bovenBloed, 0, 14),
+                child: TvKopTekst(
+                  breedte: breedte,
+                  naam: opDeFoto.single,
+                  echteNaam: echteNaam,
+                  feiten: (
+                    soort: soort,
+                    bibliotheek: bibliotheek,
+                    genres: genres,
+                    groepen: groepen,
+                    zijnLeden: zijnLeden,
+                  ),
+                  onGroep: onGroep,
+                  knoppen: actions,
+                ),
+              )
+            else
+              tekst(
+                smal ? opDeFoto : [...opDeFoto, ...onderDeFoto],
+                EdgeInsets.fromLTRB(marge, (smal ? 60 : 56) + bovenBloed, marge, smal ? 14 : 28),
+              ),
           ],
         ),
       ),
@@ -39783,6 +39637,21 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     final _eigenGenres = _stijlTelling.entries.toList()
       ..sort((x, y) => y.value.compareTo(x.value));
 
+    // Wat er onder de naam staat, voor de kop en voor het voorbeeld in "Kop aanpassen".
+    final TvFeiten feiten = (
+      soort: widget.artist.detail,
+      // Uit je bibliotheek, en die ligt er al: niet wachten op de discografie. Tot 3.9.724 stond hier
+      // "Albums laden…" zolang die liep — bij Zornik, die je niet hebt, vijf seconden "In je bibliotheek".
+      bibliotheek: [
+        if (mine.isNotEmpty) '${mine.length} ${mine.length == 1 ? 'album' : 'albums'}',
+        if (_eigenNummers > 0) '$_eigenNummers ${_eigenNummers == 1 ? 'nummer' : 'nummers'}',
+        if (_eigenTijd != null) _eigenTijd,
+      ].join(' · '),
+      genres: [for (final e in _eigenGenres) e.key],
+      groepen: _groepen,
+      zijnLeden: _zijnLeden,
+    );
+
     // Welke platen er staan, ligt vast in [_vast] (zie [_load]). Hier komen alleen de hoezen, het
     // bezit en de sortering erbij.
     //
@@ -39860,27 +39729,21 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                 // Rechtsklik of lang drukken op de foto zelf (Saber, 19-12-2026); de knoppen erin houden hun eigen tik.
                 GestureDetector(
                   key: const ValueKey('kop-foto-kiezen'),
-                  onSecondaryTap: isTv ? null : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes),
+                  onSecondaryTap: isTv ? null : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten),
                   onLongPress: isTv || !_isTouch
                       ? null
-                      : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes),
+                      : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten),
                   child: EditorialeKop(
                   naam: widget.artist.name,
                   achtergrondKeuze: _keuzeBytes,
                   // Zie [_wachtOpKeuze]: geen tussenfoto als er een eigen keuze onderweg is.
                   art: _wachtOpKeuze ? null : _art,
                   fallbackImage: _wachtOpKeuze || _geenFoto ? null : _deezerFoto,
-                  soort: widget.artist.detail,
-                  // Uit je bibliotheek, en die ligt er al: niet wachten op de discografie. Tot 3.9.724 stond hier
-                  // "Albums laden…" zolang die liep — bij Zornik, die je niet hebt, vijf seconden "In je bibliotheek".
-                  bibliotheek: [
-                    if (mine.isNotEmpty) '${mine.length} ${mine.length == 1 ? 'album' : 'albums'}',
-                    if (_eigenNummers > 0) '$_eigenNummers ${_eigenNummers == 1 ? 'nummer' : 'nummers'}',
-                    if (_eigenTijd != null) _eigenTijd,
-                  ].join(' · '),
-                  genres: [for (final e in _eigenGenres) e.key],
-                  groepen: _groepen,
-                  zijnLeden: _zijnLeden,
+                  soort: feiten.soort,
+                  bibliotheek: feiten.bibliotheek,
+                  genres: feiten.genres,
+                  groepen: feiten.groepen,
+                  zijnLeden: feiten.zijnLeden,
                   onGroep: (g) => openArtist(context, g),
                   echteNaam: _echteNaam,
                   bovenBloed: bloed,
@@ -39927,7 +39790,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                       GlasKnop(
                         icoon: Icons.photo_library_outlined,
                         label: 'Foto kiezen',
-                        onPressed: () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes),
+                        onPressed: () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten),
                       ),
                     // De kop zelf uitsnijden, per soort scherm (Saber, 17-10-2026: "op pc, Mac en
                     // iPad"). Sinds 27-10-2026 op elk toestel: "zorg dat ik ook op de gsm de foto kan
@@ -39940,7 +39803,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                         label: 'Kop aanpassen',
                         onPressed: () => toonKopBewerker(
                             context, widget.artist.name, (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto)!,
-                            logo: _art?.logoBytes),
+                            logo: _art?.logoBytes,
+                            feiten: feiten,
+                            kopHoog: (_kopSleutel.currentContext?.findRenderObject() as RenderBox?)?.size.height),
                       ),
                     // Alleen waar er iets te hernoemen valt: een artiest uit de catalogus waarvan
                     // je niets hebt, heeft geen tags om te corrigeren.

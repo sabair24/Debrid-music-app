@@ -104,4 +104,49 @@ void main() {
       expect(kSoortStaand, isNot(kSoortLiggend));
     });
   });
+
+  group('de hoogte van de kop', () {
+    const aha = KopInstelling(fx: .301, fy: .236, zoom: .648, hoogte: 793, breedte: 2560);
+
+    test('reist mee met de breedte waarop hij is ingesteld', () {
+      expect(aha.schrijf(), '0.301,0.236,0.648,793.2560');
+      expect(KopInstelling.lees(aha.schrijf()), aha);
+      expect(KopInstelling.lees('0.301,0.236,0.648,793.2560,naam'), aha.met(naam: true));
+    });
+
+    test('een toestel met een oudere versie leest er gewoon 793 in, en niet "ongeldig"', () {
+      // Wat 3.9.828 doet: het vierde veld als getal.
+      expect(double.tryParse(aha.schrijf().split(',')[3])!.round(), 793);
+    });
+
+    test('wat er al stond, blijft wat het was', () {
+      final oud = KopInstelling.lees('0.301,0.236,0.648,793')!;
+      expect(oud.breedte, isNull);
+      expect(oud.hoogteOp(1470), 793);
+      expect(oud.schrijf(), '0.301,0.236,0.648,793');
+      expect(KopInstelling.lees('0.5,0.5,1,380.5')!.hoogte, 380.5, reason: 'een halve punt is geen breedte');
+    });
+
+    test('op een smaller venster evenveel lager: op de Mac hetzelfde stuk van de foto als op de pc', () {
+      double hoog(double b, double h) =>
+          kopHoogte(KopScherm.pc, breedte: b, hoogte: h, balk: 64, instelling: aha);
+      expect(hoog(2560, 1392), 793);
+      expect(hoog(1470, 900) / 1470, closeTo(793 / 2560, .001));
+    });
+
+    test('schuiven en zoomen houden de breedte, een nieuwe hoogte brengt zijn eigen mee, Herstel wist allebei', () {
+      expect(aha.met(fx: .4).breedte, 2560);
+      expect(aha.met(hoogte: 500, breedte: 1470).breedte, 1470);
+      expect(aha.met(hoogte: 500).breedte, isNull);
+      expect(aha.met(geenHoogte: true).breedte, isNull);
+    });
+
+    test('nooit hoger dan het venster, en zonder eigen hoogte de gewone maat', () {
+      expect(kopHoogte(KopScherm.pc, breedte: 1440, hoogte: 1000, balk: 64, instelling: const KopInstelling(fx: .5, fy: .3, hoogte: 1357)),
+          1000 - 64 - 110);
+      expect(kopHoogte(KopScherm.pc, breedte: 2560, hoogte: 1392, balk: 64), 620);
+      expect(kopHoogte(KopScherm.tv, breedte: 960, hoogte: 540, balk: 75), 360);
+      expect(kopHoogte(KopScherm.gsm, breedte: 411, hoogte: 890, balk: 37), 440);
+    });
+  });
 }

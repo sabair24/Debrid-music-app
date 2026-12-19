@@ -887,17 +887,14 @@ Widget glasInBalk(Widget knop, {bool plat = false}) {
 /// het sluitkruisje nauwelijks te vinden. Nu houdt hij 85 tot 78 procent tot over het midden van de
 /// balk — waar de tekst staat — en komt het beeld pas daaronder terug.
 ///
-/// [naarWaas] zegt waar hij op uitkomt. De artiestkop legt onder de balk zijn eigen verloop, dat op
-/// 27 procent zwart begint: dan eindigt de rand daarop, en loopt er geen naad. Heeft het beeld eronder
-/// zijn eigen donkering over de volle hoogte, dan eindigt hij doorzichtig — anders telt die donkering
-/// in de balk dubbel en staat er op de onderrand alsnog een streep.
+/// Hij eindigt doorzichtig: onder de balk staat er gewoon foto.
 ///
 /// Een `Positioned`: hij hoort als direct kind in de `Stack` van het beeld waar hij bovenop ligt.
 ///
 /// [zacht]: achter de statusbalk van een gsm. Daar staan alleen de klok en een paar pictogrammen, en
 /// moet de foto zichtbaar blijven tot de bovenrand (Saber, 19-10-2026: "full immersive"): 55 procent
-/// in plaats van 85, oplopend naar het verloop van de kop.
-Widget randAchterDeBalk(double hoogte, {bool naarWaas = false, bool zacht = false}) => Positioned(
+/// in plaats van 85. En achter de balk van een tv, waar de pillen op hun eigen glas staan.
+Widget randAchterDeBalk(double hoogte, {bool zacht = false}) => Positioned(
       top: 0,
       left: 0,
       right: 0,
@@ -911,12 +908,12 @@ Widget randAchterDeBalk(double hoogte, {bool naarWaas = false, bool zacht = fals
               colors: zacht
                   ? [
                       paginaWaas(0x8C, donker: Colors.black),
-                      paginaWaas(naarWaas ? 0x44 : 0x00, donker: Colors.black),
+                      paginaWaas(0x00, donker: Colors.black),
                     ]
                   : [
                       paginaWaas(0xD9, donker: Colors.black),
                       paginaWaas(0xC7, donker: Colors.black),
-                      paginaWaas(naarWaas ? 0x44 : 0x00, donker: Colors.black),
+                      paginaWaas(0x00, donker: Colors.black),
                     ],
               stops: zacht ? const [0, 1] : const [0, .55, 1],
             ),

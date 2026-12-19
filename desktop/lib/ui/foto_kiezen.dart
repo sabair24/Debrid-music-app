@@ -30,6 +30,7 @@ import '../voorbeeldfoto.dart';
 import 'foto_zoeken.dart';
 import 'kleuren.dart';
 import 'kopbewerker.dart';
+import 'tvkop.dart' show TvFeiten;
 import 'vlak.dart';
 
 /// Zoekt een foto in een venster in de app, beginnend met [woorden]; null als je niets koos.
@@ -40,13 +41,15 @@ typedef FotoVanToestel = Future<GevondenFoto?> Function();
 
 /// Open "Foto kiezen" voor [artiest]: true als er iets veranderde, false bij "Overslaan", null als je het venster sloot. Op een
 /// tv is er niets te kiezen (Saber, 19-12-2026: "shield niet want dat is niet handig").
-Future<bool?> kiesArtiestFoto(BuildContext context, String artiest, {Uint8List? logo, String? teller}) async {
+Future<bool?> kiesArtiestFoto(BuildContext context, String artiest,
+    {Uint8List? logo, String? teller, TvFeiten? feiten}) async {
   if (isTv || artiest.trim().isEmpty) return null;
   return showDialog<bool>(
           context: context,
           builder: (_) => FotoKiezen(
                 artiest: artiest,
                 logo: logo,
+                feiten: feiten,
                 teller: teller,
                 // Zonder ingebouwd webvenster (Linux) is er geen zoekknop; de rest werkt gewoon.
                 zoek: rutrackerVensterKan ? zoekFotoOpGoogle : null,
@@ -60,6 +63,7 @@ class FotoKiezen extends StatefulWidget {
     super.key,
     required this.artiest,
     this.logo,
+    this.feiten,
     this.teller,
     this.bronnen,
     this.zoek,
@@ -71,6 +75,9 @@ class FotoKiezen extends StatefulWidget {
 
   /// Het logo van TheAudioDB voor de voorvertoning, als de aanroeper het al heeft.
   final Uint8List? logo;
+
+  /// Wat er op de artiestpagina onder de naam staat, voor het voorbeeld van de tv; null als je van elders komt.
+  final TvFeiten? feiten;
 
   /// "3 van 46", als je de lijst met wazige foto's afwerkt.
   final String? teller;
@@ -177,6 +184,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
         naam: widget.artiest,
         beeld: b,
         logo: widget.logo,
+        feiten: widget.feiten,
         bronMaat: Size(m.w.toDouble(), m.h.toDouble()),
         plek: plek,
         begin: isCompact(c)

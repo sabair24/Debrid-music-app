@@ -22,6 +22,7 @@
 /// `test/beeldvorm_test.dart` hoeft er geen widgetboom voor te bouwen.
 library;
 
+import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 /// Liggend of staand. Geen derde stand: vierkant valt onder liggend, want de kop is nooit hoger
@@ -158,10 +159,15 @@ String kopVakSoort(KopScherm? s) => s == null ? kSoortKopRond : kopSoort(s);
 /// [naam]: de kop toont de naam in letters, ook als TheAudioDB een logo heeft (de keuze "Kop toont" in
 /// de bewerker). Onwaar is het logo als dat er is.
 class KopInstelling {
-  const KopInstelling({required this.fx, required this.fy, this.zoom = 1, this.hoogte, this.naam = false});
+  const KopInstelling({required this.fx, required this.fy, this.zoom = 1, this.hoogte, this.breedte, this.naam = false});
 
   final double fx, fy, zoom;
   final double? hoogte;
+
+  /// Op welke vensterbreedte [hoogte] is ingesteld. De pc, de Mac en een liggende iPad delen één instelling: op een smaller
+  /// venster wordt de kop evenveel lager, zodat hetzelfde stuk van de foto te zien blijft ([hoogteOp]). Null bij wat
+  /// voor 19-12-2026 bewaard is: dan is [hoogte] overal hetzelfde aantal punten.
+  final double? breedte;
   final bool naam;
 
   static const double kZoomVanaf = .3, kZoomTot = 4;
@@ -187,14 +193,20 @@ class KopInstelling {
     if (fx == null || fy == null || zoom == null) return null;
     if (!fx.isFinite || !fy.isFinite || !zoom.isFinite) return null;
     final metHoogte = d.length > 3 && !(d.length == 5 && d[3].isEmpty);
-    final h = metHoogte ? double.tryParse(d[3]) : null;
-    if (metHoogte && (h == null || !h.isFinite)) return null;
+    final hoog = metHoogte ? double.tryParse(d[3]) : null;
+    if (metHoogte && (hoog == null || !hoog.isFinite)) return null;
+    // "793" of "793.2560": de hoogte, en op welke vensterbreedte. Als cijfers achter de komma, zodat een toestel met een
+    // oudere versie er gewoon 793 in leest: met een ander teken was de hele uitsnede daar weg tot het bijgewerkt is.
+    final maten = metHoogte ? RegExp(r'^(\d+)\.(\d{3,5})$').firstMatch(d[3]) : null;
+    final b = maten == null ? null : double.parse(maten[2]!);
+    final h = maten == null ? hoog : double.parse(maten[1]!);
     if (d.length == 5 && d[4] != 'naam' && d[4] != 'logo') return null;
     return KopInstelling(
       fx: fx.clamp(kPuntVanaf, kPuntTot),
       fy: fy.clamp(kPuntVanaf, kPuntTot),
       zoom: zoom.clamp(kZoomVanaf, kZoomTot),
       hoogte: h?.clamp(kHoogteVanaf, kHoogteTot),
+      breedte: b,
       naam: d.length == 5 && d[4] == 'naam',
     );
   }
@@ -203,16 +215,28 @@ class KopInstelling {
         fx.toStringAsFixed(3),
         fy.toStringAsFixed(3),
         zoom.toStringAsFixed(3),
-        if (hoogte != null) hoogte!.round().toString() else if (naam) '',
+        if (hoogte != null)
+          '${hoogte!.round()}${breedte == null ? '' : '.${breedte!.round()}'}'
+        else if (naam)
+          '',
         if (naam) 'naam',
       ].join(',');
 
-  KopInstelling met({double? fx, double? fy, double? zoom, double? hoogte, bool geenHoogte = false, bool? naam}) =>
+  /// De hoogte in een venster van [venster] breed, of null als je er geen instelde.
+  double? hoogteOp(double venster) => switch ((hoogte, breedte)) {
+        (final h?, final b?) => math.max(kHoogteVanaf, h * venster / b),
+        (final h, _) => h,
+      };
+
+  /// Met een nieuwe [hoogte] hoort de [breedte] waarop je die instelde, of geen.
+  KopInstelling met(
+          {double? fx, double? fy, double? zoom, double? hoogte, double? breedte, bool geenHoogte = false, bool? naam}) =>
       KopInstelling(
         fx: (fx ?? this.fx).clamp(kPuntVanaf, kPuntTot),
         fy: (fy ?? this.fy).clamp(kPuntVanaf, kPuntTot),
         zoom: (zoom ?? this.zoom).clamp(kZoomVanaf, kZoomTot),
         hoogte: geenHoogte ? null : (hoogte ?? this.hoogte)?.clamp(kHoogteVanaf, kHoogteTot),
+        breedte: geenHoogte ? null : (hoogte == null ? this.breedte : breedte),
         naam: naam ?? this.naam,
       );
 
@@ -223,11 +247,46 @@ class KopInstelling {
       other.fy == fy &&
       other.zoom == zoom &&
       other.hoogte == hoogte &&
+      other.breedte == breedte &&
       other.naam == naam;
 
   @override
-  int get hashCode => Object.hash(fx, fy, zoom, hoogte, naam);
+  int get hashCode => Object.hash(fx, fy, zoom, hoogte, breedte, naam);
 
   @override
   String toString() => 'KopInstelling(${schrijf()})';
 }
+
+/// Hoeveel punten van een tv-scherm er tussen de zwevende balk en de spelerbalk liggen: 540 min 75
+/// voor de balk min 105 voor de spelerbalk. Zo hoog is de kop van de artiestpagina daar minstens.
+const double kTvKopZicht = 360;
+
+/// Hoe hoog de foto bovenaan de artiestpagina op een gsm is, met de naam erop — de feiten en de knoppen staan
+/// eronder (het ontwerp van 27-10-2026). Een eigen hoogte uit "Kop aanpassen" gaat voor.
+const double kGsmKopFoto = 440;
+
+/// Hoe hoog de kop is in een venster van [breedte] × [hoogte], zonder de [balk] erboven. Eén som voor de echte kop en voor
+/// "Kop aanpassen": die rekende tot 19-12-2026 met een vast venster van 1440 breed, en op Sabers scherm van 2560 werd de foto
+/// dan bijna twee keer zo groot als het voorbeeld ("klopt de preview niet met wat het moet worden").
+///
+/// Een eigen hoogte nooit hoger dan het venster, met de spelerbalk eronder: anders staan de knoppen onder
+/// de vouw. Bij Claude François stond er 1357 (Saber, 27-10-2026) — ingesteld toen een hogere kop nog lege
+/// ruimte onder de knoppen gaf, en sinds de tekst onderaan staat een foto van 1421 punten hoog op een
+/// venster van 1352.
+double kopHoogte(KopScherm s, {required double breedte, required double hoogte, required double balk, KopInstelling? instelling}) {
+  final eigen = instelling?.hoogteOp(breedte);
+  if (eigen != null) return math.min(eigen, math.max(KopInstelling.kHoogteVanaf, hoogte - balk - 110));
+  return switch (s) {
+    KopScherm.gsm => kGsmKopFoto,
+    KopScherm.tv => kTvKopZicht,
+    KopScherm.pc || KopScherm.staand => (breedte * .40).clamp(340.0, 620.0),
+  };
+}
+
+/// Lager dan dit wordt de kop niet, hoe laag je hem ook zet: de naam, de feiten en de knoppen moeten erin. Gemeten op de echte
+/// kop met vijf knoppen en drie groepsleden (19-12-2026). Op een gsm staat alleen de naam op de foto.
+double kopInhoud(KopScherm s, double breedte) => switch (s) {
+      KopScherm.gsm => KopInstelling.kHoogteVanaf,
+      KopScherm.pc || KopScherm.tv => breedte >= 1280 || s == KopScherm.tv ? 300 : 352,
+      KopScherm.staand => 343,
+    };
