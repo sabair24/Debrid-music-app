@@ -44,6 +44,10 @@ const kQuotumOmzetten = Quotumsoort('omzetten', perUur: 400, perDag: 2000, wat: 
 /// mobiel. Saber: "veel ruimer zetten". Een verkleining kost de pc een fractie van een seconde.
 const kQuotumHoezen = Quotumsoort('hoezen', perUur: 30000, perDag: 200000, wat: 'hoezen laten verkleinen');
 
+/// Een artiestfoto doorsturen naar de pc ("Foto kiezen", artiestfoto_kast.dart): hoogstens een paar per artiest, maar elk
+/// tot 24 MB.
+const kQuotumFotos = Quotumsoort('fotos', perUur: 100, perDag: 400, wat: "foto's naar je pc sturen");
+
 /// Het tellen zelf. Alleen in het geheugen: een herstart van de pc zet alles op nul, en dat kan wie
 /// van buiten komt niet afdwingen.
 class Quota {

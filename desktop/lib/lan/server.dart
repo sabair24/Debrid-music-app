@@ -69,6 +69,7 @@ import 'quota.dart';
 import 'tokens.dart';
 import 'transcode.dart';
 import 'upnp.dart';
+import '../artiestfoto_kast.dart' show FotoKast, kFotoHoogstensBytes;
 import '../artwork.dart';
 import '../dataverbruik.dart' show Verkeerssoort, soortVanPad;
 import '../discogs.dart' show DiscogsArtwork, DiscogsService, ReleaseArt, kKleinScan, kunstNaarJson, persingUitHerkomst;
@@ -142,7 +143,7 @@ String? weigerVanBuiten(String pad, String methode) {
   // TIDAL ook (Saber, 23-10-2026: "ik moet ook buitenshuis kunnen zoeken en downloaden"); ophalen telt mee in het
   // quotum voor downloads, zoals Soulseek.
   const voorvoegsels = [
-    '/stream/', '/groei/', '/kandidaat/', '/art/', '/waarom/', '/api/online/', '/api/soulseek/', '/api/jobs/', '/api/tidal/', //
+    '/stream/', '/groei/', '/kandidaat/', '/art/', '/waarom/', '/api/online/', '/api/soulseek/', '/api/jobs/', '/api/tidal/', '/api/artiestfoto/',
   ];
   if (exact.contains(pad) || voorvoegsels.any(pad.startsWith)) return null;
   if (pad == '/api/rutracker/sessie') return 'Kan alleen met je gsm thuis op wifi.';
@@ -1609,6 +1610,7 @@ class LanServer {
     if (path.startsWith('/groei/')) return _groei(req);
     if (path.startsWith('/kandidaat/')) return _kandidaat(req);
     if (path.startsWith('/art/')) return _art(req);
+    if (path.startsWith('/api/artiestfoto/')) return _artiestFoto(req);
     if (path.startsWith('/waarom/')) return _waarom(req);
 
     res.statusCode = HttpStatus.notFound;
@@ -4469,6 +4471,51 @@ class LanServer {
     return werk.whenComplete(() {
       _hoesBezig.remove(sleutel);
     });
+  }
+
+  /// De foto van een artiest (artiestfoto_kast.dart): ophalen in de maat van het scherm (`?w=`), of doorsturen vanaf een
+  /// toestel. De sleutel is de hash van zijn adres, en de pc haalt zelf alleen op wat hier gekozen is: geen doorgeefluik voor
+  /// elk adres op het internet.
+  Future<void> _artiestFoto(HttpRequest req) async {
+    final hash = req.uri.pathSegments.last;
+    final kast = library.fotoKast();
+    if (!FotoKast.geldigeHash(hash)) {
+      return _json(req.response, {'error': 'Ongeldige foto.'}, status: HttpStatus.badRequest);
+    }
+    if (req.method == 'POST') {
+      final teVeel = _quotum(req, kQuotumFotos);
+      if (teVeel != null) return _teVeel(req, teVeel);
+      if (req.contentLength > kFotoHoogstensBytes) return _teGroot(req, kFotoHoogstensBytes);
+      final bytes = BytesBuilder(copy: false);
+      await for (final stuk in req) {
+        bytes.add(stuk);
+        if (bytes.length > kFotoHoogstensBytes) return _teGroot(req, kFotoHoogstensBytes);
+      }
+      final nee = await kast.bewaar(hash, bytes.takeBytes());
+      return _json(req.response, nee == null ? {'ok': true} : {'error': nee},
+          status: nee == null ? HttpStatus.ok : HttpStatus.badRequest);
+    }
+    if (!await kast.heeft(hash)) {
+      final adres = library.gekozenFotoAdres(hash);
+      if (adres != null) await kast.haal(adres);
+    }
+    final w = int.tryParse(req.uri.queryParameters['w'] ?? '');
+    final bytes = w == null || w < 64 ? await kast.lees(hash) : await kast.opMaat(hash, w);
+    final res = req.response;
+    if (bytes == null) {
+      res.statusCode = HttpStatus.notFound;
+      return res.close();
+    }
+    res.headers
+      ..set(HttpHeaders.contentTypeHeader, _imageType(bytes))
+      // Dezelfde sleutel is voor altijd dezelfde foto.
+      ..set(HttpHeaders.cacheControlHeader, 'private, max-age=31536000, immutable');
+    res.headers.contentLength = bytes.length;
+    if (req.method != 'HEAD') {
+      res.add(bytes);
+      _telVerzonden(res, Verkeerssoort.hoezen, bytes.length);
+    }
+    return res.close();
   }
 
   Future<void> _art(HttpRequest req) async {

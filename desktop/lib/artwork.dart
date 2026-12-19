@@ -570,6 +570,29 @@ bool _heeftEchteDoorzichtigheid(img.Image im) {
   return false;
 }
 
+/// Een foto met een langste zijde van hoogstens [maxZijde], rechtop (de draaiing van een telefoonfoto erin gebakken) en als
+/// JPEG van goede kwaliteit: een artiestkop is een foto over de hele breedte, geen tegel. Null als hij niet te lezen is.
+Uint8List? verkleindeFoto(Uint8List bytes, int maxZijde) {
+  try {
+    final ruw = img.decodeImage(bytes);
+    if (ruw == null) return null;
+    final im = img.bakeOrientation(ruw);
+    final t = im.width <= maxZijde && im.height <= maxZijde
+        ? im
+        : (im.width >= im.height
+            ? img.copyResize(im, width: maxZijde, interpolation: img.Interpolation.average)
+            : img.copyResize(im, height: maxZijde, interpolation: img.Interpolation.average));
+    if (t.width < 8 || t.height < 8) return null;
+    return Uint8List.fromList(img.encodeJpg(t, quality: 90, chroma: img.JpegChroma.yuv420));
+  } catch (_) {
+    return null;
+  }
+}
+
+/// [verkleindeFoto], op dezelfde rij als de andere beelden (zie [_opDeRij]).
+Future<Uint8List?> verkleindeFotoBuitenDeTekendraad(Uint8List bytes, int maxZijde) =>
+    _opDeRij(() => Isolate.run(() => verkleindeFoto(bytes, maxZijde)));
+
 /// [verkleindeHoes], buiten de tekendraad en op dezelfde rij als de rest. Zie [_opDeRij]: een verse
 /// isolate per hoes kopieert megabytes en dat viel samen met zes crashes van de engine.
 Future<Uint8List?> verkleindeHoesBuitenDeTekendraad(Uint8List bytes, int maxZijde) =>

@@ -8,6 +8,8 @@ import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'album_facts.dart';
 import 'album_id.dart';
 import 'ape_kop.dart';
+import 'artiestfoto.dart';
+import 'artiestfoto_kast.dart' show FotoKast;
 import 'beeldvorm.dart';
 import 'cachesleutel.dart';
 import 'completeness.dart';
@@ -2615,6 +2617,20 @@ class LibraryStore extends ChangeNotifier {
   // replaced by whatever an automatic source turns up next.
   final Map<String, Map<String, String>> _artistArtChoice = {};
   File get _artistArtChoiceFile => File('$_appDir${Platform.pathSeparator}artist_art_choice.json');
+
+  /// De originelen van de gekozen foto's, op deze pc (artiestfoto_kast.dart).
+  FotoKast fotoKast() => _fotoKast;
+  late final FotoKast _fotoKast = FotoKast(() => '$_appDir${Platform.pathSeparator}artiestfotos');
+
+  /// Het adres van de gekozen (of eerder gekozen) foto met deze [hash], of null: de pc haalt alleen op wat hier gekozen is.
+  String? gekozenFotoAdres(String hash) {
+    for (final vak in _artistArtChoice.values) {
+      for (final u in {...gekozenFotos(vak), ...eerdereFotos(vak)}) {
+        if (fotoHash(u) == hash) return u;
+      }
+    }
+    return null;
+  }
 
   Future<void> loadArtistArtChoice() async {
     try {
