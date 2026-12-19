@@ -46,6 +46,7 @@ import 'ui/berichten_scherm.dart';
 import 'per_nummer_zoeker.dart';
 import 'ui/artiest_portret.dart';
 import 'ui/foto_kiezen.dart';
+import 'ui/wazige_fotos.dart';
 import 'ui/kopfoto.dart';
 import 'ui/zoek_paneel.dart';
 import 'ui/zone_icoon.dart';
@@ -13155,6 +13156,18 @@ class _RondjeState extends State<_Rondje> {
   }
 }
 
+/// Rechtsklik (pc, Mac) of lang drukken (gsm, iPad) op een artiest in de lijst (Saber, 19-12-2026). Niet op een tv: daar kies je
+/// geen foto's.
+Future<void> _artiestMenu(BuildContext context, String naam, VoidCallback open, {Offset? bij}) => _toonItemMenu(
+    context,
+    ItemMenu(titel: naam, blokken: [
+      [
+        MenuRegel(Icons.person_rounded, 'Openen', open),
+        MenuRegel(Icons.photo_library_outlined, 'Foto kiezen…', () => kiesArtiestFoto(context, naam)),
+      ],
+    ]),
+    bij: bij);
+
 class _ArtistCard extends StatefulWidget {
   final String name;
   final Uint8List? image;
@@ -13175,6 +13188,8 @@ class _ArtistCardState extends State<_ArtistCard> with LichtBijMuisOfFocus {
       onExit: (_) => muisErop(false),
       child: Pressable(
         onPressed: widget.onTap,
+        onLongPress: _isTouch && !isTv ? () => _artiestMenu(context, widget.name, widget.onTap) : null,
+        onSecondaryTap: isTv ? null : (bij) => _artiestMenu(context, widget.name, widget.onTap, bij: bij),
         borderRadius: BorderRadius.circular(14),
         scaleOnFocus: false,
         ringOnFocus: false,
@@ -18099,6 +18114,7 @@ ItemMenu _nummerMenu(BuildContext context, Track t,
   final isFav = fav.isFavorietTrack(t);
   // Nu al uitrekenen, niet straks in de sluiting: tegen de tijd dat er gehandeld wordt is het menu
   // dicht, en dan hoort er geen store meer aangesproken te worden.
+  final wie = lib.displayArtist(t.artist);
   final vraag = zoekvraagVoorNummer(t.title,
       performer: performerFromFilename(t.path, t.title), artist: t.artist);
   final vervangTags = lib.tagsVoorVervanger(t);
@@ -18143,6 +18159,7 @@ ItemMenu _nummerMenu(BuildContext context, Track t,
           if (!isTv) MenuRegel(Icons.photo_library_outlined, 'Uitgave kiezen…',
               () => showDialog<bool>(context: context, builder: (_) => ReleaseGallery(album))),
         MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist)),
+        if (!isTv) MenuRegel(Icons.account_box_outlined, 'Foto van de artiest…', () => kiesArtiestFoto(context, wie)),
         MenuRegel(Icons.radio_rounded, 'Radio vanaf hier', () => startRadio(context, t.artist, titel: t.title, zaad: t)),
         MenuRegel(Icons.radio_outlined, 'Manuele radio', () => startRadio(context, t.artist, titel: t.title, zaad: t, manueel: true)),
       ],
@@ -39838,7 +39855,14 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
               child: Stack(
               key: _kopSleutel,
               children: [
-                EditorialeKop(
+                // Rechtsklik of lang drukken op de foto zelf (Saber, 19-12-2026); de knoppen erin houden hun eigen tik.
+                GestureDetector(
+                  key: const ValueKey('kop-foto-kiezen'),
+                  onSecondaryTap: isTv ? null : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes),
+                  onLongPress: isTv || !_isTouch
+                      ? null
+                      : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes),
+                  child: EditorialeKop(
                   naam: widget.artist.name,
                   achtergrondKeuze: _keuzeBytes,
                   // Zie [_wachtOpKeuze]: geen tussenfoto als er een eigen keuze onderweg is.
@@ -39959,7 +39983,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                       ),
                     ],
                   ],
-                ),
+                )),
                 Padding(
                   // Onder de zwevende balk, anders vangt die de tik.
                   // Plus de zijmarge van de tv: de kop loopt tot de rand, de pijl niet.
@@ -43222,6 +43246,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     ),
                     // Alleen op een Windows-pc (Saber, 19-12-2026).
                     if (Platform.isWindows) const OpstartKeuze(),
+                    if (!isTv) const WazigeFotosRegel(),
                     const SizedBox(height: 12),
                     _field('TorBox API-sleutel', _torbox, obscure: true),
                     // Alleen op de pc: daar draait aria2c. Op een gsm stond hier "Deze pc kan zelf geen

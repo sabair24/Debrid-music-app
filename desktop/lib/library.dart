@@ -2713,6 +2713,27 @@ class LibraryStore extends ChangeNotifier {
   Map<String, String> artiestVak(String artist) =>
       {...?(isRemote ? _remoteArtistArt : _artistArtChoice)[artistKey(artist)]};
 
+  /// Elke artiest met een zelf gekozen foto, met zijn naam zoals jij hem ziet. De keuzes staan onder een sleutel zonder
+  /// leestekens ("ragnbone man"); de naam komt uit je platen, en voor een gast uit zijn nummers.
+  List<({String naam, Map<String, String> vak})> artiestenMetFoto() {
+    final keuzes = isRemote ? _remoteArtistArt : _artistArtChoice;
+    final open = {for (final e in keuzes.entries) if (gekozenFotos(e.value).isNotEmpty) e.key};
+    final namen = <String, String>{for (final k in open) if (_canonicalArtists[k] case final n?) k: n};
+    if (namen.length < open.length) {
+      for (final a in albums) {
+        for (final t in a.tracks) {
+          final s = splitFeatured(t.artist, t.title);
+          for (final n in [s.main, ...s.featured]) {
+            final k = artistKey(n);
+            if (open.contains(k)) namen.putIfAbsent(k, () => n);
+          }
+        }
+      }
+    }
+    String hoofdletters(String k) => k.split(' ').map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1)).join(' ');
+    return [for (final k in open) (naam: namen[k] ?? hoofdletters(k), vak: {...keuzes[k]!})];
+  }
+
   /// Het merk van alle fotokeuzes samen: het laatste deel van het merkteken van de catalogus (`LanCatalog`). Apart, zodat een
   /// toestel dat een fotowijziging over de lijn kreeg, daarna niet de hele catalogus hoeft op te halen.
   String get fotoMerk {

@@ -38,11 +38,11 @@ typedef FotoZoeker = Future<GevondenFoto?> Function(BuildContext context, String
 /// Een foto uit je fotogalerij of van je schijf; null als je niets koos.
 typedef FotoVanToestel = Future<GevondenFoto?> Function();
 
-/// Open "Foto kiezen" voor [artiest]. Geeft true als er iets veranderde. Op een tv is er niets te kiezen (Saber, 19-12-2026:
-/// "shield niet want dat is niet handig").
-Future<bool> kiesArtiestFoto(BuildContext context, String artiest, {Uint8List? logo, String? teller}) async {
-  if (isTv || artiest.trim().isEmpty) return false;
-  return await showDialog<bool>(
+/// Open "Foto kiezen" voor [artiest]: true als er iets veranderde, false bij "Overslaan", null als je het venster sloot. Op een
+/// tv is er niets te kiezen (Saber, 19-12-2026: "shield niet want dat is niet handig").
+Future<bool?> kiesArtiestFoto(BuildContext context, String artiest, {Uint8List? logo, String? teller}) async {
+  if (isTv || artiest.trim().isEmpty) return null;
+  return showDialog<bool>(
           context: context,
           builder: (_) => FotoKiezen(
                 artiest: artiest,
@@ -52,8 +52,7 @@ Future<bool> kiesArtiestFoto(BuildContext context, String artiest, {Uint8List? l
                 zoek: rutrackerVensterKan ? zoekFotoOpGoogle : null,
                 vanToestel: fotoVanToestel,
                 toestelLabel: opTelefoonOfTablet ? 'Uit je foto\'s' : 'Bestand kiezen',
-              )) ??
-      false;
+              ));
 }
 
 class FotoKiezen extends StatefulWidget {
