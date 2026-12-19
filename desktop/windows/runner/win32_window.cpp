@@ -174,6 +174,33 @@ bool Win32Window::Show() {
         was_gemaximaliseerd ? 1 : 0, voorgrond ? 1 : 0);
     return true;
   }
+  // Windows startte de app bij het aanmelden: klein in de taakbalk, en groot zodra je hem opent. Pas
+  // hier, na het eerste beeld: dat wordt zo op de gewone maat getekend en niet op 0x0, en je ziet niets
+  // openspringen. SW_SHOWMINNOACTIVE en niet SW_SHOWMINIMIZED: die laatste pakt de voorgrond af van wie
+  // al aan het werk is (19-12-2026 gemeten met een los venster; WPF_RESTORETOMAXIMIZED blijft bij beide
+  // staan).
+  if (klein_starten_) {
+    klein_starten_ = false;
+    WINDOWPLACEMENT plek = {};
+    plek.length = sizeof(plek);
+    ::GetWindowPlacement(venster, &plek);
+    plek.showCmd = SW_SHOWMINNOACTIVE;
+    plek.flags = WPF_RESTORETOMAXIMIZED;
+    const bool gelukt = ::SetWindowPlacement(venster, &plek) != FALSE;
+    // Stonden we toch vooraan, dan terug naar wie er stond.
+    const bool vooraan = ::GetForegroundWindow() == venster;
+    if (gelukt && vooraan && vorige_voorgrond_ != nullptr &&
+        ::IsWindow(vorige_voorgrond_) != FALSE) {
+      ::SetForegroundWindow(vorige_voorgrond_);
+    }
+    vorige_voorgrond_ = nullptr;
+    StartLogRegel("runner: eerste beeld getekend, gestart met Windows: klein in de taakbalk=%d "
+                  "stond vooraan=%d",
+                  gelukt && ::IsIconic(venster) != FALSE ? 1 : 0, vooraan ? 1 : 0);
+    if (gelukt) {
+      return true;
+    }
+  }
   const int stand = was_gemaximaliseerd ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
   const BOOL resultaat = ShowWindow(venster, stand);
   RECT maat = {};
@@ -280,7 +307,17 @@ void Win32Window::SetChildContent(HWND content) {
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
+  vorige_voorgrond_ = klein_starten_ ? ::GetForegroundWindow() : nullptr;
   SetFocus(child_content_);
+  // De focus haalt ook een nog onzichtbaar venster naar de voorgrond, en dan gaan je toetsen naar ons
+  // terwijl je in een ander programma typt. Windows geeft een vers programma dat recht één keer: geven
+  // we hem terug, dan maakt een tweede focus ons venster enkel nog binnen de app actief (19-12-2026
+  // gemeten: zo'n 10 ms in plaats van een seconde). Weglaten kan de focus niet, want window_manager
+  // vindt zijn venster met GetActiveWindow: dan sluit de app niet meer netjes af.
+  if (vorige_voorgrond_ != nullptr && ::GetForegroundWindow() == window_handle_) {
+    ::SetForegroundWindow(vorige_voorgrond_);
+    SetFocus(child_content_);
+  }
 }
 
 RECT Win32Window::GetClientArea() {

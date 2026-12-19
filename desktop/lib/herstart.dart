@@ -142,6 +142,17 @@ Future<ServerSocket> _bindLoopback(int poort) => ServerSocket.bind(InternetAddre
 /// in hetzelfde proces (zo bootst een toets de vorige kopie na). Alleen hierop heeft wachten zin.
 bool slotBezet(SocketException e) => const {10048, 98, 48, -1}.contains(e.osError?.errorCode);
 
+/// Houdt een draaiende kopie het slot vast? Zonder aan te kloppen, want daarop haalt die haar venster naar voren. Voor
+/// een start door Windows zelf (opstarten_met_windows.dart): die hoort niets te laten opspringen.
+Future<bool> slotIsBezet(int poort, {Future<ServerSocket> Function(int poort)? binden}) async {
+  try {
+    await (await (binden ?? _bindLoopback)(poort)).close();
+    return false;
+  } on SocketException catch (e) {
+    return slotBezet(e);
+  }
+}
+
 /// Start [exe] met [args], los van dit proces: het moet blijven leven als dit proces daarna hard stopt. Het erft het
 /// slot niet (gemeten: na het sluiten van de poort in de ouder bindt die opnieuw, terwijl het kind nog leeft).
 Future<Process> startLos(String exe, List<String> args) => Process.start(exe, args, mode: ProcessStartMode.detached);

@@ -266,6 +266,13 @@ jobs:
           $L.Add("begin")
           $L.Add("  Result := WizardSilent;")
           $L.Add("end;")
+          # "Opstarten met Windows" (lib/opstarten_met_windows.dart) zet een regel die de installer niet kent: bij het
+          # verwijderen opruimen, anders zoekt Windows bij elke aanmelding een app die er niet meer is.
+          $L.Add("procedure CurUninstallStepChanged(Stap: TUninstallStep);")
+          $L.Add("begin")
+          $L.Add("  if Stap = usPostUninstall then")
+          $L.Add("    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'DebridMusic');")
+          $L.Add("end;")
           $L | Out-File -FilePath "installer.iss" -Encoding UTF8
 
       - name: Build installer

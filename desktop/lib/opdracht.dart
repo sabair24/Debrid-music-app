@@ -14,6 +14,7 @@ library;
 import 'dart:convert';
 
 import 'ai_lijst.dart' show zinVraagtLijst;
+import 'dit_nummer.dart' show vraagtRadioVanDit;
 import 'vaste_opdracht.dart' show VasteActie, leesVasteOpdracht, zinWoorden;
 
 /// Het model dat een opdracht leest: een zin uit elkaar halen is geen denkwerk.
@@ -366,6 +367,8 @@ enum ZinSoort {
 
 /// [zones]: de woorden van je zones ([zoneWoorden]), zodat ook "kantoor zachter" een opdracht is.
 ZinSoort zinSoort(String zin, {List<Set<String>> zones = const []}) {
+  // "Speel meer van dit": dezelfde radio als "Radio vanaf hier".
+  if (vraagtRadioVanDit(zin)) return ZinSoort.radio;
   if (_downloadVoorop.hasMatch(zin) || zinVraagtBediening(zin, zones: zones)) return ZinSoort.opdracht;
   if (zinVraagtLijst(zin)) return _eigenLijst.hasMatch(zin) ? ZinSoort.open : ZinSoort.lijst;
   if (zinVraagtDownload(zin)) return ZinSoort.opdracht;

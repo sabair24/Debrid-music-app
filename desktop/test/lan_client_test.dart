@@ -1323,6 +1323,29 @@ void _editingTests() {
     expect(mac.achtergrondVoor('Portishead', Beeldvorm.liggend), 'https://example.test/liggend.jpg');
   });
 
+  test('DE KERN: de foto van iemand die alleen te gast is, reist ook mee (Pat Krimson, 19-12-2026)', () async {
+    // Saber: "het lukt niet om de artiest foto te veranderen op mac". Pat Krimson staat alleen als gast in de
+    // bibliotheek ("Nunca Feat. Pat Krimson"), dus niet bij de artiesten van de catalogus — en alleen dáár reisden de
+    // keuzes mee. De pc bewaarde zijn foto netjes, en de Mac wiste hem met de catalogus die hij er meteen na ophaalt.
+    await mac.loadRemote();
+    await pcLibrary.setArtistArt('Pat Krimson', kSoortLiggend, 'https://example.test/pat.jpg');
+    pcLibrary.notifyListeners();
+    await mac.loadRemote(quiet: true);
+    expect(mac.chosenArtistArt('Pat Krimson', kSoortLiggend), 'https://example.test/pat.jpg');
+
+    // Een andere foto verandert geen enkel nummer: het merk van de catalogus moet toch bewegen.
+    await pcLibrary.setArtistArt('Pat Krimson', kSoortLiggend, 'https://example.test/pat2.jpg');
+    pcLibrary.notifyListeners();
+    await mac.loadRemote(quiet: true);
+    expect(mac.chosenArtistArt('Pat Krimson', kSoortLiggend), 'https://example.test/pat2.jpg');
+
+    // En weer weg is ook weg.
+    await pcLibrary.setArtistArt('Pat Krimson', kSoortLiggend, '');
+    pcLibrary.notifyListeners();
+    await mac.loadRemote(quiet: true);
+    expect(mac.chosenArtistArt('Pat Krimson', kSoortLiggend), isNull);
+  });
+
   test('de kop per scherm reist met de catalogus mee, elk scherm apart', () async {
     await pcLibrary.setKop('Portishead', KopScherm.gsm, const KopInstelling(fx: .5, fy: .2, zoom: 1.5));
     await pcLibrary.setKop('Portishead', KopScherm.tv, const KopInstelling(fx: .7, fy: .3, hoogte: 420));

@@ -911,12 +911,15 @@ class Bediening {
   // ── Lijsten ──────────────────────────────────────────────────────────────
 
   /// Het nummer dat nu speelt, waar dat ook is. Speelt er op meer plaatsen iets, dan waar je naar kijkt.
-  Track? _huidig() {
-    final u = _uitgang(waarSpeeltHet().zone ?? d.gekozen());
+  ({Track track, String zone})? nuSpeelt() {
+    final zone = waarSpeeltHet().zone ?? d.gekozen();
+    final u = _uitgang(zone);
     final t = u.bron.current;
     u.klaar?.call();
-    return t;
+    return t == null ? null : (track: t, zone: zone);
   }
+
+  Track? _huidig() => nuSpeelt()?.track;
 
   /// De lijsten die je met [naam] kan bedoelen: op hun eigen naam, en anders zoals je ze ook noemt.
   List<EigenLijst> _lijsten(String naam) {

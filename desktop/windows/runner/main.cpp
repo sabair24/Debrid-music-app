@@ -2,6 +2,10 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <string>
+#include <vector>
+
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -36,6 +40,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+  // Startte Windows ons bij het aanmelden? Zelfde tekst als kMetWindowsVlag in
+  // lib/opstarten_met_windows.dart. Hier lezen, want hieronder verhuist de lijst.
+  const bool met_windows =
+      std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                "--met-windows") != command_line_arguments.end();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
@@ -51,6 +60,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
+  window.StartKlein(met_windows);
   if (!window.Create(L"debridmusic", origin, size)) {
     return EXIT_FAILURE;
   }

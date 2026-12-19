@@ -409,12 +409,14 @@ class LanCatalog {
     ]..sort((x, y) => x.name.toLowerCase().compareTo(y.name.toLowerCase()));
 
     final luidheid = gepubliceerdeStatus;
+    final gastKunst = library.artistArtBuiten({for (final a in artistList) artistKey(a.name)});
     final catalog = CatalogDto(
       artists: artistList,
       albums: albums,
       tracks: tracks,
       generatedAt: DateTime.now().millisecondsSinceEpoch,
       luidheid: luidheid?.toJson(),
+      gastKunst: gastKunst,
     );
 
     // Fingerprint the CONTENT, not the moment: `generatedAt` moves on every rebuild, and if that
@@ -438,6 +440,12 @@ class LanCatalog {
         ..add(a.artChoice.entries.map((e) => '${e.key}=${e.value}').join(','))
         // En de tags: anders krijgt een toestel een 304 en hoort het ze nooit.
         ..add(a.tags.join(','));
+    }
+    // De foto van wie alleen te gast is: ook een eigen keuze, en geen enkel nummer verandert erdoor.
+    for (final g in gastKunst.entries) {
+      final merk = 'G${g.key}:${g.value.entries.map((e) => '${e.key}=${e.value}').join(',')}';
+      keuzes.add(merk);
+      fingerprint.add(merk);
     }
     for (final a in albums) {
       if ((a.artTag ?? '').isNotEmpty || a.artRoles.isNotEmpty) {
