@@ -108,6 +108,8 @@
 	<string>Om in te spreken wat je wil horen: “speel Alane van Wes”. Alleen terwijl je op de microfoon tikt.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Apple maakt van je stem een zin, zodat je kan zeggen wat je wil horen.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Om een foto van een artiest uit je eigen foto's te kiezen. De app ziet alleen de foto die je aantikt.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Om je pc met je muziekbibliotheek op je eigen netwerk te vinden.</string>
 	<key>NSBonjourServices</key>

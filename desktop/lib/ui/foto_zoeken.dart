@@ -12,10 +12,10 @@ import 'dart:typed_data';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../artiestfoto.dart' show GevondenFoto;
 import '../artiestfoto_kast.dart';
 import '../foto_op_pagina.dart';
 import '../fotomaat.dart';
-import 'foto_kiezen.dart' show GevondenFoto;
 import 'kleuren.dart';
 import 'kopbewerker.dart' show oordeelKleur;
 

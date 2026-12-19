@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/services.dart' show Clipboard;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -20,6 +21,7 @@ import '../artwork.dart' show decodeWidth;
 import '../beeldvorm.dart';
 import '../booklet.dart' show imageSize;
 import '../eigen_foto.dart';
+import '../foto_van_toestel.dart';
 import '../fotomaat.dart';
 import '../library.dart';
 import '../rutracker_login.dart' show rutrackerVensterKan;
@@ -29,9 +31,6 @@ import 'foto_zoeken.dart';
 import 'kleuren.dart';
 import 'kopbewerker.dart';
 import 'vlak.dart';
-
-/// Een foto die je zelf vond of van je toestel haalde: het adres waaronder hij bewaard wordt, en de bytes.
-typedef GevondenFoto = ({String adres, Uint8List bytes});
 
 /// Zoekt een foto in een venster in de app, beginnend met [woorden]; null als je niets koos.
 typedef FotoZoeker = Future<GevondenFoto?> Function(BuildContext context, String woorden);
@@ -51,6 +50,8 @@ Future<bool> kiesArtiestFoto(BuildContext context, String artiest, {Uint8List? l
                 teller: teller,
                 // Zonder ingebouwd webvenster (Linux) is er geen zoekknop; de rest werkt gewoon.
                 zoek: rutrackerVensterKan ? zoekFotoOpGoogle : null,
+                vanToestel: fotoVanToestel,
+                toestelLabel: opTelefoonOfTablet ? 'Uit je foto\'s' : 'Bestand kiezen',
               )) ??
       false;
 }
@@ -89,7 +90,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
   List<FotoKandidaat> _fotos = const [];
   Map<String, (int, int)> _maten = const {};
   StreamSubscription<List<FotoKandidaat>>? _bron;
-  bool _laadt = true, _allesTonen = false, _metLink = false;
+  bool _laadt = true, _allesTonen = false, _metLink = false, _boven = false;
 
   /// Het adres dat nu opgehaald wordt.
   String? _haalt;
@@ -241,15 +242,35 @@ class _FotoKiezenState extends State<FotoKiezen> {
     if (f != null && mounted) await _bekijk(f.adres, bytes: f.bytes);
   }
 
-  Future<void> _vanToestel() async {
-    final GevondenFoto? f;
+  /// Een eigen foto: uit je fotogalerij, van je schijf, of hierheen gesleept.
+  Future<void> _eigen(Future<GevondenFoto?> Function() haal) async {
+    if (_haalt != null) return;
+    setState(() {
+      _haalt = '';
+      _fout = null;
+    });
+    GevondenFoto? f;
+    String? fout;
     try {
-      f = await widget.vanToestel!();
+      f = await haal();
+    } on FotoFout catch (e) {
+      fout = e.uitleg;
     } catch (e) {
-      if (mounted) setState(() => _fout = 'Die foto kon de app niet lezen: $e');
-      return;
+      fout = 'Die foto kon de app niet openen: $e';
     }
-    if (f != null && mounted) await _bekijk(f.adres, bytes: f.bytes);
+    if (!mounted) return;
+    setState(() {
+      _haalt = null;
+      _fout = fout;
+    });
+    if (f != null) await _bekijk(f.adres, bytes: f.bytes);
+  }
+
+  Future<void> _losgelaten(DropDoneDetails d) async {
+    setState(() => _boven = false);
+    // Staat de voorvertoning of een vraag hierboven open, dan is het niet voor dit venster.
+    if (d.files.isEmpty || ModalRoute.of(context)?.isCurrent != true) return;
+    await _eigen(() async => maakEigenFoto(await d.files.first.readAsBytes()));
   }
 
   Future<void> _plak() async {
@@ -440,7 +461,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
       backgroundColor: kPaneel,
       insetPadding: EdgeInsets.all(smal ? 8 : 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: SizedBox(
+      child: _metSlepen(SizedBox(
         width: dialogWidth(context, 900),
         height: dialogHeight(context, 860),
         child: Padding(
@@ -478,7 +499,12 @@ class _FotoKiezenState extends State<FotoKiezen> {
                       style: TextStyle(color: oordeelKleur(FotoOordeel.teKlein), fontSize: 13, fontWeight: FontWeight.w600)),
                 ),
               ),
-            const SizedBox(height: 10),
+            SizedBox(
+              height: 10,
+              child: _haalt == null
+                  ? null
+                  : const Align(alignment: Alignment.center, child: LinearProgressIndicator(minHeight: 2)),
+            ),
             Expanded(
               child: CustomScrollView(slivers: [
                 SliverList.list(children: [
@@ -522,7 +548,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
                         key: const ValueKey('foto-toestel'),
                         icoon: Icons.photo_library_outlined,
                         label: widget.toestelLabel,
-                        onPressed: _haalt != null ? null : _vanToestel,
+                        onPressed: _haalt != null ? null : () => _eigen(widget.vanToestel!),
                       ),
                     GlasKnop(
                       key: const ValueKey('foto-link'),
@@ -566,9 +592,35 @@ class _FotoKiezenState extends State<FotoKiezen> {
             ),
           ]),
         ),
-      ),
+      )),
     );
   }
+
+  /// Op de pc en de Mac sleep je een foto zo op het venster.
+  Widget _metSlepen(Widget kind) => opTelefoonOfTablet
+      ? kind
+      : DropTarget(
+          onDragEntered: (_) => setState(() => _boven = true),
+          onDragExited: (_) => setState(() => _boven = false),
+          onDragDone: (d) => unawaited(_losgelaten(d)),
+          child: Stack(children: [
+            kind,
+            if (_boven)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: kPaneel.withValues(alpha: .9),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: kAccent, width: 2)),
+                    child: const Text('Laat los om deze foto te bekijken',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              ),
+          ]),
+        );
 }
 
 /// Een foto rechtstreeks van de site: een kandidaat staat nog niet op de pc.

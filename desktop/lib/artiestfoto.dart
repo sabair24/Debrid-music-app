@@ -9,11 +9,15 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 
 import 'beeldvorm.dart';
 import 'lan/vaste_naam.dart' show kPcHost;
+
+/// Een foto die je zelf vond of van je toestel haalde: het adres waaronder hij bewaard wordt, en de bytes.
+typedef GevondenFoto = ({String adres, Uint8List bytes});
 
 /// Waar een foto komt te staan. Saber koos één foto die de app overal op maat snijdt, "per plek iets anders kan".
 enum Fotoplek { alle, breed, staand, rond }
