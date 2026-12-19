@@ -192,8 +192,10 @@ double dialogHeight(BuildContext context, double preferred) {
 ///
 /// [SafeArea] is not an alternative here. A television reports no display cutout and no system
 /// insets, so its padding is zero and it does nothing at all on this device.
-EdgeInsets get tvOverscan =>
-    isTv ? const EdgeInsets.symmetric(horizontal: 48, vertical: 27) : EdgeInsets.zero;
+EdgeInsets get tvOverscan => isTv ? kTvOverscan : EdgeInsets.zero;
+
+/// De maat ervan, ook op een toestel dat geen tv is: "Kop aanpassen" op de pc tekent de kop van de tv.
+const kTvOverscan = EdgeInsets.symmetric(horizontal: 48, vertical: 27);
 
 /// Links en rechts in een rij van een lijst (schakelaar, vinkje). Op een tv licht de hele rij op, en zonder deze ruimte
 /// stond de tekst tegen de rand van dat vak (18-12-2026). Elders begint de tekst waar de rest van de pagina begint.

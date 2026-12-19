@@ -48,6 +48,7 @@ import 'ui/artiest_portret.dart';
 import 'ui/foto_kiezen.dart';
 import 'ui/wazige_fotos.dart';
 import 'ui/kopfoto.dart';
+import 'ui/kopwaas.dart';
 import 'ui/zoek_paneel.dart';
 import 'ui/zone_icoon.dart';
 import 'zoek_suggesties.dart';
@@ -37639,14 +37640,6 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
   }
 }
 
-/// Hoeveel punten van een tv-scherm er tussen de zwevende balk en de spelerbalk liggen: 540 min 75
-/// voor de balk min 105 voor de spelerbalk. Zo hoog is de kop van de artiestpagina daar minstens.
-const double kTvKopZicht = 360;
-
-/// Hoe hoog de foto bovenaan de artiestpagina op een gsm is, met de naam erop — de feiten en de knoppen staan
-/// eronder (het ontwerp van 27-10-2026). Een eigen hoogte uit "Kop aanpassen" gaat voor.
-const double kGsmKopFoto = 440;
-
 /// Voor welk soort scherm de kop hier getekend wordt — welke van de instellingen telt (zie
 /// [KopScherm]). Een iPad en een Mac tellen als pc: ze hebben dezelfde brede kop met de naam links —
 /// behalve een iPad die je rechtop houdt, die heeft zijn eigen ([KopScherm.staand]).
@@ -37660,7 +37653,10 @@ KopScherm kopSchermVan(BuildContext context) {
 
 /// Open "Kop aanpassen" voor [naam], met [beeld] — de foto die de kop nu toont — en [logo], het logo van
 /// TheAudioDB als dat er is (dan kies je ook of de kop het logo of de naam toont).
-Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld, {Uint8List? logo}) {
+///
+/// [kopHoog] is hoe hoog de kop op de pagina nu staat, met de balk erbij: staat er veel tekst in, dan is hij hoger dan de foto
+/// vraagt, en het voorbeeld hoort dat te weten.
+Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld, {Uint8List? logo, double? kopHoog}) {
   final lib = context.read<LibraryStore>();
   return showDialog<void>(
     context: context,
@@ -37670,6 +37666,7 @@ Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld,
       huidig: {for (final s in KopScherm.values) s: lib.kopVoor(naam, s)},
       bewaar: (s, i) => lib.setKop(naam, s, i),
       begin: kopSchermVan(context),
+      kopHoog: kopHoog,
       logo: logo,
       bronMaat: switch (imageSize(beeld)) {
         (:final w, :final h) => Size(w.toDouble(), h.toDouble()),
@@ -37806,10 +37803,7 @@ class EditorialeKop extends StatelessWidget {
   Widget build(BuildContext context) {
     final breedte = MediaQuery.sizeOf(context).width;
     final smal = isCompact(context);
-    final tablet = isTablet(context);
-    // Plus de zijmarge van de tv. De artiestpagina geeft die hier niet meer mee, zodat de foto tot
-    // de rand loopt; de tekst hoort wel binnen wat een tv laat zien. Elders is hij nul.
-    final marge = (smal ? 18.0 : (tablet ? 28.0 : 56.0)) + tvOverscan.left;
+    final marge = kopMarge(breedte, tv: isTv);
     // Op een tv de maat uit de ontwerpschets, 46. Een Shield is 960 punten breed en kreeg daardoor
     // de maat van een iPad (84) — en vergroot alle tekst nog eens 1,35 keer: letters van 113 punten,
     // een vijfde van het scherm (Saber, 16-10-2026: "naam text is veel te groot"; hij koos de helft).
@@ -37851,16 +37845,7 @@ class EditorialeKop extends StatelessWidget {
       final l? when !(uitsnede?.naam ?? false) && heeftDoorzichtigheid(l) => l,
       _ => null,
     };
-    final logoHoogte = isTv || smal ? 64.0 : (breedte >= 1280 ? 104.0 : 88.0);
-
-    // Een eigen hoogte nooit hoger dan het venster, met de spelerbalk eronder: anders staan de knoppen onder
-    // de vouw. Bij Claude François stond er 1357 (Saber, 27-10-2026) — ingesteld toen een hogere kop nog lege
-    // ruimte onder de knoppen gaf, en sinds de tekst onderaan staat een foto van 1421 punten hoog op een
-    // venster van 1352.
-    final eigenHoogte = switch (uitsnede?.hoogte) {
-      final h? => math.min(h, math.max(KopInstelling.kHoogteVanaf, MediaQuery.sizeOf(context).height - bovenBloed - 110)),
-      null => null,
-    };
+    final logoHoogte = kopLogoHoogte(breedte, tv: isTv);
 
     final naamTekst = LayoutBuilder(builder: (context, c) {
       final stijl = kDisplay.copyWith(
@@ -38037,7 +38022,9 @@ class EditorialeKop extends StatelessWidget {
           //
           // Op een gsm is dit sinds 27-10-2026 alleen de foto met de naam erop ([kGsmKopFoto]); de feiten en de
           // knoppen staan eronder, op de achtergrond.
-          minHeight: (eigenHoogte ?? (smal ? kGsmKopFoto : (isTv ? kTvKopZicht : (breedte * .40).clamp(340.0, 620.0)))) +
+          // Dezelfde som als het kader in "Kop aanpassen" ([kopHoogte]).
+          minHeight: kopHoogte(kopSchermVan(context),
+                  breedte: breedte, hoogte: MediaQuery.sizeOf(context).height, balk: bovenBloed, instelling: uitsnede) +
               bovenBloed,
           // En de volle breedte, EXPLICIET. Dit stond nergens: een `Stack` meet zich aan zijn
           // niet-gepositioneerde kinderen, en `Positioned.fill` telt daarin niet mee. Op de pagina
@@ -38095,87 +38082,8 @@ class EditorialeKop extends StatelessWidget {
                   scherpTot: smal || isTv ? null : kScherpTot,
                 )),
               ),
-            // Het verloop hieronder begint ONDER de balk, niet bovenaan het vak. Het is afgesteld op
-            // waar de naam en de knoppen staan, en die schuiven met [bovenBloed] mee omlaag — dus
-            // zakt het verloop mee, en is alles onder de balk precies wat het was.
-            //
-            // Dat verloop rekent in PROCENTEN van de kop, en dat was de lege ruimte uit Sabers schermafdruk: een
-            // hogere kop kreeg evenveel meer vervaagd niets. Het blijft alleen op een tv, waar de kop vast is.
-            // Elders een vaste strook onderaan, achter de knoppen: hoger is meer foto.
-            if (isTv)
-              Positioned(
-                top: bovenBloed,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    // Eén sterkte, en dat is de lichte. Hier stonden er twee — een donkere voor
-                    // artiesten zónder uitgeknipte figuur, omdat de foto dan zelf het onderwerp werd.
-                    // Nu er nooit meer een figuur voor staat zou die donkere de norm worden, en dat
-                    // is niet wat gevraagd is: "hou enkel de achtergrond image in volle breedte lijk
-                    // het is" — en zoals het IS, is deze. De leesbaarheid van de naam hangt niet aan
-                    // dit verloop maar aan het verloop van links hieronder.
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        paginaWaas(0x44, donker: Colors.black),
-                        paginaWaas(0x66, donker: Colors.black),
-                        paginaWaas(0xDB),
-                        kAchtergrond,
-                        kAchtergrond,
-                      ],
-                      // De laatste kleur TWEE keer, en dat is de reden: met één stop op 1 is de
-                      // onderrand pas op de allerlaatste rij dekkend, en dan blijft er van de foto
-                      // een paar procent over dat als een streep over het scherm loopt. Vanaf .92 is
-                      // het gewoon de achtergrond.
-                      stops: const [0, .30, .58, .92, 1],
-                    ),
-                  ),
-                ),
-              )
-            else
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: smal ? 170 : 160,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [paginaWaas(0x00), paginaWaas(0xDB), kAchtergrond],
-                      stops: const [0, .6, 1],
-                    ),
-                  ),
-                ),
-              ),
-            // Achter de zwevende balk: de donkere rand die de pillen, de tellingen en de
-            // vensterknoppen leesbaar houdt — zie [randAchterDeBalk]. Hij eindigt op de 27 procent
-            // waar het verloop hierboven begint, zodat er geen naad over de foto loopt.
-            // Op het oude verloop uitkomen alleen op een tv: elders ligt er onder de balk gewoon foto.
-            if (bovenBloed > 0) randAchterDeBalk(bovenBloed, naarWaas: isTv, zacht: bloedZacht),
-            // En van links, zodat de letters altijd op een rustige ondergrond staan — ook als de
-            // foto daar toevallig licht is.
-            if (!smal)
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                      // Sterker dan op een tv: zonder het verloop over de hele kop draagt dit alleen de tekst.
-                      colors: isTv
-                          ? [kAchtergrond, paginaWaas(0x59), paginaWaas(0x00)]
-                          : [paginaWaas(0xF0), paginaWaas(0xB8), paginaWaas(0x00)],
-                      stops: isTv ? const [0, .44, .74] : const [0, .38, .60],
-                    ),
-                  ),
-                ),
-              ),
-
+            // De waas, uit dezelfde lijst als het voorbeeld in "Kop aanpassen" ([kopWaas]).
+            ...kopWaas(smal: smal, tv: isTv, balk: bovenBloed, zacht: bloedZacht),
 
             // Omlaag met [bovenBloed]: het vak begint achter de balk, de tekst hoort eronder.
             // Op een gsm onder de ronde terugknop (8 + 44 punten): op 44 viel "[ Artiest ]" er half
@@ -39940,7 +39848,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                         label: 'Kop aanpassen',
                         onPressed: () => toonKopBewerker(
                             context, widget.artist.name, (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto)!,
-                            logo: _art?.logoBytes),
+                            logo: _art?.logoBytes,
+                            kopHoog: (_kopSleutel.currentContext?.findRenderObject() as RenderBox?)?.size.height),
                       ),
                     // Alleen waar er iets te hernoemen valt: een artiest uit de catalogus waarvan
                     // je niets hebt, heeft geen tags om te corrigeren.
