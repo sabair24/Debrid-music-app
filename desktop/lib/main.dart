@@ -36956,6 +36956,7 @@ class _ArtistHeroState extends State<ArtistHero> {
       'backdrop': lib.achtergrondVoor(name, vorm),
     };
     for (final wens in wensen.entries) {
+      if (!mounted || name != widget.name) return;
       final url = wens.value;
       if (url == null) {
         if ((wens.key == 'portrait' ? _chosenPortrait : _chosenBackdrop) != null) {

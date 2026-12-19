@@ -2816,6 +2816,9 @@ class LibraryStore extends ChangeNotifier {
   /// Leeg WIST: een lege tekst bewaren als keuze schaduwt in de ladder ([achtergrondVoor]) een echte tweede.
   Future<void> setArtistArt(String artist, String kind, String url) {
     final vak = artiestVak(artist);
+    if (kind == kSoortLiggend || kind == kSoortStaand || kind == 'portrait') {
+      return zetArtiestVak(artist, metLosseFoto(vak, kind, url));
+    }
     if (url.isEmpty) {
       vak.remove(kind);
     } else {

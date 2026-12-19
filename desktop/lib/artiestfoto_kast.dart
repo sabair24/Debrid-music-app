@@ -42,26 +42,44 @@ bool fotoAdresMag(Uri u) {
   if ((u.scheme != 'https' && u.scheme != 'http') || u.userInfo.isNotEmpty) return false;
   final host = u.host.toLowerCase();
   final ip = InternetAddress.tryParse(host);
-  if (ip != null) {
-    if (ip.isLoopback || ip.isLinkLocal || ip.isMulticast) return false;
-    final r = ip.rawAddress;
-    if (ip.type == InternetAddressType.IPv6) return (r[0] & 0xfe) != 0xfc && r.any((x) => x != 0);
-    return !(r[0] == 0 || r[0] == 10 || (r[0] == 172 && r[1] >= 16 && r[1] < 32) || (r[0] == 192 && r[1] == 168) ||
-        (r[0] == 100 && r[1] >= 64 && r[1] < 128) || r[0] >= 224);
-  }
+  if (ip != null) return _opHetInternet(ip);
   const binnen = ['.localhost', '.local', '.lan', '.home', '.internal', '.localdomain', '.home.arpa', '.invalid'];
   return host.contains('.') && !binnen.any(host.endsWith);
+}
+
+bool _opHetInternet(InternetAddress ip) {
+  if (ip.isLoopback || ip.isLinkLocal || ip.isMulticast) return false;
+  var r = ip.rawAddress;
+  if (ip.type == InternetAddressType.IPv6) {
+    // ::ffff:192.168.0.1 is gewoon 192.168.0.1.
+    final v4 = r.take(10).every((x) => x == 0) && r[10] == 0xff && r[11] == 0xff;
+    if (!v4) return (r[0] & 0xfe) != 0xfc && r.any((x) => x != 0);
+    r = r.sublist(12);
+  }
+  return !(r[0] == 0 || r[0] == 10 || r[0] == 127 || (r[0] == 169 && r[1] == 254) ||
+      (r[0] == 172 && r[1] >= 16 && r[1] < 32) || (r[0] == 192 && r[1] == 168) ||
+      (r[0] == 100 && r[1] >= 64 && r[1] < 128) || r[0] >= 224);
+}
+
+/// Waar een naam naar wijst. Een gewone naam (`iets.nip.io`) of een half getal (`127.1`) kan even goed de modem zijn als
+/// `192.168.0.1` zelf: [fotoAdresMag] ziet alleen de tekst.
+typedef ZoekOp = Future<List<InternetAddress>> Function(String naam);
+
+Future<bool> _wijstNaarInternet(Uri u, ZoekOp zoekOp) async {
+  final waar = await zoekOp(u.host).timeout(const Duration(seconds: 8));
+  return waar.isNotEmpty && waar.every(_opHetInternet);
 }
 
 /// Een foto van het web, met hoogstens [kFotoHoogstensBytes] en [stappen] doorverwijzingen. Null als het niet lukt.
 /// [van] is de pagina waar hij op stond: veel sites geven een foto alleen aan wie van hun eigen pagina komt.
 Future<Uint8List?> haalFotoVanWeb(String adres,
-    {http.Client? client, String? van, String? kenmerk, int stappen = 5}) async {
+    {http.Client? client, ZoekOp? zoekOp, String? van, String? kenmerk, int stappen = 5}) async {
   final c = client ?? http.Client();
+  final wijs = zoekOp ?? (client == null ? InternetAddress.lookup : null);
   try {
     var u = Uri.tryParse(adres);
     for (var i = 0; i <= stappen && u != null; i++) {
-      if (!fotoAdresMag(u)) return null;
+      if (!fotoAdresMag(u) || (wijs != null && !await _wijstNaarInternet(u, wijs))) return null;
       final req = http.Request('GET', u)
         ..followRedirects = false
         ..headers['User-Agent'] = kenmerk ?? 'DebridMusic/0.1'
@@ -184,13 +202,15 @@ class FotoKast {
   /// De foto [hash] met een langste zijde van hoogstens [lang] (omhoog afgerond op [kFotoTrap]); het origineel als dat niet
   /// groter is.
   Future<Uint8List?> opMaat(String hash, int lang) async {
+    if (!geldigeHash(hash)) return null;
+    final trede = fotoTrede(lang);
+    // Eerst de kleine: een origineel is tot 24 MB, en door de artiesten schuiven vraagt er tweehonderd.
+    final al = await _leesBestand(_bestand(hash, trede));
+    if (al != null) return al;
     final bron = await lees(hash);
     if (bron == null) return null;
     final maat = imageSize(bron);
-    final trede = fotoTrede(lang);
     if (maat == null || (maat.w <= trede && maat.h <= trede)) return bron;
-    final al = await _leesBestand(_bestand(hash, trede));
-    if (al != null) return al;
     final sleutel = '$hash|$trede';
     return _bezig[sleutel] ??= () async {
       final klein = await verkleindeFotoBuitenDeTekendraad(bron, trede);

@@ -181,6 +181,27 @@ void main() {
     expect(pc.chosenArtistArt('Portishead', kSoortLiggend), a);
   });
 
+  test('een app van voor 3.9.827 kiest een foto: weg met "Geen foto" en met de uitsnede van de vorige', () async {
+    Future<void> oud(String soort, String url) =>
+        mac.remote!.edit({'op': 'artistArt', 'artist': 'Portishead', 'kind': soort, 'url': url});
+    await pc.zetArtiestVak('Portishead', zonderFoto(const {}, weg: {a}));
+    await oud(kSoortLiggend, a);
+    expect(heeftGeenFoto(pc.artiestVak('Portishead')), isFalse);
+    expect(nooitMeer(pc.artiestVak('Portishead')), isEmpty);
+    expect(pc.chosenArtistArt('Portishead', kSoortLiggend), a);
+
+    await pc.setKop('Portishead', KopScherm.pc, const KopInstelling(fx: .4, fy: .2));
+    await pc.setArtistArt('Portishead', kSoortStaand, a);
+    await pc.setKop('Portishead', KopScherm.gsm, const KopInstelling(fx: .6, fy: .2));
+    await oud(kSoortLiggend, b);
+    expect(pc.kopVoor('Portishead', KopScherm.pc), isNull, reason: 'die sneed de vorige foto uit');
+    expect(pc.kopVoor('Portishead', KopScherm.gsm), isNotNull, reason: 'de gsm houdt zijn eigen foto, en dus zijn uitsnede');
+
+    await pc.zetArtiestVak('Portishead', zonderFoto(const {}, weg: {a}));
+    await oud(kSoortLiggend, '');
+    expect(heeftGeenFoto(pc.artiestVak('Portishead')), isFalse, reason: 'de app kiest weer');
+  });
+
   test('het bestand op de pc', () async {
     await mac.zetArtiestVak('Portishead', metFoto(const {}, a));
     final weer = LibraryStore()..configDirOverride = map.path;

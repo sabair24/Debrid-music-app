@@ -90,7 +90,8 @@ class ArtiestFotoHaler {
   Future<Uint8List?> _haal(String adres, String s, int lang) async {
     final kast = _kast();
     if (kast != null) {
-      return await kast.haal(adres) == null ? null : await kast.opMaat(fotoHash(adres), lang);
+      final hash = fotoHash(adres);
+      return await kast.opMaat(hash, lang) ?? (await kast.haal(adres) == null ? null : await kast.opMaat(hash, lang));
     }
     final map = _map();
     final f = map.isEmpty ? null : File('$map${Platform.pathSeparator}$s.jpg');
@@ -105,7 +106,10 @@ class ArtiestFotoHaler {
       if (f != null) {
         try {
           await f.parent.create(recursive: true);
-          await f.writeAsBytes(b);
+          // Eerst ernaast: een app die halverwege gesloten wordt, houdt anders voor altijd een halve foto.
+          final naast = File('${f.path}.deel');
+          await naast.writeAsBytes(b);
+          await naast.rename(f.path);
         } catch (_) {/* een volle schijf mag je de foto niet kosten */}
       }
       return b;

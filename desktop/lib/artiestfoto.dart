@@ -116,6 +116,26 @@ Map<String, String> metFoto(Map<String, String> vak, String adres,
   return n;
 }
 
+/// [vak] met één losse [soort] foto, zoals een app van voor 3.9.827 ze stuurt. Die weet niets van "Geen foto" en uitsneden per
+/// foto: een oude "Geen foto" hield de nieuwe foto weg, en een oude uitsnede sneed ze verkeerd. Een leeg [adres] laat de app
+/// daar weer kiezen.
+Map<String, String> metLosseFoto(Map<String, String> vak, String soort, String adres) {
+  final n = {...vak};
+  final voor = gekozenFotos(vak);
+  n.remove(kSoortGeenFoto);
+  if (adres.isEmpty) {
+    n.remove(soort);
+  } else {
+    n[soort] = adres;
+  }
+  for (final p in _perKop.entries) {
+    if (p.value(n) != p.value(vak)) n.remove(p.key);
+  }
+  _zetLijst(n, kSoortNooitMeer, nooitMeer(vak).where((u) => u != adres));
+  _onthoud(n, voor);
+  return n;
+}
+
 /// Per uitsnede: welke foto ze uitsnijdt.
 final Map<String, String? Function(Map<String, String>)> _perKop = {
   'kop_pc': (v) => v[kSoortLiggend],

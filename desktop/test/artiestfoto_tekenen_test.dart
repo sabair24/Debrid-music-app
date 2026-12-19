@@ -129,8 +129,11 @@ void main() {
     expect(find.text('oud'), findsNothing);
 
     await toon('https://voorbeeld.be/weg.jpg');
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-    await t.pump();
+    // De schijf antwoordt in een paar stappen, en elke stap komt pas aan bij het volgende beeld.
+    for (var i = 0; i < 20 && find.text('oud').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump();
+    }
     expect(find.text('oud'), findsOneWidget);
   });
 

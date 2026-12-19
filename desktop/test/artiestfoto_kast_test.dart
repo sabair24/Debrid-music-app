@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:debridmusic/artiestfoto.dart';
+import 'package:debridmusic/artiestfoto_haler.dart';
 import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/beeldvorm.dart';
 import 'package:debridmusic/booklet.dart' show imageSize;
@@ -78,6 +79,17 @@ void main() {
       expect(await kast.lees(hash), groot, reason: 'het origineel blijft altijd staan');
     });
 
+    test('een kleine die er al ligt, komt zonder het origineel te lezen', () async {
+      final kast = FotoKast(() => map.path, haalWeb: (_) async => fail('niet van het web'));
+      final hash = fotoHash(adres);
+      await kast.bewaar(hash, _foto(2000, 1500));
+      final klein = await kast.opMaat(hash, 400);
+      // Een origineel dat niet te lezen is: wie hem toch leest, valt hier door de mand.
+      File('${map.path}${Platform.pathSeparator}$hash.jpg').writeAsBytesSync([1, 2, 3]);
+      expect(await kast.opMaat(hash, 400), klein);
+      expect(await ArtiestFotoHaler(kast: () => kast).haal(adres, lang: 400), klein);
+    });
+
     test('een sleutel is een hash, geen pad', () async {
       final kast = FotoKast(() => map.path, haalWeb: (_) async => null);
       expect(await kast.bewaar('../../settings', _foto(200, 200)), isNotNull);
@@ -100,6 +112,29 @@ void main() {
         'file:///c:/x.jpg', 'http://[::1]/x', 'https://pc.invalid/artiestfoto/x.jpg']) {
         expect(await haalFotoVanWeb(binnen, client: client), isNull, reason: binnen);
       }
+    });
+
+    test('een naam die naar het eigen netwerk wijst, is het eigen netwerk', () async {
+      final foto = _foto(300, 300);
+      var gevraagd = 0;
+      final client = MockClient((r) async {
+        gevraagd++;
+        return http.Response.bytes(foto, 200);
+      });
+      Future<Uint8List?> haal(String adres, List<String> waar) => haalFotoVanWeb(adres,
+          client: client, zoekOp: (_) async => [for (final w in waar) InternetAddress(w)]);
+      for (final (adres, waar) in [
+        ('http://192-168-0-1.nip.io/x.jpg', ['192.168.0.1']),
+        ('http://127.1/x.jpg', ['127.0.0.1']),
+        ('http://fritz.box/x.jpg', ['::ffff:192.168.0.1']),
+        ('http://camera.be/x.jpg', ['93.184.216.34', '10.0.0.4']),
+        ('http://nergens.be/x.jpg', <String>[]),
+      ]) {
+        expect(await haal(adres, waar), isNull, reason: adres);
+      }
+      expect(gevraagd, 0);
+      expect(await haalFotoVanWeb('http://[::ffff:10.0.0.4]/x.jpg', client: client), isNull);
+      expect(await haal('https://a.be/x.jpg', ['93.184.216.34', '2606:2800:220:1::1']), foto);
     });
 
     test('geeft de pagina mee als verwijzer', () async {
