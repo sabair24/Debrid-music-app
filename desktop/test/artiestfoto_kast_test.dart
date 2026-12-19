@@ -137,6 +137,47 @@ void main() {
       expect(await haal('https://a.be/x.jpg', ['93.184.216.34', '2606:2800:220:1::1']), foto);
     });
 
+    test('is het te druk, dan wachten en opnieuw vragen; een dode foto niet', () async {
+      final foto = _foto(300, 300);
+      var keer = 0;
+      http.Client na(int weigeringen, int status) => MockClient((r) async {
+            keer++;
+            return keer <= weigeringen ? http.Response('Too many', status) : http.Response.bytes(foto, 200);
+          });
+      const kort = [Duration(milliseconds: 5), Duration(milliseconds: 5)];
+      Future<Uint8List?> haal(int weigeringen, int status) {
+        keer = 0;
+        return haalFotoVanWeb('https://upload.wikimedia.org/x.jpg', client: na(weigeringen, status), opnieuw: kort);
+      }
+
+      expect(await haal(2, 429), foto);
+      expect(keer, 3);
+      expect(await haal(1, 503), foto);
+      expect(await haal(9, 429), isNull, reason: 'niet eindeloos');
+      expect(keer, 3);
+      expect(await haal(9, 404), isNull);
+      expect(keer, 1, reason: 'een foto die weg is, komt niet terug');
+    });
+
+    test('ook zonder dat iemand het vraagt: elke foto krijgt een tweede kans', () async {
+      var keer = 0;
+      final client = MockClient((r) async => ++keer == 1 ? http.Response('', 429) : http.Response.bytes(_foto(300, 300), 200));
+      expect(await haalFotoVanWeb('https://a.be/x.jpg', client: client), isNotNull);
+    });
+
+    test('zegt de site hoelang, dan wachten we zo lang, met een grens', () async {
+      final op = <int>[];
+      final klok = Stopwatch()..start();
+      final client = MockClient((r) async {
+        op.add(klok.elapsedMilliseconds);
+        return op.length == 1
+            ? http.Response('', 429, headers: {'retry-after': '1'})
+            : http.Response.bytes(_foto(300, 300), 200);
+      });
+      expect(await haalFotoVanWeb('https://a.be/x.jpg', client: client, opnieuw: const [Duration(milliseconds: 1)]), isNotNull);
+      expect(op.last - op.first, inInclusiveRange(950, 4000));
+    });
+
     test('geeft de pagina mee als verwijzer', () async {
       String? van;
       final client = MockClient((r) async {

@@ -1741,6 +1741,29 @@ class CoverEnricher {
     return art;
   }
 
+  /// De andere foto's die TheAudioDB van [naam] heeft, voor "Foto kiezen": tot drie fanarts meer en de brede foto. [artistArt]
+  /// bewaart er één van, want meer heeft de kop niet nodig. Leeg als hij ze niet kent; een weigering gooit door.
+  static Future<List<({String url, String soort})>> audioDbMeerFotos(String naam) async {
+    Map<String, dynamic>? a;
+    for (final q in {naam, normKey(naam)}) {
+      if (q.isEmpty) continue;
+      a = await _audioDbDezeArtiest(q, await _audioDbZoek(q, voorrang: true));
+      if (a != null) break;
+    }
+    if (a == null) return const [];
+    final uit = <({String url, String soort})>[];
+    for (final (veld, soort) in const [
+      ('strArtistFanart2', 'backdrop'),
+      ('strArtistFanart3', 'backdrop'),
+      ('strArtistFanart4', 'backdrop'),
+      ('strArtistWideThumb', 'clearart'),
+    ]) {
+      final url = (a[veld] as String?)?.trim() ?? '';
+      if (url.startsWith('http')) uit.add((url: url, soort: soort));
+    }
+    return uit;
+  }
+
   /// Eén zoekopdracht bij TheAudioDB. Null als er niets is — dan probeert de aanroeper het nog
   /// eens met een platgeslagen naam; zie [artistArt].
   Future<ArtistArt?> _zoekArtiestBeeld(String q, {bool voorrang = false}) async {

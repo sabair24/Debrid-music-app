@@ -219,7 +219,13 @@ const _staartKoppen = <String>[
 }
 
 /// Haalt en bewaart artikelen. Eén per artiest, met een misteken als er geen is.
+/// De tijd tussen twee vragen aan Wikipedia als er iemand op wacht: "Foto kiezen" stelt er elf na elkaar, en met een seconde
+/// ertussen stonden de foto's er pas na tien seconden (gemeten 19-12-2026; de antwoorden zelf kostten samen 1,7).
+const kWikiVlot = Duration(milliseconds: 150);
+
 class WikipediaService {
+  WikipediaService({Duration tussenpoos = const Duration(seconds: 1)}) : _gap = tussenpoos;
+
   /// Wikimedia vraagt om een agent die zichzelf noemt en zegt hoe je de schrijver bereikt.
   ///
   /// De derde kopie van deze tekst (`enrichment.dart` en `musicbrainz.dart` hebben er elk een).
@@ -232,7 +238,10 @@ class WikipediaService {
   /// terugloopt — dat laatste doet `CoverEnricher._audioDbSlot` niet. Een vierde eigen wachtrij
   /// bouwen zou de vierde plek zijn waar iemand die val opnieuw kan zetten.
   static const _lane = 'wikimedia';
-  static const _gap = Duration(seconds: 1);
+
+  /// Een seconde, want dit loopt ook op de achtergrond voor honderden artiesten. Wie op het antwoord zit te kijken, vraagt
+  /// [kWikiVlot].
+  final Duration _gap;
 
   /// Hoe lang een artikel vers genoeg is. Erna wordt de oude kopie nog wél meteen getoond en
   /// ververst hij erachter — naar het model van de artiestpagina, die ook eerst tekent en dan

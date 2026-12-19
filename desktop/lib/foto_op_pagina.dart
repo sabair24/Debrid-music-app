@@ -103,9 +103,18 @@ FotoOpPagina? leesFotoOpPagina(Object? uit) {
   );
 }
 
-/// Waar Google begint: afbeeldingen, en alleen grote (`isz:l`).
-Uri googleAfbeeldingen(String woorden) =>
-    Uri.https('www.google.com', '/search', {'udm': '2', 'tbs': 'isz:l', 'q': woorden});
+/// Waar Google begint: afbeeldingen, en alleen grote (`imgsz=l`). Met [staand] alleen foto's die hoger zijn dan breed.
+///
+/// Gemeten op 19-12-2026 met "3 doors down": zo zijn 200 van de 200 staand. Het oudere `tbs=isz:l,iar:t` houdt wel de grote
+/// over, maar de vorm doet daar niets: 36 van de 200, evenveel als zonder.
+Uri googleAfbeeldingen(String woorden, {bool staand = false}) =>
+    Uri.https('www.google.com', '/search', {'udm': '2', 'imgsz': 'l', if (staand) 'imgar': 't', 'q': woorden});
+
+/// Dezelfde zoekopdracht met een andere vorm. Wat je op de pagina zelf intikte ([nu]) telt voor [woorden].
+Uri googleAndereVorm(Uri? nu, String woorden, {required bool staand}) {
+  final zelf = nu != null && RegExp(r'(^|\.)google\.[a-z.]+$').hasMatch(nu.host) ? nu.queryParameters['q']?.trim() ?? '' : '';
+  return googleAfbeeldingen(zelf.isEmpty ? woorden : zelf, staand: staand);
+}
 
 /// De foto [f] in volle grootte ophalen: de grootste van alle adressen die ervan bekend zijn. [uitPagina] vraagt hem aan de
 /// pagina zelf, voor een site die hem alleen aan zijn eigen bezoeker geeft. Null als niemand hem geeft.

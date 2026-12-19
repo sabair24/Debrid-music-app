@@ -16,6 +16,7 @@ import '../artiestfoto.dart' show GevondenFoto;
 import '../artiestfoto_kast.dart';
 import '../foto_op_pagina.dart';
 import '../fotomaat.dart';
+import '../tv.dart' show isCompact;
 import 'kleuren.dart';
 import 'kopbewerker.dart' show oordeelKleur;
 
@@ -44,6 +45,24 @@ class _FotoZoekenState extends State<FotoZoeken> {
   /// Hoe vaak na elkaar er alleen een miniatuur openstond.
   int _klein = 0;
   String? _fout;
+
+  /// Alleen staande foto's. Op een gsm begint het zo (Saber, 19-12-2026, over een staande foto van 3 Doors Down naast drie
+  /// uitsneden van een liggende: "de vierde vind ik het mooiste"): op volle hoogte past een groep daar alleen op een staande.
+  late bool _staand = isCompact(context);
+
+  Future<void> _andereVorm(bool staand) async {
+    final web = _web;
+    if (web == null) return;
+    setState(() {
+      _staand = staand;
+      _foto = null;
+      _klein = 0;
+      _fout = null;
+    });
+    final nu = await web.getUrl();
+    await web.loadUrl(
+        urlRequest: URLRequest(url: WebUri.uri(googleAndereVorm(nu, widget.woorden, staand: staand))));
+  }
 
   @override
   void initState() {
@@ -151,6 +170,7 @@ class _FotoZoekenState extends State<FotoZoeken> {
                 tooltip: 'Terug', icon: const Icon(Icons.arrow_back_rounded), onPressed: () => unawaited(_terug())),
             title: const Text('Zoek een foto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             actions: [
+              StaandKnop(staand: _staand, wissel: (v) => unawaited(_andereVorm(v))),
               IconButton(
                   key: const ValueKey('zoek-sluiten'),
                   tooltip: 'Sluiten',
@@ -163,7 +183,8 @@ class _FotoZoekenState extends State<FotoZoeken> {
             child: Column(children: [
               Expanded(
                 child: InAppWebView(
-                  initialUrlRequest: URLRequest(url: WebUri.uri(googleAfbeeldingen(widget.woorden))),
+                  initialUrlRequest: URLRequest(
+                      url: WebUri.uri(googleAfbeeldingen(widget.woorden, staand: _staand))),
                   initialSettings: InAppWebViewSettings(
                     javaScriptEnabled: true,
                     useShouldOverrideUrlLoading: true,
@@ -195,6 +216,30 @@ class _FotoZoekenState extends State<FotoZoeken> {
                   foto: _foto, miniatuur: _klein >= kKeerKlein, bezig: _bezig, fout: _fout, gebruik: _gebruik),
             ]),
           ),
+        ),
+      );
+}
+
+/// Alleen staande foto's, of alles.
+class StaandKnop extends StatelessWidget {
+  const StaandKnop({super.key, required this.staand, required this.wissel});
+
+  final bool staand;
+  final ValueChanged<bool> wissel;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: staand ? 'Je ziet alleen staande foto\'s: die vullen de gsm' : 'Toon alleen staande foto\'s, voor de gsm',
+        child: FilterChip(
+          key: const ValueKey('zoek-staand'),
+          avatar: staand ? null : Icon(Icons.crop_portrait_rounded, size: 18, color: kTekst),
+          label: Text('Staand', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: kTekst)),
+          selected: staand,
+          checkmarkColor: kTekst,
+          selectedColor: kAccent.withValues(alpha: .28),
+          backgroundColor: kPaneelHoog,
+          side: BorderSide(color: staand ? kAccent : kLijn),
+          onSelected: wissel,
         ),
       );
 }

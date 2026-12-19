@@ -268,7 +268,7 @@ class WikiPortret {
   /// `File:Michael Jackson 1983 (3x4 cropped) (contrast).jpg`.
   final String bestand;
 
-  /// Hoogstens [WikiFotoService.kPortretBreedte] breed, door Wikimedia zelf geschaald.
+  /// Het origineel, of hoogstens [WikiFotoService.kPortretBreedte] breed door Wikimedia zelf geschaald.
   final String url;
 
   /// Een kleine versie voor de tegel in de kiezer ([kVoorbeeldBreedte] breed), zodat het venster niet
@@ -320,6 +320,40 @@ class WikiPortret {
 /// "400 Bad Request", en dan bleef de tegel op de gsm leeg).
 const kVoorbeeldBreedte = 500;
 
+/// Wikimedia plakt `?utm_source=…` achter elk adres. Dat hoort niet bij de foto en het verandert: bewaard werd het een andere.
+String _zonderStaart(Object? url) => url is String ? url.split('?').first : '';
+
+/// De miniatuur van [breed] van het origineel op [url], of null als dat adres er niet uitziet zoals Commons ze maakt. Een lange
+/// bestandsnaam of een ander soort bestand krijgt daar een andere naam, dus die niet.
+String? wikiMiniatuur(String url, int breed) {
+  final m = RegExp(r'^(https://upload\.wikimedia\.org/wikipedia/\w+)/([0-9a-f]/[0-9a-f]{2})/([^/]+\.(?:jpe?g|png))$',
+          caseSensitive: false)
+      .firstMatch(url);
+  return m == null || m[3]!.length > 160 ? null : '${m[1]}/thumb/${m[2]}/${m[3]}/${breed}px-${m[3]}';
+}
+
+/// Het scherpste dat de kop van een Commons-foto kan gebruiken, met de maat die hij ECHT heeft.
+///
+/// Wikimedia meldt sinds kort bij elke foto de gevraagde breedte, ook als hij kleiner is. Gemeten op 19-12-2026 bij 3 Doors
+/// Down: "1920 × 1920 Haarscherp" was een hoes van 640 × 640, en "1920 × 2569" een uitsnede van 219 × 293. Daarom telt alleen
+/// de maat van het origineel.
+({String url, int b, int h})? besteVersie(Map ii) {
+  int getal(String k) => (ii[k] as num?)?.toInt() ?? 0;
+  final orig = _zonderStaart(ii['url']), mini = _zonderStaart(ii['thumburl']);
+  final ob = getal('width'), oh = getal('height');
+  if (ob <= 0 || oh <= 0 || (orig.isEmpty && mini.isEmpty)) return null;
+  const hoogstens = WikiFotoService.kPortretBreedte;
+  final teZwaar = getal('size') > WikiFotoService.kOrigineelHoogstens;
+  if (orig.isNotEmpty && ob <= hoogstens && (!teZwaar || ob <= 1920)) return (url: orig, b: ob, h: oh);
+  final breed = ob > hoogstens ? hoogstens : 1920;
+  final zelf = wikiMiniatuur(orig, breed);
+  if (zelf != null) return (url: zelf, b: breed, h: (oh * breed / ob).round());
+  // Een naam die we niet zelf kunnen maken: de miniatuur die Wikimedia noemt, zo breed als hij echt is.
+  final px = int.tryParse(RegExp(r'/(\d+)px-').firstMatch(mini)?[1] ?? '');
+  if (px == null || px > ob) return (url: orig.isEmpty ? mini : orig, b: ob, h: oh);
+  return (url: mini, b: px, h: (oh * px / ob).round());
+}
+
 /// Geen foto van de artiest zelf: een kaartje, een affiche, een hoes, een ster op de Walk of Fame.
 /// Een Commons-categorie verzamelt alles over iemand; bij Michael Jackson stonden een concertkaartje
 /// en een collage tussen de eerste vijf.
@@ -346,20 +380,20 @@ List<WikiPortret> portrettenUitInfo(Map<String, dynamic>? info, List<String> vol
     if (ii == null) continue;
     final mime = '${ii['mime'] ?? ''}';
     if (!(mime == 'image/jpeg' || mime == 'image/png' || mime == 'image/webp')) continue;
-    final url = (ii['thumburl'] ?? ii['url']) as String?;
-    final b = ((ii['thumbwidth'] ?? ii['width']) as num?)?.toInt() ?? 0;
-    final h = ((ii['thumbheight'] ?? ii['height']) as num?)?.toInt() ?? 0;
-    if (url == null || url.isEmpty || b <= 0 || h <= 0) continue;
-    if ((b < h ? b : h) < kleinsteKant) continue;
-    // De miniatuur van Wikimedia heeft de breedte in het pad ("…/1920px-Naam.jpg"); voor de tegel
-    // dezelfde op [kVoorbeeldBreedte]. Een origineel dat smaller is dan 1920 heeft geen miniatuur: dan dat.
-    final voorbeeld = url.replaceFirst(RegExp(r'/\d+px-'), '/${kVoorbeeldBreedte}px-');
+    final v = besteVersie(ii);
+    if (v == null || (v.b < v.h ? v.b : v.h) < kleinsteKant) continue;
+    // Voor de tegel dezelfde foto op [kVoorbeeldBreedte]: een origineel is soms tien keer zo zwaar.
+    final mini = _zonderStaart(ii['thumburl']);
+    final kant = RegExp(r'/\d+px-');
     uit.add(WikiPortret(
       bestand: bestand,
-      url: url,
-      voorbeeld: voorbeeld,
-      breedte: b,
-      hoogte: h,
+      url: v.url,
+      voorbeeld: v.b <= kVoorbeeldBreedte
+          ? v.url
+          : wikiMiniatuur(_zonderStaart(ii['url']), kVoorbeeldBreedte) ??
+              (mini.contains(kant) ? mini.replaceFirst(kant, '/${kVoorbeeldBreedte}px-') : v.url),
+      breedte: v.b,
+      hoogte: v.h,
       maker: tekst((ii['extmetadata'] as Map?)?['Artist']),
       licentie: tekst((ii['extmetadata'] as Map?)?['LicenseShortName']),
     ));
@@ -369,12 +403,14 @@ List<WikiPortret> portrettenUitInfo(Map<String, dynamic>? info, List<String> vol
 
 /// Haalt en bewaart de foto's van een artiest.
 class WikiFotoService {
-  WikiFotoService({WikipediaService? wikipedia}) : _wikipedia = wikipedia ?? WikipediaService();
+  WikiFotoService({WikipediaService? wikipedia, Duration tussenpoos = const Duration(seconds: 1)})
+      : _gap = tussenpoos,
+        _wikipedia = wikipedia ?? WikipediaService(tussenpoos: tussenpoos);
   final WikipediaService _wikipedia;
+  final Duration _gap;
 
   static const _ua = 'DebridMusic/1.0 ( https://github.com/sabair24/Debrid-music-app )';
   static const _lane = 'wikimedia';
-  static const _gap = Duration(seconds: 1);
   static const _versGenoeg = Duration(days: 30);
 
   Directory get _dir => Directory('$appDir${Platform.pathSeparator}wikifotos');
@@ -491,11 +527,16 @@ class WikiFotoService {
 
 /// Hoe breed een foto voor de kop gevraagd wordt: zo breed decodeert de kop hem hoogstens
   /// (`decodeerBreedte` in ui/kopfoto.dart). Groter kost alleen geheugen.
-  static const kPortretBreedte = 1920;
+  static const kPortretBreedte = 3840;
 
-  /// `p2` sinds de voorbeelden op 500 staan: een lijst van `p1` draagt nog adressen van 400 die Wikimedia
-  /// weigert ([kVoorbeeldBreedte]).
-  File _portretFile(String q) => File('${_dir.path}${Platform.pathSeparator}${fnv1a('p2|$q')}.json');
+  /// Een zwaarder origineel dan dit halen we niet in zijn geheel: dan de miniatuur van 1920.
+  static const kOrigineelHoogstens = 10 * 1024 * 1024;
+
+  /// Hoeveel foto's van één artiest. Commons had er op 19-12-2026 van 3 Doors Down 67, en de app vroeg er 30.
+  static const kPortrettenHoogstens = 120;
+
+  /// `p3` sinds 19-12-2026: in een lijst van `p2` staat bij een kleine foto een te grote maat ([besteVersie]).
+  File _portretFile(String q) => File('${_dir.path}${Platform.pathSeparator}${fnv1a('p3|$q')}.json');
 
   /// Grote foto's van deze artiest voor "Foto kiezen": de hoofdfoto van Wikidata, de foto's uit het
   /// Engelse artikel en die uit zijn Commons-categorie, met hun echte maat. Leeg als Wikipedia hem
@@ -542,7 +583,7 @@ class WikiFotoService {
     final categorie = waarden('P373').firstOrNull;
     if (categorie != null) {
       final leden = await _haal(Uri.parse('https://commons.wikimedia.org/w/api.php'
-          '?action=query&list=categorymembers&cmtype=file&cmlimit=30&format=json'
+          '?action=query&list=categorymembers&cmtype=file&cmlimit=300&format=json'
           '&cmtitle=${Uri.encodeQueryComponent('Category:$categorie')}'));
       for (final m in (((leden?['query'] as Map?)?['categorymembers'] as List?) ?? const [])) {
         final t = (m as Map?)?['title'];
@@ -553,14 +594,22 @@ class WikiFotoService {
     final volgorde = [
       for (final n in namen)
         if (bruikbareFoto(n) && !geenPortret(n) && gezien.add(n.replaceAll('_', ' '))) n,
-    ].take(40).toList();
+    ].take(kPortrettenHoogstens).toList();
     if (volgorde.isEmpty) return const [];
-    final info = await _haal(Uri.parse('https://commons.wikimedia.org/w/api.php'
-        '?action=query&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=$kPortretBreedte'
-        '&iiextmetadatafilter=Artist%7CLicenseShortName&format=json&formatversion=2'
-        '&titles=${Uri.encodeQueryComponent(volgorde.join('|'))}'));
-    if (info == null) return const [];
-    final uit = portrettenUitInfo(info, volgorde);
+    final uit = <WikiPortret>[];
+    var volledig = true;
+    // Vijftig bestanden per vraag, meer neemt Commons niet aan.
+    for (var i = 0; i < volgorde.length; i += 50) {
+      final deel = volgorde.skip(i).take(50).toList();
+      final info = await _haal(Uri.parse('https://commons.wikimedia.org/w/api.php'
+          '?action=query&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=1920'
+          '&iiextmetadatafilter=Artist%7CLicenseShortName&format=json&formatversion=2'
+          '&titles=${Uri.encodeQueryComponent(deel.join('|'))}'));
+      if (info == null) volledig = false;
+      uit.addAll(portrettenUitInfo(info, deel));
+    }
+    // Een halve lijst wel tonen, niet dertig dagen onthouden.
+    if (!volledig) return uit;
     try {
       await _dir.create(recursive: true);
       await f.writeAsString(jsonEncode({

@@ -37845,8 +37845,8 @@ class EditorialeKop extends StatelessWidget {
     final naamKleur = Theme.of(context).textTheme.bodyLarge?.color ?? kTekst;
 
     // Het logo van TheAudioDB in plaats van de naam, zoals in Nu speelt (Saber, 27-10-2026), in de kleur van de
-    // tekst — zie [KopLogo]. Niet als je in "Kop aanpassen" de naam koos, en niet als het logo geen doorzichtige
-    // achtergrond heeft: dan zou het een egaal blok worden.
+    // tekst, of in zijn eigen kleuren als de letters dan verdwijnen — zie [KopLogo]. Niet als je in "Kop aanpassen" de naam
+    // koos, en niet als het logo geen doorzichtige achtergrond heeft: dan staat er een witte of zwarte rechthoek op de foto.
     final logo = switch (art?.logoBytes) {
       final l? when !(uitsnede?.naam ?? false) && heeftDoorzichtigheid(l) => l,
       _ => null,

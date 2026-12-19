@@ -7,16 +7,18 @@ import 'booklet.dart' show imageSize;
 import 'discogs.dart';
 import 'enrichment.dart';
 import 'fotomaat.dart';
+import 'organize.dart' show normKey;
 import 'radiostijl.dart' show kaleTitel;
 import 'settings.dart';
 import 'wikifotos.dart';
+import 'wikipedia.dart' show kWikiVlot;
 
 class FotoKandidaat {
   const FotoKandidaat(this.adres, this.breedte, this.hoogte, {String? voorbeeld, this.voorrang}) : voorbeeld = voorbeeld ?? adres;
 
   final String adres;
 
-  /// Een kleinere versie voor de tegel (Wikipedia: het origineel is daar tot 1920 breed).
+  /// Een kleinere versie voor de tegel (Wikipedia: het origineel is daar tot 3840 breed).
   final String voorbeeld;
   final int breedte, hoogte;
 
@@ -32,13 +34,27 @@ class FotoKandidaat {
 typedef FotoBronnen = Stream<List<FotoKandidaat>> Function(String artiest);
 
 /// De scherpste eerst; een onbekende maat achteraan, en verder in de volgorde waarin ze binnenkwamen.
+///
+/// Haarscherp is haarscherp: nog meer pixels zie je nergens. Anders stond bij 3 Doors Down vier keer een ijshockeystadion van
+/// 3840 × 2880 boven de groep zelf op 3840 × 2560 (19-12-2026).
 List<FotoKandidaat> scherpsteEerst(Iterable<FotoKandidaat> fotos) {
-  final rij = [for (final (n, f) in fotos.indexed) (n, slechtsteOprek(f.breedte, f.hoogte) ?? double.infinity, f)];
+  final rij = [
+    for (final (n, f) in fotos.indexed)
+      (n, f.oordeel == FotoOordeel.haarscherp ? 0.0 : slechtsteOprek(f.breedte, f.hoogte) ?? double.infinity, f),
+  ];
   rij.sort((a, b) {
     final c = a.$2.compareTo(b.$2);
     return c != 0 ? c : a.$1.compareTo(b.$1);
   });
   return [for (final r in rij) r.$3];
+}
+
+/// Eerst de foto's met de naam van de artiest in hun bestandsnaam. Een categorie van Commons bewaart ook de zaal, het kaartje en
+/// de rest van de avond.
+List<WikiPortret> naamEerst(List<WikiPortret> fotos, String artiest) {
+  final naam = normKey(artiest);
+  bool noemt(WikiPortret p) => naam.isNotEmpty && normKey(p.bestand).contains(naam);
+  return [...fotos.where(noemt), ...fotos.where((p) => !noemt(p))];
 }
 
 /// De foto die de app zelf toont als je niets koos, zonder wat je weghaalde. Dezelfde volgorde als de artiestpagina.
@@ -58,7 +74,8 @@ Stream<List<FotoKandidaat>> appFotos(String artiest, AppSettings settings) {
   final al = <String, FotoKandidaat>{};
   void erbij(Iterable<FotoKandidaat> nieuw) {
     for (final f in nieuw) {
-      if (f.adres.isNotEmpty) al.putIfAbsent(f.adres, () => f);
+      // Twee bronnen kunnen dezelfde foto geven: dan telt die met een voorrang, want daarmee weet het venster wat de app toont.
+      if (f.adres.isNotEmpty) al.update(f.adres, (oud) => oud.voorrang == null && f.voorrang != null ? f : oud, ifAbsent: () => f);
     }
     if (!uit.isClosed) uit.add([...al.values]);
   }
@@ -90,6 +107,13 @@ Stream<List<FotoKandidaat>> appFotos(String artiest, AppSettings settings) {
             }(),
       ];
     }),
+    bron(() async => [
+          for (final f in await CoverEnricher.audioDbMeerFotos(artiest))
+            () {
+              final maat = CoverEnricher.audioDbNominaal(f.soort);
+              return FotoKandidaat(f.url, maat.breedte, maat.hoogte);
+            }(),
+        ]),
     bron(() async {
       final d = await enr.deezerFotoAdres(artiest);
       return [if (d != null) FotoKandidaat(d.url, d.maat, d.maat, voorrang: 1)];
@@ -99,7 +123,7 @@ Stream<List<FotoKandidaat>> appFotos(String artiest, AppSettings settings) {
       return [for (final i in a?.images ?? const <DiscogsImage>[]) FotoKandidaat(i.uri, i.width, i.height)];
     }),
     bron(() async => [
-          for (final p in await WikiFotoService().portretten(artiest))
+          for (final p in naamEerst(await WikiFotoService(tussenpoos: kWikiVlot).portretten(artiest), artiest))
             FotoKandidaat(p.url, p.breedte, p.hoogte, voorbeeld: p.voorbeeld),
         ]),
   ]).whenComplete(() {

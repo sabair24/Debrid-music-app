@@ -184,7 +184,7 @@ void main() {
 
   test('elke vraag op naam bij TheAudioDB gaat langs de keuze', () {
     final e = File('lib/enrichment.dart').readAsStringSync();
-    expect('await _audioDbDezeArtiest('.allMatches(e).length, 3, reason: 'beeld, genre en biografie');
+    expect('await _audioDbDezeArtiest('.allMatches(e).length, 4, reason: 'beeld, de andere foto\'s, genre en biografie');
     final a = File('lib/audiodb.dart').readAsStringSync();
     expect(a, contains('kiesAudioDbArtiest(wie, Map<String, dynamic>.from(l.first),'));
   });
