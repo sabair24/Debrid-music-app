@@ -605,6 +605,56 @@ class RemoteClient {
     }
   }
 
+  /// De gekozen artiestfoto met deze [hash] van de pc, met een langste zijde van ongeveer [lang]. Null als hij er niet is of de
+  /// pc niet antwoordt. Zie artiestfoto_kast.dart.
+  Future<Uint8List?> artiestFoto(String hash, {int? lang}) async {
+    try {
+      final res = await _http
+          .get(_api('/api/artiestfoto/$hash', {if (lang != null) 'w': '$lang'}), headers: _headers)
+          .timeout(const Duration(seconds: 20));
+      return res.statusCode == 200 && res.bodyBytes.isNotEmpty ? res.bodyBytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// De echte maat van elke gekozen artiestfoto, per hash. Leeg bij een pc die dat nog niet kent.
+  Future<Map<String, (int, int)>> artiestFotoMaten() async {
+    try {
+      final res = await _http.get(_api('/api/artiestfotomaten'), headers: _headers).timeout(const Duration(seconds: 20));
+      if (res.statusCode != 200) return const {};
+      final j = jsonDecode(utf8.decode(res.bodyBytes));
+      return {
+        for (final MapEntry(:key, :value) in (j as Map<String, dynamic>).entries)
+          if (value case [final int w, final int h]) key: (w, h),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Een foto naar de pc sturen, zodat elk toestel hem daar vandaan krijgt.
+  Future<void> stuurArtiestFoto(String hash, Uint8List bytes) async {
+    final http.Response res;
+    try {
+      res = await _http
+          .post(_api('/api/artiestfoto/$hash'),
+              headers: {..._headers, 'Content-Type': 'application/octet-stream'}, body: bytes)
+          .timeout(const Duration(seconds: 90));
+    } catch (e) {
+      throw RemoteException('Kon de pc niet bereiken: $e');
+    }
+    if (res.statusCode == 200) return;
+    Object? uitleg;
+    try {
+      uitleg = (jsonDecode(utf8.decode(res.bodyBytes)) as Map)['error'];
+    } catch (_) {/* een oude pc antwoordt met een lege 404 */}
+    throw RemoteException(
+        uitleg as String? ?? (res.statusCode == 404 ? 'Je pc kent dit nog niet: werk Debrid Music daar eerst bij.'
+            : 'De pc weigerde de foto (${res.statusCode}).'),
+        statusCode: res.statusCode);
+  }
+
   /// "Ik heb deze hoes al — is hij nog steeds de jouwe?"
   ///
   /// Hetzelfde verzoek als [art], maar met het merkteken van wat er hier op schijf ligt. De pc

@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/beeldvorm.dart';
 import 'package:debridmusic/lan/certificaat.dart';
 import 'package:debridmusic/lan/pairing.dart';
@@ -243,6 +244,18 @@ void main() {
       expect(b.status, 403);
       expect((jsonDecode(b.lijf) as Map)['error'], contains('prullenbak'));
       expect(lib.weg, isEmpty);
+    });
+
+    test('"Foto kiezen": van buiten alleen https, thuis ook een gewone site', () async {
+      final vroeger = FotoKast.vanWeb;
+      FotoKast.vanWeb = (_) async => null;
+      addTearDown(() => FotoKast.vanWeb = vroeger);
+      Future<int> kies(int poort, String foto) async => (await _vraag(poort, '/api/corrections',
+              sleutel: tls, methode: 'POST', json: {'op': 'artiestVak', 'artist': 'Portishead', 'vak': {'backdrop': foto}}))
+          .status;
+      expect(await kies(buiten, 'http://voorbeeld.be/a.jpg'), isNot(200));
+      expect(await kies(buiten, 'https://voorbeeld.be/a.jpg'), 200);
+      expect(await kies(thuis, 'http://voorbeeld.be/a.jpg'), 200);
     });
 
     test('een adres naar het eigen netwerk in een bewerking: van buiten 403, thuis gewoon', () async {

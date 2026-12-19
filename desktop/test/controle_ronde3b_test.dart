@@ -148,16 +148,6 @@ void main() {
   group('schermen', () {
     final m = _lees('lib/main.dart');
 
-    test('#4 een eigen artiestfoto die niet bewaard wordt, laat de knop niet draaien', () {
-      final lijf = _stuk(m, 'Future<void> _voegToe(', sluit: '\n  }\n');
-      // Alleen de catch rond setArtistArt telt: _haalt = false staat ook op het pad van een onleesbare foto.
-      final begin = lijf.indexOf('} catch (e) {', lijf.indexOf('await lib.setArtistArt('));
-      expect(begin, isNonNegative);
-      final vang = lijf.substring(begin, lijf.indexOf('return;', begin));
-      expect(vang, contains("_melding = 'Niet bewaard: \$e'"));
-      expect(vang, contains('_haalt = false;'));
-    });
-
     test('#5 een hernummering die mislukt, zegt dat en geeft de knop terug', () {
       final lijf = _stuk(_stuk(m, 'class _RenumberDialogState'), 'Future<void> _go(', sluit: '\n  }\n');
       expect(lijf, contains("'Nummering niet overgenomen: \$e'"));

@@ -8,6 +8,8 @@ import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'album_facts.dart';
 import 'album_id.dart';
 import 'ape_kop.dart';
+import 'artiestfoto.dart';
+import 'artiestfoto_kast.dart' show FotoKast;
 import 'beeldvorm.dart';
 import 'cachesleutel.dart';
 import 'completeness.dart';
@@ -2616,6 +2618,37 @@ class LibraryStore extends ChangeNotifier {
   final Map<String, Map<String, String>> _artistArtChoice = {};
   File get _artistArtChoiceFile => File('$_appDir${Platform.pathSeparator}artist_art_choice.json');
 
+  /// De originelen van de gekozen foto's, op deze pc (artiestfoto_kast.dart).
+  FotoKast fotoKast() => _fotoKast;
+  late final FotoKast _fotoKast = FotoKast(() => '$_appDir${Platform.pathSeparator}artiestfotos');
+
+  /// Alles wat op deze pc gekozen of eerder gekozen is, om de originelen in één keer te bewaren (`vulFotoKast`).
+  Set<String> alleFotoAdressen() => {
+        for (final vak in _artistArtChoice.values) ...{...gekozenFotos(vak), ...eerdereFotos(vak)},
+      };
+
+  /// Hoe groot elke gekozen foto echt is, per hash van het adres: gemeten op de pc, want alleen die heeft het origineel.
+  Future<Map<String, (int, int)>> fotoMaten() async {
+    final client = _remote;
+    if (isRemote) return client == null ? const {} : await client.artiestFotoMaten();
+    final uit = <String, (int, int)>{};
+    for (final u in alleFotoAdressen()) {
+      final h = fotoHash(u);
+      if (await _fotoKast.maat(h) case final m?) uit[h] = (m.w, m.h);
+    }
+    return uit;
+  }
+
+  /// Het adres van de gekozen (of eerder gekozen) foto met deze [hash], of null: de pc haalt alleen op wat hier gekozen is.
+  String? gekozenFotoAdres(String hash) {
+    for (final vak in _artistArtChoice.values) {
+      for (final u in {...gekozenFotos(vak), ...eerdereFotos(vak)}) {
+        if (fotoHash(u) == hash) return u;
+      }
+    }
+    return null;
+  }
+
   Future<void> loadArtistArtChoice() async {
     try {
       final f = _artistArtChoiceFile;
@@ -2676,40 +2709,122 @@ class LibraryStore extends ChangeNotifier {
     return null;
   }
 
+  /// Alles wat Saber voor de foto van [artist] koos (artiestfoto.dart), als kopie.
+  Map<String, String> artiestVak(String artist) =>
+      {...?(isRemote ? _remoteArtistArt : _artistArtChoice)[artistKey(artist)]};
+
+  /// Elke artiest met een zelf gekozen foto, met zijn naam zoals jij hem ziet. De keuzes staan onder een sleutel zonder
+  /// leestekens ("ragnbone man"); de naam komt uit je platen, en voor een gast uit zijn nummers.
+  List<({String naam, Map<String, String> vak})> artiestenMetFoto() {
+    final keuzes = isRemote ? _remoteArtistArt : _artistArtChoice;
+    final open = {for (final e in keuzes.entries) if (gekozenFotos(e.value).isNotEmpty) e.key};
+    final namen = <String, String>{for (final k in open) if (_canonicalArtists[k] case final n?) k: n};
+    if (namen.length < open.length) {
+      for (final a in albums) {
+        for (final t in a.tracks) {
+          final s = splitFeatured(t.artist, t.title);
+          for (final n in [s.main, ...s.featured]) {
+            final k = artistKey(n);
+            if (open.contains(k)) namen.putIfAbsent(k, () => n);
+          }
+        }
+      }
+    }
+    String hoofdletters(String k) => k.split(' ').map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1)).join(' ');
+    return [for (final k in open) (naam: namen[k] ?? hoofdletters(k), vak: {...keuzes[k]!})];
+  }
+
+  /// Het merk van alle fotokeuzes samen: het laatste deel van het merkteken van de catalogus (`LanCatalog`). Apart, zodat een
+  /// toestel dat een fotowijziging over de lijn kreeg, daarna niet de hele catalogus hoeft op te halen.
+  String get fotoMerk {
+    final wie = _artistArtChoice.keys.where((k) => _artistArtChoice[k]!.isNotEmpty).toList()..sort();
+    return fotoHash(jsonEncode([
+      for (final k in wie) [k, for (final s in _artistArtChoice[k]!.keys.toList()..sort()) [s, _artistArtChoice[k]![s]]],
+    ])).substring(0, 12);
+  }
+
+  /// Elke wijziging van een foto op deze pc, voor de open lijnen naar de toestellen (`LanServer`).
+  Stream<ArtiestFotoWissel> get artiestFotoWissels => _fotoWissels.stream;
+  final _fotoWissels = StreamController<ArtiestFotoWissel>.broadcast(sync: true);
+
+  /// Zet alles wat er voor de foto van [artist] gekozen is, in één keer: de foto's, de uitsneden, wat nooit meer mag.
+  ///
+  /// **Op een toestel staat het hier meteen, en de pc stuurt het naar alle andere** (Saber, 19-12-2026: "het moet direct
+  /// overal goed staan"). Weigert de pc, dan springt het terug en hoort de aanroeper waarom: een foto die nergens bewaard is,
+  /// mag er niet blijven staan. Vroeger haalde elk toestel na een keuze de hele catalogus op (3,6 MB); nu niet meer.
+  Future<void> zetArtiestVak(String artist, Map<String, String> vak) async {
+    final sleutel = artistKey(artist);
+    final client = _remote;
+    if (isRemote && client != null) {
+      final oud = _remoteArtistArt[sleutel];
+      _zetRemoteVak(sleutel, vak);
+      try {
+        final r = await client.ask('/api/corrections', {'op': 'artiestVak', 'artist': artist, 'vak': vak});
+        final nu = r['vak'];
+        neemArtiestVakOver(sleutel, nu is Map ? {for (final e in nu.entries) '${e.key}': '${e.value}'} : vak,
+            '${r['van'] ?? ''}', '${r['naar'] ?? ''}');
+      } catch (_) {
+        if (mapEquals(_remoteArtistArt[sleutel] ?? const <String, String>{}, vak)) _zetRemoteVak(sleutel, oud ?? const {});
+        rethrow;
+      }
+      return;
+    }
+    final van = fotoMerk;
+    if (vak.isEmpty) {
+      _artistArtChoice.remove(sleutel);
+    } else {
+      _artistArtChoice[sleutel] = {...vak};
+    }
+    final naar = fotoMerk;
+    await _writeJson(_artistArtChoiceFile, _artistArtChoice);
+    notifyListeners();
+    if (van != naar) _fotoWissels.add((sleutel: sleutel, vak: {...vak}, van: van, naar: naar));
+  }
+
+  void _zetRemoteVak(String sleutel, Map<String, String> vak) {
+    if (vak.isEmpty) {
+      _remoteArtistArt.remove(sleutel);
+    } else {
+      _remoteArtistArt[sleutel] = {...vak};
+    }
+    notifyListeners();
+  }
+
+  /// De pc meldt een andere foto voor [sleutel] (over de open lijn, of als antwoord op je eigen keuze).
+  ///
+  /// [van] en [naar] zijn [fotoMerk] op de pc ervoor en erna. Was dit toestel bij [van], dan is het nu bij [naar] en krijgt de
+  /// volgende vraag naar de catalogus "niets veranderd". Miste het een eerdere wijziging, of veranderde er nog iets anders,
+  /// dan klopt zijn merkteken niet en haalt het hem gewoon op.
+  void neemArtiestVakOver(String sleutel, Map<String, String> vak, String van, String naar) {
+    if (sleutel.isEmpty || !isRemote) return;
+    if (van.isNotEmpty && naar.isNotEmpty) {
+      String? door(String? merk, String slot) =>
+          merk != null && merk.endsWith('-$van$slot') ? '${merk.substring(0, merk.length - van.length - slot.length)}$naar$slot' : merk;
+      _catalogEtag = door(_catalogEtag, '"');
+      _keuzeMerk = door(_keuzeMerk, '');
+    }
+    _verseVakken[sleutel] = (vak: {...vak}, op: DateTime.now());
+    if (!mapEquals(_remoteArtistArt[sleutel] ?? const <String, String>{}, vak)) _zetRemoteVak(sleutel, vak);
+  }
+
+  /// Wat er over de lijn kwam, en wanneer: een catalogus die toen al onderweg was, is ouder en mag het niet terugzetten.
+  final Map<String, ({Map<String, String> vak, DateTime op})> _verseVakken = {};
+  DateTime _catalogusGevraagdOp = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// Wie deze artiest IS, in beeld. [url] leeg laat de app weer zelf kiezen.
   ///
-  /// **Op een telefoon moet dit naar de pc.** [chosenArtistArt] leest op een client uit
-  /// `_remoteArtistArt` — dat komt met de catalogus mee — terwijl dit hier lokaal wegschreef. Een
-  /// keuze die je op het toestel maakte belandde dus in een bestandje dat niemand meer las: de foto
-  /// sprong meteen terug en het leek alsof de knop niets deed. Precies dezelfde vorm als de
-  /// albumhoes, die daarom al over [_editOnPc] gaat.
-  ///
-  /// En op een client meteen ook hier, zoals bij [setKop]: tot de catalogus van de pc terug is, bleef de kop
-  /// op een Mac of iPad zoals hij was, en leek de klik in "Foto kiezen" niets te doen (Saber, 27-10-2026: "op
-  /// mac kan ik geen andere foto slecteren"). Mislukt het op de pc, dan zet de volgende catalogus het terug.
-  Future<void> setArtistArt(String artist, String kind, String url) async {
-    if (isRemote) {
-      final vak = _remoteArtistArt[artistKey(artist)] = {...?_remoteArtistArt[artistKey(artist)]};
-      if (url.isEmpty) {
-        vak.remove(kind);
-      } else {
-        vak[kind] = url;
-      }
-      notifyListeners();
-      return _editOnPc({'op': 'artistArt', 'artist': artist, 'kind': kind, 'url': url});
+  /// Leeg WIST: een lege tekst bewaren als keuze schaduwt in de ladder ([achtergrondVoor]) een echte tweede.
+  Future<void> setArtistArt(String artist, String kind, String url) {
+    final vak = artiestVak(artist);
+    if (kind == kSoortLiggend || kind == kSoortStaand || kind == 'portrait') {
+      return zetArtiestVak(artist, metLosseFoto(vak, kind, url));
     }
-    // Leeg WIST, en dat stond er al vijf regels hierboven beloofd zonder dat het waar was: een
-    // `putIfAbsent(...)[kind] = ''` bewaart de lege tekst als keuze. Er was dus geen weg terug naar
-    // "laat de app maar kiezen", en de ladder eronder zou op die lege sport blijven staan.
-    final vak = _artistArtChoice.putIfAbsent(artistKey(artist), () => {});
     if (url.isEmpty) {
       vak.remove(kind);
-      if (vak.isEmpty) _artistArtChoice.remove(artistKey(artist));
     } else {
       vak[kind] = url;
     }
-    await _writeJson(_artistArtChoiceFile, _artistArtChoice);
-    notifyListeners();
+    return zetArtiestVak(artist, vak);
   }
 
   /// Hoe jij de kop van [artist] voor [scherm] hebt uitgesneden, of null (dan kiest de app zelf, op
@@ -2718,25 +2833,8 @@ class LibraryStore extends ChangeNotifier {
       KopInstelling.lees(chosenArtistArt(artist, kopSoort(scherm)));
 
   /// Bewaar de kop van [artist] voor [scherm]; null laat de app weer zelf kiezen.
-  ///
-  /// Op een client naar de pc, met een eigen bewerking (zie `artistKop` in `lan/server.dart`), en
-  /// meteen ook hier: [_editOnPc] haalt daarna de catalogus opnieuw op, maar tot die binnen is zou de
-  /// kop terugspringen naar wat hij was — en een knop die even het omgekeerde doet, leest als stuk.
-  Future<void> setKop(String artist, KopScherm scherm, KopInstelling? kop) async {
-    final waarde = kop?.schrijf() ?? '';
-    if (isRemote) {
-      // Een kopie: wat uit de catalogus komt, hoort niet ter plekke verbouwd te worden.
-      final vak = _remoteArtistArt[artistKey(artist)] = {...?_remoteArtistArt[artistKey(artist)]};
-      if (waarde.isEmpty) {
-        vak.remove(kopSoort(scherm));
-      } else {
-        vak[kopSoort(scherm)] = waarde;
-      }
-      notifyListeners();
-      return _editOnPc({'op': 'artistKop', 'artist': artist, 'scherm': scherm.name, 'waarde': waarde});
-    }
-    return setArtistArt(artist, kopSoort(scherm), waarde);
-  }
+  Future<void> setKop(String artist, KopScherm scherm, KopInstelling? kop) =>
+      setArtistArt(artist, kopSoort(scherm), kop?.schrijf() ?? '');
 
   // ── Tags per artiest (Last.fm) ───────────────────────────────────────────
   // Wat luisteraars een artiest noemen (artist.getTopTags), voor taal en stijl in de bibliotheek — zie
@@ -4218,6 +4316,7 @@ class LibraryStore extends ChangeNotifier {
             !fromCloudMirror &&
             laatst != null &&
             DateTime.now().difference(laatst) < venster;
+    _catalogusGevraagdOp = DateTime.now();
     try {
       res = await client.catalog(etag: _catalogEtag, alleenMerk: alleenMerk);
     } catch (e) {
@@ -4481,6 +4580,15 @@ class LibraryStore extends ChangeNotifier {
       ])
       // En van wie alleen te gast is ([artistArtBuiten]); een pc van vóór 3.9.826 stuurt er geen.
       ..addAll(catalog.gastKunst);
+    _verseVakken.removeWhere((sleutel, v) {
+      if (v.op.isBefore(_catalogusGevraagdOp)) return true;
+      if (v.vak.isEmpty) {
+        _remoteArtistArt.remove(sleutel);
+      } else {
+        _remoteArtistArt[sleutel] = v.vak;
+      }
+      return false;
+    });
     _remoteArtistTags
       ..clear()
       ..addEntries([

@@ -20,6 +20,7 @@ import 'package:flutter/widgets.dart';
 
 import '../beeldvorm.dart' show KopInstelling;
 import '../gezichten.dart';
+import '../tv.dart' show isTv;
 
 /// Waar de mensen in een foto staan: het punt (0..1, 0..1) waar de uitsnede omheen gelegd wordt.
 @immutable
@@ -509,6 +510,10 @@ Brandpunt puntOpDoel({required Size vak, required Rect plek, required Offset doe
 /// van de kop) en lagen de gezichten in het donker.
 Offset kopDoel({required bool smal}) => smal ? const Offset(.5, .28) : const Offset(.68, .28);
 
+/// Hetzelfde voor een rondje of een kaart: er staat geen naam op, dus het gezicht hoort in het midden.
+const Offset kRondDoel = Offset(.5, .44);
+const Rect kRondZicht = Rect.fromLTRB(.06, .05, .94, .90);
+
 /// Het doel van [kopDoel] binnen het hele vak, met [bovenRand] erboven (het stuk achter de balk).
 Offset doelInVak(Offset doel, Size vak, double bovenRand) {
   if (!vak.isFinite || vak.height <= 0) return doel;
@@ -547,6 +552,7 @@ class KopFoto extends StatelessWidget {
     this.bovenRand = 0,
     this.direct = false,
     this.scherpTot,
+    this.rond = false,
   });
 
   final Uint8List beeld;
@@ -562,6 +568,9 @@ class KopFoto extends StatelessWidget {
   final Size? bronMaat;
   final KopInstelling? instelling;
   final double bovenRand;
+
+  /// Een rondje of een kaart in plaats van een kop ([kRondDoel]).
+  final bool rond;
 
   /// Zonder overgang — in de bewerker volgt de foto je vinger, niet een animatie.
   final bool direct;
@@ -587,7 +596,8 @@ class KopFoto extends StatelessWidget {
             ? null
             : scherpteGrens(tot: scherpTot!, bron: bronMaat, maat: maat, vak: vak.width, pixels: vak.width * dpr);
         final plek = plekVoor(
-            vak: vak, maat: maat, blik: blik, instelling: instelling, smal: smal, bovenRand: bovenRand, maxSchaal: grens);
+            vak: vak, maat: maat, blik: blik, instelling: instelling, smal: smal,
+            bovenRand: bovenRand, maxSchaal: grens, rond: rond);
         Widget foto = Image.memory(beeld,
             fit: BoxFit.fill,
             cacheWidth: decodeerBreedte(plek.width * dpr),
@@ -626,8 +636,9 @@ class KopFoto extends StatelessWidget {
     required bool smal,
     double bovenRand = 0,
     double? maxSchaal,
+    bool rond = false,
   }) {
-    final doel = doelInVak(kopDoel(smal: smal), vak, bovenRand);
+    final doel = rond ? kRondDoel : doelInVak(kopDoel(smal: smal), vak, bovenRand);
     final i = instelling;
     if (i != null) {
       return kopPlek(
@@ -636,7 +647,7 @@ class KopFoto extends StatelessWidget {
           punt: Brandpunt(i.fx, i.fy),
           doel: doel,
           zoom: i.zoom,
-          opzij: kOpzijVrij,
+          opzij: rond ? 0 : kOpzijVrij,
           maxSchaal: maxSchaal);
     }
     final g = blik?.gezichten;
@@ -646,17 +657,24 @@ class KopFoto extends StatelessWidget {
       punt: blik?.punt ?? Brandpunt.midden,
       doel: doel,
       gezichten: g,
-      zicht: g == null ? null : kopZicht(smal: smal, vak: vak, bovenRand: bovenRand),
+      zicht: g == null ? null : rond ? kRondZicht : kopZicht(smal: smal, vak: vak, bovenRand: bovenRand),
       maxSchaal: maxSchaal,
     );
   }
 }
 
 /// Hoe breed een kopfoto gedecodeerd wordt: zo breed als hij getekend wordt (een staande foto over de
-/// volle breedte is breder dan het venster), in stappen van 320 zodat zoomen niet bij elke stap
-/// opnieuw decodeert, en tot 1920 — zie de uitleg bij [EditorialeKop] over Michael Jacksons 1920 brede
-/// achtergrond. Groter dan de bron decodeert Flutter toch niet (`allowUpscaling` staat uit).
-int decodeerBreedte(double px) => ((px / 320).ceil() * 320).clamp(320, 1920);
+/// volle breedte is breder dan het venster), in stappen zodat zoomen niet bij elke stap opnieuw
+/// decodeert. Groter dan de bron decodeert Flutter toch niet (`allowUpscaling` staat uit).
+///
+/// Tot 3840, en op een tv tot 1920: breder is hij niet, en zijn geheugen is krap. Tot 3.9.826 was het
+/// overal 1920. Toen kwam elke foto van TheAudioDB (hoogstens 1920); sinds "Foto kiezen" haalt de pc
+/// het origineel, en dan werd een foto van 3840 × 2160 op de gsm nog 1,8 keer opgerekt en op een Mac
+/// 1,5 keer (Saber, 19-12-2026: "de hero kop vooral").
+int decodeerBreedte(double px, {bool? tv}) {
+  final stap = px <= 1920 ? 320 : 640;
+  return ((px / stap).ceil() * stap).clamp(320, tv ?? isTv ? 1920 : 3840);
+}
 
 /// Bouwt opnieuw zodra de foto bekeken is. Klein en apart, zodat de kop zelf stateless blijft.
 class _MetBlik extends StatefulWidget {

@@ -72,6 +72,10 @@ dependencies:
   # Pixel access, to tell a scan of the disc apart from a scan of the back cover.
   image: ^4.8.0
   package_info_plus: ^9.0.1
+  # Een eigen foto voor een artiest: de fotokiezer van het toestel zelf, en slepen op de pc en de Mac
+  # (foto_van_toestel.dart). De kiezer vraagt geen toegang tot je hele galerij.
+  image_picker: ^1.2.4
+  desktop_drop: ^0.8.4
   basic_utils: ^5.8.2
   sensors_plus: ^7.1.1
   material_ui: ^1.11.0

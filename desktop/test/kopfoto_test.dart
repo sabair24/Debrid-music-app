@@ -244,10 +244,12 @@ void main() {
       expect(fotoSleutel(x), isNot(fotoSleutel(y)));
     });
 
-    test('decodeerbreedte in stappen, nooit boven 1920', () {
+    test('decodeerbreedte in stappen, nooit boven 3840 en op een tv 1920', () {
       expect(decodeerBreedte(100), 320);
       expect(decodeerBreedte(1233), 1280);
-      expect(decodeerBreedte(5000), 1920);
+      expect(decodeerBreedte(2560), 2560, reason: 'de kop op de 24 duim');
+      expect(decodeerBreedte(5000), 3840);
+      expect(decodeerBreedte(5000, tv: true), 1920, reason: 'een tv is niet breder, en heeft weinig geheugen');
     });
   });
 
@@ -286,8 +288,9 @@ void main() {
           reason: 'de vaste uitlijning die de hoofden afsneed');
     });
 
-    test('Kop aanpassen op elk toestel, ook de gsm en de tv (Saber, 27-10-2026: "overal op alle platforms")', () {
-      expect(bron, contains('                    if ((_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto) != null)\n'
+    // Sinds 19-12-2026 niet meer op de tv: "shield niet want dat is niet handig".
+    test('Kop aanpassen op elk toestel, ook de gsm (Saber, 27-10-2026: "overal op alle platforms"), behalve de tv', () {
+      expect(bron, contains('                    if (!isTv && !_geenFoto && (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto) != null)\n'
           '                      GlasKnop(\n'
           '                        icoon: Icons.crop_rounded,'));
     });

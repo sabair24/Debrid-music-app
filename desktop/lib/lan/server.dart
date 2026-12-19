@@ -69,6 +69,8 @@ import 'quota.dart';
 import 'tokens.dart';
 import 'transcode.dart';
 import 'upnp.dart';
+import '../artiestfoto.dart';
+import '../artiestfoto_kast.dart' show FotoKast, fotoAdresMag, kFotoHoogstensBytes;
 import '../artwork.dart';
 import '../dataverbruik.dart' show Verkeerssoort, soortVanPad;
 import '../discogs.dart' show DiscogsArtwork, DiscogsService, ReleaseArt, kKleinScan, kunstNaarJson, persingUitHerkomst;
@@ -138,11 +140,13 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/aanbevolen',
     // "Genoeg" voor een plaat of artiest (twijfel.dart; Saber, 28-11-2026), ook onderweg.
     '/api/genoeg',
+    // Hoe groot je gekozen artiestfoto's echt zijn (artiestfoto_kast.dart): alleen getallen.
+    '/api/artiestfotomaten',
   };
   // TIDAL ook (Saber, 23-10-2026: "ik moet ook buitenshuis kunnen zoeken en downloaden"); ophalen telt mee in het
   // quotum voor downloads, zoals Soulseek.
   const voorvoegsels = [
-    '/stream/', '/groei/', '/kandidaat/', '/art/', '/waarom/', '/api/online/', '/api/soulseek/', '/api/jobs/', '/api/tidal/', //
+    '/stream/', '/groei/', '/kandidaat/', '/art/', '/waarom/', '/api/online/', '/api/soulseek/', '/api/jobs/', '/api/tidal/', '/api/artiestfoto/',
   ];
   if (exact.contains(pad) || voorvoegsels.any(pad.startsWith)) return null;
   if (pad == '/api/rutracker/sessie') return 'Kan alleen met je gsm thuis op wifi.';
@@ -296,6 +300,18 @@ class LanServer {
     });
     // Een overzicht in de brievenbus: dat toestel een seintje — zie [_seinOverzicht].
     _overzichtSub = state.changes.listen(_seinOverzicht);
+    // Een andere artiestfoto: meteen naar elk toestel met een open lijn, en het origineel hier bewaren.
+    _fotoSub = library.artiestFotoWissels.listen((w) {
+      for (final u in gekozenFotos(w.vak)) {
+        unawaited(library.fotoKast().haal(u));
+      }
+      final bericht = {'sleutel': w.sleutel, 'vak': w.vak, 'van': w.van, 'naar': w.naar};
+      for (final lijnen in _zoneLijnen.values.toList()) {
+        for (final l in List.of(lijnen)) {
+          l('artiestfoto', bericht);
+        }
+      }
+    });
     // Een nummer opende ergens: elk toestel met een lijn hoort het meteen, zodat zijn shuffle het naar achteren schuift
     // (Saber, 31-10-2026: "alle shuffle sessies … met elkaar rekening houden"). Het toestel zelf herkent zijn eigen
     // melding aan `dev`. Een oudere app kent de gebeurtenis niet en laat haar liggen.
@@ -502,6 +518,7 @@ class LanServer {
   late final ZoneRegister zones;
   StreamSubscription<String>? _ankerSub;
   StreamSubscription<Map<String, dynamic>>? _overzichtSub;
+  StreamSubscription<ArtiestFotoWissel>? _fotoSub;
   StreamSubscription<({String trackId, String dev, int at})>? _geopendSub;
   StreamSubscription<({String van, String naar, String trackId})>? _overnameSub;
 
@@ -1314,6 +1331,7 @@ class LanServer {
     cast.dispose();
     await _ankerSub?.cancel();
     await _overzichtSub?.cancel();
+    await _fotoSub?.cancel();
     await _geopendSub?.cancel();
     await _overnameSub?.cancel();
     await zones.dispose();
@@ -1609,6 +1627,12 @@ class LanServer {
     if (path.startsWith('/groei/')) return _groei(req);
     if (path.startsWith('/kandidaat/')) return _kandidaat(req);
     if (path.startsWith('/art/')) return _art(req);
+    if (path.startsWith('/api/artiestfoto/')) return _artiestFoto(req);
+    if (path == '/api/artiestfotomaten') {
+      return _json(res, {
+        for (final MapEntry(key: hash, value: (w, h)) in (await library.fotoMaten()).entries) hash: [w, h],
+      });
+    }
     if (path.startsWith('/waarom/')) return _waarom(req);
 
     res.statusCode = HttpStatus.notFound;
@@ -4024,6 +4048,7 @@ class LanServer {
         op != 'naarVerzameling' &&
         op != 'artistArt' &&
         op != 'artistKop' &&
+        op != 'artiestVak' &&
         op != 'albumArtRole' &&
         op != 'albumArtRoles' &&
         op != 'renumber' &&
@@ -4094,6 +4119,27 @@ class LanServer {
           }
           await library.setArtistArt(
               artist, (body['kind'] ?? 'portrait') as String, (body['url'] ?? '') as String);
+        case 'artiestVak':
+          // Alles van één artiest in één keer ("Foto kiezen", artiestfoto.dart): de foto's, de uitsneden, en wat nooit meer mag.
+          final artist = (body['artist'] ?? '') as String;
+          final ruw = body['vak'];
+          if (artist.isEmpty || ruw is! Map) {
+            return await _json(req.response, {'error': 'Geen artiest of foto opgegeven.'}, status: HttpStatus.badRequest);
+          }
+          final vak = schoonVak(ruw, mag: (u) {
+            if (vanBuiten) return adresVanBuitenMag(u);
+            final uri = Uri.tryParse(u);
+            return uri != null && fotoAdresMag(uri);
+          });
+          // Een adres dat niet mag, is geen lege keuze: zeg het, anders lijkt de foto bewaard.
+          if (gekozenFotos({for (final e in ruw.entries) '${e.key}': '${e.value}'}).difference(gekozenFotos(vak)).isNotEmpty &&
+              !heeftGeenFoto(vak)) {
+            return await _json(req.response, {'error': 'Dat adres mag de pc niet gebruiken voor een foto.'},
+                status: vanBuiten ? HttpStatus.forbidden : HttpStatus.badRequest);
+          }
+          final van = library.fotoMerk;
+          await library.zetArtiestVak(artist, vak);
+          return await _json(req.response, {'ok': true, 'vak': vak, 'van': van, 'naar': library.fotoMerk});
         case 'artistKop':
           // Hoe de kop van een artiest is uitgesneden, voor één soort scherm (pc, tv of gsm) — ingesteld
           // op een Mac of iPad en hier bewaard naast de gekozen foto's, zodat elk toestel hem krijgt.
@@ -4469,6 +4515,51 @@ class LanServer {
     return werk.whenComplete(() {
       _hoesBezig.remove(sleutel);
     });
+  }
+
+  /// De foto van een artiest (artiestfoto_kast.dart): ophalen in de maat van het scherm (`?w=`), of doorsturen vanaf een
+  /// toestel. De sleutel is de hash van zijn adres, en de pc haalt zelf alleen op wat hier gekozen is: geen doorgeefluik voor
+  /// elk adres op het internet.
+  Future<void> _artiestFoto(HttpRequest req) async {
+    final hash = req.uri.pathSegments.last;
+    final kast = library.fotoKast();
+    if (!FotoKast.geldigeHash(hash)) {
+      return _json(req.response, {'error': 'Ongeldige foto.'}, status: HttpStatus.badRequest);
+    }
+    if (req.method == 'POST') {
+      final teVeel = _quotum(req, kQuotumFotos);
+      if (teVeel != null) return _teVeel(req, teVeel);
+      if (req.contentLength > kFotoHoogstensBytes) return _teGroot(req, kFotoHoogstensBytes);
+      final bytes = BytesBuilder(copy: false);
+      await for (final stuk in req) {
+        bytes.add(stuk);
+        if (bytes.length > kFotoHoogstensBytes) return _teGroot(req, kFotoHoogstensBytes);
+      }
+      final nee = await kast.bewaar(hash, bytes.takeBytes());
+      return _json(req.response, nee == null ? {'ok': true} : {'error': nee},
+          status: nee == null ? HttpStatus.ok : HttpStatus.badRequest);
+    }
+    if (!await kast.heeft(hash)) {
+      final adres = library.gekozenFotoAdres(hash);
+      if (adres != null) await kast.haal(adres);
+    }
+    final w = int.tryParse(req.uri.queryParameters['w'] ?? '');
+    final bytes = w == null || w < 64 ? await kast.lees(hash) : await kast.opMaat(hash, w);
+    final res = req.response;
+    if (bytes == null) {
+      res.statusCode = HttpStatus.notFound;
+      return res.close();
+    }
+    res.headers
+      ..set(HttpHeaders.contentTypeHeader, _imageType(bytes))
+      // Dezelfde sleutel is voor altijd dezelfde foto.
+      ..set(HttpHeaders.cacheControlHeader, 'private, max-age=31536000, immutable');
+    res.headers.contentLength = bytes.length;
+    if (req.method != 'HEAD') {
+      res.add(bytes);
+      _telVerzonden(res, Verkeerssoort.hoezen, bytes.length);
+    }
+    return res.close();
   }
 
   Future<void> _art(HttpRequest req) async {

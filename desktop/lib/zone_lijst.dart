@@ -157,6 +157,7 @@ class ZoneVerbinding {
     this.opStand,
     this.opOpdracht,
     this.opGeopend,
+    this.opArtiestVak,
     this.log,
   });
 
@@ -179,6 +180,9 @@ class ZoneVerbinding {
   /// Een nummer opende op een van je toestellen of speakers (`{trackId, dev, at}`): voor de shuffle hier, die het naar
   /// achteren schuift (Saber, 31-10-2026). Ook de eigen melding komt langs; [dev] zegt van wie ze is.
   final void Function(String trackId, String dev, int at)? opGeopend;
+
+  /// Er is een andere foto voor een artiest gekozen, op welk toestel ook (`LibraryStore.neemArtiestVakOver`).
+  final void Function(String sleutel, Map<String, String> vak, String van, String naar)? opArtiestVak;
 
   /// Eén regel per verandering van de lijn, voor een logboek. Nooit per bericht.
   final void Function(String)? log;
@@ -308,6 +312,12 @@ class ZoneVerbinding {
             opOpdracht?.call(m);
           case 'geopend':
             opGeopend?.call('${m['trackId'] ?? ''}', '${m['dev'] ?? ''}', (m['at'] as num?)?.toInt() ?? 0);
+          case 'artiestfoto':
+            final vak = m['vak'];
+            if (vak is Map) {
+              opArtiestVak?.call('${m['sleutel'] ?? ''}', {for (final k in vak.entries) '${k.key}': '${k.value}'},
+                  '${m['van'] ?? ''}', '${m['naar'] ?? ''}');
+            }
           case 'stand':
             opStand?.call(rijGeheugen.herstel((m['progress'] as Map?)?.cast<String, dynamic>()),
                 (m['verzoek'] as Map?)?.cast<String, dynamic>());

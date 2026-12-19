@@ -469,8 +469,8 @@ void main() {
     });
 
     test('een kop zonder foto krijgt die van Deezer', () {
-      expect(bron, contains('fallbackImage: _wachtOpKeuze ? null : _deezerFoto,'));
-      expect(bron, contains('if (art?.backdropBytes != null || _keuzeUrl != null) return;'));
+      expect(bron, contains('fallbackImage: _wachtOpKeuze || _geenFoto ? null : _deezerFoto,'));
+      expect(bron, contains('if (_art?.backdropBytes != null || _keuzeUrl != null || _geenFoto) return;'));
     });
 
     test('bij openen staat de selectie op Radio', () {

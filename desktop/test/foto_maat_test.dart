@@ -2,13 +2,16 @@
 // foto's zijn vaak niet scherp"). GEMETEN: 28 van zijn 29 gsm-foto's werden meer dan 2,5 keer
 // opgerekt; Alabina's Discogs-foto is 339×510 en wordt 4,2 keer opgerekt.
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui';
 
-import 'package:debridmusic/discogs.dart' show DiscogsImage;
+import 'package:debridmusic/artiestfoto_bronnen.dart';
+import 'package:debridmusic/artiestfoto_haler.dart';
+import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/fotomaat.dart';
+import 'package:debridmusic/ui/kopfoto.dart';
 import 'package:debridmusic/wikifotos.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-DiscogsImage _f(String url, int b, int h) => DiscogsImage(url, url, b, h, false);
 
 void main() {
   group('scherpte op een gsm', () {
@@ -20,30 +23,15 @@ void main() {
       expect(oprekOpGsm(0, 0), isNull);
     });
 
-    test('het merk: Discogs en TheAudioDB-fanart wel, Deezer xl en Wikipedia niet, onbekend nooit', () {
-      expect(onscherpOpGsm(339, 510), isTrue);
-      expect(onscherpOpGsm(1280, 720), isTrue);
-      expect(onscherpOpGsm(1000, 1000), isFalse);
-      expect(onscherpOpGsm(1100, 800), isFalse, reason: '2,45 keer: net onder de grens van 2,5');
-      expect(onscherpOpGsm(1000, 760), isTrue, reason: '2,58 keer: net erboven');
-      expect(onscherpOpGsm(1920, 2560), isFalse);
-      expect(onscherpOpGsm(0, 0), isFalse, reason: 'geen maat = geen gok');
-    });
-
     test('DE KERN: de scherpste eerst, onbekend achteraan, verder de oude volgorde', () {
-      final uit = opScherpte([
-        _f('discogs', 339, 510),
-        _f('onbekend', 0, 0),
-        _f('deezer', 1000, 1000),
-        _f('wiki', 1920, 2560),
-        _f('discogs2', 339, 510),
-      ], breed: false);
-      expect(uit.map((i) => i.uri), ['wiki', 'deezer', 'discogs', 'discogs2', 'onbekend']);
-    });
-
-    test('liggend sorteert op de brede kop van de pc', () {
-      final uit = opScherpte([_f('klein', 1000, 562), _f('groot', 1920, 1080), _f('midden', 1280, 720)], breed: true);
-      expect(uit.map((i) => i.uri), ['groot', 'midden', 'klein']);
+      final uit = scherpsteEerst(const [
+        FotoKandidaat('discogs', 339, 510),
+        FotoKandidaat('onbekend', 0, 0),
+        FotoKandidaat('deezer', 1000, 1000),
+        FotoKandidaat('wiki', 1920, 2560),
+        FotoKandidaat('discogs2', 339, 510),
+      ]);
+      expect(uit.map((i) => i.adres), ['wiki', 'deezer', 'discogs', 'discogs2', 'onbekend']);
     });
 
     test('de bron onder de tegel', () {
@@ -51,7 +39,8 @@ void main() {
       expect(fotoBron('https://r2.theaudiodb.com/images/media/artist/fanart/x.jpg'), 'TheAudioDB');
       expect(fotoBron('https://cdn-images.dzcdn.net/images/artist/x/1000x1000.jpg'), 'Deezer');
       expect(fotoBron('https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/X.jpg/1920px-X.jpg'), 'Wikipedia');
-      expect(fotoBron('https://example.com/foto.jpg'), 'eigen foto');
+      expect(fotoBron('https://www.hln.be/foto.jpg'), 'hln.be', reason: 'een foto die je op Google vond');
+      expect(fotoBron('https://pc.invalid/artiestfoto/ab.jpg'), 'Eigen foto');
     });
   });
 
@@ -130,16 +119,43 @@ void main() {
     });
   });
 
-  test('aangesloten: de kiezer toont de maat, sorteert op scherpte en haalt Wikipedia en Deezer erbij', () {
-    final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-    final begin = main.indexOf('class _ArtistArtGalleryState');
-    final kiezer = main.substring(begin, main.indexOf('\nclass ', begin + 10));
-    expect(kiezer, contains('final liggend = [...eigen, ...opScherpte(vorm.liggend, breed: true)];'));
-    expect(kiezer, contains('final staand = [...eigen, ...opScherpte(vorm.staand, breed: false)];'));
-    expect(kiezer, contains('wiki = await WikiFotoService().portretten(widget.artist);'));
-    expect(kiezer, contains('final dz = await CoverEnricher(settings).deezerFotoAdres(widget.artist);'));
-    expect(kiezer, contains('final onscherp = !breed && onscherpOpGsm(img.width, img.height);'));
-    expect(kiezer, contains("child: _fotoVlak(_voorbeeld[img.uri] ?? img.uri),"));
-    expect(kiezer, contains('final echt = bytes == null ? null : imageSize(bytes);'));
+  test('aangesloten: "Foto kiezen" op de artiestpagina is het nieuwe venster, en haalt alle vier de bronnen', () {
+    final main = File('lib/main.dart').readAsStringSync();
+    expect(main, contains('kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes)'));
+    final bronnen = File('lib/artiestfoto_bronnen.dart').readAsStringSync();
+    expect(bronnen, contains('WikiFotoService().portretten(artiest)'));
+    expect(bronnen, contains('enr.deezerFotoAdres(artiest)'));
+    expect(bronnen, contains('enr.artistArt(artiest)'));
+    expect(bronnen, contains('DiscogsService(settings).artist(artiest)'));
+  });
+
+  // Saber, 19-12-2026: "de hero kop vooral van de artiestenpagina". De kop las elke foto op hoogstens 1920 breed in: een
+  // liggende van 3840 × 2160 heette "Haarscherp" en werd op de gsm 1,8 keer opgerekt, op de Mac 1,5 keer.
+  group('wat "Haarscherp" heet, is dat ook in de grote kop', () {
+    const koppen = [
+      ('pc 24 duim', Size(2560, 1000), 1.0, false),
+      ('Mac', Size(1470, 640), 2.0, false),
+      ('iPad liggend', Size(1194, 600), 2.0, false),
+      ('iPad rechtop', Size(834, 700), 2.0, false),
+      ('gsm', Size(411, 560), 3.5, true),
+    ];
+    for (final (b, h) in const [(3840, 2160), (6000, 4000), (3000, 3000), (2357, 2560), (2400, 3600)]) {
+      for (final (naam, vak, dpr, smal) in koppen) {
+        test('$b × $h op $naam', () {
+          expect(fotoOordeel(b, h), FotoOordeel.haarscherp);
+          // Wat dit toestel van de pc krijgt.
+          final lang = fotoTrede(kopFotoLang(tv: false));
+          final krimp = math.min(1.0, lang / math.max(b, h));
+          final maat = Size(b * krimp, h * krimp);
+          final grens = smal
+              ? null
+              : scherpteGrens(tot: kScherpTot, bron: maat, maat: maat, vak: vak.width, pixels: vak.width * dpr);
+          final plek = KopFoto.plekVoor(
+              vak: vak, maat: maat, blik: null, instelling: null, smal: smal, maxSchaal: grens);
+          final nodig = plek.width * dpr, gelezen = math.min(decodeerBreedte(nodig).toDouble(), maat.width);
+          expect(nodig / gelezen, lessThanOrEqualTo(1.26));
+        });
+      }
+    }
   });
 }

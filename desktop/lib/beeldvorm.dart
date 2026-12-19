@@ -69,7 +69,24 @@ const List<String> kArtSoorten = <String>[
   'kop_tv',
   'kop_gsm',
   'kop_staand',
+  kSoortKopRond,
+  // Wat er verder bij "Foto kiezen" hoort (artiestfoto.dart): geen foto willen, wat nooit meer mag, en wat je eerder koos.
+  kSoortGeenFoto,
+  kSoortNooitMeer,
+  kSoortEerder,
 ];
+
+/// De uitsnede van het rondje en de kaarten.
+const String kSoortKopRond = 'kop_rond';
+
+/// '1' als Saber voor deze artiest geen foto wil: de naam op een effen achtergrond.
+const String kSoortGeenFoto = 'geen_foto';
+
+/// De foto's die hij verwijderde, één per regel: die zet de app nooit meer vanzelf.
+const String kSoortNooitMeer = 'nooit_meer';
+
+/// De laatste vijf foto's die er stonden, nieuwste eerst, één per regel.
+const String kSoortEerder = 'eerder';
 
 /// Welke vorm dit scherm heeft.
 ///
@@ -120,6 +137,9 @@ enum KopScherm { pc, tv, gsm, staand }
 /// Onder welke soort de kopinstelling bij de artiest bewaard wordt: naast de gekozen foto's, in
 /// `artist_art_choice.json`, en zo met de catalogus mee naar elk toestel (zie [kArtSoorten]).
 String kopSoort(KopScherm s) => 'kop_${s.name}';
+
+/// Hetzelfde, met null voor het rondje.
+String kopVakSoort(KopScherm? s) => s == null ? kSoortKopRond : kopSoort(s);
 
 /// Hoe jij de kop voor één soort scherm hebt ingesteld.
 ///

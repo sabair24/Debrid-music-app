@@ -137,7 +137,7 @@ void main() {
       final m = _bron('lib/main.dart');
       expect(m, contains('    CoverEnricher.naamgenootGevonden.addListener(_naamgenoot);'));
       expect(m, contains('    CoverEnricher.naamgenootGevonden.removeListener(_naamgenoot);'));
-      expect(m, contains('      _art = null;\n      _deezerFoto = null;\n      _bio = null;\n      _feiten = null;'));
+      expect(m, contains('      _artRuw = null;\n      _deezerFoto = null;\n      _bio = null;\n      _feiten = null;'));
     });
   });
 }
