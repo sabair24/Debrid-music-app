@@ -93,7 +93,8 @@ class _FotoZoekenState extends State<FotoZoeken> {
       if (k is String && k.isNotEmpty) kenmerk = k;
     } catch (_) {/* dan zonder */}
     final r = await haalVolleFoto(f,
-        web: (adres, van) => haalFotoVanWeb(adres, van: van, kenmerk: kenmerk), uitPagina: (adres) => _uitPagina(web, adres));
+        web: (adres, van) => haalFotoNaastHetScherm(adres, van: van, kenmerk: kenmerk),
+        uitPagina: (adres) => _uitPagina(web, adres));
     if (!mounted) return;
     if (r == null) {
       setState(() {

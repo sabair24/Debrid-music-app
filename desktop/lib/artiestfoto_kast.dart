@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -87,6 +88,12 @@ Future<Uint8List?> haalFotoVanWeb(String adres,
   }
   return null;
 }
+
+/// [haalFotoVanWeb] in een eigen isolate, voor als je er op een scherm op wacht. Een beveiligde verbinding komt in brokjes van
+/// enkele kB binnen, en elk brokje wacht zijn beurt af tussen twee beelden: met het wieltje boven het webvenster duurde een
+/// foto van 600 kB op een traag toestel 12 s in plaats van 1,5 (gemeten op 19-12-2026).
+Future<Uint8List?> haalFotoNaastHetScherm(String adres, {String? van, String? kenmerk}) =>
+    Isolate.run(() => haalFotoVanWeb(adres, van: van, kenmerk: kenmerk));
 
 class FotoKast {
   FotoKast(this._map, {Future<Uint8List?> Function(String adres)? haalWeb})
