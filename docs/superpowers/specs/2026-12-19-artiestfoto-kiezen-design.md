@@ -67,8 +67,15 @@ controle of toestemming, dan doet Saber dat zelf in het venster; de app klikt da
 - Artiestpagina, rechtsklik of lang drukken in de artiestenlijst, het menu in Nu speelt, en op de grote foto zelf.
 - Instellingen: "Wazige foto's", kleinste eerst; na Bewaar komt vanzelf de volgende.
 
-### 7. Tv
-- App-foto's, eerder gekozen, verwijderen. Voor Google: "Open op je gsm".
+### 7. Overal meteen goed
+Saber, 19-12-2026, op het plan: *"als ik een foto kies of bewerk op gelijk welke platform dat het overal aanpast en vlot
+het moet direct overal goed staan, shield niet want dat is niet handig"*.
+- Elke keuze, uitsnede en verwijdering gaat naar de pc en vandaar meteen naar elk open toestel, zonder dat het toestel
+  de hele catalogus moet ophalen.
+- Een nieuwe foto krijgt een nieuwe uitsnede voor alle schermen; een oude uitsnede hoort bij de oude foto.
+
+### 8. Tv
+- De Shield toont de foto mee, maar er valt niets te kiezen, te bewerken of te verwijderen.
 
 ## Schermen
 Gsm (ook liggend), pc, Mac, iPad staand en liggend, Shield. Elk scherm nagetekend met de radio aan.
@@ -81,4 +88,4 @@ Gsm (ook liggend), pc, Mac, iPad staand en liggend, Shield. Elk scherm nageteken
 
 ## Volgorde
 1. Bewaren op de pc + verwijderen + laatste vijf. 2. Het venster met maat en voorvertoning. 3. Google in de app.
-4. Wazige foto's, de extra plekken en de tv.
+4. Wazige foto's en de extra plekken. Het "direct overal" zit in stap 1.
