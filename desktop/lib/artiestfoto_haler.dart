@@ -13,10 +13,10 @@ import 'artiestfoto_kast.dart';
 import 'lan/client.dart' show RemoteClient, RemoteException;
 import 'library.dart';
 
-/// Hoe groot een foto voor een rondje of een kaart is, en voor een kop: [pc] tekent van de schijf, een tv is 1920 breed, en
-/// een gsm of iPad heeft aan 2560 genoeg (de kop decodeert tot die breedte).
+/// Hoe groot een foto voor een rondje of een kaart is, en voor een kop. Een tv is 1920 breed; elk ander scherm krijgt hem tot
+/// 3840: de staande kop van een gsm is 1960 hoog, en een liggende foto die dat vult is er 3500 breed. Zie `decodeerBreedte`.
 const int kPortretLang = 512;
-int kopFotoLang({required bool tv, required bool pc}) => tv ? 1920 : (pc ? 3840 : 2560);
+int kopFotoLang({required bool tv}) => tv ? 1920 : 3840;
 
 class ArtiestFotoHaler {
   ArtiestFotoHaler({

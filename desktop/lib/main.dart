@@ -36752,7 +36752,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
 /// showing it is the real thing instead of an imitation. Falls back to plain text for the acts
 /// that have no logo (about one in four).
 /// Hoe groot een kopfoto voor dit scherm opgehaald wordt.
-int _kopLang(LibraryStore lib) => kopFotoLang(tv: isTv, pc: !lib.isRemote);
+int get _kopLang => kopFotoLang(tv: isTv);
 
 /// The artist's own photo, blurred, standing behind a WHOLE page rather than behind a banner.
 ///
@@ -36816,7 +36816,7 @@ class _ArtistBackdropState extends State<ArtistBackdrop> {
       if (_chosenBackdrop != null) setState(() => _chosenBackdrop = null);
       return;
     }
-    final bytes = await artiestFotoHaler.haal(url, lang: _kopLang(lib));
+    final bytes = await artiestFotoHaler.haal(url, lang: _kopLang);
     if (!mounted || name != widget.name || bytes == null) return;
     setState(() => _chosenBackdrop = bytes);
   }
@@ -36963,7 +36963,7 @@ class _ArtistHeroState extends State<ArtistHero> {
         }
         continue;
       }
-      final bytes = await artiestFotoHaler.haal(url, lang: _kopLang(lib));
+      final bytes = await artiestFotoHaler.haal(url, lang: _kopLang);
       if (!mounted || name != widget.name || bytes == null) continue;
       setState(() =>
           wens.key == 'portrait' ? _chosenPortrait = bytes : _chosenBackdrop = bytes);
@@ -38079,6 +38079,7 @@ class EditorialeKop extends StatelessWidget {
                 // Het kost niets voor de andere honderdzes: `cacheWidth` verkleint alleen, dus
                 // een 1280 brede bron wordt gewoon op 1280 gedecodeerd. Alleen die negen kosten
                 // meer geheugen (1920×1080 is 8,3 MB als bitmap), en dat is er één per pagina.
+                // Sinds 19-12-2026 tot 3840 waar het scherm dat kan tonen, behalve op een tv: [decodeerBreedte].
                 child: grijs(KopFoto(
                   beeld: achtergrond,
                   smal: smal,
@@ -39547,7 +39548,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       }
       return;
     }
-    final lang = _kopLang(context.read<LibraryStore>());
+    final lang = _kopLang;
     final bytes = artiestFotoHaler.inGeheugen(url, lang: lang) ?? await artiestFotoHaler.haal(url, lang: lang);
     if (!mounted || naam != widget.artist.name || url != _keuzeUrl) return;
     setState(() {

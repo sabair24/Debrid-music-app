@@ -244,10 +244,12 @@ void main() {
       expect(fotoSleutel(x), isNot(fotoSleutel(y)));
     });
 
-    test('decodeerbreedte in stappen, nooit boven 1920', () {
+    test('decodeerbreedte in stappen, nooit boven 3840 en op een tv 1920', () {
       expect(decodeerBreedte(100), 320);
       expect(decodeerBreedte(1233), 1280);
-      expect(decodeerBreedte(5000), 1920);
+      expect(decodeerBreedte(2560), 2560, reason: 'de kop op de 24 duim');
+      expect(decodeerBreedte(5000), 3840);
+      expect(decodeerBreedte(5000, tv: true), 1920, reason: 'een tv is niet breder, en heeft weinig geheugen');
     });
   });
 

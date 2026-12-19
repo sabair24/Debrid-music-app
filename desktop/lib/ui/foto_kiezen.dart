@@ -172,7 +172,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
         huidig: bijstellen ? vorige : const {},
         huidigRond: bijstellen ? KopInstelling.lees(lib.chosenArtistArt(widget.artiest, kSoortKopRond)) : null,
         bewaarFoto: (plek, koppen) => bewaarArtiestFoto(lib, widget.artiest, adres, b,
-            plek: plek, koppen: koppen, kop: kopFotoLang(tv: isTv, pc: !lib.isRemote)),
+            plek: plek, koppen: koppen, kop: kopFotoLang(tv: isTv)),
       ),
     );
     if (klaar == true && mounted) _sluit('Foto bewaard. Hij staat meteen op al je toestellen.');

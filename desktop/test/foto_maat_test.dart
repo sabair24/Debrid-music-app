@@ -2,9 +2,14 @@
 // foto's zijn vaak niet scherp"). GEMETEN: 28 van zijn 29 gsm-foto's werden meer dan 2,5 keer
 // opgerekt; Alabina's Discogs-foto is 339×510 en wordt 4,2 keer opgerekt.
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:debridmusic/artiestfoto_bronnen.dart';
+import 'package:debridmusic/artiestfoto_haler.dart';
+import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/fotomaat.dart';
+import 'package:debridmusic/ui/kopfoto.dart';
 import 'package:debridmusic/wikifotos.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -122,5 +127,35 @@ void main() {
     expect(bronnen, contains('enr.deezerFotoAdres(artiest)'));
     expect(bronnen, contains('enr.artistArt(artiest)'));
     expect(bronnen, contains('DiscogsService(settings).artist(artiest)'));
+  });
+
+  // Saber, 19-12-2026: "de hero kop vooral van de artiestenpagina". De kop las elke foto op hoogstens 1920 breed in: een
+  // liggende van 3840 × 2160 heette "Haarscherp" en werd op de gsm 1,8 keer opgerekt, op de Mac 1,5 keer.
+  group('wat "Haarscherp" heet, is dat ook in de grote kop', () {
+    const koppen = [
+      ('pc 24 duim', Size(2560, 1000), 1.0, false),
+      ('Mac', Size(1470, 640), 2.0, false),
+      ('iPad liggend', Size(1194, 600), 2.0, false),
+      ('iPad rechtop', Size(834, 700), 2.0, false),
+      ('gsm', Size(411, 560), 3.5, true),
+    ];
+    for (final (b, h) in const [(3840, 2160), (6000, 4000), (3000, 3000), (2357, 2560), (2400, 3600)]) {
+      for (final (naam, vak, dpr, smal) in koppen) {
+        test('$b × $h op $naam', () {
+          expect(fotoOordeel(b, h), FotoOordeel.haarscherp);
+          // Wat dit toestel van de pc krijgt.
+          final lang = fotoTrede(kopFotoLang(tv: false));
+          final krimp = math.min(1.0, lang / math.max(b, h));
+          final maat = Size(b * krimp, h * krimp);
+          final grens = smal
+              ? null
+              : scherpteGrens(tot: kScherpTot, bron: maat, maat: maat, vak: vak.width, pixels: vak.width * dpr);
+          final plek = KopFoto.plekVoor(
+              vak: vak, maat: maat, blik: null, instelling: null, smal: smal, maxSchaal: grens);
+          final nodig = plek.width * dpr, gelezen = math.min(decodeerBreedte(nodig).toDouble(), maat.width);
+          expect(nodig / gelezen, lessThanOrEqualTo(1.26));
+        });
+      }
+    }
   });
 }
