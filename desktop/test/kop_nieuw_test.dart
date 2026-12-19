@@ -270,16 +270,6 @@ void main() {
     });
   });
 
-  test('Foto kiezen wacht op het bewaren en toont waarom het mislukte', () {
-    // Op een Mac gaat de keuze naar de pc. De klik wachtte daar niet op, dus een fout verdween ongezien.
-    final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-    expect(main, contains('      onPressed: () => _kies(soort, img.uri),\n'));
-    expect(main, contains('      await lib.setArtistArt(widget.artist, soort, adres);\n'));
-    expect(main, contains("      if (mounted) setState(() => _keuzeFout = 'Niet bewaard: \$e');\n"));
-    expect(main, contains('              if (_keuzeFout != null) ...[\n'));
-    expect(main, isNot(contains('onPressed: () => lib.setArtistArt(widget.artist, soort, img.uri),')));
-  });
-
   group('Kop aanpassen', () {
     Future<List<(KopScherm, KopInstelling?)>> open(WidgetTester t, {Uint8List? logo}) async {
       t.view.physicalSize = const Size(1400, 1000);

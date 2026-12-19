@@ -7,6 +7,7 @@ import 'booklet.dart' show imageSize;
 import 'discogs.dart';
 import 'enrichment.dart';
 import 'fotomaat.dart';
+import 'radiostijl.dart' show kaleTitel;
 import 'settings.dart';
 import 'wikifotos.dart';
 
@@ -107,11 +108,29 @@ Stream<List<FotoKandidaat>> appFotos(String artiest, AppSettings settings) {
   return uit.stream;
 }
 
-/// Waarmee Google begint: de naam, en bij een naam van één woord (Wes, Gala, Sade) een woord dat zegt dat het om muziek gaat.
-/// Je kan het in het venster altijd zelf veranderen.
-String zoekwoorden(String artiest, {String? genre}) {
+/// Waarmee Google begint: de naam, en bij een naam van één woord (Wes, Gala, Sade) een liedje erbij.
+///
+/// Gemeten op 19-12-2026 bij Google Afbeeldingen: "Wes music artist" gaf Wes Parker, Wes Nelson en Wes Scantlin; "Wes Alane
+/// singer" gaf elf keer op elf de juiste. Je kan de woorden in het venster altijd zelf veranderen.
+String zoekwoorden(String artiest, {String? liedje}) {
   final naam = artiest.trim();
   if (naam.contains(RegExp(r'\s'))) return naam;
-  final g = genre?.trim() ?? '';
-  return '$naam ${g.isEmpty ? 'music artist' : '$g music'}';
+  final l = liedje?.trim() ?? '';
+  return l.isEmpty || l.toLowerCase() == naam.toLowerCase() ? '$naam music artist' : '$naam $l singer';
+}
+
+/// Het liedje waarmee je [artiest] het best vindt: wat het vaakst in je bibliotheek staat, want een hit staat op elke verzamelaar.
+String? bekendsteLiedje(String artiest, Iterable<({String artiest, String titel})> nummers) {
+  final wie = artiest.trim().toLowerCase();
+  final keer = <String, int>{};
+  for (final n in nummers) {
+    if (n.artiest.trim().toLowerCase() != wie) continue;
+    final t = kaleTitel(n.titel);
+    if (t.isNotEmpty) keer[t] = (keer[t] ?? 0) + 1;
+  }
+  String? beste;
+  for (final t in keer.keys) {
+    if (beste == null || keer[t]! > keer[beste]!) beste = t;
+  }
+  return beste;
 }

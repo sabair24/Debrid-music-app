@@ -7,6 +7,7 @@ import 'package:debridmusic/artiestfoto_bronnen.dart';
 import 'package:debridmusic/artiestfoto_haler.dart';
 import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/beeldvorm.dart';
+import 'package:debridmusic/lan/client.dart' show RemoteException;
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/ui/foto_kiezen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,12 @@ Uint8List foto(int w, int h) => Uint8List.fromList(img.encodeJpg(img.Image(width
 const wie = 'Pat Krimson';
 const groot = 'https://wiki.be/groot.jpg', app = 'https://audiodb.be/app.jpg', klein = 'https://discogs.be/klein.jpg';
 const onbekend = 'https://discogs.be/onbekend.jpg', nieuw = 'https://site.be/nieuw.jpg', dood = 'https://site.be/dood.jpg';
+
+class _Weigert extends LibraryStore {
+  @override
+  Future<void> zetArtiestVak(String artist, Map<String, String> vak) async =>
+      throw const RemoteException('De pc is niet bereikbaar.');
+}
 
 void main() {
   late Directory map;
@@ -201,6 +208,18 @@ void main() {
     expect(find.byType(FotoKiezen), findsOneWidget);
   });
 
+  testWidgets('weigert de pc, dan blijft het venster open en zegt het waarom', (t) async {
+    lib.dispose();
+    lib = _Weigert()..configDirOverride = map.path;
+    artiestFotoHaler = ArtiestFotoHaler(kast: lib.fotoKast);
+    await open(t);
+    await tik(t, op('nu-verwijder-alle'));
+    await tik(t, op('verwijder-geen'));
+    expect(find.byType(FotoKiezen), findsOneWidget);
+    expect(t.widget<Text>(op('foto-fout')).data, contains('De pc is niet bereikbaar'));
+    expect(op('foto-google'), findsOneWidget);
+  });
+
   testWidgets('laat de app kiezen', (t) async {
     await t.runAsync(() => lib.zetArtiestVak(wie, metFoto(const {}, nieuw)));
     await open(t);
@@ -278,7 +297,16 @@ void main() {
   test('de zoekwoorden', () {
     expect(zoekwoorden('Pat Krimson'), 'Pat Krimson');
     expect(zoekwoorden('Wes'), 'Wes music artist');
-    expect(zoekwoorden('Sade', genre: 'Soul'), 'Sade Soul music');
+    expect(zoekwoorden('Wes', liedje: 'Alane'), 'Wes Alane singer');
+    expect(
+        bekendsteLiedje('Wes', const [
+          (artiest: 'Wes', titel: 'Welenga'),
+          (artiest: 'WES', titel: 'Alane (Radio Edit)'),
+          (artiest: 'Wes', titel: 'Alane'),
+          (artiest: 'Wes Nelson', titel: 'See Nobody'),
+        ]),
+        'Alane');
+    expect(bekendsteLiedje('Gala', const []), isNull);
   });
 
   test('de app kiest zoals de artiestpagina, en nooit wat je weghaalde', () {

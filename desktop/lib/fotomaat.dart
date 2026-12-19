@@ -9,17 +9,15 @@ library;
 
 import 'dart:math' as math;
 
-import 'discogs.dart' show DiscogsImage;
-
 /// De kop van de artiestpagina op een gsm in pixels: de S26 is 1440 breed, en de kop met de foto
 /// achter de statusbalk ongeveer 1960 hoog (gemeten op het scherm, 19-10-2026).
 const kGsmKopBreedte = 1440, kGsmKopHoogte = 1960;
 
-/// Een brede kop op de pc (een venster van 2560 breed, de kop ongeveer 1000 hoog): alleen om de
-/// liggende foto's op scherpte te sorteren.
+/// Een brede kop op de pc (een venster van 2560 breed, de kop ongeveer 1000 hoog): waar een
+/// foto zijn breedte nodig heeft.
 const kPcKopBreedte = 2560, kPcKopHoogte = 1000;
 
-/// Vanaf hoeveel keer oprekken het merk "onscherp op je gsm" erbij staat. Deezers 1000×1000 (2 keer)
+/// Vanaf hoeveel keer oprekken een foto te klein is. Deezers 1000×1000 (2 keer)
 /// valt er net onder; TheAudioDB's 1280×720 (2,7 keer) en elke Discogs-foto erboven.
 const kOnscherpVanaf = 2.5;
 
@@ -29,9 +27,6 @@ double? oprek(int b, int h, {required int vakB, required int vakH}) =>
     b <= 0 || h <= 0 ? null : math.max(vakB / b, vakH / h);
 
 double? oprekOpGsm(int b, int h) => oprek(b, h, vakB: kGsmKopBreedte, vakH: kGsmKopHoogte);
-
-/// Wordt deze foto op een gsm onscherp? Onbekende maat: geen merk (dat zou gokken zijn).
-bool onscherpOpGsm(int b, int h) => (oprekOpGsm(b, h) ?? 0) > kOnscherpVanaf;
 
 /// Hoe een foto van deze maat er op je schermen uitziet, in vier woorden (Saber, 19-12-2026: "met altijd de hoge resolutie
 /// indicatie eronder").
@@ -63,22 +58,6 @@ FotoOordeel? fotoOordeel(int b, int h) => switch (slechtsteOprek(b, h)) {
       _ => FotoOordeel.teKlein,
     };
 
-/// De scherpste eerst: wat het minst opgerekt wordt in de kop waar dit vak voor is. Een onbekende
-/// maat achteraan, en verder blijft de volgorde zoals hij was (stabiel).
-List<DiscogsImage> opScherpte(List<DiscogsImage> beelden, {required bool breed}) {
-  double sleutel(DiscogsImage i) =>
-      (breed
-          ? oprek(i.width, i.height, vakB: kPcKopBreedte, vakH: kPcKopHoogte)
-          : oprekOpGsm(i.width, i.height)) ??
-      double.infinity;
-  final genummerd = [for (var n = 0; n < beelden.length; n++) (n, beelden[n])];
-  genummerd.sort((a, b) {
-    final c = sleutel(a.$2).compareTo(sleutel(b.$2));
-    return c != 0 ? c : a.$1.compareTo(b.$1);
-  });
-  return [for (final g in genummerd) g.$2];
-}
-
 /// Waar een foto vandaan komt, voor onder de tegel.
 String fotoBron(String url) {
   final h = Uri.tryParse(url)?.host.toLowerCase() ?? '';
@@ -86,5 +65,5 @@ String fotoBron(String url) {
   if (h.contains('theaudiodb')) return 'TheAudioDB';
   if (h.contains('dzcdn') || h.contains('deezer')) return 'Deezer';
   if (h.contains('wikimedia') || h.contains('wikipedia')) return 'Wikipedia';
-  return 'eigen foto';
+  return h.isEmpty || h.endsWith('.invalid') ? 'Eigen foto' : h.replaceFirst('www.', '');
 }

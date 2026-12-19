@@ -22,8 +22,10 @@ import '../booklet.dart' show imageSize;
 import '../eigen_foto.dart';
 import '../fotomaat.dart';
 import '../library.dart';
+import '../rutracker_login.dart' show rutrackerVensterKan;
 import '../settings.dart';
 import '../tv.dart';
+import 'foto_zoeken.dart';
 import 'kleuren.dart';
 import 'kopbewerker.dart';
 import 'vlak.dart';
@@ -42,7 +44,14 @@ typedef FotoVanToestel = Future<GevondenFoto?> Function();
 Future<bool> kiesArtiestFoto(BuildContext context, String artiest, {Uint8List? logo, String? teller}) async {
   if (isTv || artiest.trim().isEmpty) return false;
   return await showDialog<bool>(
-          context: context, builder: (_) => FotoKiezen(artiest: artiest, logo: logo, teller: teller)) ??
+          context: context,
+          builder: (_) => FotoKiezen(
+                artiest: artiest,
+                logo: logo,
+                teller: teller,
+                // Zonder ingebouwd webvenster (Linux) is er geen zoekknop; de rest werkt gewoon.
+                zoek: rutrackerVensterKan ? zoekFotoOpGoogle : null,
+              )) ??
       false;
 }
 
@@ -224,14 +233,11 @@ class _FotoKiezenState extends State<FotoKiezen> {
 
   Future<void> _google() async {
     final lib = context.read<LibraryStore>();
-    final sleutel = widget.artiest.trim().toLowerCase();
-    String? genre;
-    for (final a in lib.albums) {
-      if (a.artist.trim().toLowerCase() != sleutel) continue;
-      genre = lib.stylesOf(a).firstOrNull;
-      if (genre != null) break;
-    }
-    final f = await widget.zoek!(context, zoekwoorden(widget.artiest, genre: genre));
+    final liedje = bekendsteLiedje(widget.artiest, [
+      for (final a in lib.albums)
+        for (final t in a.tracks) (artiest: t.artist, titel: t.title),
+    ]);
+    final f = await widget.zoek!(context, zoekwoorden(widget.artiest, liedje: liedje));
     if (f != null && mounted) await _bekijk(f.adres, bytes: f.bytes);
   }
 
