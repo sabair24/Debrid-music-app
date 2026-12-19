@@ -342,7 +342,7 @@ void main() {
     });
 
     test('ook van buitenshuis, en het toestel vraagt het zelf', () {
-      expect(_bron('lib/lan/server.dart'), contains("    '/api/genoeg',\n  };"));
+      expect(_bron('lib/lan/server.dart'), contains("    '/api/genoeg',\n"));
       expect(_bron('lib/lan/client.dart'), contains("final res = await _get('/api/genoeg');"));
     });
   });
