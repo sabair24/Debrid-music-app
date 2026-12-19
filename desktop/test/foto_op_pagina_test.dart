@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:debridmusic/foto_op_pagina.dart';
@@ -36,6 +37,39 @@ void main() {
     expect(alleenMiniatuur(uitslag()), isFalse);
   });
 
+  test('het script zelf: de grootste op het scherm, zonder miniaturen en zonder wat buiten beeld staat', () async {
+    // (adres, plek op het scherm, eigen maat); een pagina van 400 × 800.
+    Map<String, Object> beeld(String u, List<int> plek, [int w = 1600, int h = 1200]) => {'src': u, 'r': plek, 'w': w, 'h': h};
+    Future<Object?> kijk(List<Map<String, Object>> beelden) async {
+      final js = '''
+        const beelden = ${jsonEncode(beelden)}.map(b => ({src: b.src, complete: true, naturalWidth: b.w, naturalHeight: b.h, srcset: '',
+          getBoundingClientRect: () => ({left: b.r[0], top: b.r[1], right: b.r[2], bottom: b.r[3]}), closest: () => null}));
+        globalThis.window = {innerWidth: 400, innerHeight: 800};
+        globalThis.document = {images: beelden, baseURI: 'https://www.google.com/'};
+        globalThis.location = {href: 'https://www.google.com/search#x', hash: '#x'};
+        globalThis.getComputedStyle = () => ({visibility: 'visible', opacity: '1'});
+        process.stdout.write(String(eval(${jsonEncode(kZoekFotoOpPagina)})));''';
+      final r = await Process.run('node', ['-e', js]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return r.stdout;
+    }
+
+    try {
+      await Process.run('node', ['--version']);
+    } on ProcessException {
+      return markTestSkipped('node staat hier niet');
+    }
+    final groot = beeld('https://site.be/groot.jpg', [0, 100, 400, 400]);
+    final klein = beeld('https://site.be/klein.jpg', [0, 420, 150, 560]);
+    final buiten = beeld('https://site.be/onder.jpg', [0, 900, 400, 1500]);
+    final mini = beeld('https://encrypted-tbn0.gstatic.com/x', [0, 0, 400, 800]);
+    for (final volgorde in [[groot, klein, buiten, mini], [mini, buiten, klein, groot]]) {
+      expect(leesFotoOpPagina(await kijk(volgorde))?.adres, 'https://site.be/groot.jpg');
+    }
+    expect(alleenMiniatuur(await kijk([mini])), isTrue);
+    expect(await kijk([buiten]), '');
+  });
+
   test('Google begint bij grote afbeeldingen, met de woorden erin', () {
     final u = googleAfbeeldingen('Beyoncé & Jay-Z');
     expect(u.host, 'www.google.com');
@@ -58,6 +92,10 @@ void main() {
       final f = leesFotoOpPagina(uitslag(groter: ['https://site.be/klein.jpg']))!;
       final r = await haalVolleFoto(f, web: (a, _) async => a.endsWith('klein.jpg') ? foto(300, 200) : foto(2000, 1500));
       expect(r!.adres, 'https://site.be/a.jpg');
+      // Ook niet als ze later aan de beurt komt: de site geeft de app soms kleiner dan ze de pagina gaf.
+      final drie = leesFotoOpPagina(uitslag(groter: ['https://site.be/link.jpg', 'https://site.be/srcset.jpg']))!;
+      final beste = await haalVolleFoto(drie, web: (a, _) async => a.endsWith('link.jpg') ? foto(1200, 900) : foto(600, 450));
+      expect(beste!.adres, 'https://site.be/link.jpg');
     });
 
     test('weigert de site de app, dan geeft de pagina hem; en anders niets', () async {

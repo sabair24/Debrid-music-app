@@ -45,6 +45,8 @@ void main() {
   test('een PNG blijft zoals hij is: daar kan een doorzichtige achtergrond in zitten', () async {
     final png = Uint8List.fromList(img.encodePng(img.Image(width: 500, height: 400, numChannels: 4)));
     expect((await maakEigenFoto(png)).bytes, png);
+    final groot = Uint8List.fromList(img.encodePng(img.Image(width: 4800, height: 600)));
+    expect(imageSize((await maakEigenFoto(groot)).bytes), (w: 3840, h: 480), reason: 'maar niet groter dan een scherm');
   });
 
   test('iets anders dan een foto zegt waarom', () async {

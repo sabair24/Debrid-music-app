@@ -5,6 +5,7 @@ import 'package:debridmusic/artiestfoto.dart';
 import 'package:debridmusic/artiestfoto_haler.dart';
 import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/library.dart';
+import 'package:debridmusic/models.dart';
 import 'package:debridmusic/ui/wazige_fotos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -81,7 +82,7 @@ void main() {
     testWidgets('na Bewaar en na Overslaan komt de volgende, sluiten stopt', (t) async {
       await vul(t);
       final gevraagd = <(String, String?)>[];
-      final antwoord = <bool?>[true, false];
+      final antwoord = <bool?>[false, true];
       await open(t, kies: (_, wie, {teller}) async {
         gevraagd.add((wie, teller));
         return antwoord.removeAt(0);
@@ -98,6 +99,15 @@ void main() {
       await t.tap(find.byKey(const ValueKey('wazig-begin')));
       await rust(t);
       expect(gevraagd, [('2 Be 3', '1 van 2')], reason: 'gesloten = klaar voor nu');
+    });
+
+    test('wie alleen als gast in je muziek zit, staat er met zijn naam zoals op de plaat', () async {
+      lib.tracks.add(Track(
+          path: '${map.path}/1.flac', title: 'Vertigo (feat. DJ McGroove)', artist: 'Pat Krimson', album: 'Vertigo', trackNo: 1,
+          duration: const Duration(seconds: 200), isFlac: true, sizeBytes: 4096, sampleRate: 44100, bitsPerSample: 16));
+      lib.rebuildAlbums();
+      await lib.zetArtiestVak('dj mcgroove', metFoto(const {}, a));
+      expect(lib.artiestenMetFoto().map((x) => x.naam), ['DJ McGroove']);
     });
 
     testWidgets('een vervangen foto is van de lijst af', (t) async {
