@@ -37,6 +37,25 @@ class ArtistArt {
 
   bool get isEmpty => logo == null && backdrop == null && thumb == null;
 
+  /// Zonder de foto's die Saber weghaalde (19-12-2026: "maak het ook mogelijk om artiest foto's te verwijderen"): [weg] zijn
+  /// de adressen die nooit meer mogen, [alles] is "Geen foto". Het logo is geen foto en blijft.
+  ArtistArt zonderFotos(Set<String> weg, {bool alles = false}) {
+    if (!alles && weg.isEmpty) return this;
+    bool mag(String? u) => !alles && !weg.contains(u);
+    return ArtistArt(
+      logo: logo,
+      logoBytes: logoBytes,
+      backdrop: mag(backdrop) ? backdrop : null,
+      backdropBytes: mag(backdrop) ? backdropBytes : null,
+      thumb: mag(thumb) ? thumb : null,
+      thumbBytes: mag(thumb) ? thumbBytes : null,
+      cutout: mag(cutout) ? cutout : null,
+      cutoutBytes: mag(cutout) ? cutoutBytes : null,
+      clearart: mag(clearart) ? clearart : null,
+      clearartBytes: mag(clearart) ? clearartBytes : null,
+    );
+  }
+
   /// De artiest, vrijstaand uitgeknipt op een doorzichtige achtergrond — als die er is.
   ///
   /// **Waarom dit een eigen veld is en geen terugval meer.** `strArtistCutout` stond hier alleen

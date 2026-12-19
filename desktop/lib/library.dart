@@ -2622,6 +2622,11 @@ class LibraryStore extends ChangeNotifier {
   FotoKast fotoKast() => _fotoKast;
   late final FotoKast _fotoKast = FotoKast(() => '$_appDir${Platform.pathSeparator}artiestfotos');
 
+  /// Alles wat op deze pc gekozen of eerder gekozen is, om de originelen in één keer te bewaren (`vulFotoKast`).
+  Set<String> alleFotoAdressen() => {
+        for (final vak in _artistArtChoice.values) ...{...gekozenFotos(vak), ...eerdereFotos(vak)},
+      };
+
   /// Het adres van de gekozen (of eerder gekozen) foto met deze [hash], of null: de pc haalt alleen op wat hier gekozen is.
   String? gekozenFotoAdres(String hash) {
     for (final vak in _artistArtChoice.values) {

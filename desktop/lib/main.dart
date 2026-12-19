@@ -45,6 +45,7 @@ import 'scanmaat.dart';
 import 'booklet.dart' show imageSize;
 import 'ui/berichten_scherm.dart';
 import 'per_nummer_zoeker.dart';
+import 'ui/artiest_portret.dart';
 import 'ui/kopfoto.dart';
 import 'ui/zoek_paneel.dart';
 import 'ui/zone_icoon.dart';
@@ -184,6 +185,8 @@ import 'echtheid_veger.dart';
 import 'luidheid_veger.dart';
 import 'luidheid_winkel.dart';
 import 'pairing_screen.dart';
+import 'artiestfoto.dart';
+import 'artiestfoto_haler.dart';
 import 'artwork.dart' show decodeWidth, kleurBuitenDeTekendraad;
 import 'beeldvorm.dart';
 import 'fps_probe.dart';
@@ -2041,6 +2044,20 @@ Future<void> main([List<String> args = const []]) async {
       unawaited(speelstanden.nieuweRonde());
     }
   };
+
+  // De gekozen artiestfoto's: op de pc van de schijf, op een toestel van de pc (artiestfoto_haler.dart).
+  artiestFotoHaler = ArtiestFotoHaler(
+    kast: () => mode.owner ? library.fotoKast() : null,
+    pc: () => library.remote,
+    map: () => '$appDir${Platform.pathSeparator}artiestfotos',
+  );
+  if (mode.owner) {
+    // Wat al gekozen was, stond alleen als adres bewaard: was een site weg, dan ook de foto. Rustig, na het opstarten.
+    Timer(const Duration(minutes: 6), () async {
+      final r = await vulFotoKast(library.fotoKast(), library.alleFotoAdressen());
+      startLog.line("artiestfoto's: ${r.nieuw} bewaard op de pc, ${r.weg} nergens meer te krijgen");
+    });
+  }
 
   // De scans van albums (cd, achterkant) op een TOESTEL binnen een grens (Saber, 31-10-2026: op de Mac 800 MB, nooit
   // gesnoeid). De pc bewaart alles en geeft ze weer als je het album opent; wat hier bewaard is ("Op dit toestel"),
@@ -13000,6 +13017,20 @@ class _ArtiestPortretState extends State<ArtiestPortret> {
 
   @override
   Widget build(BuildContext context) {
+    // Wat Saber koos gaat voor (19-12-2026). Tot dan keek deze tegel daar nooit naar.
+    final (geen, adres, uitsnede) = context.select<LibraryStore?, (bool, String?, String?)>((lib) {
+      final vak = lib?.artiestVak(widget.naam);
+      return (heeftGeenFoto(vak), rondAdres(vak), vak?[kSoortKopRond]);
+    });
+    if (geen) return ZonderFoto(naam: widget.naam, maat: widget.maat, hoek: widget.hoek);
+    if (adres != null) {
+      return GekozenPortret(
+          adres: adres, maat: widget.maat, hoek: widget.hoek, uitsnede: KopInstelling.lees(uitsnede), terugval: _vanzelf);
+    }
+    return _vanzelf(context);
+  }
+
+  Widget _vanzelf(BuildContext context) {
     final b = _beeld;
     final m = widget.maat;
     final hoek = widget.hoek;
@@ -36705,6 +36736,9 @@ class _HeroCarouselState extends State<HeroCarousel> {
 /// those fonts aren't distributed — but the logo itself is an image of exactly that lettering, so
 /// showing it is the real thing instead of an imitation. Falls back to plain text for the acts
 /// that have no logo (about one in four).
+/// Hoe groot een kopfoto voor dit scherm opgehaald wordt.
+int _kopLang(LibraryStore lib) => kopFotoLang(tv: isTv, pc: !lib.isRemote);
+
 /// The artist's own photo, blurred, standing behind a WHOLE page rather than behind a banner.
 ///
 /// It does not scroll: the records and tracks move over a wash that stays put, so the page reads
@@ -36767,7 +36801,7 @@ class _ArtistBackdropState extends State<ArtistBackdrop> {
       if (_chosenBackdrop != null) setState(() => _chosenBackdrop = null);
       return;
     }
-    final bytes = await CoverEnricher(settings).downloadImage(url);
+    final bytes = await artiestFotoHaler.haal(url, lang: _kopLang(lib));
     if (!mounted || name != widget.name || bytes == null) return;
     setState(() => _chosenBackdrop = bytes);
   }
@@ -36787,7 +36821,11 @@ class _ArtistBackdropState extends State<ArtistBackdrop> {
         if (mounted) _load();
       });
     }
-    final img = _chosenBackdrop ?? _art?.backdropBytes ?? _art?.thumbBytes ?? widget.fallbackImage;
+    final vak = context.read<LibraryStore>().artiestVak(widget.name);
+    final art = _art?.zonderFotos(nooitMeer(vak), alles: heeftGeenFoto(vak));
+    final img = heeftGeenFoto(vak)
+        ? null
+        : _chosenBackdrop ?? art?.backdropBytes ?? art?.thumbBytes ?? widget.fallbackImage;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -36875,7 +36913,7 @@ class _ArtistHeroState extends State<ArtistHero> {
     final lib = context.watch<LibraryStore>();
     // Zie [_ArtistBackdropState._vorm]: in `build` uitlezen, in `_load` gebruiken.
     _vorm = beeldvormVan(scherm: MediaQuery.sizeOf(context), tv: isTv);
-    final p = lib.chosenArtistArt(widget.name, 'portrait');
+    final p = rondAdres(lib.artiestVak(widget.name));
     final b = lib.achtergrondVoor(widget.name, _vorm);
     if (p == _loadedPortraitUrl && b == _loadedBackdropUrl) return;
     _loadedPortraitUrl = p;
@@ -36899,13 +36937,18 @@ class _ArtistHeroState extends State<ArtistHero> {
     // en staande variant. Alleen de achtergrond gaat over de ladder.
     final lib = context.read<LibraryStore>();
     final wensen = <String, String?>{
-      'portrait': lib.chosenArtistArt(name, 'portrait'),
+      'portrait': rondAdres(lib.artiestVak(name)),
       'backdrop': lib.achtergrondVoor(name, vorm),
     };
     for (final wens in wensen.entries) {
       final url = wens.value;
-      if (url == null) continue;
-      final bytes = await CoverEnricher(settings).downloadImage(url);
+      if (url == null) {
+        if ((wens.key == 'portrait' ? _chosenPortrait : _chosenBackdrop) != null) {
+          setState(() => wens.key == 'portrait' ? _chosenPortrait = null : _chosenBackdrop = null);
+        }
+        continue;
+      }
+      final bytes = await artiestFotoHaler.haal(url, lang: _kopLang(lib));
       if (!mounted || name != widget.name || bytes == null) continue;
       setState(() =>
           wens.key == 'portrait' ? _chosenPortrait = bytes : _chosenBackdrop = bytes);
@@ -36921,8 +36964,11 @@ class _ArtistHeroState extends State<ArtistHero> {
   Widget build(BuildContext context) {
     _syncChoice();
     final logo = _art?.logoBytes;
-    final portrait = _chosenPortrait ?? _art?.thumbBytes ?? widget.fallbackImage;
-    final backdrop = _chosenBackdrop ?? _art?.backdropBytes ?? widget.fallbackImage;
+    final vak0 = context.read<LibraryStore>().artiestVak(widget.name);
+    final geen = heeftGeenFoto(vak0);
+    final mag = _art?.zonderFotos(nooitMeer(vak0), alles: geen);
+    final portrait = geen ? null : _chosenPortrait ?? mag?.thumbBytes ?? widget.fallbackImage;
+    final backdrop = geen ? null : _chosenBackdrop ?? mag?.backdropBytes ?? widget.fallbackImage;
 
     // Op een telefoon staat de portretfoto BOVEN de naam en de knoppen, niet ernaast. Die vaste
     // 400 is de hoogte voor naast elkaar, en onder elkaar past het er niet in.
@@ -38819,7 +38865,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   ///
   /// Stond eerst binnen [ArtistHero], die het zelf ophaalde. De kop is nu een tekenaar en geen
   /// lader: de pagina weet als enige wanneer de naam verandert, en één ophaler is er één.
-  ArtistArt? _art;
+  ArtistArt? _artRuw;
 
   /// Wat Discogs over de PERSOON weet en de app tot nu toe weggooide.
   ///
@@ -38911,7 +38957,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     final wie = CoverEnricher.naamgenootGevonden.value;
     if (wie == null || !mounted || artistKey(wie) != artistKey(widget.artist.name)) return;
     setState(() {
-      _art = null;
+      _artRuw = null;
       _deezerFoto = null;
       _bio = null;
       _feiten = null;
@@ -39444,17 +39490,28 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // Met voorrang: niet achter de portretten van "Klinkt als" op de rij van TheAudioDB (zie [CoverEnricher.artistArt]).
     final art = await enr.artistArt(naam, voorrang: true);
     if (!mounted || naam != widget.artist.name) return;
-    setState(() => _art = art);
+    setState(() => _artRuw = art);
     // Geen achtergrond bij TheAudioDB en geen eigen keuze: dan de foto van Deezer als kop (Saber,
     // 17-10-2026, bij Blue Boy: anders alleen een donkere gloed achter de naam). Eerst van schijf,
     // anders één vraag via de rijbaan van Deezer. Slim uitgesneden zoals elke kopfoto.
-    if (art?.backdropBytes != null || _keuzeUrl != null) return;
+    if (_art?.backdropBytes != null || _keuzeUrl != null || _geenFoto) return;
     Uint8List? b;
     try {
       b = context.read<LibraryStore>().artistImages[naam] ?? await enr.cachedArtist(naam) ?? await enr.fetchArtistImage(naam);
     } catch (_) {/* geen foto is een kop met alleen de naam, zoals voorheen */}
     if (!mounted || naam != widget.artist.name || b == null) return;
     setState(() => _deezerFoto = b);
+  }
+
+  /// Koos Saber "Geen foto"? Dan ook niet die van Deezer, en nergens op deze pagina.
+  bool get _geenFoto => heeftGeenFoto(context.read<LibraryStore>().artiestVak(widget.artist.name));
+
+  /// Wat TheAudioDB heeft, zonder de foto's die Saber weghaalde.
+  ArtistArt? get _art {
+    final ruw = _artRuw;
+    if (ruw == null) return null;
+    final vak = context.read<LibraryStore>().artiestVak(widget.artist.name);
+    return ruw.zonderFotos(nooitMeer(vak), alles: heeftGeenFoto(vak));
   }
 
   /// De foto van Deezer, voor een kop waar verder geen foto voor is — zie [_loadArt].
@@ -39475,7 +39532,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       }
       return;
     }
-    final bytes = await CoverEnricher(context.read<AppSettings>()).downloadImage(url);
+    final lang = _kopLang(context.read<LibraryStore>());
+    final bytes = artiestFotoHaler.inGeheugen(url, lang: lang) ?? await artiestFotoHaler.haal(url, lang: lang);
     if (!mounted || naam != widget.artist.name || url != _keuzeUrl) return;
     setState(() {
       _keuzeBytes = bytes;
@@ -39787,7 +39845,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                   achtergrondKeuze: _keuzeBytes,
                   // Zie [_wachtOpKeuze]: geen tussenfoto als er een eigen keuze onderweg is.
                   art: _wachtOpKeuze ? null : _art,
-                  fallbackImage: _wachtOpKeuze ? null : _deezerFoto,
+                  fallbackImage: _wachtOpKeuze || _geenFoto ? null : _deezerFoto,
                   soort: widget.artist.detail,
                   // Uit je bibliotheek, en die ligt er al: niet wachten op de discografie. Tot 3.9.724 stond hier
                   // "Albums laden…" zolang die liep — bij Zornik, die je niet hebt, vijf seconden "In je bibliotheek".
@@ -39851,8 +39909,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                     // De kop zelf uitsnijden, per soort scherm (Saber, 17-10-2026: "op pc, Mac en
                     // iPad"). Sinds 27-10-2026 op elk toestel: "zorg dat ik ook op de gsm de foto kan
                     // positioneren zoals ik het wil en uitvergroten en verkleinen hoe ik het wil, overal op
-                    // alle platforms". Op een tv met de pijlknoppen in de bewerker.
-                    if ((_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto) != null)
+                    // alle platforms". Niet op een tv: daar kies en bewerk je niets, je ziet het er wel (Saber, 19-12-2026:
+                    // "shield niet want dat is niet handig").
+                    if (!isTv && !_geenFoto && (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto) != null)
                       GlasKnop(
                         icoon: Icons.crop_rounded,
                         label: 'Kop aanpassen',

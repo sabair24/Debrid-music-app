@@ -509,6 +509,10 @@ Brandpunt puntOpDoel({required Size vak, required Rect plek, required Offset doe
 /// van de kop) en lagen de gezichten in het donker.
 Offset kopDoel({required bool smal}) => smal ? const Offset(.5, .28) : const Offset(.68, .28);
 
+/// Hetzelfde voor een rondje of een kaart: er staat geen naam op, dus het gezicht hoort in het midden.
+const Offset kRondDoel = Offset(.5, .44);
+const Rect kRondZicht = Rect.fromLTRB(.06, .05, .94, .90);
+
 /// Het doel van [kopDoel] binnen het hele vak, met [bovenRand] erboven (het stuk achter de balk).
 Offset doelInVak(Offset doel, Size vak, double bovenRand) {
   if (!vak.isFinite || vak.height <= 0) return doel;
@@ -547,6 +551,7 @@ class KopFoto extends StatelessWidget {
     this.bovenRand = 0,
     this.direct = false,
     this.scherpTot,
+    this.rond = false,
   });
 
   final Uint8List beeld;
@@ -562,6 +567,9 @@ class KopFoto extends StatelessWidget {
   final Size? bronMaat;
   final KopInstelling? instelling;
   final double bovenRand;
+
+  /// Een rondje of een kaart in plaats van een kop ([kRondDoel]).
+  final bool rond;
 
   /// Zonder overgang — in de bewerker volgt de foto je vinger, niet een animatie.
   final bool direct;
@@ -587,7 +595,8 @@ class KopFoto extends StatelessWidget {
             ? null
             : scherpteGrens(tot: scherpTot!, bron: bronMaat, maat: maat, vak: vak.width, pixels: vak.width * dpr);
         final plek = plekVoor(
-            vak: vak, maat: maat, blik: blik, instelling: instelling, smal: smal, bovenRand: bovenRand, maxSchaal: grens);
+            vak: vak, maat: maat, blik: blik, instelling: instelling, smal: smal,
+            bovenRand: bovenRand, maxSchaal: grens, rond: rond);
         Widget foto = Image.memory(beeld,
             fit: BoxFit.fill,
             cacheWidth: decodeerBreedte(plek.width * dpr),
@@ -626,8 +635,9 @@ class KopFoto extends StatelessWidget {
     required bool smal,
     double bovenRand = 0,
     double? maxSchaal,
+    bool rond = false,
   }) {
-    final doel = doelInVak(kopDoel(smal: smal), vak, bovenRand);
+    final doel = rond ? kRondDoel : doelInVak(kopDoel(smal: smal), vak, bovenRand);
     final i = instelling;
     if (i != null) {
       return kopPlek(
@@ -636,7 +646,7 @@ class KopFoto extends StatelessWidget {
           punt: Brandpunt(i.fx, i.fy),
           doel: doel,
           zoom: i.zoom,
-          opzij: kOpzijVrij,
+          opzij: rond ? 0 : kOpzijVrij,
           maxSchaal: maxSchaal);
     }
     final g = blik?.gezichten;
@@ -646,7 +656,7 @@ class KopFoto extends StatelessWidget {
       punt: blik?.punt ?? Brandpunt.midden,
       doel: doel,
       gezichten: g,
-      zicht: g == null ? null : kopZicht(smal: smal, vak: vak, bovenRand: bovenRand),
+      zicht: g == null ? null : rond ? kRondZicht : kopZicht(smal: smal, vak: vak, bovenRand: bovenRand),
       maxSchaal: maxSchaal,
     );
   }

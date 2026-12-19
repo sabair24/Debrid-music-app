@@ -286,8 +286,9 @@ void main() {
           reason: 'de vaste uitlijning die de hoofden afsneed');
     });
 
-    test('Kop aanpassen op elk toestel, ook de gsm en de tv (Saber, 27-10-2026: "overal op alle platforms")', () {
-      expect(bron, contains('                    if ((_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto) != null)\n'
+    // Sinds 19-12-2026 niet meer op de tv: "shield niet want dat is niet handig".
+    test('Kop aanpassen op elk toestel, ook de gsm (Saber, 27-10-2026: "overal op alle platforms"), behalve de tv', () {
+      expect(bron, contains('                    if (!isTv && !_geenFoto && (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto) != null)\n'
           '                      GlasKnop(\n'
           '                        icoon: Icons.crop_rounded,'));
     });

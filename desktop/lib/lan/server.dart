@@ -300,6 +300,9 @@ class LanServer {
     _overzichtSub = state.changes.listen(_seinOverzicht);
     // Een andere artiestfoto: meteen naar elk toestel met een open lijn, en het origineel hier bewaren.
     _fotoSub = library.artiestFotoWissels.listen((w) {
+      for (final u in gekozenFotos(w.vak)) {
+        unawaited(library.fotoKast().haal(u));
+      }
       final bericht = {'sleutel': w.sleutel, 'vak': w.vak, 'van': w.van, 'naar': w.naar};
       for (final lijnen in _zoneLijnen.values.toList()) {
         for (final l in List.of(lijnen)) {
@@ -4129,9 +4132,6 @@ class LanServer {
           }
           final van = library.fotoMerk;
           await library.zetArtiestVak(artist, vak);
-          for (final u in gekozenFotos(vak)) {
-            unawaited(library.fotoKast().haal(u));
-          }
           return await _json(req.response, {'ok': true, 'vak': vak, 'van': van, 'naar': library.fotoMerk});
         case 'artistKop':
           // Hoe de kop van een artiest is uitgesneden, voor één soort scherm (pc, tv of gsm) — ingesteld
