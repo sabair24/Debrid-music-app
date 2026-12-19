@@ -71,8 +71,12 @@ void main() {
   });
 
   testWidgets('slepen verschuift de foto, en Opslaan bewaart alleen dat scherm', (t) async {
-    final b = await _open(t, begin: KopScherm.tv);
+    final b = await _open(t);
+    await t.tap(find.byKey(const ValueKey('kop-scherm-tv')));
+    await t.pump();
     expect(_opslaanAan(t), isFalse, reason: 'nog niets veranderd');
+    // Op een tv zet de app de foto kleiner dan vullend, en dat staat er ook: anders versprong het getal bij de eerste klik.
+    expect(find.text('53 %'), findsOneWidget);
     // Omhoog slepen: de foto schuift omhoog, dus er komt een lager stuk in beeld.
     await t.drag(find.byKey(const ValueKey('kop-foto')), const Offset(0, -60));
     await t.pump();
@@ -82,14 +86,16 @@ void main() {
     expect(b.lijst, hasLength(1));
     expect(b.lijst.single.$1, KopScherm.tv);
     final i = b.lijst.single.$2!;
-    expect(i.zoom, 1);
     // Waar de app zelf begon (de foto is in een toets nog niet bekeken, dus op de maat uit de kop):
     const vak = Size(960, 435);
-    final plek0 = KopFoto.plekVoor(vak: vak, maat: const Size(120, 138), blik: null, instelling: null, smal: false, bovenRand: 75);
-    final p0 = puntOpDoel(vak: vak, plek: plek0, doel: doelInVak(kopDoel(smal: false), vak, 75));
+    Rect plek(KopInstelling? i) => KopFoto.plekVoor(
+        vak: vak, maat: const Size(120, 138), blik: null, instelling: i, smal: false, bovenRand: 75, tv: true);
     final schaal = t.getSize(find.byKey(const ValueKey('kop-foto'))).width / vak.width;
-    expect(i.fy - p0.y, closeTo(60 / schaal / plek0.height, .004),
-        reason: '60 punten omhoog slepen is precies zoveel van de foto lager op het doel');
+    final voor = plek(null), na = plek(i);
+    expect(voor.width, lessThan(vak.width), reason: 'op een tv staat de foto naast de tekst, niet eronder');
+    expect(na.top, closeTo(voor.top - 60 / schaal, 2), reason: '60 punten omhoog slepen is 60 punten omhoog');
+    expect(na.left, closeTo(voor.left, 2), reason: 'opzij gebeurt er niets');
+    expect(na.width, closeTo(voor.width, 2), reason: 'de foto wordt niet groter bij de eerste aanraking');
   });
 
   testWidgets('scrollen zoomt in', (t) async {

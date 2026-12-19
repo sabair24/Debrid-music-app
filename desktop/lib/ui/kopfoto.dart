@@ -458,19 +458,26 @@ const double kOpzijVrij = .4;
 /// [kind] met zachte randen: [links], [rechts], [boven] en [onder] zijn het deel van zijn breedte of hoogte
 /// dat naar doorzichtig loopt. Een masker en geen kleurverloop erover: de foto staat in een grijsfilter, en
 /// een verloop in de kleur van de achtergrond werd daar grijs.
-Widget zachteRanden(Widget kind, {double links = 0, double rechts = 0, double boven = 0, double onder = 0}) {
-  Widget masker(Widget k, Alignment van, Alignment naar, double a, double b) => ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (r) => LinearGradient(
-          begin: van,
-          end: naar,
-          colors: const [Color(0x00000000), Color(0xFF000000), Color(0xFF000000), Color(0x00000000)],
-          stops: [0, a.clamp(0.0, .5), 1 - b.clamp(0.0, .5), 1],
-        ).createShader(r),
-        child: k,
-      );
+///
+/// [linksVanaf] is waar de linkerrand begint op te komen, als deel van de breedte: alles ervoor is weg. Zie [kopRanden].
+Widget zachteRanden(Widget kind,
+    {double links = 0, double linksVanaf = 0, double rechts = 0, double boven = 0, double onder = 0}) {
+  Widget masker(Widget k, Alignment van, Alignment naar, double a, double b, [double vanaf = 0]) {
+    final op = math.min(vanaf + a.clamp(0.0, vanaf > 0 ? 1.0 : .5), 1.0);
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (r) => LinearGradient(
+        begin: van,
+        end: naar,
+        colors: const [Color(0x00000000), Color(0xFF000000), Color(0xFF000000), Color(0x00000000)],
+        stops: [vanaf, op, math.max(op, 1 - b.clamp(0.0, .5)), 1],
+      ).createShader(r),
+      child: k,
+    );
+  }
+
   var uit = kind;
-  if (links > 0 || rechts > 0) uit = masker(uit, Alignment.centerLeft, Alignment.centerRight, links, rechts);
+  if (links > 0 || rechts > 0) uit = masker(uit, Alignment.centerLeft, Alignment.centerRight, links, rechts, linksVanaf);
   if (boven > 0 || onder > 0) uit = masker(uit, Alignment.topCenter, Alignment.bottomCenter, boven, onder);
   return uit;
 }
@@ -480,13 +487,41 @@ Widget zachteRanden(Widget kind, {double links = 0, double rechts = 0, double bo
 /// [zachteRanden].
 ({double links, double rechts, double boven, double onder}) randenVan(Rect plek, Size vak) {
   if (plek.width <= 0 || plek.height <= 0) return (links: 0, rechts: 0, boven: 0, onder: 0);
-  final rand = (vak.width * .11).clamp(40.0, 160.0);
-  final randH = math.min(rand, plek.height * .3);
+  // Hoogstens een tiende van de foto zelf. Het was altijd een negende van de KOP, en bij een kleinere foto (A-ha op de tv, 47 %)
+  // was dat aan elke kant een kwart ervan: de foto stond in een witte wolk (Saber, 19-12-2026: "veel te veel witte waas rond …
+  // moet altijd subtiel blijven").
+  final rand = math.min((vak.width * .11).clamp(40.0, 160.0), plek.width * .10);
+  final randH = math.min(rand, plek.height * .10);
   return (
     links: plek.left > .5 ? rand / plek.width : 0,
     rechts: plek.right < vak.width - .5 ? rand / plek.width : 0,
     boven: plek.top > .5 ? randH / plek.height : 0,
     onder: plek.bottom < vak.height - .5 ? randH / plek.height : 0,
+  );
+}
+
+/// [foto] op [plek] in een kop van [vak], met de randen die daarbij horen: voor de kop zelf en voor "Kop aanpassen".
+Widget metZachteRanden(Widget foto, Rect plek, Size vak, {required bool tv}) {
+  final r = kopRanden(plek, vak, tv: tv);
+  if (r.links <= 0 && r.rechts <= 0 && r.boven <= 0 && r.onder <= 0) return foto;
+  return zachteRanden(foto,
+      links: r.links, linksVanaf: r.linksVanaf, rechts: r.rechts, boven: r.boven, onder: r.onder);
+}
+
+/// De zachte randen van de kop: [randenVan], en op een [tv] komt links de foto op NAAST de tekst ([kTvFotoOp]) als hij
+/// eronder door zou lopen. Ook bij een uitsnede die jij zelf maakte: dan zie je in het voorbeeld dat de foto naar rechts moet.
+({double links, double linksVanaf, double rechts, double boven, double onder}) kopRanden(Rect plek, Size vak, {required bool tv}) {
+  final r = randenVan(plek, vak);
+  final van = vak.width * kTvFotoOp.$1, tot = vak.width * kTvFotoOp.$2;
+  final zelf = (links: r.links, linksVanaf: 0.0, rechts: r.rechts, boven: r.boven, onder: r.onder);
+  // Begint de foto pas rechts van het opkomen, dan is zijn eigen zachte rand genoeg.
+  if (!tv || plek.width <= 0 || plek.left >= van || plek.right <= tot) return zelf;
+  return (
+    links: (tot - van) / plek.width,
+    linksVanaf: (van - plek.left) / plek.width,
+    rechts: r.rechts,
+    boven: r.boven,
+    onder: r.onder,
   );
 }
 
@@ -529,6 +564,68 @@ Rect kopZicht({required bool smal, required Size vak, double bovenRand = 0}) {
   return smal ? Rect.fromLTRB(.04, boven, .96, .62) : Rect.fromLTRB(.40, boven, .98, .64);
 }
 
+/// De verdeling van de kop op een tv, als deel van de breedte: de tekst houdt op bij [kTvTekstTot], de artiest begint bij
+/// [kTvArtiestVanaf], en daartussen komt de foto op ([kTvFotoOp]). Onder de letters is er dus nooit meer dan een zweem van.
+const double kTvTekstTot = .4375, kTvArtiestVanaf = .47;
+const (double, double) kTvFotoOp = (.42, .49);
+
+/// Onder deze hoogte (als deel van de foto) zijn de gevonden gezichten te klein om te weten dat het ze allemaal zijn. Dan hoort
+/// het stuk [kTvHeel] van de foto naast de tekst.
+const double kTvKleinGezicht = .30;
+const (double, double) kTvHeel = (.08, .90);
+
+/// Waar de app de foto op een tv zelf zet: de artiest volledig NAAST de tekst.
+///
+/// Saber, 19-12-2026, bij de voorbeelden voor de waas: "die tekst gaat toch niet over de artiesten lopen? Want dat is niet
+/// mooi". Tot dan vulde de foto altijd de hele kop. Een groep over de hele breedte stond dan onder de naam en de feiten, en
+/// die waas was nodig om de letters nog te kunnen lezen. Op zijn eigen uitsneden voor de tv (A-ha, Dua Lipa, 3 Doors Down) had
+/// hij elke foto al kleiner gemaakt en naar rechts gezet; dit doet hetzelfde vanzelf.
+///
+/// De foto vult de kop op en neer, en minstens de ruimte rechts van de tekst. Is een groep daar te breed voor, dan wordt hij
+/// kleiner tot iedereen ernaast past, en staat hij tegen de onderrand.
+///
+/// Is er geen gezicht gevonden (33 van 108 foto's van zijn pc), of alleen kleine, dan hoort bijna de hele foto ernaast, op de
+/// buitenste rand na. Bij kleine gezichten mist de herkenning er vaak: 2 van de 4 bij Pretenders, 1 van de 5 bij Backstreet
+/// Boys. Wie alleen op de gevonden gezichten afgaat, schuift de rest van de groep onder de tekst.
+Rect tvKopPlek({required Size vak, required Size beeld, required FotoBlik? blik, double bovenRand = 0}) {
+  if (beeld.width <= 0 || beeld.height <= 0 || vak.isEmpty || !vak.isFinite) return Offset.zero & vak;
+  final van = vak.width * kTvArtiestVanaf, tot = vak.width * .98;
+  final boven = bovenRand + 6, onder = vak.height - 40;
+  final punt = blik?.punt ?? Brandpunt.midden;
+  final g = blik?.gezichten;
+  // Van links naar rechts wat er van de artiest naast de tekst hoort. Naast een gezicht steken het haar en een schouder uit:
+  // een halve hoofdhoogte aan elke kant.
+  final zij = g == null ? 0.0 : g.height * beeld.height * .5 / beeld.width;
+  var l = ((g?.left ?? kTvHeel.$1) - zij).clamp(0.0, 1.0), r = ((g?.right ?? kTvHeel.$2) + zij).clamp(0.0, 1.0);
+  if (g != null && g.height < kTvKleinGezicht) {
+    l = math.min(l, kTvHeel.$1);
+    r = math.max(r, kTvHeel.$2);
+  }
+
+  var s = math.max(vak.height / beeld.height, (vak.width - van) / beeld.width);
+  if (r > l) s = math.min(s, (tot - van) / ((r - l) * beeld.width));
+  final w = beeld.width * s, h = beeld.height * s;
+
+  // Opzij: de artiest in het midden van zijn helft. Nooit met iemand onder de tekst, liefst zonder gat aan de rechterkant, en
+  // links begint de foto hoogstens waar de tekst ophoudt.
+  final vanaf = math.max(vak.width - w, van - l * w);
+  final verst = math.min(van, math.max(vak.width - w, 0) + kOpzijVrij * vak.width);
+  final links = ((van + tot) / 2 - (l + r) / 2 * w).clamp(vanaf, math.max(vanaf, verst)).toDouble();
+
+  // Op en neer: het haar onder de balk en de kin boven de onderrand. Past dat niet (een close-up), dan de ogen in het midden.
+  if (h < vak.height) return Rect.fromLTWH(links, vak.height - h, w, h);
+  var top = boven + (onder - boven) * .40 - punt.y * h;
+  if (g != null) {
+    final ruim = gezichtenMetRuimte(g);
+    if (ruim.height * h <= onder - boven) {
+      top = top.clamp(boven - ruim.top * h, onder - ruim.bottom * h).toDouble();
+    } else {
+      top = (boven + onder) / 2 - (g.top + g.height * .42) * h;
+    }
+  }
+  return Rect.fromLTWH(links, top.clamp(vak.height - h, 0.0).toDouble(), w, h);
+}
+
 /// Het vak om de gezichten heen dat in beeld moet blijven: met het haar erboven en de kin eronder.
 Rect gezichtenMetRuimte(Rect g) => Rect.fromLTRB(
       (g.left - g.width * .08).clamp(0.0, 1.0),
@@ -553,6 +650,7 @@ class KopFoto extends StatelessWidget {
     this.direct = false,
     this.scherpTot,
     this.rond = false,
+    this.tv = false,
   });
 
   final Uint8List beeld;
@@ -571,6 +669,9 @@ class KopFoto extends StatelessWidget {
 
   /// Een rondje of een kaart in plaats van een kop ([kRondDoel]).
   final bool rond;
+
+  /// De kop van een tv: daar staat de artiest naast de tekst ([tvKopPlek]).
+  final bool tv;
 
   /// Zonder overgang — in de bewerker volgt de foto je vinger, niet een animatie.
   final bool direct;
@@ -597,17 +698,13 @@ class KopFoto extends StatelessWidget {
             : scherpteGrens(tot: scherpTot!, bron: bronMaat, maat: maat, vak: vak.width, pixels: vak.width * dpr);
         final plek = plekVoor(
             vak: vak, maat: maat, blik: blik, instelling: instelling, smal: smal,
-            bovenRand: bovenRand, maxSchaal: grens, rond: rond);
+            bovenRand: bovenRand, maxSchaal: grens, rond: rond, tv: tv);
         Widget foto = Image.memory(beeld,
             fit: BoxFit.fill,
             cacheWidth: decodeerBreedte(plek.width * dpr),
             gaplessPlayback: true,
             errorBuilder: (_, __, ___) => const SizedBox());
-        final randen = randenVan(plek, vak);
-        if (randen.links > 0 || randen.rechts > 0 || randen.boven > 0 || randen.onder > 0) {
-          foto = zachteRanden(foto,
-              links: randen.links, rechts: randen.rechts, boven: randen.boven, onder: randen.onder);
-        }
+        foto = metZachteRanden(foto, plek, vak, tv: tv);
         return ClipRect(
           child: Stack(fit: StackFit.expand, children: [
             if (direct)
@@ -637,6 +734,7 @@ class KopFoto extends StatelessWidget {
     double bovenRand = 0,
     double? maxSchaal,
     bool rond = false,
+    bool tv = false,
   }) {
     final doel = rond ? kRondDoel : doelInVak(kopDoel(smal: smal), vak, bovenRand);
     final i = instelling;
@@ -650,6 +748,7 @@ class KopFoto extends StatelessWidget {
           opzij: rond ? 0 : kOpzijVrij,
           maxSchaal: maxSchaal);
     }
+    if (tv) return tvKopPlek(vak: vak, beeld: maat, blik: blik, bovenRand: bovenRand);
     final g = blik?.gezichten;
     return kopPlek(
       vak: vak,

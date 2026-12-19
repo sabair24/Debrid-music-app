@@ -21,82 +21,41 @@ double kopLogoHoogte(double breedte, {required bool tv}) => tv || breedte < 600 
 /// De lagen, van onder naar boven, voor in de `Stack` met de foto. [balk] is het stuk achter de zwevende balk, [zacht] de
 /// lichte rand achter de statusbalk van een gsm, en [schaal] hoeveel kleiner het voorbeeld getekend wordt.
 List<Widget> kopWaas({required bool smal, required bool tv, required double balk, bool zacht = false, double schaal = 1}) => [
-      // Het verloop hieronder begint ONDER de balk, niet bovenaan het vak. Het is afgesteld op
-      // waar de naam en de knoppen staan, en die schuiven met [balk] mee omlaag — dus
-      // zakt het verloop mee, en is alles onder de balk precies wat het was.
+      // Een strook onderaan, zodat de foto in de pagina overloopt. Op een tv smal: er staat niets op.
       //
-      // Dat verloop rekent in PROCENTEN van de kop, en dat was de lege ruimte uit Sabers schermafdruk: een
-      // hogere kop kreeg evenveel meer vervaagd niets. Het blijft alleen op een tv, waar de kop vast is.
-      // Elders een vaste strook onderaan, achter de knoppen: hoger is meer foto.
-      if (tv)
-        Positioned(
-          top: balk * schaal,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              // Eén sterkte, en dat is de lichte. Hier stonden er twee — een donkere voor
-              // artiesten zónder uitgeknipte figuur, omdat de foto dan zelf het onderwerp werd.
-              // Nu er nooit meer een figuur voor staat zou die donkere de norm worden, en dat
-              // is niet wat gevraagd is: "hou enkel de achtergrond image in volle breedte lijk
-              // het is" — en zoals het IS, is deze. De leesbaarheid van de naam hangt niet aan
-              // dit verloop maar aan het verloop van links hieronder.
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  paginaWaas(0x44, donker: Colors.black),
-                  paginaWaas(0x66, donker: Colors.black),
-                  paginaWaas(0xDB),
-                  kAchtergrond,
-                  kAchtergrond,
-                ],
-                // De laatste kleur TWEE keer, en dat is de reden: met één stop op 1 is de
-                // onderrand pas op de allerlaatste rij dekkend, en dan blijft er van de foto
-                // een paar procent over dat als een streep over het scherm loopt. Vanaf .92 is
-                // het gewoon de achtergrond.
-                stops: const [0, .30, .58, .92, 1],
-              ),
-            ),
-          ),
-        )
-      else
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: (smal ? 170 : 160) * schaal,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [paginaWaas(0x00), paginaWaas(0xDB), kAchtergrond],
-                stops: const [0, .6, 1],
-              ),
+      // Daar lag tot 19-12-2026 een verloop over de HELE kop, in procenten: 27 % aan de bovenrand en 86 % op iets over de
+      // helft. Gemaakt voor de donkere pagina, waar het een schaduw is; op een lichte is het witte mist over de artiest (Saber:
+      // "veel te veel witte waas … moet altijd subtiel blijven"). De tekst staat nu naast de foto, zie `tvKopPlek`.
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: (tv ? 44 : (smal ? 170 : 160)) * schaal,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [paginaWaas(0x00), paginaWaas(0xDB), kAchtergrond],
+              stops: const [0, .6, 1],
             ),
           ),
         ),
+      ),
       // Achter de zwevende balk: de donkere rand die de pillen, de tellingen en de
-      // vensterknoppen leesbaar houdt — zie [randAchterDeBalk]. Hij eindigt op de 27 procent
-      // waar het verloop hierboven begint, zodat er geen naad over de foto loopt.
-      // Op het oude verloop uitkomen alleen op een tv: elders ligt er onder de balk gewoon foto.
-      if (balk > 0) randAchterDeBalk(balk * schaal, naarWaas: tv, zacht: zacht),
+      // vensterknoppen leesbaar houdt — zie [randAchterDeBalk]. Op een tv de zachte: daar staan de pillen op hun eigen glas.
+      if (balk > 0) randAchterDeBalk(balk * schaal, zacht: zacht || tv),
       // En van links, zodat de letters altijd op een rustige ondergrond staan — ook als de
-      // foto daar toevallig licht is.
-      if (!smal)
+      // foto daar toevallig licht is. Niet op een tv: daar komt de foto pas op waar de tekst ophoudt ([kopRanden]).
+      if (!smal && !tv)
         Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
-                // Sterker dan op een tv: zonder het verloop over de hele kop draagt dit alleen de tekst.
-                colors: tv
-                    ? [kAchtergrond, paginaWaas(0x59), paginaWaas(0x00)]
-                    : [paginaWaas(0xF0), paginaWaas(0xB8), paginaWaas(0x00)],
-                stops: tv ? const [0, .44, .74] : const [0, .38, .60],
+                colors: [paginaWaas(0xF0), paginaWaas(0xB8), paginaWaas(0x00)],
+                stops: const [0, .38, .60],
               ),
             ),
           ),

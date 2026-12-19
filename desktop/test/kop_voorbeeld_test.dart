@@ -17,8 +17,10 @@ import 'package:debridmusic/enrichment.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/main.dart';
 import 'package:debridmusic/settings.dart';
+import 'package:debridmusic/tv.dart';
 import 'package:debridmusic/ui/kopbewerker.dart';
 import 'package:debridmusic/ui/kopfoto.dart';
+import 'package:debridmusic/ui/tvkop.dart';
 import 'package:debridmusic/ui/vlak.dart';
 
 /// De verhouding van de foto van A-ha waarmee Saber het zag (3840 × 3157).
@@ -144,5 +146,96 @@ void main() {
         expect(beeld.naam.bottom, closeTo(echt.naam.bottom, 30), reason: 'de onderkant van de naam');
       });
     }
+  }
+  // De tv apart: daar is het vak altijd 960 × 435 ([kopKader]), vergroot de app alle tekst, en staat de hele tekstkolom in het
+  // voorbeeld, zodat je ziet of de artiest er vrij van staat.
+  for (final (hoe, i) in [
+    ('zoals de app hem kiest', null),
+    ('met Sabers uitsnede', const KopInstelling(fx: .234, fy: .279, zoom: .468)),
+  ]) {
+    testWidgets('op een tv staan de foto $hoe en de tekst in het voorbeeld precies zoals op de pagina', (t) async {
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      addTearDown(() => setTvModeForTest(false));
+      const TvFeiten feiten = (
+        soort: 'Group · Norway',
+        bibliotheek: '2 albums · 24 nummers · 1u 31m',
+        genres: ['Pop', 'Synth-pop'],
+        groepen: ['Magne Furuholmen', 'Morten Harket'],
+        zijnLeden: true,
+      );
+      final teksten = ['A-HA', 'Group · Norway', '2 albums · 24 nummers · 1u 31m', 'Pop · Synth-pop', 'Leden', 'Morten Harket'];
+
+      setTvModeForTest(true);
+      t.view.physicalSize = const Size(960, 540);
+      await t.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<LibraryStore>(create: (_) => LibraryStore()),
+          ChangeNotifierProvider<AppSettings>(create: (_) => AppSettings()),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(fontFamily: 'Inter'),
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(960, 540), textScaler: TextScaler.linear(kTvTekstSchaal)),
+            child: Material(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: EditorialeKop(
+                  naam: 'A-HA',
+                  art: ArtistArt(backdropBytes: _foto),
+                  soort: feiten.soort,
+                  bibliotheek: feiten.bibliotheek,
+                  genres: feiten.genres,
+                  groepen: feiten.groepen,
+                  zijnLeden: feiten.zijnLeden,
+                  bovenBloed: 75,
+                  uitsnede: i,
+                  actions: [GlasKnop(icoon: Icons.radio, label: 'Radio', onPressed: () {})],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      final kop = find.descendant(of: find.byType(EditorialeKop), matching: find.byType(KopFoto));
+      expect(t.getSize(kop), const Size(960, 435));
+      final foto = _fotoIn(t, kop);
+      final echt = {for (final s in teksten) s: t.getRect(find.text(s))};
+
+      setTvModeForTest(false);
+      t.view.physicalSize = const Size(1400, 1000);
+      await t.pumpWidget(MaterialApp(
+        theme: ThemeData(fontFamily: 'Inter'),
+        home: Scaffold(
+          body: KopBewerker(
+            naam: 'A-HA',
+            beeld: _foto,
+            huidig: {KopScherm.tv: i},
+            begin: KopScherm.pc,
+            bronMaat: _maat,
+            feiten: feiten,
+            bewaar: (_, __) async {},
+          ),
+        ),
+      ));
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('kop-scherm-tv')));
+      await t.pump();
+      final kader = find.byKey(const ValueKey('kop-foto'));
+      final schaal = t.getSize(kader).width / 960;
+      void gelijk(Rect voorbeeld, Rect pagina, String wat) {
+        expect(voorbeeld.left / schaal, closeTo(pagina.left, 3), reason: '$wat, links');
+        expect(voorbeeld.top / schaal, closeTo(pagina.top, 3), reason: '$wat, boven');
+        expect(voorbeeld.width / schaal, closeTo(pagina.width, 3), reason: '$wat, breed');
+        expect(voorbeeld.height / schaal, closeTo(pagina.height, 3), reason: '$wat, hoog');
+      }
+
+      gelijk(_fotoIn(t, kader), foto, 'de foto');
+      for (final s in teksten) {
+        gelijk(t.getRect(find.descendant(of: kader, matching: find.text(s))).shift(-t.getRect(kader).topLeft), echt[s]!, s);
+      }
+    });
   }
 }

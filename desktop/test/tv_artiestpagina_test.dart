@@ -336,8 +336,11 @@ void main() {
   group('de kop', () {
     testWidgets('de naam is op een tv de maat uit de ontwerpschets, niet die van een iPad', (t) async {
       await _scherm(t);
-      await t.pumpWidget(_omhulsel(const EditorialeKop(naam: 'Michael Jackson')));
-      expect(t.widget<Text>(find.textContaining('MICHAEL').first).style?.fontSize, kTvArtiestNaam);
+      await t.pumpWidget(_omhulsel(const EditorialeKop(naam: 'Cher')));
+      expect(t.widget<Text>(find.textContaining('CHER').first).style?.fontSize, kTvArtiestNaam);
+      // Een lange naam kleiner: hij moet in de kolom naast de foto passen, in hoogstens twee regels.
+      await t.pumpWidget(_omhulsel(const EditorialeKop(naam: 'Michael Jackson', key: ValueKey('lang'))));
+      expect(t.widget<Text>(find.textContaining('MICHAEL').first).style?.fontSize, lessThan(kTvArtiestNaam));
       setTvModeForTest(false);
       await t.pumpWidget(_omhulsel(const EditorialeKop(naam: 'Michael Jackson', key: ValueKey('pc'))));
       expect(t.widget<Text>(find.textContaining('MICHAEL').first).style?.fontSize, artiestNaamGrootte(960),

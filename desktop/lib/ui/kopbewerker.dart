@@ -22,7 +22,9 @@ import '../tv.dart' show isCompact, isTv;
 import 'kleuren.dart';
 import 'kop_logo.dart';
 import 'kopfoto.dart';
+import 'kopnaam.dart';
 import 'kopwaas.dart';
+import 'tvkop.dart';
 import 'typografie.dart';
 
 /// Het venster waarin de kop staat: de maat, het stuk achter de zwevende balk (of de statusbalk van een gsm), en hoeveel
@@ -105,6 +107,7 @@ class KopBewerker extends StatefulWidget {
     this.logo,
     this.hier,
     this.kopHoog,
+    this.feiten,
   })  : bewaarFoto = null,
         plek = Fotoplek.alle,
         vorige = const {},
@@ -126,6 +129,7 @@ class KopBewerker extends StatefulWidget {
     this.bronMaat,
     this.logo,
     this.hier,
+    this.feiten,
   })  : bewaar = null,
         kopHoog = null;
 
@@ -134,6 +138,10 @@ class KopBewerker extends StatefulWidget {
 
   /// Hoe hoog de kop op de pagina nu staat, met de balk erbij, als dat bekend is.
   final double? kopHoog;
+
+  /// Wat er op de pagina onder de naam staat. Op een tv staat dat naast de foto: het voorbeeld toont het, zodat je ziet of de
+  /// artiest er vrij van staat.
+  final TvFeiten? feiten;
 
   /// Bewaart de foto voor die plek, met de uitsneden (`kop_pc` → waarde, leeg = de app kiest).
   final Future<void> Function(Fotoplek plek, Map<String, String> koppen)? bewaarFoto;
@@ -241,7 +249,9 @@ class _KopBewerkerState extends State<KopBewerker> {
   KopInstelling _vanzelf(KopScherm? s, Size vak, double balk, bool smal) {
     final plek = _plekVan(s, vak, balk, smal, null);
     final p = puntOpDoel(vak: vak, plek: plek, doel: doelVan(s, vak, balk, smal));
-    return KopInstelling(fx: p.x, fy: p.y);
+    final een = KopInstelling(fx: p.x, fy: p.y);
+    // Op een tv kiest de app ook kleiner dan vullend ([tvKopPlek]); zonder die maat sprong de foto groot bij de eerste aanraking.
+    return een.met(zoom: plek.width / _plekVan(s, vak, balk, smal, een).width);
   }
 
   /// Waar de foto op scherm [s] komt: dezelfde som als de echte kop en het echte rondje.
@@ -253,7 +263,8 @@ class _KopBewerkerState extends State<KopBewerker> {
       smal: smal,
       bovenRand: balk,
       maxSchaal: _grens(s, vak, _maat),
-      rond: s == null);
+      rond: s == null,
+      tv: s == KopScherm.tv);
 
   static Offset doelVan(KopScherm? s, Size vak, double balk, bool smal) =>
       s == null ? kRondDoel : doelInVak(kopDoel(smal: smal), vak, balk);
@@ -359,6 +370,7 @@ class _KopBewerkerState extends State<KopBewerker> {
                                   balk: k.balk,
                                   smal: k.smal,
                                   tv: s == KopScherm.tv,
+                                  feiten: widget.feiten,
                                   logo: (i?.naam ?? false) ? null : _bruikbaarLogo,
                                   schaal: schaal),
                             ),
@@ -480,6 +492,7 @@ class _KopBewerkerState extends State<KopBewerker> {
             balk: kader.balk,
             smal: kader.smal,
             tv: _scherm == KopScherm.tv,
+            feiten: widget.feiten,
             rond: _scherm == null,
             // Alleen de pc, de Mac en een liggende iPad delen één instelling over heel verschillende breedtes.
             metBreedte: _scherm == KopScherm.pc,
@@ -498,7 +511,8 @@ class _KopBewerkerState extends State<KopBewerker> {
           tooltip: 'Kleiner',
           icon: const Icon(Icons.zoom_out_rounded),
           onPressed: () => _zoomStap(1 / 1.1, vak, kader.balk, kader.smal)),
-      Text('${((i?.zoom ?? 1) * 100).round()} %', style: TextStyle(color: kGedempt, fontSize: 12)),
+      Text('${((i ?? _beginVan(_scherm, vak, kader.balk, kader.smal)).zoom * 100).round()} %',
+          style: TextStyle(color: kGedempt, fontSize: 12)),
       IconButton(
           key: const ValueKey('kop-groter'),
           tooltip: 'Groter',
@@ -611,6 +625,7 @@ class _Kader extends StatefulWidget {
     required this.balk,
     required this.smal,
     required this.tv,
+    required this.feiten,
     required this.rond,
     required this.metBreedte,
     required this.logo,
@@ -628,6 +643,7 @@ class _Kader extends StatefulWidget {
   final Size vak;
   final double balk, schaal;
   final bool smal, tv, rond;
+  final TvFeiten? feiten;
 
   /// Bewaar bij een nieuwe hoogte ook de breedte van dit kader ([KopInstelling.breedte]).
   final bool metBreedte;
@@ -655,7 +671,8 @@ class _KaderState extends State<_Kader> {
       smal: widget.smal,
       bovenRand: widget.balk,
       maxSchaal: widget.maxSchaal,
-      rond: widget.rond);
+      rond: widget.rond,
+      tv: widget.tv);
 
   /// De foto verschuiven met [delta] punten op het scherm (dus [delta] / schaal in het kader).
   void _schuif(KopInstelling vanaf, Offset delta) {
@@ -713,6 +730,7 @@ class _KaderState extends State<_Kader> {
                         balk: widget.balk,
                         smal: widget.smal,
                         tv: widget.tv,
+                        feiten: widget.feiten,
                         logo: widget.logo,
                         schaal: s,
                       ),
@@ -789,11 +807,8 @@ class _RondVoorbeeld extends StatelessWidget {
   }
 }
 
-/// De kop zoals hij op dat scherm komt: grijs, met het verloop onderaan, het verloop van links op een
-/// breed scherm, de balk erboven en de naam (of het logo) op zijn plek.
-///
-/// Zoals de kop sinds 27-10-2026 is: een vaste strook onderaan en de tekst onderaan, behalve op een tv
-/// ([tv]), die zijn verloop over de hele kop houdt.
+/// De kop zoals hij op dat scherm komt: grijs, met dezelfde waas ([kopWaas]), de balk erboven en de naam (of het logo) op zijn
+/// plek. Op een tv ([tv]) de hele tekstkolom, met dezelfde widget als de pagina: die staat naast de artiest.
 class _Voorbeeld extends StatelessWidget {
   const _Voorbeeld({
     required this.naam,
@@ -803,6 +818,7 @@ class _Voorbeeld extends StatelessWidget {
     required this.balk,
     required this.smal,
     required this.tv,
+    required this.feiten,
     required this.logo,
     required this.schaal,
   });
@@ -813,14 +829,26 @@ class _Voorbeeld extends StatelessWidget {
   final Size vak;
   final double balk, schaal;
   final bool smal, tv;
+  final TvFeiten? feiten;
   final Uint8List? logo;
+
+  /// De naam of het logo, op ware grootte: de hele kolom wordt daarna verkleind.
+  Widget _tvNaam(BuildContext context) {
+    const schaal = TextScaler.linear(kTvTekstSchaal);
+    final ruimte = tvTekstBreed(vak.width);
+    final letters = KopNaam(naam: naam, grootte: tvNaamGrootte(naam, ruimte, schaal, DefaultTextStyle.of(context).style), kleur: kTekst);
+    return switch (logo) {
+      null => letters,
+      final l => KopLogo(
+          logo: l, kleur: kTekst, hoogte: kopLogoHoogte(vak.width, tv: true), breedte: ruimte, terugval: letters),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = schaal;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
-    final randen = randenVan(plek, vak);
-    final grootte = tv ? 46.0 : artiestNaamGrootte(vak.width);
+    final grootte = artiestNaamGrootte(vak.width);
     final naamTekst = Text(naam.toUpperCase(),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
@@ -840,27 +868,42 @@ class _Voorbeeld extends StatelessWidget {
             0.2126, 0.7152, 0.0722, 0, 0, //
             0, 0, 0, 1, 0, //
           ]),
-          child: zachteRanden(
+          child: metZachteRanden(
             Image.memory(beeld,
                 fit: BoxFit.fill,
                 cacheWidth: decodeerBreedte(plek.width * s * dpr),
                 gaplessPlayback: true,
                 errorBuilder: (_, __, ___) => const SizedBox()),
-            links: randen.links,
-            rechts: randen.rechts,
-            boven: randen.boven,
-            onder: randen.onder,
+            plek,
+            vak,
+            tv: tv,
           ),
         ),
       ),
       ...kopWaas(smal: smal, tv: tv, balk: balk, zacht: smal, schaal: s),
-      // De naam of het logo, ongeveer waar hij in de echte kop staat — om te zien wat hij bedekt. Op een breed
-      // scherm staan de feiten en de knoppen er nog onder (zo'n 180 punten, en op een iPad 245: daar lopen de
-      // feiten over twee regels), op een gsm onder de foto.
-      Positioned(
-        left: kopMarge(vak.width, tv: tv) * s,
+      if (tv)
+        Positioned(
+          left: kopMarge(vak.width, tv: true) * s,
+          top: (balk + kTvTekstBoven) * s,
+          child: IgnorePointer(
+            child: Transform.scale(
+              scale: s,
+              alignment: Alignment.topLeft,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(kTvTekstSchaal)),
+                child: TvKopTekst(breedte: vak.width, naam: _tvNaam(context), feiten: feiten),
+              ),
+            ),
+          ),
+        )
+      else
+        // De naam of het logo, ongeveer waar hij in de echte kop staat — om te zien wat hij bedekt. Op een breed
+        // scherm staan de feiten en de knoppen er nog onder (zo'n 180 punten, en op een iPad 245: daar lopen de
+        // feiten over twee regels), op een gsm onder de foto.
+        Positioned(
+        left: kopMarge(vak.width, tv: false) * s,
         right: smal ? 18 * s : vak.width * s * .45,
-        bottom: (smal ? 14 : (tv ? vak.height * .30 : (vak.width >= 1280 ? 180 : 245))) * s,
+        bottom: (smal ? 14 : (vak.width >= 1280 ? 180 : 245)) * s,
         child: IgnorePointer(
           child: l == null
               ? naamTekst
@@ -869,7 +912,7 @@ class _Voorbeeld extends StatelessWidget {
                   child: KopLogo(
                       logo: l,
                       kleur: kTekst,
-                      hoogte: kopLogoHoogte(vak.width, tv: tv) * s,
+                      hoogte: kopLogoHoogte(vak.width, tv: false) * s,
                       breedte: (smal ? vak.width - 36 : 520) * s,
                       terugval: naamTekst),
                 ),

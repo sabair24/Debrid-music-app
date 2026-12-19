@@ -188,7 +188,7 @@ void main() {
 
   test('aangesloten: "Foto kiezen" op de artiestpagina is het nieuwe venster, en haalt alle vier de bronnen', () {
     final main = File('lib/main.dart').readAsStringSync();
-    expect(main, contains('kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes)'));
+    expect(main, contains('kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten)'));
     final bronnen = File('lib/artiestfoto_bronnen.dart').readAsStringSync();
     expect(bronnen, contains('WikiFotoService(tussenpoos: kWikiVlot).portretten(artiest)'));
     expect(bronnen, contains('enr.deezerFotoAdres(artiest)'));
