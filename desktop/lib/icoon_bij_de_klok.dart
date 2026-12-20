@@ -83,16 +83,8 @@ class IcoonBijDeKlok {
     } catch (_) {/* dan verdwijnt het zodra de muis erover gaat */}
   }
 
-  /// Vraag Windows terug te nemen wat stilligt; zegt het geheugen ervoor en erna, voor het logboek.
-  Future<String?> ruimOp() async {
-    try {
-      final g = await kanaal.invokeListMethod<int>('ruimOp');
-      if (g == null || g.length != 4) return null;
-      return 'in gebruik ${g[0]} → ${g[2]} MB, van de app ${g[1]} → ${g[3]} MB';
-    } catch (_) {
-      return null;
-    }
-  }
+  /// Vraag Windows terug te nemen wat stilligt. Wat de app weer nodig heeft, komt vanzelf terug.
+  Future<bool> ruimOp() => _vraag('ruimOp');
 
   Future<bool> _vraag(String wat) async {
     try {

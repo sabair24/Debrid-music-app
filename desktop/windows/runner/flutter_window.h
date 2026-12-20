@@ -50,6 +50,10 @@ class FlutterWindow : public Win32Window {
   // taakbalk zijn een verzoek (SC_CLOSE) en komen hier nooit: window_manager houdt ze eerder tegen.
   bool moet_dicht_ = false;
 
+  // Is het venster verborgen (niet klein, maar echt weg)? Zie MessageHandler: dan tekent Flutter niet.
+  bool verborgen_ = false;
+  bool ooit_getoond_ = false;
+
   // Het kanaal "debridmusic/icoon" opzetten.
   void MaakIcoon();
 

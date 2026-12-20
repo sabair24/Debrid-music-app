@@ -27,7 +27,7 @@ class _Windows {
           berichten.add(Map<String, String>.from(c.arguments as Map));
           return null;
         case 'ruimOp':
-          return <int>[1170, 1350, 210, 800];
+          return true;
       }
       return null;
     });
@@ -109,7 +109,7 @@ void main() {
       win.stuk = true;
       await icoon.start();
       expect(await icoon.naarDeKlok(), isFalse);
-      expect(await icoon.ruimOp(), isNull);
+      expect(await icoon.ruimOp(), isFalse);
     });
 
     test('op het icoontje: openen opent, helemaal afsluiten sluit af', () async {
@@ -128,8 +128,9 @@ void main() {
           contains('await afsluiten(library, soulseek);\n      await IcoonBijDeKlok.actief?.weg();'));
     });
 
-    test('het geheugen voor en na, voor het logboek', () async {
-      expect(await icoon.ruimOp(), 'in gebruik 1170 → 210 MB, van de app 1350 → 800 MB');
+    test('vraagt Windows terug te nemen wat stilligt', () async {
+      expect(await icoon.ruimOp(), isTrue);
+      expect(win.oproepen, ['ruimOp']);
     });
 
     test('het bericht blijft onthouden na een herstart', () {
@@ -262,6 +263,15 @@ void main() {
 
     test('alleen op Windows gaat de browser dicht: een gsm en iPad hebben geen curl', () {
       expect(main, contains('if (Platform.isWindows) RutrackerVenster.instantie.sluitNaRust(kBrowserDichtNa);'));
+    });
+
+    // Nagespeeld in een proefapp (20-12-2026): verborgen tekende Flutter door, 75 beelden per seconde, en dan komt ook
+    // `onHide` nooit. En een klein én verborgen venster kwam leeg terug zolang de runner op WM_SHOWWINDOW wachtte.
+    test('verborgen krijgt het tekenvlak maat nul, en dat kijkt naar wat echt zichtbaar is', () {
+      expect(runner, contains('::IsWindowVisible(hwnd) != FALSE;'));
+      expect(runner, contains('if (ooit_getoond_ && zichtbaar == verborgen_) {'));
+      expect(runner, contains('const RECT vlak = verborgen_ ? RECT{} : GetClientArea();'));
+      expect(runner, contains('if (message == WM_SIZE && verborgen_) {'));
     });
 
     test('de runner kent elk woord dat de app vraagt, en bouwt het icoontje mee', () {

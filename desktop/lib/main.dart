@@ -545,8 +545,11 @@ Future<void> _rustOpDePc(WarmLog startLog) async {
   PaintingBinding.instance.imageCache.clear();
   // Even wachten tot de tekenaar de beelden echt losliet.
   await Future<void>.delayed(const Duration(seconds: 5));
-  final stand = await IcoonBijDeKlok.actief?.ruimOp();
-  startLog.line('achtergrond: niemand kijkt, geheugen teruggegeven${stand == null ? '' : ' — $stand'}');
+  final voor = geheugenMb();
+  if (!(await IcoonBijDeKlok.actief?.ruimOp() ?? false)) return;
+  // Vlak erna is het altijd nul; pas na een halve minuut zie je wat de app echt nodig heeft.
+  await Future<void>.delayed(const Duration(seconds: 30));
+  startLog.line('achtergrond: niemand kijkt, geheugen in gebruik $voor → ${geheugenMb()} MB');
 }
 
 /// Held for the life of the process so the listener is not collected while the app runs.

@@ -1,7 +1,6 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
-#include <psapi.h>
 
 #include <optional>
 #include <string>
@@ -20,18 +19,6 @@ std::wstring Breed(const std::string& tekst) {
   std::wstring uit(static_cast<size_t>(lengte), L'\0');
   ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, uit.data(), lengte);
   return uit;
-}
-
-// Wat dit proces in het werkgeheugen heeft en wat het van Windows in bruikleen heeft, in MB.
-void Geheugen(int* werk, int* eigen) {
-  PROCESS_MEMORY_COUNTERS_EX stand = {};
-  stand.cb = sizeof(stand);
-  if (::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&stand),
-                             sizeof(stand)) == FALSE) {
-    return;
-  }
-  *werk = static_cast<int>(stand.WorkingSetSize >> 20);
-  *eigen = static_cast<int>(stand.PrivateUsage >> 20);
 }
 
 }  // namespace
@@ -151,19 +138,11 @@ void FlutterWindow::MaakIcoon() {
         } else if (wat == "ruimOp") {
           // Niemand kijkt: geef Windows terug wat stilligt. Wat de app weer nodig heeft, komt vanzelf
           // terug; het wordt nergens weggegooid.
-          int werk_voor = 0;
-          int eigen_voor = 0;
-          int werk_na = 0;
-          int eigen_na = 0;
-          Geheugen(&werk_voor, &eigen_voor);
           HEAP_OPTIMIZE_RESOURCES_INFORMATION hoop = {HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0};
           ::HeapSetInformation(nullptr, HeapOptimizeResources, &hoop, sizeof(hoop));
-          ::SetProcessWorkingSetSize(::GetCurrentProcess(), static_cast<SIZE_T>(-1),
-                                     static_cast<SIZE_T>(-1));
-          Geheugen(&werk_na, &eigen_na);
-          antwoord->Success(flutter::EncodableValue(flutter::EncodableList{
-              flutter::EncodableValue(werk_voor), flutter::EncodableValue(eigen_voor),
-              flutter::EncodableValue(werk_na), flutter::EncodableValue(eigen_na)}));
+          antwoord->Success(flutter::EncodableValue(
+              ::SetProcessWorkingSetSize(::GetCurrentProcess(), static_cast<SIZE_T>(-1),
+                                         static_cast<SIZE_T>(-1)) != FALSE));
         } else {
           antwoord->NotImplemented();
         }
@@ -319,6 +298,29 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (!tearing_down_ && icoon_) {
     icoon_->Bericht(message);
+  }
+
+  // VERBORGEN IS OOK NIET TEKENEN (20-12-2026). Flutter vindt zijn tekenvlak zichtbaar zolang het een maat
+  // heeft (flutter_window.cc, WM_SIZE). Bij minimaliseren wordt het 0x0 en stopt het tekenen; bij verbergen
+  // bleef het even groot, en tekende de app onzichtbaar door. Gemeten in een proefapp met een animatie: 75
+  // beelden per seconde. Daarom hier hetzelfde als bij minimaliseren: maat nul, en bij het tonen terug.
+  //
+  // Gekeken of het venster echt zichtbaar is, en niet naar WM_SHOWWINDOW: wie een klein én verborgen venster
+  // herstelt, krijgt dat bericht niet, en dan bleef het vlak nul (leeg venster, nagespeeld). Vóór de eerste
+  // keer tonen blijft de maat staan: Flutter moet dan zijn eerste beeld nog tekenen.
+  if (!tearing_down_ && flutter_controller_ && (message == WM_WINDOWPOSCHANGED || message == WM_SIZE)) {
+    const bool zichtbaar = ::IsWindowVisible(hwnd) != FALSE;
+    ooit_getoond_ = ooit_getoond_ || zichtbaar;
+    if (ooit_getoond_ && zichtbaar == verborgen_) {
+      verborgen_ = !zichtbaar;
+      const RECT vlak = verborgen_ ? RECT{} : GetClientArea();
+      ::MoveWindow(flutter_controller_->view()->GetNativeWindow(), 0, 0, vlak.right - vlak.left,
+                   vlak.bottom - vlak.top, TRUE);
+    }
+    if (message == WM_SIZE && verborgen_) {
+      // Het scherm valt weg of komt terug: het venster krijgt een andere maat, maar blijft verborgen.
+      return 0;
+    }
   }
 
   // GEEN Windows-titelbalk. Hier, en niet meer via het pakket.
