@@ -1,3 +1,4 @@
+import 'artiestwie.dart';
 import 'deezerbaan.dart';
 import 'lossless_want.dart' show isVerzamelnaam;
 import 'organize.dart' show artistKey, isAansprekingVan, kAansprekingWint;
@@ -252,17 +253,22 @@ class CatalogService {
   /// catalogus, en een tegel missen om een komma is zonde.
   Future<CatalogAlbumHit?> zoekAlbum(String artiest, String titel) async {
     if (artiest.trim().isEmpty || titel.trim().isEmpty) return null;
-    final gevonden = await searchArtists(artiest);
-    if (gevonden.isEmpty) return null;
-    final albums = await artistAlbums(gevonden.first.id);
     final wil = _kaleTitel(titel);
     if (wil.isEmpty) return null;
-    // Het album vóór de single met dezelfde naam: sinds [ontdubbelArtiestAlbums] staan ze er allebei.
-    for (final a in [...albums.where((a) => !a.isSingle), ...albums.where((a) => a.isSingle)]) {
-      final heeft = _kaleTitel(a.title);
-      if (heeft.isEmpty) continue;
-      if (heeft == wil || heeft.contains(wil) || wil.contains(heeft)) {
-        return CatalogAlbumHit(a, gevonden.first.name);
+    final gevonden = await searchArtists(artiest);
+    final bewezen = await ArtiestWijzer.vast?.deezerVoor(artiest);
+    // Heten er meer zo, dan zegt de titel wie het is: de plaat staat maar bij één van hen.
+    final zo = [for (final a in gevonden) if (_kaleTitel(a.name) == _kaleTitel(artiest)) a];
+    final kandidaten = bewezen != null
+        ? [(id: bewezen, naam: gevonden.where((a) => a.id == bewezen).firstOrNull?.name ?? artiest)]
+        : [for (final a in (zo.isEmpty ? gevonden.take(1) : zo.take(3))) (id: a.id, naam: a.name)];
+    for (final k in kandidaten) {
+      final albums = await artistAlbums(k.id);
+      // Het album vóór de single met dezelfde naam: sinds [ontdubbelArtiestAlbums] staan ze er allebei.
+      for (final a in [...albums.where((a) => !a.isSingle), ...albums.where((a) => a.isSingle)]) {
+        final heeft = _kaleTitel(a.title);
+        if (heeft.isEmpty) continue;
+        if (heeft == wil || heeft.contains(wil) || wil.contains(heeft)) return CatalogAlbumHit(a, k.naam);
       }
     }
     return null;
@@ -323,9 +329,10 @@ class CatalogService {
         // sorteert zijn zoekresultaten niet op bekendheid, dus die eerste regel is geregeld een
         // naamgenoot met één uitgave — en dan gaat deze hele balk over de verkeerde persoon. De
         // rangschikking (exacte naam eerst, daarna op luisteraars) staat al in searchArtists.
-        final gevonden = await searchArtists(name);
-        if (gevonden.isEmpty) return <CatalogAlbumHit>[];
-        final albums = await artistAlbums(gevonden.first.id); // newest-first, deduped
+        // En van jouw artiest staat vast wie het is ([ArtiestWijzer]).
+        final id = await ArtiestWijzer.vast?.deezerVoor(name) ?? (await searchArtists(name)).firstOrNull?.id;
+        if (id == null) return <CatalogAlbumHit>[];
+        final albums = await artistAlbums(id); // newest-first, deduped
         return albums.where((a) => !a.isSingle).take(4).map((a) => CatalogAlbumHit(a, name)).toList();
       } catch (_) {
         return <CatalogAlbumHit>[];

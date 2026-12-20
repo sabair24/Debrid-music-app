@@ -70,7 +70,7 @@ void main() {
 
   group('De artiestpagina gaat meteen open', () {
     test('DE KERN: openArtist wacht nergens op voor hij de pagina opent', () {
-      final lijf = _lijf('Future<void> openArtist(BuildContext context, String name) async {');
+      final lijf = _lijf('Future<void> openArtist(BuildContext context, String name, {WieNummer? plek, int? deezerId}) async {');
       expect(lijf, isNot(contains('await')),
           reason: 'openArtist wacht weer op het net voor hij opent — 0,8–1,3 s waarin een tik niets '
               'lijkt te doen');
@@ -81,7 +81,7 @@ void main() {
 
     test('DE VAL: een artiest zonder nummer vraagt Deezer niet om "artiest 0"', () {
       final bron = File('lib/main.dart').readAsStringSync();
-      expect(bron, contains('bekendId: ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id'),
+      expect(bron, contains('final deezer = ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id;'),
           reason: 'met id 0 vroeg de pagina de albums van artiest 0 op en bleef de discografie leeg');
     });
   });

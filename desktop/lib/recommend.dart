@@ -11,6 +11,7 @@ import 'aanbevolen.dart'
         rangschikKandidaten,
         verdeelOverZaden;
 
+import 'artiestwie.dart';
 import 'deezerbaan.dart';
 import 'isrc.dart' as isrc;
 import 'radiobuurt.dart';
@@ -342,7 +343,8 @@ class RecommendService {
     if (vast != null) return vast;
     final j = await _get('$_base/search/artist?q=${Uri.encodeComponent(name)}&limit=10');
     final hits = (j?['data'] as List?) ?? const [];
-    final id = pickArtist(hits, name);
+    // Wat je eigen nummers zeggen gaat voor de bekendste met die naam ([ArtiestWijzer]).
+    final id = await ArtiestWijzer.vast?.deezerVoor(name) ?? pickArtist(hits, name);
     for (final h in hits) {
       if (h is Map && h['id'] == id && h['nb_fan'] is num) _fans[name] = (h['nb_fan'] as num).toInt();
     }

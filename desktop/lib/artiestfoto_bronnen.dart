@@ -3,10 +3,14 @@ library;
 
 import 'dart:async';
 
+import 'artiestwie.dart';
 import 'booklet.dart' show imageSize;
+import 'catalog.dart';
 import 'discogs.dart';
+import 'discography_service.dart';
 import 'enrichment.dart';
 import 'fotomaat.dart';
+import 'musicbrainz.dart';
 import 'organize.dart' show normKey;
 import 'radiostijl.dart' show kaleTitel;
 import 'settings.dart';
@@ -119,11 +123,14 @@ Stream<List<FotoKandidaat>> appFotos(String artiest, AppSettings settings) {
       return [if (d != null) FotoKandidaat(d.url, d.maat, d.maat, voorrang: 1)];
     }),
     bron(() async {
-      final a = await DiscogsService(settings).artist(artiest);
+      final discogs = DiscogsService(settings);
+      if (!discogs.available) return const [];
+      final id = await DiscographyService(CatalogService(), MusicBrainzService(), discogs).discogsIdVoor(artiest);
+      final a = id == null ? null : await discogs.artist(artiest, id: id);
       return [for (final i in a?.images ?? const <DiscogsImage>[]) FotoKandidaat(i.uri, i.width, i.height)];
     }),
     bron(() async => [
-          for (final p in naamEerst(await WikiFotoService(tussenpoos: kWikiVlot).portretten(artiest), artiest))
+          for (final p in naamEerst(await WikiFotoService(tussenpoos: kWikiVlot).portretten(artiest), ArtiestWijzer.kaal(artiest)))
             FotoKandidaat(p.url, p.breedte, p.hoogte, voorbeeld: p.voorbeeld),
         ]),
   ]).whenComplete(() {

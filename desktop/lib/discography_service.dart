@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'artiestwie.dart';
 import 'cachesleutel.dart';
 import 'catalog.dart';
 import 'discography.dart';
@@ -120,7 +121,9 @@ class DiscographyService {
   /// v12: twee platen met dezelfde titel blijven twee regels, elk met zijn eigen Deezer-album en hoes (Seal 1991 en
   /// 1994, zie [mergeDiscography]). Een bewaarde lijst draagt nog "Seal" 1991 met de hoes en de tracklijst van de
   /// krantenuitgave van 2007, en de artiestpagina neemt de hoezen van een bewaarde lijst over in haar eigen tabel.
-  static const schema = 'disco|v12';
+  /// v13: wie de artiest is, staat vast ([ArtiestWijzer]). Een bewaarde lijst kan van een naamgenoot zijn: bij Priscilla, de
+  /// Franse zangeres, stonden de platen van de Braziliaanse (20-12-2026).
+  static const schema = 'disco|v13';
 
   /// Hoe lang een bewaard antwoord meegaat voor er bij Deezer opnieuw wordt gekeken.
   ///
@@ -131,17 +134,30 @@ class DiscographyService {
 
   Directory get _dir => Directory('$appDir${Platform.pathSeparator}discography');
 
-  File _bestand(String naam) {
+  File _bestand(String naam) => bestandVoor(naam);
+
+  /// De vorige [schema]: die lijst mag nog getoond worden zolang vaststaat dat niemand anders zo heet. Zo staat je discografie
+  /// er na het bijwerken nog altijd meteen.
+  static const vorigSchema = 'disco|v12';
+
+  /// Waar de discografie van [naam] bewaard wordt.
+  static File bestandVoor(String naam, {String schema = schema}) {
     // artistKey en niet kaal kleine letters: die laat een leidend "the" vallen, zodat "The Doors" en
     // "Doors" — voor de bibliotheek één act — geen twee bestanden krijgen die elkaar tegenspreken.
     final sleutel = '$schema|${artistKey(naam)}';
-    return File('${_dir.path}${Platform.pathSeparator}${fnv1a(sleutel)}.json');
+    final sep = Platform.pathSeparator;
+    return File('$appDir${sep}discography$sep${fnv1a(sleutel)}.json');
   }
 
   Future<DiscoCache?> lees(String naam) async {
     try {
-      final f = _bestand(naam);
-      if (!await f.exists()) return null;
+      var f = _bestand(naam);
+      if (!await f.exists()) {
+        final w = ArtiestWijzer.vast?.bekend(naam);
+        if (w == null || !w.mbKlaar || w.naamgenoten) return null;
+        f = bestandVoor(naam, schema: vorigSchema);
+        if (!await f.exists()) return null;
+      }
       final j = jsonDecode(await f.readAsString());
       if (j is! Map) return null;
       // Een bestand dat niet te lezen is telt als AFWEZIG, niet als lege discografie. Een lege lijst
@@ -178,12 +194,19 @@ class DiscographyService {
   /// Drie bronnen worden onafhankelijk op naam opgezocht, dus er zijn drie kansen op een naamgenoot.
   /// Een lijst met de platen van iemand anders erin is erger dan een korte lijst, dus een bron die een
   /// andere naam teruggeeft dan gevraagd valt af — en zegt dat ook.
-  static bool _zelfdeArtiest(String gevraagd, String gevonden) =>
-      artistKey(gevraagd) == artistKey(gevonden) || isAansprekingVan(gevonden, gevraagd);
+  static bool _zelfdeArtiest(String gevraagd, String gevonden) {
+    final naam = ArtiestWijzer.kaal(gevraagd);
+    return artistKey(naam) == artistKey(gevonden) || isAansprekingVan(gevonden, naam);
+  }
 
   Future<BronUitkomst> vanDeezer(String naam, {int? bekendId}) async {
     try {
       var id = bekendId;
+      final wijzer = ArtiestWijzer.vast;
+      if (id == null && wijzer != null) {
+        id = await wijzer.opDeezer(naam);
+        if (id == null) return const BronUitkomst(DiscoSource.deezer, BronStatus.klaar, []);
+      }
       if (id == null) {
         final hits = await catalog.searchArtists(naam);
         final treffer = hits.where((a) => _zelfdeArtiest(naam, a.name)).firstOrNull;
@@ -194,6 +217,10 @@ class DiscographyService {
         id = treffer.id;
       }
       final albums = await catalog.artistAlbums(id);
+      // [CatalogService] slikt een weigering en geeft dan een lege lijst: dat is geen artiest zonder platen.
+      if (albums.isEmpty && catalog.laatsteFout.isNotEmpty) {
+        return const BronUitkomst(DiscoSource.deezer, BronStatus.onbereikbaar, []);
+      }
       return BronUitkomst(DiscoSource.deezer, BronStatus.klaar, [
         for (final a in albums)
           DiscoRelease(
@@ -223,6 +250,14 @@ class DiscographyService {
         const []);
     try {
       var mbid = bekendeMbid;
+      if (mbid == null) {
+        final w = await ArtiestWijzer.vraag(naam);
+        mbid = w?.mbid;
+        if (mbid == null && w != null && !w.opNaamMag) {
+          return BronUitkomst(
+              DiscoSource.musicbrainz, w.mbKlaar ? BronStatus.andereArtiest : BronStatus.onbereikbaar, const []);
+        }
+      }
       if (mbid == null) {
         final a = await mb.resolveArtist(naam);
         if (a == null) return leeg();
@@ -257,11 +292,12 @@ class DiscographyService {
   /// kent ([groepUitZoekuitslag]). Een fout of geen antwoord laat het album weg, zoals voorheen.
   Future<Map<String, String>> mbGroepenVoor(String naam, List<DiscoRelease> albums) async {
     final uit = <String, String>{};
+    final echt = ArtiestWijzer.kaal(naam);
     for (final r in albums.take(kUitgaveVragen)) {
       final dz = r.refs[DiscoSource.deezer]?.id;
       if (dz == null) continue;
       try {
-        final g = groepUitZoekuitslag(naam, r.title, await mb.searchReleases(naam, r.title, max: 10));
+        final g = groepUitZoekuitslag(echt, r.title, await mb.searchReleases(echt, r.title, max: 10));
         if (g != null) uit[dz] = g;
       } catch (_) {/* dan blijft hij weg, zoals vóór 28-10-2026 */}
     }
@@ -275,7 +311,19 @@ class DiscographyService {
   /// heette. MusicBrainz verwijst rechtstreeks naar het juiste nummer, en die opvraag ligt na het
   /// eerste bezoek in de cache. Dezelfde naamtucht als [vanMusicBrainz]: een MusicBrainz-artiest met
   /// een andere naam telt niet.
+  ///
+  /// Sinds 20-12-2026 zegt [ArtiestWijzer] wie het is, en met naamgenoten kiest niemand nog op naam: zweeg MusicBrainz even,
+  /// dan gaf Discogs bij Priscilla de eerste die zo heet, een Italiaanse ("Clara Elena Moroni" stond onder haar logo). Gooit
+  /// dan, want "geen antwoord" is niet "bestaat niet".
   Future<int?> discogsIdVoor(String naam, {String? bekendeMbid}) async {
+    final w = bekendeMbid == null ? await ArtiestWijzer.vraag(naam) : null;
+    if (w != null) {
+      final id = await kiesDiscogsPagina(w.naam, w.discogs, discogs.artiestNaam);
+      if (id != null) return id;
+      if (w.opNaamMag) return discogs.artistId(w.naam);
+      if (!w.mbKlaar) throw const HttpException('MusicBrainz antwoordde niet');
+      return null;
+    }
     var mbid = bekendeMbid;
     if (mbid == null) {
       try {
@@ -309,7 +357,7 @@ class DiscographyService {
       // miniatuurhoes voor regels die er geen hebben. Hier opgehaald en doorgegeven, zodat hij
       // gegarandeerd één keer gebeurt in plaats van te leunen op de schijfcache.
       final sweep = await discogs.artistSweep(id);
-      final rijen = await discogs.artistReleases(id, sweep_: sweep, naam: naam);
+      final rijen = await discogs.artistReleases(id, sweep_: sweep, naam: ArtiestWijzer.kaal(naam));
       return BronUitkomst(DiscoSource.discogs, BronStatus.klaar, rijen,
           hoezen: sweep.hoesPerSleutel);
     } catch (_) {
@@ -442,7 +490,7 @@ class _DiscogsVinylBron implements VinylBron {
     final id = await _svc.discogsIdVoor(artiest, bekendeMbid: _mbid);
     if (id == null) return null;
     final n = await _svc.discogs.artiestNaam(id);
-    return n != null && zelfdeDiscogsNaam(artiest, n) ? id : null;
+    return n != null && zelfdeDiscogsNaam(ArtiestWijzer.kaal(artiest), n) ? id : null;
   }
 
   @override

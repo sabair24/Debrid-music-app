@@ -281,7 +281,7 @@ void main() {
 
     test('de artiestkop tekent zijn foto met KopFoto, met de instelling van dit soort scherm', () {
       expect(bron, contains('child: grijs(KopFoto('));
-      expect(bron, contains('uitsnede: lib.kopVoor(widget.artist.name, kopSchermVan(context)),'));
+      expect(bron, contains('uitsnede: lib.kopVoor(_naam, kopSchermVan(context)),'));
       // Dezelfde som en dezelfde waas als het voorbeeld in "Kop aanpassen" (19-12-2026): zie kop_voorbeeld_test.
       final bewerker = File('lib/ui/kopbewerker.dart').readAsStringSync();
       expect(bron, contains('minHeight: kopHoogte(kopSchermVan(context),'));

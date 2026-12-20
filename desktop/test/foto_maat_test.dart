@@ -188,12 +188,12 @@ void main() {
 
   test('aangesloten: "Foto kiezen" op de artiestpagina is het nieuwe venster, en haalt alle vier de bronnen', () {
     final main = File('lib/main.dart').readAsStringSync();
-    expect(main, contains('kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten)'));
+    expect(main, contains('kiesArtiestFoto(context, _naam, logo: _art?.logoBytes, feiten: feiten)'));
     final bronnen = File('lib/artiestfoto_bronnen.dart').readAsStringSync();
     expect(bronnen, contains('WikiFotoService(tussenpoos: kWikiVlot).portretten(artiest)'));
     expect(bronnen, contains('enr.deezerFotoAdres(artiest)'));
     expect(bronnen, contains('enr.artistArt(artiest)'));
-    expect(bronnen, contains('DiscogsService(settings).artist(artiest)'));
+    expect(bronnen, contains('discogs.artist(artiest, id: id)'), reason: 'op nummer: op naam kwam er een ander (20-12-2026)');
   });
 
   // Saber, 19-12-2026: "de hero kop vooral van de artiestenpagina". De kop las elke foto op hoogstens 1920 breed in: een

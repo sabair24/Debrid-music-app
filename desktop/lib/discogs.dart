@@ -1279,18 +1279,22 @@ class DiscogsService {
     return vrij == null ? null : eigenSingleUit(vrij['results'] as List<dynamic>? ?? const [], artiest, titel);
   }
 
+  /// Op naam, en alleen wie zo heet. Vroeger gaf dit bij geen gelijke naam de allereerste treffer: iemand anders.
   Future<int?> artistId(String name) async {
     final b = await _get('https://api.discogs.com/database/search?type=artist&q=${_q(name)}');
-    final results = b?['results'] as List<dynamic>? ?? const [];
-    for (final r in results) {
+    final k = artistKey(name);
+    int? genummerd;
+    for (final r in b?['results'] as List<dynamic>? ?? const []) {
       if (r is! Map<String, dynamic>) continue;
-      final title = (r['title'] as String? ?? '').trim().toLowerCase();
+      final title = (r['title'] as String? ?? '').trim();
       final id = (r['id'] as num?)?.toInt();
+      if (id == null) continue;
       // Exact name first: a search for "Justice" otherwise lands on whoever has the most releases.
-      if (id != null && title == name.trim().toLowerCase()) return id;
+      if (artistKey(title) == k) return id;
+      // "Adele (3)": Discogs nummert naamgenoten.
+      if (artistKey(zonderDiscogsNummer(title)) == k) genummerd ??= id;
     }
-    final first = results.isEmpty ? null : results.first as Map<String, dynamic>?;
-    return (first?['id'] as num?)?.toInt();
+    return genummerd;
   }
 
   /// Wat de zoek-endpoint over de masters van deze artiest zegt: formaat en miniatuurhoes.

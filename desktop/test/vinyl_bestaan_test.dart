@@ -395,7 +395,8 @@ void main() {
     test('aangesloten: de discografie kiest, en vinyl alleen op een pagina met de naam van de artiest', () {
       final ds = _bron('lib/discography_service.dart');
       expect(ds, contains('        final id = await kiesDiscogsPagina(naam, await mb.discogsArtistIds(mbid), discogs.artiestNaam);'));
-      expect(ds, contains('    return n != null && zelfdeDiscogsNaam(artiest, n) ? id : null;'));
+      expect(ds, contains('      final id = await kiesDiscogsPagina(w.naam, w.discogs, discogs.artiestNaam);'));
+      expect(ds, contains('    return n != null && zelfdeDiscogsNaam(ArtiestWijzer.kaal(artiest), n) ? id : null;'));
     });
   });
 
@@ -407,7 +408,7 @@ void main() {
     final ds = _bron('lib/discography_service.dart');
     expect(ds, contains('    final id = await _svc.discogsIdVoor(artiest, bekendeMbid: _mbid);'));
     final m = _bron('lib/main.dart');
-    expect(m, contains('    unawaited(_laadVinyl(svc, ref.isMb ? ref.id : null));\n'));
+    expect(m, contains('    unawaited(_laadVinyl(svc, mbid));\n'));
     expect(m, contains('          ..._vinylSectie(_eigenVinyl(lib, mine)),\n'));
     final na = m.indexOf('          ..._vinylSectie(_eigenVinyl(lib, mine)),');
     expect(na, greaterThan(m.indexOf('            for (final blok in blokken) ...[')), reason: 'ná de discografie');

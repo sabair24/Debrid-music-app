@@ -189,6 +189,8 @@ import 'echtheid_veger.dart';
 import 'luidheid_veger.dart';
 import 'luidheid_winkel.dart';
 import 'pairing_screen.dart';
+import 'artiestwie.dart';
+import 'artiestwie_buffers.dart';
 import 'artiestfoto.dart';
 import 'artiestfoto_haler.dart';
 import 'artwork.dart' show decodeWidth, kleurBuitenDeTekendraad;
@@ -1057,6 +1059,30 @@ Future<void> main([List<String> args = const []]) async {
   // de speelweg in en die leest deze winkel. Zie netsoort.dart.
   final netStore = NetsoortStore();
   unawaited(netStore.ververs());
+  // Wie elke artiest is, voor alle bronnen samen (artiestwie.dart; Saber, 20-12-2026, Priscilla: "Ik wil dat zo iets nooit meer
+  // verkeerd loopt"). Vóór de eerste pagina.
+  final wieLog = WarmLog('$logDir${Platform.pathSeparator}artiestwie.log');
+  final artiestWijzer = await zetArtiestWijzer(library: library, settings: settings, owner: mode.owner, log: wieLog.line);
+  if (!mode.owner) {
+    // Wie de pc vroeger verkeerd koos, koos dit toestel ook verkeerd: één kleine lijst, zodra de pc er is.
+    // Antwoordt hij niet (of is hij nog niet bijgewerkt), dan na tien minuten opnieuw.
+    var klaar = false;
+    DateTime? gevraagd;
+    void haalVroeger() {
+      final pc = library.remote;
+      final vorige = gevraagd;
+      if (klaar || pc == null || (vorige != null && DateTime.now().difference(vorige).inMinutes.abs() < 10)) return;
+      gevraagd = DateTime.now();
+      unawaited(pc.artiestWie('').then((j) async {
+        if (j == null) return;
+        klaar = true;
+        final n = await artiestWijzer.neemOver(j);
+        if (n > 0) wieLog.line('van de pc: $n artiesten rechtgezet');
+      }).catchError((Object e) => wieLog.line('vragen aan de pc mislukte: $e')));
+    }
+
+    library.addListener(haalVroeger);
+  }
   // Onderweg de catalogus hoogstens om de vijf minuten helemaal (library.dart, dataverbruik 27-10-2026).
   library.zuinigeCatalogus = () => netStore.onderweg;
   // Een tv die niemand bedient haalt de catalogus pas bij de eerste toets, of na tien minuten (tv.dart, 21-11-2026).
@@ -4094,6 +4120,18 @@ Future<void> main([List<String> args = const []]) async {
         bestand: File('$appDir${Platform.pathSeparator}kerst.json'),
         log: downloads.logRegel,
       ).start();
+      // Van elke artiest in je bibliotheek uitzoeken wie het is (artiestwie.dart). Rustig, na vier minuten; de tweede keer is er
+      // bijna niets meer te vragen.
+      Future<void> zoekArtiestenUit() async {
+        if (library.scanning) return;
+        final r = await artiestWijzer.veeg(library.artists);
+        if (r.klaar + r.zweeg > 0) {
+          wieLog.line('ronde: ${r.klaar} uitgezocht, ${r.anders} waren vroeger iemand anders, ${r.zweeg} zonder antwoord');
+        }
+      }
+
+      Timer(const Duration(minutes: 4), () => unawaited(zoekArtiestenUit()));
+      Timer.periodic(const Duration(hours: 6), (_) => unawaited(zoekArtiestenUit()));
       // _dubbel: na 30 dagen naar de prullenbak (Saber, 27-10-2026). Een kwartier na het opstarten, daarna elke dag.
       if (heeftPrullenbak) {
         final gezien = DubbelGeheugen('$appDir${Platform.pathSeparator}dubbel_gezien.json');
@@ -13314,11 +13352,14 @@ class _ArtistCardState extends State<_ArtistCard> with LichtBijMuisOfFocus {
 /// [DiscographyService.vanMusicBrainz] lossen de naam op met een strengere naamcontrole dan hier
 /// stond, en `_loadRelated` zoekt het Deezer-nummer zelf als het er niet is. Dus de pagina gaat nu
 /// open en vult zich; wat je al in je bibliotheek hebt staat er meteen.
-Future<void> openArtist(BuildContext context, String name) async {
+///
+/// [plek] of [deezerId]: wat de rij waar je op tikte al weet, voor wie niet in je bibliotheek staat. Er zijn er vaak meer met
+/// die naam (zie `artiestwie.dart`); een eigen nummer hoeft niets mee te geven, dan is het altijd die van jou.
+Future<void> openArtist(BuildContext context, String name, {WieNummer? plek, int? deezerId}) async {
   // Zonder het volgnummer van Discogs ("Nick Carter (2)"): op die naam vond de pagina geen foto en
   // geen platen, en hij stond zo in de kop (Shield, 17-10-2026).
   openOp(Navigator.of(context),
-      (_) => ArtistBrowsePage(CatalogArtist(0, zonderDiscogsNummer(name), null, 0)));
+      (_) => ArtistBrowsePage(CatalogArtist(deezerId ?? 0, zonderDiscogsNummer(name), null, 0), plek: plek));
 }
 
 /// Minimise, maximise/restore and close, drawn by the app.
@@ -13494,6 +13535,8 @@ class ArtistLine extends StatefulWidget {
 }
 
 class _ArtistLineState extends State<ArtistLine> {
+  WieNummer get _plek => (titel: widget.title, album: '');
+
   List<String> _extra = const [];
 
   @override
@@ -13530,7 +13573,7 @@ class _ArtistLineState extends State<ArtistLine> {
     if (widget.alNoemd case final al?) {
       final g = gastenNaastKop(namen, al);
       if (g.namen.isEmpty) return const SizedBox.shrink();
-      final gasten = ArtistNames(names: g.namen, style: widget.style, omvouwen: widget.omvouwen);
+      final gasten = ArtistNames(names: g.namen, style: widget.style, omvouwen: widget.omvouwen, plek: _plek);
       return !g.met
           ? gasten
           : Row(
@@ -13538,7 +13581,8 @@ class _ArtistLineState extends State<ArtistLine> {
               children: [Text('met ', style: widget.style), Flexible(child: gasten)],
             );
     }
-    final regel = ArtistNames(names: namen, style: widget.style, omvouwen: widget.omvouwen, achter: widget.achter);
+    final regel =
+        ArtistNames(names: namen, style: widget.style, omvouwen: widget.omvouwen, achter: widget.achter, plek: _plek);
     if (!widget.rondjes || namen.every((n) => n.trim().isEmpty)) return regel;
     // Dezelfde namen als de regel ernaast, ook de gasten die pas na het opzoeken binnenkomen: één lijst,
     // zodat een rondje nooit een andere artiest is dan de naam ernaast.
@@ -13589,10 +13633,10 @@ Widget _regelKaart({required Widget child}) => Padding(
       ),
     );
 
-Widget _artistLine(({String main, List<String> featured}) who, TextStyle style) {
+Widget _artistLine(({String main, List<String> featured}) who, TextStyle style, {String titel = ''}) {
   final names = [if (who.main.trim().isNotEmpty) who.main.trim(), ...who.featured];
   if (names.isEmpty) return const SizedBox.shrink();
-  final line = ArtistNames(names: names, style: style);
+  final line = ArtistNames(names: names, style: style, plek: titel.isEmpty ? null : (titel: titel, album: ''));
   // Every name here is its own focus stop, and this line sits inside a row of a track list. On a
   // television that turns one press-down-to-the-next-track into three or four, all the way through
   // a list that can be ten thousand rows long. The names stay clickable — ExcludeFocus takes them
@@ -13657,10 +13701,14 @@ class ArtistNames extends StatefulWidget {
   /// Zie [ArtistLine.achter].
   final List<Widget> achter;
 
+  /// Het nummer (of met een lege titel: de plaat) waar deze namen bij staan. Daaraan ziet de artiestpagina welke naamgenoot het is.
+  final WieNummer? plek;
+
   const ArtistNames({
     super.key,
     required this.names,
     required this.style,
+    this.plek,
     this.omvouwen = false,
     this.achter = const [],
   });
@@ -13678,7 +13726,7 @@ class _ArtistNamesState extends State<ArtistNames> {
         onEnter: (_) => setState(() => _hover = naam),
         onExit: (_) => setState(() => _hover = _hover == naam ? null : _hover),
         child: Pressable(
-          onPressed: () => openArtist(context, naam),
+          onPressed: () => openArtist(context, naam, plek: widget.plek),
           borderRadius: BorderRadius.circular(6),
           scaleOnFocus: false,
           // Op een tv geen vak: een gekozen naam is wit en onderstreept, zoals elke andere link (Saber,
@@ -18535,7 +18583,7 @@ ItemMenu _netAlbumMenu(BuildContext context, String artiest, CatalogAlbum al) =>
       blokken: [
         [
           MenuRegel(Icons.album_rounded, 'Album openen', () => openPagina(context, (_) => AlbumBrowsePage(artiest, al))),
-          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, artiest)),
+          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, artiest, plek: (titel: '', album: al.title))),
           MenuRegel(Icons.radio_rounded, 'Radio van deze artiest', () => startRadio(context, artiest)),
           MenuRegel(Icons.radio_outlined, 'Manuele radio', () => startRadio(context, artiest, manueel: true)),
         ],
@@ -26868,7 +26916,7 @@ void toonSuggestieMenu(BuildContext context, Suggestie s, {Offset? bij}) {
                 () => _bronnenVenster(context, '${t.artist} — ${t.title}', t.query)),
         ],
         [
-          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist)),
+          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist, plek: (titel: t.title, album: ''))),
           ...radio(t.artist, titel: t.title, seconden: t.seconden),
         ],
       ]);
@@ -28946,7 +28994,7 @@ class _HomeStartViewState extends State<HomeStartView> {
         itemBuilder: (context, i) => _RelatedArtistCard(
           artist: artiesten[i],
           inLibrary: false,
-          onTap: () => openArtist(context, artiesten[i].name),
+          onTap: () => openArtist(context, artiesten[i].name, deezerId: artiesten[i].id),
         ),
       );
 
@@ -29455,7 +29503,7 @@ class _HomeStartViewState extends State<HomeStartView> {
         [MenuRegel(Icons.play_arrow_rounded, 'Afspelen', () => _playRec(t))],
         [
           if (t.hasAlbum) MenuRegel(Icons.album_rounded, 'Album openen', () => _openRec(t)),
-          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist)),
+          MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist, plek: (titel: t.title, album: ''))),
           MenuRegel(Icons.radio_rounded, 'Radio vanaf hier', () => startRadio(context, t.artist, titel: t.title)),
           MenuRegel(Icons.radio_outlined, 'Manuele radio', () => startRadio(context, t.artist, titel: t.title, manueel: true)),
         ],
@@ -29793,7 +29841,7 @@ void _nieuwNummerMenu(BuildContext context, NieuwNummer n, {Offset? bij}) => _to
       [
         MenuRegel(Icons.album_rounded, n.vanAlbum ? 'Album openen' : 'Single openen',
             () => _openNieuwAlbum(context, n.album, n.artiest)),
-        MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, n.artiest)),
+        MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, n.artiest, plek: (titel: n.titel, album: ''))),
         MenuRegel(Icons.radio_rounded, 'Radio vanaf hier',
             () => startRadio(context, n.artiest, titel: n.titel, seconden: n.seconden > 0 ? n.seconden : null)),
         MenuRegel(Icons.radio_outlined, 'Manuele radio',
@@ -29810,7 +29858,7 @@ void _nieuwAlbumMenu(BuildContext context, NieuweUitgave u, {Offset? bij}) => _t
     ItemMenu(titel: u.album.title, ondertitel: u.artiest, blokken: [
       [
         MenuRegel(Icons.album_rounded, 'Album openen', () => _openNieuwAlbum(context, u.album, u.artiest)),
-        MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, u.artiest)),
+        MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, u.artiest, plek: (titel: '', album: u.album.title))),
         MenuRegel(Icons.radio_rounded, 'Radio vanaf hier', () => startRadio(context, u.artiest)),
         MenuRegel(Icons.radio_outlined, 'Manuele radio', () => startRadio(context, u.artiest, manueel: true)),
       ],
@@ -30631,7 +30679,7 @@ class OntdekRegel extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, height: 1.2)),
                   const SizedBox(height: 2),
-                  _artistLine(splitFeatured(t.artist, t.title), TextStyle(color: _muted, fontSize: 12.5)),
+                  _artistLine(splitFeatured(t.artist, t.title), TextStyle(color: _muted, fontSize: 12.5), titel: t.title),
                   if (nummer.waarom.isNotEmpty)
                     Text(nummer.waarom,
                         key: const ValueKey('ontdek-waarom'),
@@ -30859,7 +30907,7 @@ class _OntdekViewState extends State<OntdekView> {
           [MenuRegel(Icons.play_arrow_rounded, 'Afspelen', () => _speel(n))],
           [
             if (t.hasAlbum) MenuRegel(Icons.album_rounded, 'Album openen', () => _open(n)),
-            MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist)),
+            MenuRegel(Icons.person_rounded, 'Ga naar artiest', () => openArtist(context, t.artist, plek: (titel: t.title, album: ''))),
             MenuRegel(Icons.radio_rounded, 'Radio vanaf hier',
                 () => startRadio(context, t.artist, titel: t.title, seconden: t.seconds)),
             MenuRegel(Icons.radio_outlined, 'Manuele radio',
@@ -35885,7 +35933,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: kTekstNormaal),
                       if (t.artist.isNotEmpty)
-                        _artistLine(splitFeatured(t.artist, t.title), kTekstKlein),
+                        _artistLine(splitFeatured(t.artist, t.title), kTekstKlein, titel: t.title),
                       if (isCompact(context))
                         _tidalNummerRegel(t.kwaliteit, t.seconden,
                             kanOphalen ? _ophaalKnop(tidalDoelVanId('track', t.id), t.label) : null),
@@ -36053,7 +36101,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                             style: kTegelTitel),
                         _maybeFocusable(Align(
                           alignment: Alignment.centerLeft,
-                          child: ArtistNames(names: [h.artist], style: kTegelOnder),
+                          child: ArtistNames(names: [h.artist], style: kTegelOnder, plek: (titel: '', album: h.album.title)),
                         )),
                       ],
                     ),
@@ -36099,7 +36147,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: kTekstNormaal),
-                      _artistLine(splitFeatured(t.artist, t.title), kTekstKlein),
+                      _artistLine(splitFeatured(t.artist, t.title), kTekstKlein, titel: t.title),
                     ],
                   ),
                 ),
@@ -36778,6 +36826,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
                           alignment: Alignment.centerLeft,
                           child: ArtistNames(
                               names: [hit.artist],
+                              plek: (titel: '', album: hit.album.title),
                               style: TextStyle(fontSize: 15, color: leesbaar(const Color(0xFFC7CBDA)))),
                         )),
                         if ((widget.onderschriften[hit.album.id] ?? hit.album.year) case final onder?) ...[
@@ -37728,7 +37777,7 @@ Future<void> toonKopBewerker(BuildContext context, String naam, Uint8List beeld,
   return showDialog<void>(
     context: context,
     builder: (_) => KopBewerker(
-      naam: naam,
+      naam: ArtiestWijzer.kaal(naam),
       beeld: beeld,
       huidig: {for (final s in KopScherm.values) s: lib.kopVoor(naam, s)},
       bewaar: (s, i) => lib.setKop(naam, s, i),
@@ -38679,13 +38728,24 @@ class _BekendNietVanJou extends StatelessWidget {
 
 class ArtistBrowsePage extends StatefulWidget implements OnderDeBalk {
   final CatalogArtist artist;
-  const ArtistBrowsePage(this.artist, {super.key});
+
+  /// Het nummer waar je op tikte, als je van een nummer kwam: daaraan ziet [ArtiestWijzer] welke naamgenoot het is.
+  final WieNummer? plek;
+  const ArtistBrowsePage(this.artist, {this.plek, super.key});
   @override
   State<ArtistBrowsePage> createState() => _ArtistBrowsePageState();
 }
 
 class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   final _catalog = CatalogService();
+
+  /// De naam waaronder deze pagina alles opvraagt en bewaart: wie het IS, en niet alleen hoe hij heet ([ArtiestWijzer.sleutelVoor]).
+  /// Voor wie je kent is het zijn gewone naam; een ander die zo heet krijgt zijn nummer erbij. Op het scherm staat altijd
+  /// `widget.artist.name`.
+  ///
+  /// Saber, 20-12-2026: bij Priscilla, de Franse zangeres van wie hij een nummer heeft, stonden de platen van een Braziliaanse
+  /// en de echte naam van een Italiaanse. Elke bron koos zelf, op de naam.
+  late String _naam = widget.artist.name;
 
   /// De discografie zoals hij op het scherm staat. Hij ligt vast zodra hij verschijnt (zie
   /// [bevriesDiscografie]), en is null zolang er nog niets te tonen is.
@@ -38851,12 +38911,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   @override
   void initState() {
     super.initState();
-    _load();
-    _loadBio();
-    _loadRelated();
-    _loadLastfmTop();
-    _loadArt();
-    _loadWie();
+    _begin();
     CoverEnricher.naamgenootGevonden.addListener(_naamgenoot);
     // Op een toestel: "Genoeg" vers van de pc, voor de knop.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -38869,6 +38924,34 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       _fps.start('artiest ${widget.artist.name}');
       _fpsKlok = Timer(const Duration(seconds: 5), _fps.stop);
     }
+  }
+
+  /// Alle laders, zodra vaststaat wie het is. Geopend op naam, of in een toets zonder [ArtiestWijzer]: meteen. Anders één vraag
+  /// aan Deezer vooraf, en meestal nul: wie al bekend is, staat vast.
+  void _begin() {
+    final wijzer = ArtiestWijzer.vast;
+    final ref = widget.artist.ref;
+    final deezer = ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id;
+    if (wijzer == null || (deezer == null && !ref.isMb && widget.plek == null)) return _laadAlles();
+    unawaited(wijzer
+        .sleutelVoor(_naam, deezerId: deezer, mbid: ref.isMb ? ref.id : null, plek: widget.plek)
+        .then((k) => k, onError: (_) => _naam)
+        .then((k) {
+      if (!mounted) return;
+      if (k != _naam) setState(() => _naam = k);
+      _laadAlles();
+    }));
+  }
+
+  void _laadAlles() {
+    // Stond er nog iets van een ander onder deze naam? Dan gaat dat weg, en haalt de pagina het opnieuw ([_naamgenoot]).
+    unawaited(ArtiestWijzer.vast?.kijkNa(_naam));
+    _load();
+    _loadBio();
+    _loadRelated();
+    _loadLastfmTop();
+    _loadArt();
+    _loadWie();
   }
 
   late final FpsProbe _fps = FpsProbe(WarmLog('$logDir${Platform.pathSeparator}fps.log'));
@@ -38888,23 +38971,26 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// die kiest zelf ([WikipediaService]).
   void _naamgenoot() {
     final wie = CoverEnricher.naamgenootGevonden.value;
-    if (wie == null || !mounted || artistKey(wie) != artistKey(widget.artist.name)) return;
+    if (wie == null || !mounted || artistKey(wie) != artistKey(_naam)) return;
     setState(() {
       _artRuw = null;
       _deezerFoto = null;
       _bio = null;
       _feiten = null;
+      _echteNaam = null;
+      _groepen = const [];
     });
     unawaited(_loadArt());
+    unawaited(_loadWie());
     unawaited(_herlaadAudioDb());
   }
 
   Future<void> _herlaadAudioDb() async {
-    final naam = widget.artist.name;
+    final naam = _naam;
     final enricher = CoverEnricher(context.read<AppSettings>());
     final bio = await enricher.fetchArtistBio(naam, voorrang: true);
     final feiten = await enricher.artistFeiten(naam, voorrang: true);
-    if (!mounted || naam != widget.artist.name) return;
+    if (!mounted || naam != _naam) return;
     setState(() {
       _bio = bio;
       _feiten = feiten;
@@ -38935,14 +39021,18 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// Hoe lang elke bron deed, staat in disco.log.
   Future<void> _load() async {
     final ref = widget.artist.ref;
-    final naam = widget.artist.name;
+    final naam = _naam;
     final svc = _disco;
     final metDiscogs = DiscogsService(context.read<AppSettings>()).available;
     final klok = Stopwatch()..start();
     final spoor = <String>[];
 
+    // Wie het is, zit in [_naam]: de bronnen halen zijn nummer daaruit. Alleen zonder [ArtiestWijzer] zegt de rij het.
+    final los = ArtiestWijzer.vast == null;
+    final mbid = los && ref.isMb ? ref.id : null;
+
     // Het vinyl ernaast, op zijn eigen tempo: de discografie wacht er niet op.
-    unawaited(_laadVinyl(svc, ref.isMb ? ref.id : null));
+    unawaited(_laadVinyl(svc, mbid));
 
     final bewaard = await svc.lees(naam);
     if (mounted && bewaard != null && bewaard.releases.isNotEmpty) {
@@ -38975,11 +39065,11 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       // Geen nummer (0): dan zoekt vanDeezer hem zelf op naam. Met 0 vroeg hij de albums van
       // "artiest 0" op — zie [openArtist], dat de pagina sinds 05-10-2026 meteen op naam opent.
       getimed('deezer',
-          svc.vanDeezer(naam, bekendId: ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id)),
-      getimed('musicbrainz', svc.vanMusicBrainz(naam, bekendeMbid: ref.isMb ? ref.id : null)),
+          svc.vanDeezer(naam, bekendId: !los || ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id)),
+      getimed('musicbrainz', svc.vanMusicBrainz(naam, bekendeMbid: mbid)),
       // Met het MusicBrainz-nummer als dat er is: dan kiest Discogs niet op naam — zie
       // [DiscographyService.discogsIdVoor] voor Oasis en het Belgische tranceproject.
-      getimed('discogs', svc.vanDiscogs(naam, bekendeMbid: ref.isMb ? ref.id : null)),
+      getimed('discogs', svc.vanDiscogs(naam, bekendeMbid: mbid)),
     ]);
     final dz = uit[0], mb = uit[1], dg = uit[2];
     // MusicBrainz beslist welke platen er zijn en van welke soort, als hij de artiest kent (Saber,
@@ -39089,7 +39179,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     final gevonden = {..._groepHoezen};
     var nieuw = 0;
     for (final g in groepenZonderHoes(alles)) {
-      if (!mounted || gen != _groepGen || naam != widget.artist.name) return;
+      if (!mounted || gen != _groepGen || naam != _naam) return;
       String? url;
       try {
         url = await mb.groepHoes(g.mbid);
@@ -39111,13 +39201,13 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   }
 
   Future<void> _loadBio() async {
-    final naam = widget.artist.name;
+    final naam = _naam;
     final enricher = CoverEnricher(context.read<AppSettings>());
     // Wikipedia TEGELIJK met TheAudioDB, niet erna (18-10-2026). Die tweede staat op een rij van drie
     // seconden per vraag, en op de pc stond de opstartveeg van de hele bibliotheek daarvoor: daar
     // kwam "Over 2 Fabiola" er minutenlang niet, terwijl het Wikipedia-artikel al klaarlag.
     final wikiKomt = WikipediaService().artikel(naam, mbid: _mbid).then((w) {
-      if (mounted && naam == widget.artist.name && w != null) setState(() => _wiki = w);
+      if (mounted && naam == _naam && w != null) setState(() => _wiki = w);
       return w;
     });
     var bio = await enricher.cachedBio(naam);
@@ -39127,7 +39217,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // De feiten liggen na `fetchArtistBio` op schijf: hij schrijft ze mee uit dezelfde respons.
     // Vandaar ná die aanroep en niet ervoor.
     final feiten = await enricher.artistFeiten(naam, voorrang: true);
-    if (mounted && naam == widget.artist.name) setState(() => _feiten = feiten);
+    if (mounted && naam == _naam) setState(() => _feiten = feiten);
 
     final wiki = await wikiKomt;
 
@@ -39135,11 +39225,11 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // gevonden wordt, komt mee met de titel die het artikel opzocht.
     final fotoDienst = WikiFotoService();
     final fotos = await fotoDienst.fotos(naam);
-    if (!mounted || naam != widget.artist.name || fotos.isEmpty) return;
+    if (!mounted || naam != _naam || fotos.isEmpty) return;
     final geboren = _feiten?.geborenJaar;
     final geboorte = geboortefoto(fotos, geboren: geboren);
     final geboorteBytes = geboorte == null ? null : await fotoDienst.bytes(geboorte);
-    if (!mounted || naam != widget.artist.name) return;
+    if (!mounted || naam != _naam) return;
     final koppen = [for (final a in wiki?.afdelingen ?? const <WikiAfdeling>[]) a.kop];
     final perKop = fotosPerHoofdstuk(fotos, koppen, geboren: geboren);
     setState(() {
@@ -39369,7 +39459,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
         // Buiten dit frame om: `_laadAlbumTekst` leest van schijf en zet daarna `setState`, en dat
         // mag niet tijdens het bouwen gebeuren. De `await` doet dat vanzelf, de wacht hierboven
         // zorgt dat het bij één keer blijft.
-        unawaited(_laadAlbumTekst(sleutel, widget.artist.name, eigen?.title ?? punt.label));
+        unawaited(_laadAlbumTekst(sleutel, ArtiestWijzer.kaal(_naam), eigen?.title ?? punt.label));
       }
     }
 
@@ -39417,12 +39507,12 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
 
   /// Het beeld, en daarna de eigen keuze van de gebruiker eroverheen.
   Future<void> _loadArt() async {
-    final naam = widget.artist.name;
+    final naam = _naam;
     final settings = context.read<AppSettings>();
     final enr = CoverEnricher(settings);
     // Met voorrang: niet achter de portretten van "Klinkt als" op de rij van TheAudioDB (zie [CoverEnricher.artistArt]).
     final art = await enr.artistArt(naam, voorrang: true);
-    if (!mounted || naam != widget.artist.name) return;
+    if (!mounted || naam != _naam) return;
     setState(() => _artRuw = art);
     // Geen achtergrond bij TheAudioDB en geen eigen keuze: dan de foto van Deezer als kop (Saber,
     // 17-10-2026, bij Blue Boy: anders alleen een donkere gloed achter de naam). Eerst van schijf,
@@ -39432,18 +39522,18 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     try {
       b = context.read<LibraryStore>().artistImages[naam] ?? await enr.cachedArtist(naam) ?? await enr.fetchArtistImage(naam);
     } catch (_) {/* geen foto is een kop met alleen de naam, zoals voorheen */}
-    if (!mounted || naam != widget.artist.name || b == null) return;
+    if (!mounted || naam != _naam || b == null) return;
     setState(() => _deezerFoto = b);
   }
 
   /// Koos Saber "Geen foto"? Dan ook niet die van Deezer, en nergens op deze pagina.
-  bool get _geenFoto => heeftGeenFoto(context.read<LibraryStore>().artiestVak(widget.artist.name));
+  bool get _geenFoto => heeftGeenFoto(context.read<LibraryStore>().artiestVak(_naam));
 
   /// Wat TheAudioDB heeft, zonder de foto's die Saber weghaalde.
   ArtistArt? get _art {
     final ruw = _artRuw;
     if (ruw == null) return null;
-    final vak = context.read<LibraryStore>().artiestVak(widget.artist.name);
+    final vak = context.read<LibraryStore>().artiestVak(_naam);
     return ruw.zonderFotos(nooitMeer(vak), alles: heeftGeenFoto(vak));
   }
 
@@ -39455,7 +39545,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   Uint8List? _keuzeBytes;
 
   Future<void> _laadGekozenAchtergrond(String? url) async {
-    final naam = widget.artist.name;
+    final naam = _naam;
     if (url == null) {
       if (mounted && (_keuzeBytes != null || _keuzeMislukt)) {
         setState(() {
@@ -39467,7 +39557,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     }
     final lang = _kopLang;
     final bytes = artiestFotoHaler.inGeheugen(url, lang: lang) ?? await artiestFotoHaler.haal(url, lang: lang);
-    if (!mounted || naam != widget.artist.name || url != _keuzeUrl) return;
+    if (!mounted || naam != _naam || url != _keuzeUrl) return;
     setState(() {
       _keuzeBytes = bytes;
       _keuzeMislukt = bytes == null;
@@ -39490,19 +39580,20 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// goede pagina.
   Future<void> _loadWie() async {
     try {
-      final naam = widget.artist.name;
+      final naam = _naam;
       final ref = widget.artist.ref;
+      final metWijzer = ArtiestWijzer.vast != null;
       // Het nummer via MusicBrainz, net als de discografie. Op naam kreeg Oasis "Ook in: Tony
       // Varone · Cl. Sacchi · Peter Peyskens" — de leden van een Belgisch tranceproject met dezelfde
       // naam. Zie [DiscographyService.discogsIdVoor].
-      final id = await _disco.discogsIdVoor(naam, bekendeMbid: ref.isMb ? ref.id : null);
-      if (!mounted) return;
+      final id = await _disco.discogsIdVoor(naam, bekendeMbid: !metWijzer && ref.isMb ? ref.id : null);
+      if (!mounted || (id == null && metWijzer)) return;
       final a = await DiscogsService(context.read<AppSettings>()).artist(naam, id: id);
-      if (a == null || !mounted || naam != widget.artist.name) return;
+      if (a == null || !mounted || naam != _naam) return;
       setState(() {
         final echt = a.realname.trim();
         // Alleen tonen als het iets TOEVOEGT. "Adele" met echte naam "Adele" is ruis.
-        _echteNaam = (echt.isEmpty || artistKey(echt) == artistKey(naam)) ? null : echt;
+        _echteNaam = (echt.isEmpty || artistKey(echt) == artistKey(widget.artist.name)) ? null : echt;
         // Precies één van de twee is gevuld: `groups` op een persoon, `members` op een band.
         _groepen = a.groups.isNotEmpty ? a.groups : a.members;
         _zijnLeden = a.groups.isEmpty && a.members.isNotEmpty;
@@ -39521,9 +39612,13 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     final sleutel = context.read<AppSettings>().lastfmKey.trim();
     if (sleutel.isEmpty) return;
     try {
-      final naam = widget.artist.name;
-      final top = await _lastfmBron.topNummers(naam, sleutel: sleutel);
-      if (top == null || !mounted || naam != widget.artist.name) return;
+      final naam = _naam;
+      // Last.fm gooit naamgenoten op één hoop: dan alleen op zijn nummer.
+      final w = await ArtiestWijzer.vraag(naam);
+      if (w != null && w.naamgenoten && w.mbid == null) return;
+      final top = await _lastfmBron.topNummers(ArtiestWijzer.kaal(naam),
+          sleutel: sleutel, mbid: w != null && w.naamgenoten ? w.mbid : null);
+      if (top == null || !mounted || naam != _naam) return;
       final zelf = artistKey(naam);
       final van = [
         for (final t in context.read<LibraryStore>().tracks)
@@ -39543,7 +39638,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                   elders: _itunesVoorModel, eldersNaam: 'iTunes', van: 'Last.fm')
               .then<RecTrack?>((l) => l.firstOrNull, onError: (Object _) => null),
       ]);
-      if (!mounted || naam != widget.artist.name) return;
+      if (!mounted || naam != _naam) return;
       setState(() => _lastfmOpDeezer = {
             for (final (i, n) in mis.indexed)
               if (gevonden[i] case final t?) eigenSleutel(n.artiest, n.titel): t,
@@ -39553,30 +39648,40 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
 
   Future<void> _loadRelated() async {
     try {
-      final naam = widget.artist.name;
-      var id = widget.artist.ref.isMb ? 0 : widget.artist.id;
-      if (id == 0) {
+      final naam = _naam;
+      final wijzer = ArtiestWijzer.vast;
+      var id = wijzer != null
+          ? await wijzer.opDeezer(naam) ?? 0
+          : widget.artist.ref.isMb
+              ? 0
+              : widget.artist.id;
+      if (id == 0 && wijzer == null) {
         final hits = await _catalog.searchArtists(naam);
         id = hits.where((a) => artistKey(a.name) == artistKey(naam)).firstOrNull?.id ?? 0;
       }
       if (id == 0) return;
       final r = await _catalog.relatedArtists(id);
-      if (mounted && naam == widget.artist.name) setState(() => _related = r);
+      if (mounted && naam == _naam) setState(() => _related = r);
       // Tot vijftig (klinkt_als.dart): Deezer geeft er hoogstens twintig. De rij groeit terwijl er gezocht wordt.
       // Ook als Deezer niemand kent: dan vult Last.fm de rij alleen.
       if (!mounted) return;
       final sleutel = context.read<AppSettings>().lastfmKey.trim();
+      final w = await ArtiestWijzer.vraag(naam);
+      final opNummer = w != null && w.naamgenoten;
       await klinktAlsAanvullen(
-        artiest: naam,
+        artiest: ArtiestWijzer.kaal(naam),
         deezer: r,
-        lastfm: sleutel.isEmpty ? null : () => _lastfmBron.verwanteArtiesten(naam, sleutel: sleutel, limit: 100),
+        lastfm: sleutel.isEmpty || (opNummer && w.mbid == null)
+            ? null
+            : () => _lastfmBron.verwanteArtiesten(ArtiestWijzer.kaal(naam),
+                sleutel: sleutel, mbid: opNummer ? w.mbid : null, limit: 100),
         zoekArtiest: _catalog.searchArtists,
         verwanten: _catalog.relatedArtists,
         tussendoor: (l) {
-          if (mounted && naam == widget.artist.name) setState(() => _related = l);
+          if (mounted && naam == _naam) setState(() => _related = l);
         },
         // Weg van deze pagina: niet verder zoeken (tot ±70 vragen bij Deezer, op de rij van de volgende pagina).
-        nogNodig: () => mounted && naam == widget.artist.name,
+        nogNodig: () => mounted && naam == _naam,
       );
     } catch (_) {/* een pagina zonder "klinkt als" is nog steeds een goede pagina */}
   }
@@ -39649,7 +39754,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // key the library groups by, so a stray capital or accent doesn't hide your own albums.
     final lib = context.watch<LibraryStore>();
     // De sleutel van deze artiest één keer, niet per album opnieuw: zie [normKey] voor wat dat kostte.
-    final eigenSleutel = artistKey(widget.artist.name);
+    final eigenSleutel = artistKey(_naam);
     final mine = lib.albums
         .where((a) => artistKey(a.artist) == eigenSleutel)
         .toList()
@@ -39667,7 +39772,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // keuze is, hangt het antwoord aan de VORM van dit scherm. Draai je een iPad rechtop, dan
     // verandert de opgeloste url en haalt de regel hieronder vanzelf de andere foto op.
     final keuze = lib.achtergrondVoor(
-        widget.artist.name, beeldvormVan(scherm: MediaQuery.sizeOf(context), tv: isTv));
+        _naam, beeldvormVan(scherm: MediaQuery.sizeOf(context), tv: isTv));
     if (keuze != _keuzeUrl) {
       _keuzeUrl = keuze;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -39791,10 +39896,10 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                 // Rechtsklik of lang drukken op de foto zelf (Saber, 19-12-2026); de knoppen erin houden hun eigen tik.
                 GestureDetector(
                   key: const ValueKey('kop-foto-kiezen'),
-                  onSecondaryTap: isTv ? null : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten),
+                  onSecondaryTap: isTv ? null : () => kiesArtiestFoto(context, _naam, logo: _art?.logoBytes, feiten: feiten),
                   onLongPress: isTv || !_isTouch
                       ? null
-                      : () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten),
+                      : () => kiesArtiestFoto(context, _naam, logo: _art?.logoBytes, feiten: feiten),
                   child: EditorialeKop(
                   naam: widget.artist.name,
                   achtergrondKeuze: _keuzeBytes,
@@ -39813,7 +39918,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                   // klok en de pictogrammen leesbaar. Achter de zwevende balk de dichte van de pc.
                   bloedZacht: ruimte == 0,
                   // Zoals je hem op de pc instelde voor dit soort scherm; anders kiest de kop zelf.
-                  uitsnede: lib.kopVoor(widget.artist.name, kopSchermVan(context)),
+                  uitsnede: lib.kopVoor(_naam, kopSchermVan(context)),
                   // Glas, alle drie hetzelfde (Saber, 11-09-2026: "alle drie neutraal glas"). Radio
                   // was paars; dat kleurverschil is er niet meer, en dat is zijn keuze. Wat Radio nog
                   // als eerste aanwijst is zijn plek vooraan en zijn pictogram.
@@ -39852,7 +39957,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                       GlasKnop(
                         icoon: Icons.photo_library_outlined,
                         label: 'Foto kiezen',
-                        onPressed: () => kiesArtiestFoto(context, widget.artist.name, logo: _art?.logoBytes, feiten: feiten),
+                        onPressed: () => kiesArtiestFoto(context, _naam, logo: _art?.logoBytes, feiten: feiten),
                       ),
                     // De kop zelf uitsnijden, per soort scherm (Saber, 17-10-2026: "op pc, Mac en
                     // iPad"). Sinds 27-10-2026 op elk toestel: "zorg dat ik ook op de gsm de foto kan
@@ -39864,7 +39969,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                         icoon: Icons.crop_rounded,
                         label: 'Kop aanpassen',
                         onPressed: () => toonKopBewerker(
-                            context, widget.artist.name, (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto)!,
+                            context, _naam, (_keuzeBytes ?? _art?.backdropBytes ?? _deezerFoto)!,
                             logo: _art?.logoBytes,
                             feiten: feiten,
                             kopHoog: (_kopSleutel.currentContext?.findRenderObject() as RenderBox?)?.size.height),
@@ -40143,8 +40248,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                         inLibrary: lib.hasArtist(r.name),
                         // Eén bestemming, ook hier: iemand die je zelf hebt en iemand die je niet hebt
                         // openen dezelfde pagina. Dat verschil was juist de reden dat er twee waren.
-                        onTap: () => openArtist(
-                            context, lib.hasArtist(r.name) ? lib.displayArtist(r.name) : r.name),
+                        // Met zijn nummer: in deze rij staat vast wie het is.
+                        onTap: () => openArtist(context, lib.hasArtist(r.name) ? lib.displayArtist(r.name) : r.name,
+                            deezerId: r.ref.isMb ? null : r.id),
                       );
                     },
                   ),
@@ -40252,13 +40358,13 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// De sectie "Vinyl & LP" vullen (Saber, 12-11-2026): meteen wat er bekend is, en opnieuw bij Discogs als dat
   /// ouder is dan een week ([kVinylVers]). Alleen de persingen; tracklijsten haalt pas een vinylzoektocht.
   Future<void> _laadVinyl(DiscographyService svc, String? mbid) async {
-    final naam = widget.artist.name;
+    final naam = _naam;
     await vinylBestaan.laad();
-    if (!mounted || naam != widget.artist.name) return;
+    if (!mounted || naam != _naam) return;
     final al = vinylBestaan.bekend(naam);
     if (al != null) setState(() => _vinyl = al);
     final k = await vinylBestaan.voor(naam, svc.vinylBron(bekendeMbid: mbid));
-    if (!mounted || naam != widget.artist.name) return;
+    if (!mounted || naam != _naam) return;
     setState(() {
       _vinyl = k ?? _vinyl;
       _vinylKlaar = true;
@@ -41322,6 +41428,7 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
                       _maybeFocusable(KopFeiten(
                         artiest: ArtistNames(
                             names: [_artiest],
+                            plek: (titel: '', album: al.title),
                             style: TextStyle(color: _muted, fontSize: 13)),
                         artiestTekst: _artiest,
                         feiten: [
@@ -49324,7 +49431,9 @@ class _OnlineAlbumCard extends StatelessWidget {
           _maybeFocusable(Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(
                 child: ArtistNames(
-                    names: [hit.artist], style: TextStyle(color: _muted, fontSize: 12))),
+                    names: [hit.artist],
+                    plek: (titel: '', album: hit.album.title),
+                    style: TextStyle(color: _muted, fontSize: 12))),
             if (hit.album.year != null)
               Flexible(
                   child: Text(' · ${hit.album.year}',

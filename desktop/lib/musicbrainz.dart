@@ -126,6 +126,61 @@ List<int> discogsIdsUitRelaties(List<dynamic> relaties) {
   return uit;
 }
 
+/// De Deezer-pagina's die MusicBrainz bij een artiest noemt, in zijn volgorde.
+List<int> deezerIdsUitRelaties(List<dynamic> relaties) {
+  final uit = <int>[];
+  for (final r in relaties) {
+    final bron = r is Map ? ((r['url'] as Map?)?['resource'] as String?)?.trim() ?? '' : '';
+    final id = deezerIdUitAdres(bron);
+    if (id != null && !uit.contains(id)) uit.add(id);
+  }
+  return uit;
+}
+
+/// Het artiestnummer in een adres van Deezer ("https://www.deezer.com/artist/8153"), of null.
+int? deezerIdUitAdres(String adres) {
+  final u = Uri.tryParse(adres);
+  if (u == null || !u.host.endsWith('deezer.com')) return null;
+  final i = u.pathSegments.indexOf('artist');
+  return i < 0 || i + 1 >= u.pathSegments.length ? null : int.tryParse(u.pathSegments[i + 1]);
+}
+
+/// Het Wikidata-nummer in de verwijzingen van een artiest, of null.
+String? wikidataUitRelaties(List<dynamic> relaties) {
+  for (final r in relaties) {
+    if (r is! Map || r['type'] != 'wikidata') continue;
+    final bron = ((r['url'] as Map?)?['resource'] as String?)?.trim() ?? '';
+    // De laatste padstap is de Q. Niet met een reguliere uitdrukking over de hele url: die
+    // verandert wel eens van vorm (http/https, /wiki/ of /entity/), en het laatste stuk niet.
+    final q = Uri.tryParse(bron)?.pathSegments.lastOrNull ?? '';
+    if (q.startsWith('Q') && q.length > 1) return q;
+  }
+  return null;
+}
+
+/// Welke artiesten MusicBrainz aan welke Deezer-pagina hangt, uit een antwoord op `/ws/2/url`. Eén adres gevraagd geeft het
+/// adres zelf terug, meer adressen een lijst `urls` met alleen wat hij kent.
+///
+/// **Soms hangen er twee aan één pagina.** Gemeten op 20-12-2026: de pagina van de Britse rapper Dave (11256100) staat bij hem
+/// én bij de Nederlandse chansonnier Dave. Een koppeling is dus een kandidaat, en pas bewijs als er maar één is.
+Map<int, List<MbArtist>> deezerKoppelingenUit(Map<String, dynamic>? antwoord) {
+  final uit = <int, List<MbArtist>>{};
+  if (antwoord == null) return uit;
+  for (final u in antwoord['urls'] is List ? antwoord['urls'] as List : [antwoord]) {
+    if (u is! Map) continue;
+    final id = deezerIdUitAdres('${u['resource'] ?? ''}');
+    if (id == null) continue;
+    final bij = uit.putIfAbsent(id, () => []);
+    for (final r in (u['relations'] as List?) ?? const []) {
+      final a = r is Map ? r['artist'] : null;
+      if (a is! Map<String, dynamic>) continue;
+      final artiest = MbArtist.from(a);
+      if (artiest.mbid.isNotEmpty && !bij.any((b) => b.mbid == artiest.mbid)) bij.add(artiest);
+    }
+  }
+  return uit;
+}
+
 class MbTrack {
   final String position, title;
 
@@ -789,17 +844,28 @@ class MusicBrainzService {
     final id = mbid.trim();
     if (id.isEmpty) return null;
     final body = await _ws('$_root/artist/$id?inc=url-rels&fmt=json');
-    final rels = (body?['relations'] as List?) ?? const [];
-    for (final r in rels) {
-      if (r is! Map) continue;
-      if (r['type'] != 'wikidata') continue;
-      final bron = ((r['url'] as Map?)?['resource'] as String?)?.trim() ?? '';
-      // De laatste padstap is de Q. Niet met een reguliere uitdrukking over de hele url: die
-      // verandert wel eens van vorm (http/https, /wiki/ of /entity/), en het laatste stuk niet.
-      final q = Uri.tryParse(bron)?.pathSegments.lastOrNull ?? '';
-      if (q.startsWith('Q') && q.length > 1) return q;
-    }
-    return null;
+    return wikidataUitRelaties((body?['relations'] as List?) ?? const []);
+  }
+
+  /// Alle andere pagina's van deze artiest die MusicBrainz kent, in één vraag — dezelfde als [wikidataId] en
+  /// [discogsArtistIds], dus uit dezelfde buffer. Null als MusicBrainz niet antwoordde.
+  Future<({List<int> discogs, List<int> deezer, String? wikidata})?> verwijzingen(String mbid) async {
+    final id = mbid.trim();
+    if (id.isEmpty) return null;
+    final body = await _ws('$_root/artist/$id?inc=url-rels&fmt=json');
+    if (body == null) return null;
+    final rels = (body['relations'] as List?) ?? const [];
+    return (discogs: discogsIdsUitRelaties(rels), deezer: deezerIdsUitRelaties(rels), wikidata: wikidataUitRelaties(rels));
+  }
+
+  /// Wie er bij MusicBrainz bij deze Deezer-pagina's hoort ([deezerKoppelingenUit]). Hoogstens vijftig tegelijk: meer past niet
+  /// in één adres. Een pagina die hij niet kent ontbreekt in het antwoord.
+  Future<Map<int, List<MbArtist>>> artiestenBijDeezer(List<int> ids) async {
+    if (ids.isEmpty) return const {};
+    final adressen = [
+      for (final id in ids.take(50)) 'resource=${Uri.encodeQueryComponent('https://www.deezer.com/artist/$id')}',
+    ];
+    return deezerKoppelingenUit(await _ws('$_root/url?${adressen.join('&')}&inc=artist-rels&fmt=json'));
   }
 
   /// Het Discogs-nummer van deze artiest, als MusicBrainz er een kent.

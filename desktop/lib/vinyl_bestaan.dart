@@ -421,6 +421,14 @@ class VinylBestaan extends ChangeNotifier {
     }
   }
 
+  /// Vergeet wat er onder [artiest] stond: het was van een naamgenoot (`vergeetArtiest` in artiestwie_buffers.dart).
+  Future<void> vergeet(String artiest) async {
+    await laad();
+    if (_kennis.remove(_sleutel(artiest)) == null) return;
+    notifyListeners();
+    _bewaarStraks();
+  }
+
   void _zet(String artiest, VinylKennis k) {
     _kennis[_sleutel(artiest)] = k;
     notifyListeners();

@@ -633,6 +633,21 @@ class RemoteClient {
     }
   }
 
+  /// Wie [naam] is, volgens de pc (artiestwie.dart): hij kent je hele bibliotheek. Met een lege naam: wie hij vroeger verkeerd
+  /// koos. Null als de pc niet antwoordt of dit nog niet kent.
+  Future<Map<String, dynamic>?> artiestWie(String naam, {int? deezerId}) async {
+    try {
+      final res = await _http
+          .get(_api('/api/artiestwie', {if (naam.isNotEmpty) 'naam': naam, if (deezerId != null) 'id': '$deezerId'}),
+              headers: _headers)
+          .timeout(const Duration(seconds: 3));
+      if (res.statusCode != 200) return null;
+      return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Een foto naar de pc sturen, zodat elk toestel hem daar vandaan krijgt.
   Future<void> stuurArtiestFoto(String hash, Uint8List bytes) async {
     final http.Response res;

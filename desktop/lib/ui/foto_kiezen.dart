@@ -16,6 +16,7 @@ import 'package:provider/provider.dart';
 import '../artiestfoto.dart';
 import '../artiestfoto_bronnen.dart';
 import '../artiestfoto_haler.dart';
+import '../artiestwie.dart';
 import '../artwork.dart' show decodeWidth;
 import '../beeldvorm.dart';
 import '../booklet.dart' show imageSize;
@@ -93,6 +94,9 @@ class FotoKiezen extends StatefulWidget {
 }
 
 class _FotoKiezenState extends State<FotoKiezen> {
+  /// Zoals hij heet. [FotoKiezen.artiest] kan ook een sleutel zijn, als er meer mensen zo heten ([ArtiestWijzer.kaal]).
+  String get _naam => ArtiestWijzer.kaal(widget.artiest);
+
   List<FotoKandidaat> _fotos = const [];
   Map<String, (int, int)> _maten = const {};
   StreamSubscription<List<FotoKandidaat>>? _bron;
@@ -181,7 +185,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
     final klaar = await showDialog<bool>(
       context: context,
       builder: (c) => KopBewerker.foto(
-        naam: widget.artiest,
+        naam: _naam,
         beeld: b,
         logo: widget.logo,
         feiten: widget.feiten,
@@ -233,8 +237,8 @@ class _FotoKiezenState extends State<FotoKiezen> {
         backgroundColor: kPaneel,
         title: const Text('Foto verwijderen'),
         content: Text(volgende != null
-            ? 'De app toont deze foto van ${widget.artiest} niet meer. Wat komt er in de plaats?'
-            : 'De app toont deze foto van ${widget.artiest} niet meer. Een andere vond ze niet: zoek er zelf een, of kies '
+            ? 'De app toont deze foto van $_naam niet meer. Wat komt er in de plaats?'
+            : 'De app toont deze foto van $_naam niet meer. Een andere vond ze niet: zoek er zelf een, of kies '
                 'geen foto.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(c).pop(), child: const Text('Annuleren')),
@@ -257,11 +261,11 @@ class _FotoKiezenState extends State<FotoKiezen> {
 
   Future<void> _google() async {
     final lib = context.read<LibraryStore>();
-    final liedje = bekendsteLiedje(widget.artiest, [
+    final liedje = bekendsteLiedje(_naam, [
       for (final a in lib.albums)
         for (final t in a.tracks) (artiest: t.artist, titel: t.title),
     ]);
-    final f = await widget.zoek!(context, zoekwoorden(widget.artiest, liedje: liedje));
+    final f = await widget.zoek!(context, zoekwoorden(_naam, liedje: liedje));
     if (f != null && mounted) await _bekijk(f.adres, bytes: f.bytes);
   }
 
@@ -495,7 +499,7 @@ class _FotoKiezenState extends State<FotoKiezen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                  Text(widget.artiest,
+                  Text(_naam,
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kGedempt, fontSize: 13)),
                 ]),
               ),

@@ -42,7 +42,7 @@ void main() {
       contains("_section('Nieuwe artiesten voor jou', _artiestRij(_nieuweArtiesten), bij: 'lijkt op wie je draait'),"),
     );
     expect(main, contains('    nieuweArtiesten = [];\n'), reason: 'Ververs berekent hem opnieuw');
-    expect(main, contains('onTap: () => openArtist(context, artiesten[i].name),'));
+    expect(main, contains('onTap: () => openArtist(context, artiesten[i].name, deezerId: artiesten[i].id),'));
   });
 
   test('een radio uit een zin: ook de bekendste nummers onder het genre (Last.fm-tag), hoogstens een derde', () {

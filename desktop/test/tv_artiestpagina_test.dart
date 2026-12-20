@@ -447,7 +447,7 @@ void main() {
     // vooral door bij elke herbouw van alle albums artistKey uit te rekenen; daarna 100 ms, waarvan
     // 90 voor het steeds opnieuw samenstellen van de discografie.
     test('de pagina rekent bij een herbouw niet alles opnieuw uit', () {
-      expect(bron, contains('final eigenSleutel = artistKey(widget.artist.name);'));
+      expect(bron, contains('final eigenSleutel = artistKey(_naam);'));
       expect(bron, contains('.where((a) => artistKey(a.artist) == eigenSleutel)'));
       expect(bron, contains('final disco = _discografie(bezit);'));
       // Sinds 18-10-2026 wordt er alleen nog in _load samengevoegd, één keer per bezoek; zie

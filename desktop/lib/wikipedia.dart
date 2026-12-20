@@ -32,6 +32,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'artiestwie.dart';
 import 'cachesleutel.dart';
 import 'json_body.dart';
 import 'musicbrainz.dart';
@@ -40,7 +41,9 @@ import 'paths.dart';
 
 /// Een bewaarde keuze "naam → artikel" met deze versie is nagekeken: het artikel hoort bij een artiest ([heeftKenmerk]).
 /// Zonder (van vóór 3.9.723) kijkt [WikipediaService.titelVoor] hem één keer na.
-const int kWikiNaamVersie = 2;
+///
+/// 3 (20-12-2026): is het wel déze artiest, en niet een naamgenoot die ook artiest is ([ArtiestWijzer])?
+const int kWikiNaamVersie = 3;
 
 /// De Wikidata-kenmerken waaraan een artiest te herkennen is: een nummer bij MusicBrainz (P434), Discogs (P1953) of
 /// Spotify (P1902). Op volgorde van hoe vaak ze er staan; het eerste dat er is, beslist.
@@ -254,8 +257,13 @@ class WikipediaService {
 
   Directory get _dir => Directory('$appDir${Platform.pathSeparator}wikipedia');
 
-  File _naamFile(String naam) =>
-      File('${_dir.path}${Platform.pathSeparator}${fnv1a('a1|${naam.toLowerCase()}')}.json');
+  File _naamFile(String naam) => naamBestandVoor(naam);
+
+  /// Waar bewaard staat welk artikel bij [naam] hoort.
+  static File naamBestandVoor(String naam) {
+    final sep = Platform.pathSeparator;
+    return File('$appDir${sep}wikipedia$sep${fnv1a('a1|${naam.toLowerCase()}')}.json');
+  }
   File _artikelFile(String taal, String titel) =>
       File('${_dir.path}${Platform.pathSeparator}${fnv1a('t1|$taal|$titel')}.json');
 
@@ -331,10 +339,15 @@ class WikipediaService {
         final taal = (bewaard['taal'] as String?) ?? '';
         final titel = (bewaard['titel'] as String?) ?? '';
         if (taal.isNotEmpty && titel.isNotEmpty) {
-          if (bewaard['v'] == kWikiNaamVersie) return (taal: taal, titel: titel);
-          // Van vóór 3.9.723: toen kon een naamgenoot erin komen (Milow de gemeente). Eén keer nakijken.
           final q = (bewaard['q'] as String?)?.trim() ?? '';
-          final klopt = q.isNotEmpty ? await _isArtiest(q) : await _artikelIsArtiest(taal, titel);
+          final al = ArtiestWijzer.vast?.bekend(naam);
+          final moet = al?.wikidata;
+          // Uit versie 2 is al bekend dat het een artiest is. Heet niemand anders zo, dan is dat genoeg.
+          final goed = bewaard['v'] == kWikiNaamVersie || (bewaard['v'] == 2 && al != null && !al.naamgenoten);
+          if (goed && (moet == null || q.isEmpty || q == moet)) return (taal: taal, titel: titel);
+          // Van vóór 3.9.723: toen kon een naamgenoot erin komen (Milow de gemeente). Eén keer nakijken.
+          final w = await ArtiestWijzer.vraag(naam);
+          final klopt = q.isNotEmpty ? await _past(q, w) : await _artikelIsArtiest(taal, titel, w);
           if (klopt == null) return (taal: taal, titel: titel); // Wikidata zweeg: voorlopig houden, later nakijken
           if (klopt) {
             await _schrijf(f, {...bewaard, 'v': kWikiNaamVersie});
@@ -356,29 +369,64 @@ class WikipediaService {
   }
 
   Future<({String taal, String titel, String? q})?> _zoekTitel(String naam, {String? mbid}) async {
+    final w = await ArtiestWijzer.vraag(naam);
+    final echt = ArtiestWijzer.kaal(naam);
     // 1. Over Wikidata, als MusicBrainz de artiest kent. Dit is de weg zonder gokwerk.
-    var q = mbid == null ? null : await MusicBrainzService().wikidataId(mbid);
-    q ??= await _wikidataViaNaam(naam);
+    var q = w?.wikidata ?? (mbid == null ? null : await MusicBrainzService().wikidataId(mbid));
+    final zeker = q != null;
+    // Heten er meer zo en zweeg MusicBrainz, dan niet gokken: straks opnieuw.
+    if (!zeker && w != null && !w.opNaamMag && !w.mbKlaar) {
+      _haperde = true;
+      return null;
+    }
+    q ??= await _wikidataViaNaam(echt, w);
     if (q != null) {
       final sitelink = await _sitelink(q);
       if (sitelink != null) return (taal: sitelink.taal, titel: sitelink.titel, q: q);
+      // Dit is hem, en hij heeft geen artikel in het Nederlands of het Engels. Op naam verder zoeken vindt dan een ander.
+      if (zeker && w != null && !w.opNaamMag) return null;
     }
     // 2. Zoeken op naam, en ALLEEN een titel aannemen die na normKey gelijk is. Zonder die tucht
     //    wordt "Air" het scheikundige artikel en "Bush" een president. En alleen het artikel van een artiest: een gelijke
     //    titel alleen is niet genoeg ([_artikelIsArtiest]).
     for (final taal in ['nl', 'en']) {
       final j = await _haal(Uri.parse('https://$taal.wikipedia.org/w/api.php'
-          '?action=query&list=search&srsearch=${Uri.encodeQueryComponent(naam)}'
+          '?action=query&list=search&srsearch=${Uri.encodeQueryComponent(echt)}'
           '&srlimit=3&format=json&formatversion=2'));
       final rijen = ((j?['query'] as Map?)?['search'] as List?) ?? const [];
       for (final rij in rijen) {
         final titel = ((rij as Map?)?['title'] as String?)?.trim() ?? '';
-        if (titel.isNotEmpty && normKey(titel) == normKey(naam) && await _artikelIsArtiest(taal, titel) == true) {
+        if (titel.isNotEmpty && normKey(titel) == normKey(echt) && await _artikelIsArtiest(taal, titel, w) == true) {
           return (taal: taal, titel: titel, q: null);
         }
       }
     }
     return null;
+  }
+
+  /// Is item [q] deze artiest? Zonder [w], of als niemand anders zo heet: is het een artiest ([_isArtiest])? Heten er meer zo,
+  /// dan moet het item zijn nummer bij MusicBrainz (P434) of Deezer (P2722) dragen. Null: Wikidata zweeg.
+  Future<bool?> _past(String q, ArtiestWie? w) async {
+    if (w == null || (w.opNaamMag && w.wikidata == null)) return _isArtiest(q);
+    if (w.wikidata != null) return q == w.wikidata;
+    for (final (kenmerk, nummer) in [('P434', w.mbid?.toLowerCase()), ('P2722', w.deezer?.toString())]) {
+      if (nummer == null) continue;
+      final waarden = await _waarden(q, kenmerk);
+      if (waarden == null) return null;
+      if (waarden.contains(nummer)) return true;
+    }
+    return false;
+  }
+
+  /// De waarden van [kenmerk] bij item [q], in kleine letters. Null als Wikidata niet antwoordde.
+  Future<List<String>?> _waarden(String q, String kenmerk) async {
+    final j = await _haal(Uri.parse('https://www.wikidata.org/w/api.php'
+        '?action=wbgetclaims&entity=${Uri.encodeQueryComponent(q)}&property=$kenmerk&format=json'));
+    if (j == null) return null;
+    return [
+      for (final r in ((j['claims'] as Map?)?[kenmerk] as List?) ?? const [])
+        if ((((r as Map?)?['mainsnak'] as Map?)?['datavalue'] as Map?)?['value'] case final String v) v.trim().toLowerCase(),
+    ];
   }
 
   /// Is dit Wikidata-item een artiest? Ja als het een nummer heeft bij MusicBrainz, Discogs of Spotify
@@ -406,15 +454,7 @@ class WikipediaService {
 
   /// De MusicBrainz-nummers (P434) van een Wikidata-item, klein geschreven. Leeg als het er geen heeft; null als Wikidata
   /// niet antwoordde.
-  Future<List<String>?> musicBrainzNummers(String q) async {
-    final j = await _haal(Uri.parse('https://www.wikidata.org/w/api.php'
-        '?action=wbgetclaims&entity=${Uri.encodeQueryComponent(q)}&property=P434&format=json'));
-    if (j == null) return null;
-    return [
-      for (final r in ((j['claims'] as Map?)?['P434'] as List?) ?? const [])
-        if ((((r as Map?)?['mainsnak'] as Map?)?['datavalue'] as Map?)?['value'] case final String v) v.trim().toLowerCase(),
-    ];
-  }
+  Future<List<String>?> musicBrainzNummers(String q) => _waarden(q, 'P434');
 
   /// Wie Wikipedia onder [naam] verstaat, als MusicBrainz-nummers: het Wikidata-item van het artikel (zoals [titelVoor] het
   /// koos). Leeg als er geen artikel is; null als Wikimedia niet antwoordde.
@@ -430,27 +470,27 @@ class WikipediaService {
   }
 
   /// [_isArtiest] voor een artikel: via het Wikidata-nummer dat bij de pagina hoort.
-  Future<bool?> _artikelIsArtiest(String taal, String titel) async {
+  Future<bool?> _artikelIsArtiest(String taal, String titel, [ArtiestWie? w]) async {
     final j = await _haal(Uri.parse('https://$taal.wikipedia.org/w/api.php'
         '?action=query&prop=pageprops&ppprop=wikibase_item&titles=${Uri.encodeQueryComponent(titel)}'
         '&format=json&formatversion=2'));
     if (j == null) return null;
     final q = wikidataNummerUit(j);
-    return q == null ? false : _isArtiest(q);
+    return q == null ? false : _past(q, w);
   }
 
   /// Wikidata's eigen zoekfunctie, als er geen MBID is.
-  Future<String?> _wikidataViaNaam(String naam) async {
+  Future<String?> _wikidataViaNaam(String naam, [ArtiestWie? w]) async {
     final j = await _haal(Uri.parse('https://www.wikidata.org/w/api.php'
         '?action=wbsearchentities&search=${Uri.encodeQueryComponent(naam)}'
-        '&language=nl&uselang=nl&type=item&limit=3&format=json'));
+        '&language=nl&uselang=nl&type=item&limit=${w == null || w.opNaamMag ? 3 : 10}&format=json'));
     for (final rij in (j?['search'] as List?) ?? const []) {
       if (rij is! Map) continue;
       final label = (rij['label'] as String?)?.trim() ?? '';
       final id = rij['id'] as String?;
       // Niet de eerste met dezelfde naam, maar de eerste ARTIEST met dezelfde naam ([_isArtiest]).
       if (id == null || normKey(label) != normKey(naam)) continue;
-      if (await _isArtiest(id) == true) return id;
+      if (await _past(id, w) == true) return id;
     }
     return null;
   }
@@ -461,6 +501,7 @@ class WikipediaService {
   ///
   /// Alleen een nagekeken keuze ([kWikiNaamVersie]); een oudere laat [titelVoor] eerst nakijken.
   Future<String?> wikidataVoor(String naam) async {
+    if (ArtiestWijzer.vast?.bekend(naam)?.wikidata case final q?) return q;
     final j = await _lees(_naamFile(naam));
     if (j == null || _isMis(j) || j['v'] != kWikiNaamVersie) return null;
     final q = (j['q'] as String?)?.trim() ?? '';

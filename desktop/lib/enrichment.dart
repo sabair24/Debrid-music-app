@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:http/http.dart' as http;
 
+import 'artiestwie.dart';
 import 'cachesleutel.dart';
 import 'json_body.dart';
 import 'deezerbaan.dart';
@@ -165,6 +166,34 @@ Future<Map<String, dynamic>?> kiesAudioDbArtiest(
   if (rijMb.isNotEmpty && rijMb == kent.mbid.toLowerCase()) return rij;
   if (artistKey(kent.name) != artistKey(naam)) return null;
   return opMb(kent.mbid);
+}
+
+/// De rij van TheAudioDB voor iemand van wie vaststaat wie het is ([ArtiestWijzer]): op zijn MusicBrainz-nummer, niet op naam.
+///
+/// [rij] is wat TheAudioDB op de naam gaf: draagt die zijn nummer, dan is het klaar zonder een tweede vraag. Zonder
+/// MusicBrainz-nummer mag de naam alleen beslissen ([opNaam]) als er niemand anders zo heet. Gooit als MusicBrainz zweeg:
+/// "geen antwoord" mag niet onthouden worden als "bestaat niet".
+Future<Map<String, dynamic>?> kiesAudioDbVoorWie(
+  ArtiestWie w,
+  Map<String, dynamic>? rij, {
+  required Future<Map<String, dynamic>?> Function(String mbid) opMb,
+  required Future<String?> Function(String mbid) huidigMb,
+  required Future<Map<String, dynamic>?> Function(Map<String, dynamic> rij) opNaam,
+}) async {
+  final mbid = w.mbid?.toLowerCase();
+  if (mbid == null) {
+    if (w.opNaamMag) return rij == null ? null : opNaam(rij);
+    if (!w.mbKlaar) throw const HttpException('MusicBrainz antwoordde niet');
+    return null;
+  }
+  final rijMb = '${rij?['strMusicBrainzID'] ?? ''}'.trim().toLowerCase();
+  if (rijMb == mbid) return rij;
+  // TheAudioDB kan een nummer dragen dat MusicBrainz intussen samenvoegde. Dan is de rij op naam de beste: bij The Jacksons
+  // heeft TheAudioDB een eigen rij, en op het nummer kwam die van The Jackson 5 (meting 20-12-2026).
+  if (rij != null && rijMb.isNotEmpty && (await huidigMb(rijMb))?.toLowerCase() == mbid) return rij;
+  final echt = await opMb(mbid);
+  if (echt != null || rij == null) return echt;
+  return w.opNaamMag ? opNaam(rij) : null;
 }
 
 /// Wat [CoverEnricher.kijkNaamgenootNa] over een rij van TheAudioDB besliste.
@@ -1484,17 +1513,32 @@ class CoverEnricher {
   /// that silhouette in the hero AND blurred it across the whole banner; no picture looks better.
   static const _noPhoto = 'd41d8cd98f00b204e9800998ecf8427e';
 
+  /// Wie [name] bij Deezer is: op zijn nummer ([ArtiestWijzer]), en anders de bekendste die precies zo heet. Tot 20-12-2026 de
+  /// allereerste treffer, hoe die ook heette.
+  static Future<Map<String, dynamic>?> _deezerArtiest(String name) async {
+    final wijzer = ArtiestWijzer.vast;
+    if (wijzer != null) {
+      final id = await wijzer.opDeezer(name);
+      return id == null ? null : DeezerBaan.haal('https://api.deezer.com/artist/$id');
+    }
+    final j = await DeezerBaan.haal('https://api.deezer.com/search/artist?q=${Uri.encodeComponent(name)}&limit=25');
+    final data = (j?['data'] as List?) ?? const [];
+    final id = deezerNaamgenoten(data, name).firstOrNull?.id;
+    for (final a in data) {
+      if (id != null && a is Map<String, dynamic> && a['id'] == id) return a;
+    }
+    return null;
+  }
+
   /// Het adres van Deezers artiestfoto (1000×1000, anders 500×500), zonder hem op te halen. Voor
   /// "Foto kiezen": dezelfde foto die de pagina als terugval toont, nu ook als keuze met zijn maat.
   Future<({String url, int maat})?> deezerFotoAdres(String name) async {
     if (_generic.contains(name.trim().toLowerCase())) return null;
     try {
-      final j = await DeezerBaan.haal(
-          'https://api.deezer.com/search/artist?q=${Uri.encodeComponent(name)}&limit=1');
-      final data = (j?['data'] as List?) ?? const [];
-      if (data.isEmpty) return null;
-      final xl = data.first['picture_xl'] as String?;
-      final url = xl ?? data.first['picture_big'] as String?;
+      final a = await _deezerArtiest(name);
+      if (a == null) return null;
+      final xl = a['picture_xl'] as String?;
+      final url = xl ?? a['picture_big'] as String?;
       if (url == null || url.isEmpty || url.contains(_noPhoto)) return null;
       return (url: url, maat: xl != null ? 1000 : 500);
     } catch (_) {
@@ -1508,11 +1552,8 @@ class CoverEnricher {
     try {
       // Via de gedeelde rijbaan: hierbuiten telde dit niet mee in het budget van vijftig per vijf
       // seconden dat de radio ook gebruikt — zie `deezerbaan.dart`.
-      final j = await DeezerBaan.haal(
-          'https://api.deezer.com/search/artist?q=${Uri.encodeComponent(name)}&limit=1');
-      final data = (j?['data'] as List?) ?? const [];
-      if (data.isEmpty) return null;
-      final url = (data.first['picture_xl'] ?? data.first['picture_big']) as String?;
+      final a = await _deezerArtiest(name);
+      final url = (a?['picture_xl'] ?? a?['picture_big']) as String?;
       if (url == null || url.isEmpty || url.contains(_noPhoto)) return null;
       final b = await _download(url);
       if (b != null) {
@@ -1720,10 +1761,11 @@ class CoverEnricher {
         // Via [normKey] en niet met een eigen zeef: die vouwt accenten al plat, haalt de apostrof
         // weg en normaliseert de spaties — precies wat hier nodig is, en het is één begrip van
         // "dezelfde naam" in plaats van twee.
-        art = await _zoekArtiestBeeld(name, voorrang: voorrang);
-        final plat = normKey(name);
-        if (art == null && plat.isNotEmpty && plat != name.toLowerCase()) {
-          art = await _zoekArtiestBeeld(plat, voorrang: voorrang);
+        final echt = ArtiestWijzer.kaal(name);
+        art = await _zoekArtiestBeeld(name, echt, voorrang: voorrang);
+        final plat = normKey(echt);
+        if (art == null && plat.isNotEmpty && plat != echt.toLowerCase()) {
+          art = await _zoekArtiestBeeld(name, plat, voorrang: voorrang);
         }
         if (art == null) {
           await _onthoudGeenArtiestBeeld(name);
@@ -1744,10 +1786,11 @@ class CoverEnricher {
   /// De andere foto's die TheAudioDB van [naam] heeft, voor "Foto kiezen": tot drie fanarts meer en de brede foto. [artistArt]
   /// bewaart er één van, want meer heeft de kop niet nodig. Leeg als hij ze niet kent; een weigering gooit door.
   static Future<List<({String url, String soort})>> audioDbMeerFotos(String naam) async {
+    final echt = ArtiestWijzer.kaal(naam);
     Map<String, dynamic>? a;
-    for (final q in {naam, normKey(naam)}) {
+    for (final q in {echt, normKey(echt)}) {
       if (q.isEmpty) continue;
-      a = await _audioDbDezeArtiest(q, await _audioDbZoek(q, voorrang: true));
+      a = await audioDbRij(naam, zoek: q, voorrang: true);
       if (a != null) break;
     }
     if (a == null) return const [];
@@ -1766,15 +1809,19 @@ class CoverEnricher {
 
   /// Eén zoekopdracht bij TheAudioDB. Null als er niets is — dan probeert de aanroeper het nog
   /// eens met een platgeslagen naam; zie [artistArt].
-  Future<ArtistArt?> _zoekArtiestBeeld(String q, {bool voorrang = false}) async {
+  Future<ArtistArt?> _zoekArtiestBeeld(String naam, String q, {bool voorrang = false}) async {
     // OP DE RIJ, net als [albumInfo]. Dit was de enige TheAudioDB-aanroeper zónder wachtrij, terwijl
     // `_enrichArtistsFromWeb` er zes tegelijk afvuurt op precies deze host. De meting bij
     // [_audioDbGap] gaat over albums, maar er is geen reden waarom het artiesteneindpunt zich anders
     // gedraagt — en het gevolg is hier erger: een geweigerd antwoord is niet een trage pagina maar
     // een lege. Sinds 3.9.724 via [_audioDbZoek]: de bio vraagt precies hetzelfde.
-    final list = await _audioDbZoek(q, voorrang: voorrang);
-    final a = await _audioDbDezeArtiest(q, list);
+    final a = await audioDbRij(naam, zoek: q, voorrang: voorrang);
     if (a == null) return null;
+    return _beeldenUit(a);
+  }
+
+  /// De beelden die een rij van TheAudioDB draagt, of null als er geen enkel is.
+  static ArtistArt? _beeldenUit(Map<String, dynamic> a) {
     String? s(String k) {
       final v = (a[k] as String?)?.trim();
       // `null` als TEKST van vier letters, en dat stuurt deze bron echt — [albumInfo]'s versie van
@@ -1910,11 +1957,59 @@ class CoverEnricher {
   /// host met dezelfde grens. Een fout gooit door: "geen antwoord" is niet hetzelfde als "geen genre",
   /// en alleen dat laatste mag onthouden worden.
   static Future<String?> audioDbGenre(String artiest) async {
-    final lijst = await _audioDbZoek(artiest);
-    final a = await _audioDbDezeArtiest(artiest, lijst);
+    final a = await audioDbRij(artiest);
     if (a == null) return null;
     final g = (a['strGenre'] as String?)?.trim();
     return g == null || g.isEmpty || g.toLowerCase() == 'null' ? null : g;
+  }
+
+  /// De rij van TheAudioDB voor [naam]. [zoek]: de schrijfwijze waarmee gezocht wordt, als die anders is (zonder accenten).
+  ///
+  /// Wie het is, staat vast ([ArtiestWijzer], [kiesAudioDbVoorWie]). De twee vragen gaan samen weg: de foto wacht niet langer
+  /// dan nodig. Gooit als een bron zweeg.
+  static Future<Map<String, dynamic>?> audioDbRij(String naam, {String? zoek, bool voorrang = false}) async {
+    final q = zoek ?? ArtiestWijzer.kaal(naam);
+    final wijzer = ArtiestWijzer.vast;
+    if (wijzer == null) return _audioDbDezeArtiest(q, await _audioDbZoek(q, voorrang: voorrang));
+    final wieKomt = wijzer.wie(naam); // gooit nooit
+    final rijen = await _audioDbZoek(q, voorrang: voorrang);
+    return kiesAudioDbVoorWie(await wieKomt, rijen.firstOrNull as Map<String, dynamic>?,
+        opMb: audioDbOpMb, huidigMb: MusicBrainzService().huidigNummer, opNaam: (_) => _audioDbDezeArtiest(q, rijen));
+  }
+
+  /// Staat er onder [naam] een beeld van iemand anders in de buffers? Voor [ArtiestWijzer.kijkNa]: wat vóór 20-12-2026 op naam
+  /// bewaard is, één keer vergeleken met de rij van deze persoon. Null: TheAudioDB of MusicBrainz zweeg.
+  Future<bool?> bewaardBeeldIsAnders(String naam) async {
+    final f = _artistArtFile(naam);
+    if (!await f.exists()) return false;
+    try {
+      final j = jsonDecode(await f.readAsString());
+      final oud = j is Map<String, dynamic> ? ArtistArt.fromJson(j) : null;
+      final had = oud == null ? <String>{} : _beelden(oud);
+      if (had.isEmpty) return false;
+      final rij = await audioDbRij(naam);
+      final nu = rij == null ? null : _beeldenUit(rij);
+      return nu == null || !_beelden(nu).any(had.contains);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Op bestandsnaam: TheAudioDB geeft hetzelfde beeld soms op een ander adres (`www.theaudiodb.com` en `r2.theaudiodb.com`).
+  /// Op het volle adres heette de foto van SYML "van een ander" (meting 20-12-2026).
+  static Set<String> _beelden(ArtistArt a) => {
+        for (final u in [a.logo, a.backdrop, a.thumb, a.cutout, a.clearart])
+          if (u != null && u.isNotEmpty) Uri.tryParse(u)?.pathSegments.lastOrNull ?? u,
+      };
+
+  /// Wat er van [naam] in het geheugen ligt, vergeten, en een open pagina zeggen dat het opnieuw moet.
+  static void vergeetInGeheugen(String naam) {
+    final k = naam.toLowerCase();
+    _artiestGelezen.remove(k);
+    _portretGelezen.remove(k);
+    _audioDbZoeken.remove(k);
+    naamgenootGevonden.value = null;
+    naamgenootGevonden.value = naam;
   }
 
   /// De rij die bij deze artiest hoort, uit wat TheAudioDB op zijn naam teruggaf. Zie [kiesAudioDbArtiest].
@@ -1976,11 +2071,7 @@ class CoverEnricher {
       await AudioDbOordelen.zet(naam, rijId, oordeel);
       if (oordeel == kOordeelNaamgenoot) {
         await ruimAudioDbNaamOp(appDir, naam);
-        final k = naam.toLowerCase();
-        _artiestGelezen.remove(k);
-        _portretGelezen.remove(k);
-        naamgenootGevonden.value = null;
-        naamgenootGevonden.value = naam;
+        vergeetInGeheugen(naam);
       }
       return oordeel;
     } catch (_) {
@@ -2263,8 +2354,7 @@ class CoverEnricher {
       // Op de rij, om dezelfde reden als in [_zoekArtiestBeeld]: dit is dezelfde URL naar dezelfde
       // host, en `_enrichArtistsFromWeb` roept ze allebei aan voor zes artiesten tegelijk.
       // Hetzelfde antwoord als de kopfoto ([_audioDbZoek]): de artiestpagina vraagt beide tegelijk.
-      final artists = await _audioDbZoek(name, voorrang: voorrang);
-      final a = await _audioDbDezeArtiest(name, artists);
+      final a = await audioDbRij(name, voorrang: voorrang);
       if (a == null) {
         await _onthoudGeenBio(name);
         return null;

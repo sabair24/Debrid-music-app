@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../dsp.dart';
 import '../ai.dart';
 import '../ai_lijst_vraag.dart' show AiLijstTaken;
+import '../artiestwie.dart' show ArtiestWijzer;
 import '../audioformaten.dart' show alsFlacVersturen;
 import '../beeldvorm.dart' show KopInstelling, KopScherm, kopSoort;
 import '../album_facts.dart';
@@ -142,6 +143,9 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/genoeg',
     // Hoe groot je gekozen artiestfoto's echt zijn (artiestfoto_kast.dart): alleen getallen.
     '/api/artiestfotomaten',
+    // Wie een artiest is (artiestwie.dart): nummers bij Deezer, MusicBrainz en Discogs. Ook onderweg, anders koos de gsm daar
+    // weer op de naam (Saber, 20-12-2026, Priscilla: "Ik wil dat zo iets nooit meer verkeerd loopt").
+    '/api/artiestwie',
   };
   // TIDAL ook (Saber, 23-10-2026: "ik moet ook buitenshuis kunnen zoeken en downloaden"); ophalen telt mee in het
   // quotum voor downloads, zoals Soulseek.
@@ -1632,6 +1636,19 @@ class LanServer {
       return _json(res, {
         for (final MapEntry(key: hash, value: (w, h)) in (await library.fotoMaten()).entries) hash: [w, h],
       });
+    }
+    if (path == '/api/artiestwie') {
+      final wijzer = ArtiestWijzer.vast;
+      final naam = req.uri.queryParameters['naam'] ?? '';
+      if (wijzer == null || naam.length > 300) {
+        res.statusCode = HttpStatus.notFound;
+        return res.close();
+      }
+      return _json(
+          res,
+          naam.trim().isEmpty
+              ? wijzer.vroegerVerkeerd()
+              : await wijzer.voorToestel(naam, deezerId: int.tryParse(req.uri.queryParameters['id'] ?? '')));
     }
     if (path.startsWith('/waarom/')) return _waarom(req);
 

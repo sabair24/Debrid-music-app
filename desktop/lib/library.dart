@@ -5952,6 +5952,20 @@ class LibraryStore extends ChangeNotifier {
     unawaited(enrichArtistsFromWeb(settings));
   }
 
+  /// De foto en de tekst van [naam] waren van een naamgenoot ([ArtiestWijzer]): weg uit het geheugen, en opnieuw halen.
+  Future<void> artiestOpnieuw(String naam, AppSettings settings) async {
+    final k = artistKey(naam);
+    artistImages.removeWhere((n, _) => artistKey(n) == k);
+    artistBios.removeWhere((n, _) => artistKey(n) == k);
+    notifyListeners();
+    if (!hasArtist(naam)) return;
+    final echt = displayArtist(naam);
+    final enricher = CoverEnricher(settings);
+    if (await enricher.fetchArtistImage(echt) case final b?) artistImages[echt] = b;
+    if (await enricher.fetchArtistBio(echt) case final t?) artistBios[echt] = t;
+    notifyListeners();
+  }
+
   Future<void>? _artistSweep;
 
   /// Portraits and bios over the network, in the background and a few at a time.

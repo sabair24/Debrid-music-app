@@ -162,7 +162,7 @@ void main() {
       final m = _bron('lib/main.dart');
       expect(m, contains('    final art = await enr.artistArt(naam, voorrang: true);'));
       expect(m, isNot(contains("? 'Albums laden…'")));
-      expect(m, contains('        nogNodig: () => mounted && naam == widget.artist.name,'));
+      expect(m, contains('        nogNodig: () => mounted && naam == _naam,'));
       final e = _bron('lib/enrichment.dart');
       expect(e, contains('    final beelden = await Future.wait(['));
       expect(e, contains('    if (loopt != null && (!voorrang || _metaMetVoorrang.contains(sleutel))) return loopt;'),

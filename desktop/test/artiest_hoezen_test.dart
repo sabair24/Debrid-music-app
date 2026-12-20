@@ -257,8 +257,9 @@ void main() {
       staatErin(dienst, 'final id = await discogsIdVoor(naam, bekendeMbid: bekendeMbid);',
           'de discografie zocht Discogs op naam');
       final main = bron('lib/main.dart');
-      staatErin(main, 'svc.vanDiscogs(naam, bekendeMbid: ref.isMb ? ref.id : null)',
-          'zonder het MusicBrainz-nummer moet de dienst het zelf opzoeken');
+      // Wie het is, zit sinds 20-12-2026 in de sleutel van de pagina ([_naam], artiestwie.dart).
+      staatErin(main, 'svc.vanDiscogs(naam, bekendeMbid: mbid)', 'zonder nummer moet de dienst het zelf opzoeken');
+      staatErin(main, 'await _disco.discogsIdVoor(naam, bekendeMbid: ', '"Ook in" hoort over dezelfde artiest te gaan');
       staatErin(main, "DiscogsService(context.read<AppSettings>()).artist(naam, id: id)",
           'de regel "Ook in" noemde de leden van het tranceproject');
     });

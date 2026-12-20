@@ -170,7 +170,7 @@ void main() {
       expect(bron('lib/discography.dart'), contains('      final soort = soortMetTitel(r0.kind, r0.title);\n'));
       expect(bron('lib/main.dart'),
           contains('if (!_gasten.contains(r.key)) metNagekekenSoort(r, singles: _maxisingles, remixen: _remixAlbums),'));
-      expect(bron('lib/discography_service.dart'), contains("static const schema = 'disco|v12';"));
+      expect(bron('lib/discography_service.dart'), contains("static const schema = 'disco|v13';"));
       expect(bron('lib/main.dart'), contains('final samen = mergeDiscography([dz.releases, mb.releases, dg.releases]);\n'));
       expect(bron('lib/main.dart'),
           contains('final alles = vulHoezenAan(volgensMusicBrainz(samen, mb.releases, artiest: naam), dg.hoezen);'));

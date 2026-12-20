@@ -112,7 +112,7 @@ void main() {
 
     test('de discografie telt de naam met aanspreking als dezelfde', () {
       final bron = File('lib/discography_service.dart').readAsStringSync();
-      expect(bron, contains('artistKey(gevraagd) == artistKey(gevonden) || isAansprekingVan(gevonden, gevraagd);'));
+      expect(bron, contains('artistKey(naam) == artistKey(gevonden) || isAansprekingVan(gevonden, naam);'));
     });
   });
 

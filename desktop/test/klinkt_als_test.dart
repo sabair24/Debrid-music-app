@@ -98,8 +98,12 @@ void main() {
 
   test('aangesloten: artiestpagina, Start met vijftig en "Alles" naar Albums op Recent toegevoegd', () {
     final m = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-    expect(m, contains('      await klinktAlsAanvullen(\n        artiest: naam,\n        deezer: r,\n'));
-    expect(m, contains("lastfm: sleutel.isEmpty ? null : () => _lastfmBron.verwanteArtiesten(naam, sleutel: sleutel, limit: 100),"));
+    expect(m, contains('      await klinktAlsAanvullen(\n        artiest: ArtiestWijzer.kaal(naam),\n        deezer: r,\n'));
+    // Heten er meer zo, dan op zijn MusicBrainz-nummer, en zonder nummer niet (20-12-2026).
+    expect(m, contains('''        lastfm: sleutel.isEmpty || (opNummer && w.mbid == null)
+            ? null
+            : () => _lastfmBron.verwanteArtiesten(ArtiestWijzer.kaal(naam),
+                sleutel: sleutel, mbid: opNummer ? w.mbid : null, limit: 100),'''));
     expect(m, contains('const int kRecentOpStart = 50;'));
     expect(m, contains("_localRow(recent.take(kRecentOpStart).toList(), rij: 'recent')"));
     expect(m, contains("_AllesKnop(key: const ValueKey('recent-alles'), aantal: recent.length, onPressed: naarRecentToegevoegd)"));

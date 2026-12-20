@@ -34,6 +34,6 @@ void main() {
   test('Wikipedia: een hapering is geen "geen artikel"', () {
     final w = bron('lib/wikipedia.dart');
     expect(w, contains('await _schrijf(f, _misteken(nietGevonden: !_haperde));'));
-    expect('_haperde = true;'.allMatches(w).length, 2);
+    expect('_haperde = true;'.allMatches(w).length, 3, reason: 'geen 200, een fout, en MusicBrainz dat zweeg over wie het is');
   });
 }

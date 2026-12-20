@@ -25,7 +25,9 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'editions.dart';
-import 'enrichment.dart' show AudioDbOordelen, CoverEnricher, kiesAudioDbArtiest;
+import 'artiestwie.dart';
+import 'enrichment.dart' show AudioDbOordelen, CoverEnricher, kiesAudioDbArtiest, kiesAudioDbVoorWie;
+import 'musicbrainz.dart';
 import 'organize.dart' show normKey;
 import 'settings.dart';
 
@@ -258,12 +260,17 @@ class AudioDbService {
   /// De artiest zoals TheAudioDB hem noemt, met zijn nummer.
   Future<({String id, String naam})?> _artiest(String wie) async {
     final l = _lijst(await _v1('search.php?s=${Uri.encodeQueryComponent(wie)}'), 'artists');
-    if (l.isEmpty) return null;
-    final rij = await kiesAudioDbArtiest(wie, Map<String, dynamic>.from(l.first),
+    final eerste = l.isEmpty ? null : Map<String, dynamic>.from(l.first);
+    Future<Map<String, dynamic>?> opNaam(Map<String, dynamic> rij) => kiesAudioDbArtiest(wie, rij,
         mb: CoverEnricher.audioDbMbVoor,
         opMb: CoverEnricher.audioDbOpMb,
         oordeel: AudioDbOordelen.oordeel,
         nakijken: CoverEnricher.nakijkenOpAchtergrond);
+    final w = await ArtiestWijzer.vraag(wie);
+    final rij = w == null
+        ? (eerste == null ? null : await opNaam(eerste))
+        : await kiesAudioDbVoorWie(w, eerste,
+            opMb: CoverEnricher.audioDbOpMb, huidigMb: MusicBrainzService().huidigNummer, opNaam: opNaam);
     if (rij == null) return null;
     final id = AudioDbAlbum._tekst(rij['idArtist']);
     final naam = AudioDbAlbum._tekst(rij['strArtist']);
