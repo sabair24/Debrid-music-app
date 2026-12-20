@@ -17,7 +17,7 @@ void main() {
     final eigen = eigenIndex([(artiest: 'Bing Crosby', titel: 'White Christmas (Remastered)', id: 'eigen1')]);
     var stappen = 0;
     List<String>? gevraagd;
-    await trekLijstNa(nummers, eigenId: eigen, bijVoortgang: () => stappen++, trekNa: (lijst, voortgang) async {
+    await trekLijstNa(nummers, eigenId: eigen, eigenLengte: (id) => id == 'eigen1' ? 184 : 0, bijVoortgang: () => stappen++, trekNa: (lijst, voortgang) async {
       gevraagd = [for (final n in lijst) n.titel];
       final uit = <RecTrack?>[
         const RecTrack('Mariah Carey', 'All I Want for Christmas Is You', 'https://deezer/c.jpg',
@@ -30,6 +30,7 @@ void main() {
     });
     expect(gevraagd, ['All I Want for Christmas Is You', 'Yo-Yo', 'Bestaat Niet'], reason: 'wat je hebt, wordt niet opgezocht');
     expect((nummers[0].bron, nummers[0].eigenId), (LijstBron.eigen, 'eigen1'), reason: 'remaster telt als hetzelfde nummer');
+    expect(nummers[0].seconden, 184, reason: 'je eigen nummer telt met zijn echte lengte mee in de speelduur');
     expect((nummers[1].bron, nummers[1].deezerId, nummers[1].fragment, nummers[1].seconden, nummers[1].album),
         (LijstBron.deezer, 7, 'https://deezer/p.mp3', 241, 'Merry Christmas'));
     expect((nummers[2].bron, nummers[2].fragment), (LijstBron.itunes, 'https://itunes/p.m4a'));

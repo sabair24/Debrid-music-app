@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 AiLijstVoorstel _voorstel(String zin) => AiLijstVoorstel(
       naam: 'Kerst · klassiek en modern',
       zin: zin,
-      aantal: 3,
+      aantal: 2,
       hoeken: const [(naam: 'Klassiekers', aandeel: 50), (naam: 'Modern', aandeel: 50)],
       nummers: [
         LijstNummer(artiest: 'Bing Crosby', titel: 'White Christmas', jaar: 1942, hoek: 'Klassiekers'),
@@ -18,6 +18,10 @@ AiLijstVoorstel _voorstel(String zin) => AiLijstVoorstel(
       ],
       reserve: [LijstNummer(artiest: 'Wham!', titel: 'Last Christmas', jaar: 1984, hoek: 'Modern')],
     );
+
+/// [_voorstel], maar gevraagd op speelduur: elk nummer duurt 200 s (zie `natrek`).
+AiLijstVoorstel _opDuur(int minuten) =>
+    AiLijstVoorstel.fromJson(_voorstel('zeker $minuten minuten').toJson()..['minuten'] = minuten)!;
 
 void main() {
   late List<String> bewaard;
@@ -152,6 +156,40 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(gespeeld, ['pl1']);
+  });
+
+  testWidgets('een gevraagde speelduur: eerst de reserve, en is die op, dan vraagt hij één keer wat er nog ontbreekt',
+      (tester) async {
+    final gevraagd = <String>[];
+    AiLijstVrager vrager(int minuten, int erbij) => AiLijstVrager(
+        maakLokaal: (_) async => _opDuur(minuten),
+        bijsturenLokaal: (v, zin) async {
+          gevraagd.add(zin);
+          return Bijsturing(weg: const [0], erbij: [
+            for (var i = 0; i < erbij; i++) LijstNummer(artiest: 'Nieuw $i', titel: 'Erbij $i', hoek: 'Modern'),
+          ]);
+        });
+    await laad(tester, vrager: vrager(10, 0));
+    expect(find.textContaining('3 nummers · 10 min'), findsOneWidget, reason: 'de reserve volstond');
+    expect(gevraagd, isEmpty, reason: 'een vraag aan de AI kost geld');
+
+    await tester.pumpWidget(const SizedBox());
+    await laad(tester, vrager: vrager(20, 6));
+    await tester.pump();
+    expect(gevraagd, ['Nog 6 nummers erbij zoals deze. Haal niets weg.']);
+    expect(find.textContaining('6 nummers · 20 min'), findsOneWidget);
+    expect(find.text('White Christmas'), findsOneWidget, reason: 'er gaat niets weg, ook al stelt de AI dat voor');
+    expect(find.textContaining('Je vroeg'), findsNothing);
+  });
+
+  testWidgets('komt hij er dan nog niet, dan staat er hoeveel het is, en blijft de lijst staan', (tester) async {
+    await laad(tester,
+        vrager: AiLijstVrager(
+            maakLokaal: (_) async => _opDuur(120), bijsturenLokaal: (_, __) async => throw StateError('geen net')));
+    await tester.pump();
+    expect(find.text('Je vroeg 2 u, dit is 10 min. Vraag er meer bij onder Bijsturen.'), findsOneWidget);
+    expect(find.textContaining('3 nummers'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Opslaan als afspeellijst')).onPressed, isNotNull);
   });
 
   testWidgets('een fout van de AI staat op het scherm, leesbaar', (tester) async {

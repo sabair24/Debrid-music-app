@@ -10,12 +10,14 @@ import 'ai_lijst.dart';
 import 'radiolijst.dart' show AiNummer;
 import 'recommend.dart' show RecTrack;
 
-/// Trekt [nummers] na en vult ze in. [eigenId]: het gedeelde id van dit nummer in je bibliotheek, of null. [trekNa]: per
+/// Trekt [nummers] na en vult ze in. [eigenId]: het gedeelde id van dit nummer in je bibliotheek, of null; [eigenLengte]:
+/// hoe lang dat nummer duurt, voor de speelduur van de lijst. [trekNa]: per
 /// nummer de treffer bij Deezer (en [elders]), op dezelfde plek — zie `RecommendService.trekNa`. [bijVoortgang]: na elk
 /// stuk, zodat de lijst zich vult terwijl je kijkt.
 Future<void> trekLijstNa(
   List<LijstNummer> nummers, {
   required String? Function(String artiest, String titel) eigenId,
+  int Function(String id)? eigenLengte,
   required Future<List<RecTrack?>> Function(List<AiNummer> lijst, void Function(int klaar, List<RecTrack?> tot) voortgang)
       trekNa,
   void Function()? bijVoortgang,
@@ -27,7 +29,8 @@ Future<void> trekLijstNa(
     if (id != null) {
       n
         ..bron = LijstBron.eigen
-        ..eigenId = id;
+        ..eigenId = id
+        ..seconden = eigenLengte?.call(id) ?? n.seconden;
     } else {
       open.add(n);
     }

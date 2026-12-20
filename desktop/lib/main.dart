@@ -31864,6 +31864,7 @@ Future<void> openAiLijst(BuildContext context, {String? zin, String? lijstId}) {
       : AiLijstVrager(ask: (pad, body) => remote.ask(pad, body));
   final bestaand = lijstId == null ? null : AiLijstVoorstel.fromJson(lijsten.byId(lijstId)?.ai);
   final rec = RecommendService();
+  late final lengtes = {for (final t in lib.tracks) ?lib.gedeeldId(t.path): t.duration?.inSeconds ?? 0};
   // Als gewone pagina, zodat hij onder het menu begint: met een kale route stond zijn titel er half achter (Shield,
   // 17-12-2026).
   return openPagina<void>(
@@ -31878,6 +31879,7 @@ Future<void> openAiLijst(BuildContext context, {String? zin, String? lijstId}) {
             for (final t in lib.tracks)
               if (lib.gedeeldId(t.path) case final id?) (artiest: t.artist, titel: t.title, id: id),
           ]),
+          eigenLengte: (id) => lengtes[id] ?? 0,
           trekNa: (l, stap) => rec.trekNa(l, elders: _itunesVoorModel, voortgang: stap),
           bijVoortgang: voortgang),
       opslaan: (v, id) async {

@@ -30,6 +30,9 @@ const int kAiLijstStandaard = 50;
 /// Meer vraagt de app nooit in één keer: het antwoord moet in één keer passen (zie [kAiLijstMaxTokens]).
 const int kAiLijstHoogstens = 300;
 
+/// Zo lang telt een nummer waarvan de lengte nog niet bekend is.
+const int kAiLijstGemiddeld = 210;
+
 /// De reserve: de helft van de lijst erbij, minstens 15, hoogstens 100.
 int aiLijstReserve(int aantal) => (aantal / 2).round().clamp(15, 100);
 
@@ -144,6 +147,7 @@ class AiLijstVoorstel {
     required this.nummers,
     required this.reserve,
     this.aantal = kAiLijstStandaard,
+    this.minuten = 0,
     this.verzameling,
   });
 
@@ -159,13 +163,23 @@ class AiLijstVoorstel {
   /// Hoeveel nummers de lijst hoort te hebben (wat de zin vroeg).
   int aantal;
 
+  /// De speelduur die de zin vroeg ("zeker 7 uur"), in minuten; 0 als hij geen duur noemde. Zie [vulAan].
+  final int minuten;
+
   /// Wat er nu in de lijst staat.
   List<LijstNummer> get actief => [for (final n in nummers) if (n.aan) n];
+
+  /// Hoe lang de lijst speelt.
+  int get seconden => actief.fold(0, (a, n) => a + (n.seconden > 0 ? n.seconden : kAiLijstGemiddeld));
+
+  /// Hoeveel seconden er nog tekort is voor de gevraagde speelduur.
+  int get tekort => (minuten * 60 - seconden).clamp(0, 1 << 31);
 
   Map<String, dynamic> toJson() => {
         'naam': naam,
         'zin': zin,
         'aantal': aantal,
+        if (minuten > 0) 'minuten': minuten,
         if (verzameling != null) 'verzameling': verzameling,
         'hoeken': [for (final h in hoeken) {'naam': h.naam, 'aandeel': h.aandeel}],
         'nummers': [for (final n in nummers) n.toJson()],
@@ -180,6 +194,7 @@ class AiLijstVoorstel {
       naam: '${m['naam'] ?? ''}',
       zin: '${m['zin'] ?? ''}',
       aantal: (m['aantal'] as num?)?.toInt() ?? kAiLijstStandaard,
+      minuten: (m['minuten'] as num?)?.toInt() ?? 0,
       verzameling: m['verzameling'] is String && (m['verzameling'] as String).trim().isNotEmpty ? m['verzameling'] as String : null,
       hoeken: [
         for (final h in (m['hoeken'] is List ? m['hoeken'] as List : const []))
@@ -210,6 +225,10 @@ Map<String, dynamic> aiLijstSchema() {
     'properties': {
       'naam': {'type': 'string', 'description': 'Een korte, mooie naam voor de lijst, in het Nederlands.'},
       'aantal': {'type': 'integer', 'description': 'Hoeveel nummers de luisteraar vroeg.'},
+      'minuten': {
+        'type': 'integer',
+        'description': 'De speelduur die de luisteraar vroeg, in minuten ("zeker 7 uur" = 420); 0 als hij geen duur noemde.',
+      },
       'hoeken': {
         'type': 'array',
         'items': {
@@ -225,7 +244,7 @@ Map<String, dynamic> aiLijstSchema() {
       'nummers': {'type': 'array', 'items': nummer()},
       'reserve': {'type': 'array', 'items': nummer()},
     },
-    'required': ['naam', 'aantal', 'hoeken', 'nummers', 'reserve'],
+    'required': ['naam', 'aantal', 'minuten', 'hoeken', 'nummers', 'reserve'],
     'additionalProperties': false,
   };
 }
@@ -238,6 +257,8 @@ Iemand gebruikt een muziekapp en vraagt om een afspeellijst: "$zin"
 Stel die lijst samen.
 
 1. Hoeveel: zoveel als hij vraagt; zegt hij niets, $kAiLijstStandaard. Nooit meer dan $kAiLijstHoogstens. Zet dat getal in "aantal".
+   Vraagt hij een speelduur ("een feest van 7 uur"), dan telt die: zet hem in "minuten" en deel hem door 3,5 voor het
+   aantal, naar boven afgerond (7 uur = 120 nummers). Noemt hij geen duur: "minuten" is 0.
 2. Alleen nummers die BESTAAN, met de artiest en de titel zoals op de plaat. Elk nummer wordt opgezocht in een
    muziekcatalogus; een verzonnen titel of een nummer bij de verkeerde artiest verdwijnt.
 3. Hoogstens $kAiLijstPerArtiest nummers per artiest, in de lijst en de reserve samen.
@@ -300,6 +321,7 @@ AiLijstVoorstel? leesAiLijst(Object? j, {required String zin}) {
     naam: '${j['naam'] ?? ''}'.trim().isEmpty ? zin.trim() : '${j['naam']}'.trim(),
     zin: zin,
     aantal: aantal,
+    minuten: ((j['minuten'] as num?)?.toInt() ?? 0).clamp(0, 24 * 60),
     hoeken: [
       for (final h in (j['hoeken'] is List ? j['hoeken'] as List : const []))
         if (h is Map && '${h['naam'] ?? ''}'.trim().isNotEmpty)
@@ -331,6 +353,27 @@ int pasRegelsToe(AiLijstVoorstel v) {
     vervangen++;
   }
   return vervangen;
+}
+
+/// Vult de lijst aan uit de reserve tot ze is wat je vroeg: de speelduur als de zin er een noemde, anders het aantal.
+/// Nieuwe nummers eerst, dan pas wat je al hebt. Ze komen verspreid tussen de rest, zodat het einde van de opbouw het
+/// einde blijft. Geeft terug hoeveel erbij kwamen.
+///
+/// Saber, 20-12-2026, vroeg een oudejaarslijst voor "zeker 7 uur" en kreeg 99 nummers van samen 6 u 9 min: de AI had 100
+/// nummers geschat, eentje bestond niet, en niemand telde na.
+int vulAan(AiLijstVoorstel v) {
+  final van = v.nummers.length;
+  while (v.actief.length < kAiLijstHoogstens && (v.minuten > 0 ? v.tekort > 0 : v.actief.length < v.aantal)) {
+    final n = _volgendeUitReserve(v, nietEigen: true) ?? _volgendeUitReserve(v);
+    if (n == null) break;
+    v.nummers.add(n);
+  }
+  final erbij = v.nummers.sublist(van);
+  v.nummers.removeRange(van, v.nummers.length);
+  for (var k = erbij.length; k > 0; k--) {
+    v.nummers.insert((van * k / (erbij.length + 1)).round(), erbij[k - 1]);
+  }
+  return erbij.length;
 }
 
 LijstNummer? _volgendeUitReserve(AiLijstVoorstel v, {bool nietEigen = false, String? hoek}) {
@@ -482,6 +525,8 @@ De lijst nu, in volgorde (artiest — titel [hoek]):
 ${[for (final n in v.actief) '- ${n.artiest} — ${n.titel} [${n.hoek}]'].join('\n')}
 
 Hoeken: ${v.hoeken.map((h) => '${h.naam} (${h.aandeel}%)').join(', ')}
+Nu ${v.actief.length} nummers, samen ${v.seconden ~/ 60} minuten. Vraagt de zin een speelduur, reken dan met 3,5 minuut per
+nummer en rond naar boven af.
 
 Zeg wat eruit moet ("weg", letterlijk zoals hierboven) en wat erbij komt ("erbij"). Alleen wat de zin vraagt: de rest
 blijft. Wat erbij komt: alleen nummers die BESTAAN, met de titel zoals op de plaat, hoogstens $kAiLijstPerArtiest per

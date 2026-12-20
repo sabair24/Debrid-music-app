@@ -121,7 +121,17 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
         if (mounted) setState(() {});
       });
       pasRegelsToe(v);
-      if (mounted) setState(() => _bezig = null);
+      vulAan(v);
+      if (v.tekort > 0 && v.actief.length < kAiLijstHoogstens) await _vraagTekort(v);
+      if (!mounted) return;
+      setState(() {
+        _bezig = null;
+        _mixAantal = v.actief.length;
+        if (v.tekort > 0) {
+          _fout = 'Je vroeg ${_duur(v.minuten * 60)}, dit is ${_duur(v.seconden)}. '
+              '${v.actief.length >= kAiLijstHoogstens ? 'Meer dan $kAiLijstHoogstens nummers kan niet in één lijst.' : 'Vraag er meer bij onder Bijsturen.'}';
+        }
+      });
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -130,6 +140,24 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
         });
       }
     }
+  }
+
+  /// Ook met de reserve erbij is de lijst te kort: één keer vragen om wat er nog ontbreekt. Lukt dat niet, dan blijft de
+  /// lijst zoals ze is — die is betaald — en zegt het scherm hoeveel er tekort is.
+  Future<void> _vraagTekort(AiLijstVoorstel v) async {
+    final nog = (v.tekort / kAiLijstGemiddeld).ceil() + 3;
+    if (mounted) setState(() => _bezig = 'Nog ${_duur(v.tekort + 59)} tekort — de AI zoekt er nummers bij…');
+    try {
+      final b = await widget.vrager.bijsturen(v, 'Nog $nog nummers erbij zoals deze. Haal niets weg.');
+      await widget.natrekken(b.erbij, () {});
+      v.reserve.addAll(b.erbij);
+      vulAan(v);
+    } catch (_) {}
+  }
+
+  static String _duur(int seconden) {
+    final min = seconden ~/ 60;
+    return min < 60 ? '$min min' : '${min ~/ 60} u${min % 60 == 0 ? '' : ' ${min % 60} min'}';
   }
 
   // ── Lijst ─────────────────────────────────────────────────────────────────
@@ -337,7 +365,6 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
     final actief = v.actief;
     final eigen = actief.where((n) => n.bron == LijstBron.eigen).length;
     final nergens = v.nummers.where((n) => n.bron == LijstBron.nergens).length;
-    final sec = actief.fold<int>(0, (a, n) => a + (n.seconden > 0 ? n.seconden : 210));
     return Column(
       children: [
         Padding(
@@ -351,7 +378,7 @@ class _AiLijstPaginaState extends State<AiLijstPagina> {
               decoration: const InputDecoration(border: InputBorder.none, isDense: true),
             ),
             Text(
-                '${actief.length} nummers · ${sec ~/ 3600} u ${(sec % 3600) ~/ 60} min · $eigen al van jou · '
+                '${actief.length} nummers · ${_duur(v.seconden)} · $eigen al van jou · '
                 '${actief.length - eigen} pas bij afspelen${nergens == 0 ? '' : ' · $nergens niet gevonden'}',
                 style: TextStyle(color: kGedempt, fontSize: 13)),
             const SizedBox(height: 10),

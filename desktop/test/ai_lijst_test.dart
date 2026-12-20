@@ -115,6 +115,72 @@ void main() {
       expect(v.reserve.map((n) => n.titel), containsAll(['Nummer 2', 'Nummer 3']), reason: 'ze kunnen terugkomen');
     });
 
+    // Saber, 20-12-2026: "ik vroeg een playlist voor nieuwjaar … voor zeker 7 uur playduur", en kreeg er 6 u 9 min.
+    AiLijstVoorstel duur(int minuten, int nummers, int reserve, {int eigenInReserve = 0}) => AiLijstVoorstel(
+          naam: 'Feest',
+          zin: 'zeker 7 uur',
+          aantal: nummers,
+          minuten: minuten,
+          hoeken: const [(naam: 'Feest', aandeel: 100)],
+          nummers: [for (var i = 0; i < nummers; i++) _l('Artiest $i', 'N$i')..seconden = 220],
+          reserve: [
+            for (var i = 0; i < eigenInReserve; i++) _l('Eigen $i', 'E$i', b: LijstBron.eigen)..seconden = 220,
+            for (var i = 0; i < reserve; i++) _l('Reserve $i', 'R$i')..seconden = 220,
+          ],
+        );
+
+    test('DE KERN: vroeg de zin een speelduur, dan vult de reserve aan tot die duur, niet verder', () {
+      final v = duur(420, 100, 50);
+      v.nummers[40]
+        ..bron = LijstBron.nergens
+        ..aan = false;
+      expect(vulAan(v), 16, reason: '99 × 220 s is 363 min; met 16 erbij 421 min');
+      expect(v.seconden, inInclusiveRange(420 * 60, 420 * 60 + 220));
+      expect(v.tekort, 0);
+      expect(v.nummers.last.titel, 'N99', reason: 'het einde van de opbouw blijft het einde');
+      expect(v.nummers.first.titel, 'N0');
+      final plek = [for (var i = 0; i < v.nummers.length; i++) if (v.nummers[i].titel.startsWith('R')) i];
+      for (var i = 1; i < plek.length; i++) {
+        expect(plek[i] - plek[i - 1], greaterThan(1), reason: 'verspreid, niet op een hoop');
+      }
+    });
+
+    test('zonder speelduur telt het aantal: een niet-gevonden nummer krijgt een vervanger, meer niet', () {
+      final v = duur(0, 20, 5);
+      v.nummers[3]
+        ..bron = LijstBron.nergens
+        ..aan = false;
+      expect(vulAan(v), 1);
+      expect(v.actief.length, 20);
+      expect(vulAan(v), 0);
+    });
+
+    test('nieuwe nummers eerst, dan pas wat je al hebt; is de reserve op, dan zegt het tekort hoeveel', () {
+      final v = duur(60, 10, 2, eigenInReserve: 2);
+      expect(vulAan(v), 4);
+      expect([for (final n in v.nummers) if (RegExp('^[RE]').hasMatch(n.titel)) n.titel], ['R0', 'R1', 'E0', 'E1']);
+      expect(v.tekort, 3600 - 14 * 220);
+    });
+
+    test('DE GRENS: nooit meer dan $kAiLijstHoogstens nummers, en een onbekende lengte telt als een gewoon nummer', () {
+      final v = duur(24 * 60, 290, 50);
+      expect(vulAan(v), 10);
+      expect(v.actief.length, kAiLijstHoogstens);
+      expect((duur(0, 1, 0)..nummers.single.seconden = 0).seconden, kAiLijstGemiddeld);
+    });
+
+    test('de speelduur komt van de AI en overleeft het bewaren en de weg naar een toestel', () {
+      final v = leesAiLijst({
+        'naam': 'x', 'aantal': 120, 'minuten': 420, 'hoeken': const [], 'reserve': const [],
+        'nummers': const [{'artiest': 'A', 'titel': 'b', 'jaar': 1999, 'hoek': 'h'}],
+      }, zin: 'zeker 7 uur')!;
+      expect(v.minuten, 420);
+      expect(AiLijstVoorstel.fromJson(v.toJson())!.minuten, 420);
+      expect(AiLijstVoorstel.fromJson(v.toJson()..remove('minuten'))!.minuten, 0, reason: 'een oudere pc stuurt hem niet');
+      expect(aiLijstPrompt('zeker 7 uur'), contains('Vraagt hij een speelduur'));
+      expect((aiLijstSchema()['required'] as List), contains('minuten'));
+    });
+
     test('↻ vervangt uit dezelfde hoek, het oude gaat naar de reserve; zonder reserve null', () {
       final v = _v([_l('A', '1'), _l('B', '2', h: 'Modern')], reserve: [_l('C', '3'), _l('D', '4', h: 'Modern')]);
       expect(vervang(v, 1)?.titel, '4', reason: 'dezelfde hoek gaat voor');
@@ -204,6 +270,7 @@ void main() {
       expect(p, contains('"meer modern"'));
       expect(p, contains('- A — 1 [Klassiekers]'));
       expect(p, isNot(contains('- B — 2')));
+      expect(p, contains('Nu 1 nummers, samen 3 minuten.'), reason: 'zodat "maak er 8 uur van" te berekenen is');
     });
   });
 
