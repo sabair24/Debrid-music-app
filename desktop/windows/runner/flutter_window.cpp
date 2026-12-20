@@ -1,11 +1,40 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
+#include <psapi.h>
 
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
+
+namespace {
+
+std::wstring Breed(const std::string& tekst) {
+  if (tekst.empty()) {
+    return std::wstring();
+  }
+  const int bytes = static_cast<int>(tekst.size());
+  const int lengte = ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, nullptr, 0);
+  std::wstring uit(static_cast<size_t>(lengte), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, uit.data(), lengte);
+  return uit;
+}
+
+// Wat dit proces in het werkgeheugen heeft en wat het van Windows in bruikleen heeft, in MB.
+void Geheugen(int* werk, int* eigen) {
+  PROCESS_MEMORY_COUNTERS_EX stand = {};
+  stand.cb = sizeof(stand);
+  if (::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&stand),
+                             sizeof(stand)) == FALSE) {
+    return;
+  }
+  *werk = static_cast<int>(stand.WorkingSetSize >> 20);
+  *eigen = static_cast<int>(stand.PrivateUsage >> 20);
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {
@@ -66,6 +95,7 @@ bool FlutterWindow::OnCreate() {
             ::GetSystemPowerStatus(&stroom) && (stroom.SystemStatusFlag & 1) != 0;
         antwoord->Success(flutter::EncodableValue(geenTransparantie || besparing));
       });
+  MaakIcoon();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -78,6 +108,66 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+// Het icoontje bij de klok (Saber, 20-12-2026). De keuzes staan in lib/icoon_bij_de_klok.dart; hier
+// alleen wat Windows zelf moet doen. Het icoontje komt er pas als Dart erom vraagt.
+void FlutterWindow::MaakIcoon() {
+  icoon_kanaal_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "debridmusic/icoon",
+      &flutter::StandardMethodCodec::GetInstance());
+  const auto zeg = [this](const char* wat) {
+    if (!tearing_down_ && icoon_kanaal_) {
+      icoon_kanaal_->InvokeMethod(wat, nullptr);
+    }
+  };
+  icoon_ = std::make_unique<Icoon>(
+      GetHandle(), [zeg]() { zeg("openen"); }, [zeg]() { zeg("afsluiten"); });
+  icoon_kanaal_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& oproep,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> antwoord) {
+        const std::string& wat = oproep.method_name();
+        if (wat == "zet") {
+          antwoord->Success(flutter::EncodableValue(icoon_ && icoon_->Zet()));
+        } else if (wat == "magVerbergen") {
+          antwoord->Success(flutter::EncodableValue(!moet_dicht_ && icoon_ && icoon_->Zet()));
+        } else if (wat == "weg") {
+          if (icoon_) {
+            icoon_->Weg();
+          }
+          antwoord->Success();
+        } else if (wat == "meld") {
+          const auto* velden = std::get_if<flutter::EncodableMap>(oproep.arguments());
+          if (icoon_ && velden != nullptr) {
+            const auto lees = [velden](const char* naam) {
+              const auto plek = velden->find(flutter::EncodableValue(naam));
+              const auto* tekst =
+                  plek == velden->end() ? nullptr : std::get_if<std::string>(&plek->second);
+              return tekst == nullptr ? std::wstring() : Breed(*tekst);
+            };
+            icoon_->Meld(lees("titel"), lees("tekst"));
+          }
+          antwoord->Success();
+        } else if (wat == "ruimOp") {
+          // Niemand kijkt: geef Windows terug wat stilligt. Wat de app weer nodig heeft, komt vanzelf
+          // terug; het wordt nergens weggegooid.
+          int werk_voor = 0;
+          int eigen_voor = 0;
+          int werk_na = 0;
+          int eigen_na = 0;
+          Geheugen(&werk_voor, &eigen_voor);
+          HEAP_OPTIMIZE_RESOURCES_INFORMATION hoop = {HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0};
+          ::HeapSetInformation(nullptr, HeapOptimizeResources, &hoop, sizeof(hoop));
+          ::SetProcessWorkingSetSize(::GetCurrentProcess(), static_cast<SIZE_T>(-1),
+                                     static_cast<SIZE_T>(-1));
+          Geheugen(&werk_na, &eigen_na);
+          antwoord->Success(flutter::EncodableValue(flutter::EncodableList{
+              flutter::EncodableValue(werk_voor), flutter::EncodableValue(eigen_voor),
+              flutter::EncodableValue(werk_na), flutter::EncodableValue(eigen_na)}));
+        } else {
+          antwoord->NotImplemented();
+        }
+      });
 }
 
 // Wat Windows met het venster doet, op dezelfde tijdlijn als de pogingen aan de Dart-kant.
@@ -192,6 +282,12 @@ void FlutterWindow::OnDestroy() {
   tearing_down_ = true;
   // Vóór de controller: de mediabediening praat over zijn kanaal met de engine.
   media_ = nullptr;
+  // Het icoontje weg vóór het venster: anders blijft het bij de klok staan tot je er met de muis over gaat.
+  icoon_ = nullptr;
+  if (icoon_kanaal_) {
+    icoon_kanaal_->SetMethodCallHandler(nullptr);
+    icoon_kanaal_ = nullptr;
+  }
   if (systeem_) {
     systeem_->SetMethodCallHandler(nullptr);
     systeem_ = nullptr;
@@ -210,6 +306,20 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Alleen kijken, vóór alles hieronder: sommige van deze berichten worden verderop beantwoord en
   // komen dan nooit verder. Zie LogVensterBericht.
   LogVensterBericht(message, wparam, lparam);
+
+  // Een verplicht einde onthouden, zodat Dart het venster dan niet naar de klok verbergt (zie MaakIcoon).
+  if (message == WM_CLOSE || message == WM_QUERYENDSESSION) {
+    if (!moet_dicht_) {
+      StartLogRegel("runner: het venster moet dicht (%s)",
+                    message == WM_CLOSE ? "WM_CLOSE" : "WM_QUERYENDSESSION");
+    }
+    moet_dicht_ = true;
+  } else if (message == WM_ENDSESSION) {
+    moet_dicht_ = wparam != 0u;
+  }
+  if (!tearing_down_ && icoon_) {
+    icoon_->Bericht(message);
+  }
 
   // GEEN Windows-titelbalk. Hier, en niet meer via het pakket.
   //

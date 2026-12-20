@@ -30,6 +30,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import 'achtergrondrust.dart';
 import 'rutracker.dart' show rutrackerSpoor;
 import 'rutracker_login.dart';
 
@@ -73,6 +74,21 @@ class RutrackerVenster {
   InAppWebViewController? _web;
   Completer<bool>? _bezigMetOpenen;
   int _teller = 0;
+
+  /// Sluit het venster als er een tijd niets gevraagd is; null laat het open. Zie [sluitNaRust].
+  Rustklok? _rust;
+
+  /// Laat het venster dichtgaan na [na] zonder vraag. Een volgende vraag opent het opnieuw ([_zorgVoorVenster]); het
+  /// koekje van Cloudflare blijft in het profiel van de browser staan.
+  ///
+  /// Gemeten op Sabers pc (20-12-2026): zes processen, 290 MB, en van de 2683 pagina's haalde curl er 2586.
+  void sluitNaRust(Duration na) => _rust = Rustklok(na, () async {
+        if (_web == null) return;
+        await sluit();
+        rutrackerSpoor('venster: ${na.inMinutes} min niet gebruikt, dicht (opent weer als het nodig is)');
+      });
+
+  Future<T> _tijdens<T>(Future<T> Function() werk) => _rust?.tijdens(werk) ?? werk();
 
   /// Wat er de laatste keer misging. Leeg als er niets misging.
   String laatsteFout = '';
@@ -221,13 +237,15 @@ try {
   Future<void> warmOp() async {
     if (!kan) return;
     try {
-      await _zorgVoorVenster();
+      await _tijdens(_zorgVoorVenster);
     } catch (_) {/* een venster dat niet wil opent zich straks bij de eerste zoekopdracht opnieuw */}
   }
 
   /// Eén pagina ophalen. Null als het venster er niet is of het niet lukte.
-  Future<({int status, List<int> bytes})?> haal(String url, {String? referer}) async {
-    if (!kan) return null;
+  Future<({int status, List<int> bytes})?> haal(String url, {String? referer}) async =>
+      kan ? _tijdens(() => _haal(url, referer)) : null;
+
+  Future<({int status, List<int> bytes})?> _haal(String url, String? referer) async {
     if (!await _zorgVoorVenster(geduld: kZoekGeduld)) return null;
     final web = _web;
     if (web == null) return null;

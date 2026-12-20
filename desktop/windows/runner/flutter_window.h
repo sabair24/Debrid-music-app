@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "icoon.h"
 #include "mediabediening.h"
 #include "win32_window.h"
 
@@ -39,6 +40,18 @@ class FlutterWindow : public Win32Window {
 
   // Wil het systeem dicht glas? Zie lib/systeem_glas.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> systeem_;
+
+  // Het icoontje bij de klok, en zijn kanaal. Zie icoon.h en lib/icoon_bij_de_klok.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> icoon_kanaal_;
+  std::unique_ptr<Icoon> icoon_;
+
+  // Moet het venster ECHT dicht: een installatie, Windows dat afsluit, Taakbeheer? Dat komt rechtstreeks
+  // als WM_QUERYENDSESSION, WM_ENDSESSION of WM_CLOSE. Het kruisje, Alt+F4 en "Venster sluiten" in de
+  // taakbalk zijn een verzoek (SC_CLOSE) en komen hier nooit: window_manager houdt ze eerder tegen.
+  bool moet_dicht_ = false;
+
+  // Het kanaal "debridmusic/icoon" opzetten.
+  void MaakIcoon();
 
   // Is het opruimen al begonnen?
   //

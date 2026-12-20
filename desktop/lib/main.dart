@@ -302,9 +302,12 @@ import 'vertaler.dart';
 import 'zoekplafond.dart';
 import 'zoek_geheugen.dart';
 import 'updater.dart';
+import 'achtergrondrust.dart';
 import 'hartslag.dart';
+import 'icoon_bij_de_klok.dart';
 import 'herstart.dart';
 import 'opstarten_met_windows.dart';
+import 'ui/afsluit_regel.dart';
 import 'ui/opstart_keuze.dart';
 import 'ui/binnenkomst.dart';
 import 'ui/kleuren.dart';
@@ -505,11 +508,7 @@ Future<bool> _claimSingleInstance({ServerSocket? vroeg}) async {
         WarmLog('$appDir${Platform.pathSeparator}start.log')
             .line('tweede start opgevangen — dit venster naar voren, geen nieuwe kopie');
       } catch (_) {/* observing must never break the observed */}
-      // Klein gestart en nog geen eerste beeld: dan is het venster nog dicht, en opent het hier groot.
-      final nogDicht = _kleinGestart && !await venster.isVisible();
-      await venster.show();
-      await venster.focus();
-      if (nogDicht) await venster.maximize();
+      await _toonVenster();
     });
     return true;
   }
@@ -524,6 +523,30 @@ Future<bool> _claimSingleInstance({ServerSocket? vroeg}) async {
     // than the duplicate we're guarding against.
     return true;
   }
+}
+
+/// Het venster naar voren: een tweede start, of een klik op het icoontje bij de klok.
+Future<void> _toonVenster() async {
+  final icoon = IcoonBijDeKlok.actief;
+  // Klein gestart en nog geen eerste beeld: dan is het venster nog dicht, en opent het hier groot. Ging het met het
+  // kruisje weg, dan komt het terug zoals het was.
+  final nogDicht = _kleinGestart && !(icoon?.verborgen ?? false) && !await venster.isVisible();
+  icoon?.verborgen = false;
+  await venster.show();
+  await venster.focus();
+  if (nogDicht) await venster.maximize();
+}
+
+/// Het venster is al een minuut weg: geef terug wat alleen voor het scherm is. Alles staat op schijf en komt vanzelf
+/// terug; de hoezen van de bibliotheek blijven, want die zijn ook het antwoord aan gsm en tv. Zie achtergrondrust.dart.
+Future<void> _rustOpDePc(WarmLog startLog) async {
+  DiscogsArtwork.geefVrij();
+  CoverEnricher.geefVrij();
+  PaintingBinding.instance.imageCache.clear();
+  // Even wachten tot de tekenaar de beelden echt losliet.
+  await Future<void>.delayed(const Duration(seconds: 5));
+  final stand = await IcoonBijDeKlok.actief?.ruimOp();
+  startLog.line('achtergrond: niemand kijkt, geheugen teruggegeven${stand == null ? '' : ' — $stand'}');
 }
 
 /// Held for the life of the process so the listener is not collected while the app runs.
@@ -639,8 +662,16 @@ class _NetjesAfsluiten with VensterLuisteraar {
   final SoulseekService soulseek;
   bool _bezig = false;
 
+  /// Het kruisje, Alt+F4 en "Venster sluiten" in de taakbalk: op de pc die de bron is gaat alleen het venster weg
+  /// (icoon_bij_de_klok.dart). Een update of Windows dat afsluit komt hier ook langs, en sluit wel echt.
   @override
   void onWindowClose() async {
+    if (_bezig || (await IcoonBijDeKlok.actief?.naarDeKlok() ?? false)) return;
+    await sluitAf();
+  }
+
+  /// Echt weg: afmelden, opruimen, en het venster sluiten.
+  Future<void> sluitAf() async {
     // Twee keer op het kruisje is geen reden om twee keer af te melden.
     if (_bezig) return;
     _bezig = true;
@@ -704,6 +735,7 @@ Future<void> _herstartNaBevroren(
         await player.bewaarPlekNu();
       } catch (_) {}
       await afsluiten(library, soulseek);
+      await IcoonBijDeKlok.actief?.weg();
     },
     sluitAl: () => _sluiter?._bezig ?? false,
     log: startLog.line,
@@ -886,6 +918,9 @@ Future<void> main([List<String> args = const []]) async {
   // — ook mét een geldig koekje. Dit is een haak en geen import in rutracker.dart, zodat dat bestand
   // zonder webview blijft compileren en toetsbaar blijft.
   if (RutrackerVenster.kan) {
+    // Op de pc haalt curl de pagina's; de onzichtbare browser is er de reserve, en zes processen zwaar. Een gsm en iPad
+    // hebben geen curl en houden hem open.
+    if (Platform.isWindows) RutrackerVenster.instantie.sluitNaRust(kBrowserDichtNa);
     RuTrackerService.viaVenster =
         (url, {referer}) => RutrackerVenster.instantie.haal(url, referer: referer);
     // En één zin over hoe dat venster ervoor staat, zodat een lege lijst nooit woordloos is.
@@ -3011,6 +3046,9 @@ Future<void> main([List<String> args = const []]) async {
   //
   // `hidden` and `paused` rather than only `detached`: detached is not reliably delivered on
   // Android, and a backgrounded app that never comes back has simply ended.
+  final rust = Platform.isWindows ? Achtergrondrust(() => _rustOpDePc(startLog)) : null;
+  // Klein gestart met Windows: dan is het venster al weg voor deze luisteraar bestaat.
+  if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden) rust?.weg();
   _saveOnLeaving = AppLifecycleListener(
     // Terugkomen uit de achtergrond. Android bevriest het proces, dus de poll-timer van vijftien
     // seconden staat stil; wat je bij het ontgrendelen ziet is de toestand van het moment waarop de
@@ -3024,10 +3062,12 @@ Future<void> main([List<String> args = const []]) async {
       unawaited(netStore.ververs());
     },
     onShow: () {
+      rust?.terug();
       unawaited(_naVoorgrond(session));
       unawaited(netStore.ververs());
     },
     onHide: () {
+      rust?.weg();
       unawaited(_flushStores(library));
       if (isTv && !mode.owner) unawaited(geefGeheugenVrij(library, player));
     },
@@ -3052,6 +3092,21 @@ Future<void> main([List<String> args = const []]) async {
     _sluiter = _NetjesAfsluiten(library, soulseek);
     await venster.setPreventClose(true);
     venster.addListener(_sluiter!);
+    // Deze pc is de bron: het kruisje laat hem aan, met een icoontje bij de klok (Saber, 20-12-2026).
+    if (Platform.isWindows) {
+      final icoon = IcoonBijDeKlok.actief = IcoonBijDeKlok(
+        verberg: venster.hide,
+        toon: _toonVenster,
+        sluitAf: _sluiter!.sluitAf,
+        alUitgelegd: () => settings.icoonUitgelegd,
+        onthoudUitleg: () {
+          settings.icoonUitgelegd = true;
+          unawaited(settings.save());
+        },
+        log: startLog.line,
+      );
+      unawaited(icoon.start());
+    }
   }
 
   startLog.line('venster klaar, runApp');
@@ -13312,7 +13367,9 @@ class _WindowButtonsState extends State<_WindowButtons> with VensterLuisteraar {
             () async => _maximized ? venster.unmaximize() : venster.maximize(),
             size: _maximized ? 13 : 15,
           ),
-          _btn(Icons.close_rounded, 'Sluiten', () => venster.close(), danger: true),
+          _btn(Icons.close_rounded, IcoonBijDeKlok.actief == null ? 'Sluiten' : 'Sluiten (blijft aan bij de klok)',
+              () => venster.close(),
+              danger: true),
         ],
       );
 
@@ -43113,6 +43170,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     ),
                     // Alleen op een Windows-pc (Saber, 19-12-2026).
                     if (Platform.isWindows) const OpstartKeuze(),
+                    // Alleen waar het kruisje de app laat draaien (Saber, 20-12-2026).
+                    if (IcoonBijDeKlok.actief case final icoon?) AfsluitRegel(sluitAf: icoon.sluitAf),
                     if (!isTv) const WazigeFotosRegel(),
                     const SizedBox(height: 12),
                     _field('TorBox API-sleutel', _torbox, obscure: true),
