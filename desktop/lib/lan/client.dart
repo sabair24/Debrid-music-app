@@ -648,6 +648,20 @@ class RemoteClient {
     }
   }
 
+  /// De bewaarde discografie van [naam] op de pc (discography_service.dart), of null.
+  Future<Map<String, dynamic>?> discografie(String naam) async {
+    try {
+      final res = await _http
+          .get(_api('/api/discografie', {'naam': naam}), headers: _headers)
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(utf8.decode(res.bodyBytes));
+      return j is Map<String, dynamic> ? j : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Een foto naar de pc sturen, zodat elk toestel hem daar vandaan krijgt.
   Future<void> stuurArtiestFoto(String hash, Uint8List bytes) async {
     final http.Response res;

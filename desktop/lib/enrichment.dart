@@ -18,6 +18,7 @@ import 'wikipedia.dart' show WikipediaService;
 import 'organize.dart' show normKey, artistKey;
 import 'settings.dart';
 import 'paths.dart';
+import 'voorrang.dart';
 
 /// A wide backdrop and the act's official wordmark — what turns an artist page into a banner.
 class ArtistArt {
@@ -2166,6 +2167,8 @@ class CoverEnricher {
   static final _voorrangVerstuurd = <DateTime>[];
 
   static Future<void> _audioDbSlot() {
+    // Wie in [metVoorrang] loopt (de artiestpagina, 21-12-2026), wacht niet achter de veeg, ook zonder `voorrang: true`.
+    if (heeftVoorrang) return _audioDbVoorrang();
     final slot = _audioDbTurn.then((_) async {
       final since = DateTime.now().difference(_audioDbLast);
       if (since < _audioDbGap) await Future<void>.delayed(_audioDbGap - since);

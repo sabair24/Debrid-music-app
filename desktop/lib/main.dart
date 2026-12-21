@@ -340,6 +340,8 @@ import 'ui/thema.dart';
 import 'ui/wachtrij_eiland.dart';
 import 'ui/typografie.dart';
 import 'ui/vlak.dart';
+import 'discografie_veeg.dart';
+import 'voorrang.dart';
 
 /// What a focused Material button looks like: the same ring the rest of the app draws.
 ///
@@ -4132,6 +4134,41 @@ Future<void> main([List<String> args = const []]) async {
 
       Timer(const Duration(minutes: 4), () => unawaited(zoekArtiestenUit()));
       Timer.periodic(const Duration(hours: 6), (_) => unawaited(zoekArtiestenUit()));
+      // De discografie van elke artiest in je bibliotheek klaarzetten (discografie_veeg.dart; Saber, 21-12-2026: "kan dit
+      // echt niet sneller"). Na de veeg hierboven, zodat vaststaat wie het is; de gsm, de iPad en de Mac vragen hem hier.
+      final discoLog = WarmLog('$logDir${Platform.pathSeparator}disco.log');
+      final discoVeeg = DiscografieVeeg(
+        artiesten: () => library.artists,
+        bewaardOp: (naam) async {
+          try {
+            final f = DiscographyService.bestandVoor(naam);
+            return await f.exists() ? (await f.stat()).modified : null;
+          } catch (_) {
+            return null;
+          }
+        },
+        bouw: (naam) {
+          final klok = Stopwatch()..start();
+          return DiscographyService(CatalogService(), musicbrainz, DiscogsService(settings))
+              .bouwEnBewaar(naam)
+              .then((gelukt) {
+            discoLog.line('veeg: "$naam" ${gelukt ? 'klaargezet' : 'niet bewaard'} in '
+                '${(klok.elapsedMilliseconds / 1000).toStringAsFixed(1).replaceAll('.', ',')} s');
+            return gelukt;
+          });
+        },
+        bezig: () => library.scanning,
+        log: discoLog.line,
+      );
+      Future<void> zetDiscografieenKlaar() async {
+        final r = await discoVeeg.ronde();
+        if (r.gebouwd + r.mislukt > 0) {
+          discoLog.line('veeg: ronde ${r.gebouwd} klaargezet, ${r.mislukt} niet, ${r.nogTeDoen} voor de volgende ronde');
+        }
+      }
+
+      Timer(const Duration(minutes: 20), () => unawaited(zetDiscografieenKlaar()));
+      Timer.periodic(const Duration(hours: 6), (_) => unawaited(zetDiscografieenKlaar()));
       // _dubbel: na 30 dagen naar de prullenbak (Saber, 27-10-2026). Een kwartier na het opstarten, daarna elke dag.
       if (heeftPrullenbak) {
         final gezien = DubbelGeheugen('$appDir${Platform.pathSeparator}dubbel_gezien.json');
@@ -38756,6 +38793,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// bezoek daarna.
   VasteDisco? _vast;
 
+  /// Wat Discogs bracht nadat de lijst al zonder hem verscheen ([plaatId]): achteraan, zie [laatAchteraan].
+  Set<String> _laat = const {};
+
   /// Wat de bronnen deze keer opleverden, samengevoegd. Dit is om te BEWAREN, niet om te tonen; zie
   /// [_bewaar].
   List<DiscoRelease>? _versAlles;
@@ -38928,7 +38968,12 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
 
   /// Alle laders, zodra vaststaat wie het is. Geopend op naam, of in een toets zonder [ArtiestWijzer]: meteen. Anders één vraag
   /// aan Deezer vooraf, en meestal nul: wie al bekend is, staat vast.
-  void _begin() {
+  ///
+  /// **Met voorrang** (voorrang.dart, 21-12-2026): elke vraag die deze pagina aan een bron stelt, gaat vóór het werk op de
+  /// achtergrond. Op de pc stond hij anders 8 tot 15 s achter de veeg bij MusicBrainz.
+  void _begin() => metVoorrang(_beginNu);
+
+  void _beginNu() {
     final wijzer = ArtiestWijzer.vast;
     final ref = widget.artist.ref;
     final deezer = ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id;
@@ -38980,9 +39025,11 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       _echteNaam = null;
       _groepen = const [];
     });
-    unawaited(_loadArt());
-    unawaited(_loadWie());
-    unawaited(_herlaadAudioDb());
+    metVoorrang(() {
+      unawaited(_loadArt());
+      unawaited(_loadWie());
+      unawaited(_herlaadAudioDb());
+    });
   }
 
   Future<void> _herlaadAudioDb() async {
@@ -39017,6 +39064,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// - Er is geen bewaarde lijst. Dan verschijnt hij zodra alle drie geantwoord hebben, dus zo snel
   ///   als de traagste bron. Die is sneller geworden: een vraag die al onderweg is, wordt gedeeld
   ///   (zie `MusicBrainzService._onderweg`) in plaats van drie keer op dezelfde baan te wachten.
+  ///   Sinds 21-12-2026 wacht hij na Deezer en MusicBrainz nog hoogstens [kDiscogsUitstel] op Discogs; wat die
+  ///   daarna brengt, komt achteraan ([laatBij]). Op een toestel komt de lijst eerst van de pc ([DiscographyService.lees]).
   ///
   /// Hoe lang elke bron deed, staat in disco.log.
   Future<void> _load() async {
@@ -39030,9 +39079,6 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // Wie het is, zit in [_naam]: de bronnen halen zijn nummer daaruit. Alleen zonder [ArtiestWijzer] zegt de rij het.
     final los = ArtiestWijzer.vast == null;
     final mbid = los && ref.isMb ? ref.id : null;
-
-    // Het vinyl ernaast, op zijn eigen tempo: de discografie wacht er niet op.
-    unawaited(_laadVinyl(svc, mbid));
 
     final bewaard = await svc.lees(naam);
     if (mounted && bewaard != null && bewaard.releases.isNotEmpty) {
@@ -39053,6 +39099,16 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
           '${oud.inDays > 0 ? '${oud.inDays} d' : oud.inHours > 0 ? '${oud.inHours} u' : '${oud.inMinutes} min'} oud');
     }
 
+    // **Van de pc, en jong genoeg: dan vraagt dit toestel niets aan de bronnen** (Saber, 21-12-2026). De pc houdt hem bij,
+    // bij zijn eigen bezoeken en met zijn veeg ([DiscografieVeeg]); hier nog eens drie bronnen vragen kostte tijd, data en
+    // het budget dat de pc en de gsm thuis delen.
+    if (bewaard != null && bewaard.vanPc && !bewaard.ouderDan(DiscographyService.verversNa) && _vast != null) {
+      spoor.add('van de pc, niets gevraagd');
+      WarmLog('$logDir${Platform.pathSeparator}disco.log').line('"$naam": ${spoor.join(' · ')}');
+      unawaited(_laadVinyl(svc, mbid));
+      return;
+    }
+
     Future<BronUitkomst> getimed(String wie, Future<BronUitkomst> f) async {
       final u = await f;
       final s = (klok.elapsedMilliseconds / 1000).toStringAsFixed(1).replaceAll('.', ',');
@@ -39060,17 +39116,44 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
       return u;
     }
 
-    // Naast elkaar, en pas samen op het scherm.
-    final uit = await Future.wait([
-      // Geen nummer (0): dan zoekt vanDeezer hem zelf op naam. Met 0 vroeg hij de albums van
-      // "artiest 0" op — zie [openArtist], dat de pagina sinds 05-10-2026 meteen op naam opent.
-      getimed('deezer',
-          svc.vanDeezer(naam, bekendId: !los || ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id)),
-      getimed('musicbrainz', svc.vanMusicBrainz(naam, bekendeMbid: mbid)),
-      // Met het MusicBrainz-nummer als dat er is: dan kiest Discogs niet op naam — zie
-      // [DiscographyService.discogsIdVoor] voor Oasis en het Belgische tranceproject.
-      getimed('discogs', svc.vanDiscogs(naam, bekendeMbid: mbid)),
-    ]);
+    // Naast elkaar.
+    // Geen nummer (0): dan zoekt vanDeezer hem zelf op naam. Met 0 vroeg hij de albums van
+    // "artiest 0" op — zie [openArtist], dat de pagina sinds 05-10-2026 meteen op naam opent.
+    final dzF = getimed('deezer',
+        svc.vanDeezer(naam, bekendId: !los || ref.isMb || widget.artist.id <= 0 ? null : widget.artist.id));
+    final mbF = getimed('musicbrainz', svc.vanMusicBrainz(naam, bekendeMbid: mbid));
+    // Met het MusicBrainz-nummer als dat er is: dan kiest Discogs niet op naam — zie
+    // [DiscographyService.discogsIdVoor] voor Oasis en het Belgische tranceproject.
+    final dgF = getimed('discogs', svc.vanDiscogs(naam, bekendeMbid: mbid));
+
+    // Het vinyl op zijn eigen tempo, en pas NA de Discogs-vragen van de discografie: het gaat over dezelfde baan, en
+    // bij Diana Ross (21-12-2026) waren het 33 pagina's die tussen de discografie door gingen.
+    unawaited(dgF.then((_) => mounted ? _laadVinyl(svc, mbid) : null));
+
+    // **Niet op een trage Discogs wachten** (Saber, 21-12-2026: "Na 1 s, Discogs vult aan"). Bij een eerste bezoek
+    // verschijnt de lijst zodra Deezer en MusicBrainz er zijn, en Discogs nog [kDiscogsUitstel] kreeg. MusicBrainz
+    // beslist welke platen er zijn ([volgensMusicBrainz]); wat Discogs daarna nog brengt, zijn hoezen, en bij wie
+    // MusicBrainz niet kent nieuwe regels: die komen achteraan ([laatBij], [laatAchteraan]). Zonder hoesregel, want de
+    // hoezen van Discogs zijn er nog niet: een regel die hem straks krijgt, mag nu niet wegvallen.
+    var zonderDiscogs = false;
+    if (_vast == null) {
+      final twee = await Future.wait([dzF, mbF]);
+      final opTijd = await Future.any<BronUitkomst?>([dgF, Future.delayed(kDiscogsUitstel, () => null)]);
+      final mbR = twee[1].releases;
+      final lijst = opTijd != null ? const <DiscoRelease>[] : volgensMusicBrainz(
+          mergeDiscography([twee[0].releases, mbR]), mbR, artiest: naam);
+      if (mounted && _vast == null && lijst.isNotEmpty) {
+        zonderDiscogs = true;
+        spoor.add('zonder discogs getoond na ${(klok.elapsedMilliseconds / 1000).toStringAsFixed(1).replaceAll('.', ',')} s');
+        setState(() {
+          _dzStatus = twee[0].status;
+          _mbStatus = twee[1].status;
+          _vast = bevriesDiscografie(lijst, zeefHoezen: false);
+          _busy = false;
+        });
+      }
+    }
+    final uit = await Future.wait([dzF, mbF, dgF]);
     final dz = uit[0], mb = uit[1], dg = uit[2];
     // MusicBrainz beslist welke platen er zijn en van welke soort, als hij de artiest kent (Saber,
     // 20-10-2026: "gebruik dan 1 pad, MusicBrainz"); Deezer en Discogs leveren hoes, nummers en link.
@@ -39086,7 +39169,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // Ook als je de pagina al verliet: dan staat hij er bij het volgende bezoek meteen.
     _bewaar(svc, naam);
     final eerste = _vast == null;
-    spoor.add('${alles.length} samen, ${eerste ? 'nu getoond' : 'voor het volgende bezoek'}'
+    final erbij = zonderDiscogs && _vast != null ? laatBij(_vast!, alles) : const <DiscoRelease>[];
+    final wat = eerste ? 'nu getoond' : zonderDiscogs ? '${erbij.length} erbij' : 'voor het volgende bezoek';
+    spoor.add('${alles.length} samen, $wat'
         '${_magBewaren ? '' : ', niet bewaard'}');
     WarmLog('$logDir${Platform.pathSeparator}disco.log').line('"$naam": ${spoor.join(' · ')}');
     if (!mounted) return;
@@ -39102,6 +39187,10 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
           for (final r in alles)
             if (r.cover != null && r.cover!.isNotEmpty) plaatHoesSleutel(r): r.cover!,
         };
+        if (erbij.isNotEmpty) {
+          _vast = (samen: [..._vast!.samen, ...erbij], zeefHoezen: _vast!.zeefHoezen);
+          _laat = {..._laat, for (final r in erbij) plaatId(r)};
+        }
       }
       _busy = false;
     });
@@ -39114,7 +39203,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     var vers = alles;
     final weg = wegGevallenAlbums(samen, alles);
     if (weg.isNotEmpty && mb.releases.isNotEmpty) {
-      final groepVan = await svc.mbGroepenVoor(naam, weg);
+      // Voor het volgende bezoek: zonder voorrang, de pagina zelf staat al.
+      final groepVan = await zonderVoorrang(() => svc.mbGroepenVoor(naam, weg));
       WarmLog('$logDir${Platform.pathSeparator}disco.log').line('"$naam": uitgaven volgens MusicBrainz '
           '${groepVan.length} van ${weg.length}${groepVan.isEmpty ? '' : ': ${[
               for (final r in weg)
@@ -39131,7 +39221,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // Pas NA de drie bronnen, want wat MusicBrainz of Discogs ook kent, hoeft niet nagevraagd: die
     // twee laten een gastoptreden al vallen. Dit kost een verzoek per regel die alleen Deezer kent
     // (bij Enrique Iglesias 47), en het gaat alleen naar schijf, voor het volgende bezoek.
-    final nagekeken = await svc.nakijken(naam, vers);
+    final nagekeken = await zonderVoorrang(() => svc.nakijken(naam, vers));
     if (!mounted ||
         (nagekeken.gasten.isEmpty && nagekeken.maxisingles.isEmpty && nagekeken.remixAlbums.isEmpty)) {
       return;
@@ -39709,7 +39799,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     List<({RecordKind soort, List<DiscoRelease> rijen})> blokken,
   }) _discografie(Set<String> bezit) {
     final invoer = <Object?>[
-      _vast, _versHoezen, _hoezen, _groepHoezen, _feiten, //
+      _vast, _versHoezen, _hoezen, _groepHoezen, _feiten, _laat, //
       _toonAlles, _sort, (bezit.toList()..sort()).join('\n'),
     ];
     final vorige = _discoUit;
@@ -39726,7 +39816,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     // Eén keer opbouwen en twee keer gebruiken: het lint zelf, en de openingszet eronder. Twee keer
     // bouwen zou twee lijsten geven die uit elkaar kunnen lopen zodra er een bron bijkomt.
     final lint = bouwJaarlint(platen: rijen, feiten: _feiten);
-    final blokken = inBlokken(rijen, _sort, bezit);
+    final blokken = laatAchteraan(inBlokken(rijen, _sort, bezit), _laat);
     final uit = (samen: samen, zeef: zeef, lint: lint, blokken: blokken);
     _discoInvoer = invoer;
     _discoUit = uit;

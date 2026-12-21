@@ -7,6 +7,7 @@ import 'artwork.dart';
 import 'booklet.dart' show imageSize;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'cache_snoei.dart' show gezienMerk;
@@ -26,6 +27,7 @@ import 'release_format.dart' as fmt;
 import 'settings.dart';
 import 'paths.dart';
 import 'vinyl_bestaan.dart' show kVinylPaginas;
+import 'voorrang.dart';
 import 'radiostijl.dart'
     show
         DiscogsUitgave,
@@ -423,9 +425,30 @@ class DiscogsService {
   // apart while collectively firing three times the allowance. Sharing the lane is what makes the
   // spacing mean anything.
   static const _minGap = Duration(milliseconds: 1100);
-  static DateTime _lastCall = DateTime.fromMillisecondsSinceEpoch(0);
-  static Future<void> _turn = Future.value();
+  static final _rij = Wachtrij();
   static int _remaining = 60;
+
+  /// Verstuurd en nog zonder antwoord: het budget in [_remaining] telt ze nog niet mee.
+  static int _inVlucht = 0;
+
+  /// Hoe lang na de vorige vraag deze mag vertrekken, met wat er van het budget over is.
+  ///
+  /// **In een stoot voor wie op een scherm wacht** (Saber, 21-12-2026: *"kan dit echt niet sneller"*). Discogs telt
+  /// zestig vragen per minuut over een glijdend venster, en zegt bij elk antwoord hoeveel er nog over zijn
+  /// (`x-discogs-ratelimit-remaining`). Elke vraag 1,1 s na de vorige hield dat budget ook bij één artiestpagina aan,
+  /// en die kostte zo vijf beurten: gemeten bij Tragedie (21-12-2026) 4,4 s wachten voor vijf antwoorden van 0,3 s.
+  ///
+  /// De achtergrond houdt de oude afstand, en gaat trager zodra er minder dan dertig over zijn: zo blijft er ruimte
+  /// voor een pagina. Het budget hoort bij het adres thuis, dus de gsm en de pc delen het; het antwoord zegt wat er echt
+  /// over is.
+  @visibleForTesting
+  static Duration afstandVoor({required int over, required bool voorrang}) {
+    if (voorrang) {
+      if (over >= 15) return const Duration(milliseconds: 150);
+      return over >= 5 ? _minGap : _minGap * 3;
+    }
+    return over >= 30 ? _minGap : _minGap * 3;
+  }
 
   /// Somewhere to write what the rate-limit lane is doing. Set once by the warmer.
   ///
@@ -452,7 +475,11 @@ class DiscogsService {
   Future<Map<String, dynamic>?> _get(String url, {bool vers = false}) {
     if (!available) return Future.value(null);
     final bezig = _onderweg[url];
-    if (bezig != null) return bezig;
+    if (bezig != null) {
+      // Wacht hij nog achteraan en wacht er nu iemand op een scherm op: dan alsnog voor ([Wachtrij.verhoog]).
+      if (heeftVoorrang) _rij.verhoog(url);
+      return bezig;
+    }
     final f = _getEcht(url, vers: vers);
     _onderweg[url] = f;
     f.whenComplete(() {
@@ -468,19 +495,7 @@ class DiscogsService {
     // The lane hands out a START SLOT; it does not hold the request. Sixty a minute is a budget of
     // requests SENT, so spacing the sends is what honours it — waiting for each response before
     // sending the next only made the app slower without asking Discogs for anything less.
-    final slot = _turn.then((_) async {
-      final since = DateTime.now().difference(_lastCall);
-      // Below a fifth of the budget, ease off hard: something else (a background sweep) is
-      // eating it, and a 429 costs more than waiting.
-      final gap = _remaining < 12 ? _minGap * 3 : _minGap;
-      // Never longer than the gap itself — see the note on MusicBrainzService.laneSlot. A clock that
-      // steps backwards makes `since` negative, and `gap - since` then swallows the whole jump.
-      final wacht = since.isNegative || since > gap ? Duration.zero : gap - since;
-      if (wacht > Duration.zero) await Future<void>.delayed(wacht);
-      _lastCall = DateTime.now();
-    });
-    // The chain must survive a failed turn, or one thrown error deadlocks the lane for the session.
-    _turn = slot.catchError((_) {});
+    final slot = _rij.beurtMet((v) => afstandVoor(over: _remaining - _inVlucht, voorrang: v), sleutel: url);
     final queuedAt = DateTime.now();
     _queued++;
     // A slot that never arrives has to say so ITSELF — the line below only prints once the wait is
@@ -502,19 +517,27 @@ class DiscogsService {
         laneTrace?.call('  [discogs] ${wachtte.inSeconds}s in de rij (nog $_queued wachtend, '
             'budget $_remaining) voor ${Uri.parse(url).path}');
       }
-      final r = await http
-          .get(
-            Uri.parse(url),
-            headers: {
-              'User-Agent': _ua,
-              'Authorization': 'Discogs token=${settings.discogsToken.trim()}',
-            },
-          )
-          .timeout(const Duration(seconds: 12));
+      _inVlucht++;
+      final http.Response r;
+      try {
+        r = await http
+            .get(
+              Uri.parse(url),
+              headers: {
+                'User-Agent': _ua,
+                'Authorization': 'Discogs token=${settings.discogsToken.trim()}',
+              },
+            )
+            .timeout(const Duration(seconds: 12));
+      } finally {
+        _inVlucht--;
+      }
       final left = int.tryParse(r.headers['x-discogs-ratelimit-remaining'] ?? '');
       // Responses can now land out of order, so a stale header must not raise the budget back up:
       // the lowest number seen is the honest one until a request actually reports more room.
       if (left != null && (left < _remaining || left > _remaining + 5)) _remaining = left;
+      // Te veel gevraagd: dan is er niets meer over, ook als het antwoord dat niet zegt ([afstandVoor]).
+      if (r.statusCode == 429) _remaining = 0;
       if (r.statusCode != 200) {
         // 404 is an answer: Discogs does not have this release. Anything else — 429, 5xx — means we
         // did not get to ask properly, which is a different thing entirely. See [transportErrors].
@@ -1364,6 +1387,14 @@ class DiscogsService {
         }
         final totaal = (b?['pagination'] as Map<String, dynamic>?)?['pages'] as num?;
         if (totaal == null || p >= totaal.toInt()) break;
+        // De volgende pagina's meteen allemaal vragen, niet een voor een: bij Diana Ross (21-12-2026) kostte elke pagina
+        // 1 tot 1,5 s bij Discogs, en de lus wachtte er telkens op. Ze komen zo in de cache, en de lus leest ze daar.
+        if (p == 1) {
+          for (var q = 2; q <= pages && q <= totaal.toInt(); q++) {
+            unawaited(_get('https://api.discogs.com/database/search'
+                '?artist_id=$artistId&type=master&per_page=100&page=$q'));
+          }
+        }
       }
     }
     return DiscogsSweep(perMaster, hoesPerSleutel, hoesPerMaster, meesters);
@@ -1438,16 +1469,28 @@ class DiscogsService {
   /// warmer. Twee pagina's is tweehonderd uitgaves; wie meer heeft, heeft ook geen leesbare lijst meer.
   ///
   /// Loopt door dezelfde [_get] als de rest: baan, cache en foutentelling zitten daar al in.
+  static String _releasesUrl(int id, int p) =>
+      'https://api.discogs.com/artists/$id/releases?sort=year&sort_order=desc&per_page=100&page=$p';
+
+  /// De eerste pagina van [artistReleases] alvast vragen, naast [artistSweep]: hij hangt er niet van af, alleen wat
+  /// ermee gebeurt. Een vraag die al onderweg is of in de cache staat, kost niets ([_get]).
+  void releasesVooraf(int id) => unawaited(_get(_releasesUrl(id, 1)));
+
   Future<List<DiscoRelease>> artistReleases(int id,
       {int pages = 2, DiscogsSweep? sweep_, String? naam}) async {
     // Zonder de sweep draagt elke master hier `RecordKind.other`. De aanroeper mag hem meegeven als
     // hij hem toch al ophaalt; zie [artistSweep] voor waarom niet per regel.
+    releasesVooraf(id);
     final sweep = sweep_ ?? await artistSweep(id);
     final uit = <DiscoRelease>[];
     final gezienMasters = <int>{};
     for (var p = 1; p <= pages; p++) {
-      final b = await _get('https://api.discogs.com/artists/$id/releases'
-          '?sort=year&sort_order=desc&per_page=100&page=$p');
+      final b = await _get(_releasesUrl(id, p));
+      // Zie [artistSweep]: de tweede pagina vragen terwijl de eerste verwerkt wordt.
+      if (p == 1 && pages > 1) {
+        final totaal = (b?['pagination'] as Map<String, dynamic>?)?['pages'] as num?;
+        if (totaal != null && totaal > 1) unawaited(_get(_releasesUrl(id, 2)));
+      }
       final rijen = b?['releases'] as List<dynamic>? ?? const [];
       if (rijen.isEmpty) break;
       for (final r in rijen) {

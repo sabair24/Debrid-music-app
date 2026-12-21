@@ -10,6 +10,8 @@ import '../dsp.dart';
 import '../ai.dart';
 import '../ai_lijst_vraag.dart' show AiLijstTaken;
 import '../artiestwie.dart' show ArtiestWijzer;
+import '../catalog.dart' show CatalogService;
+import '../discography_service.dart' show DiscographyService;
 import '../audioformaten.dart' show alsFlacVersturen;
 import '../beeldvorm.dart' show KopInstelling, KopScherm, kopSoort;
 import '../album_facts.dart';
@@ -146,6 +148,8 @@ String? weigerVanBuiten(String pad, String methode) {
     // Wie een artiest is (artiestwie.dart): nummers bij Deezer, MusicBrainz en Discogs. Ook onderweg, anders koos de gsm daar
     // weer op de naam (Saber, 20-12-2026, Priscilla: "Ik wil dat zo iets nooit meer verkeerd loopt").
     '/api/artiestwie',
+    // De bewaarde discografie van een artiest (discography_service.dart): kleiner dan hem bij drie bronnen halen, ook onderweg.
+    '/api/discografie',
   };
   // TIDAL ook (Saber, 23-10-2026: "ik moet ook buitenshuis kunnen zoeken en downloaden"); ophalen telt mee in het
   // quotum voor downloads, zoals Soulseek.
@@ -1649,6 +1653,19 @@ class LanServer {
           naam.trim().isEmpty
               ? wijzer.vroegerVerkeerd()
               : await wijzer.voorToestel(naam, deezerId: int.tryParse(req.uri.queryParameters['id'] ?? '')));
+    }
+    if (path == '/api/discografie') {
+      // Wat deze pc al heeft, van een bezoek of van zijn veeg (Saber, 21-12-2026: "kan dit echt niet sneller").
+      final naam = req.uri.queryParameters['naam'] ?? '';
+      final j = naam.trim().isEmpty || naam.length > 300
+          ? null
+          : await DiscographyService(CatalogService(), MusicBrainzService(), DiscogsService(settings ?? AppSettings()))
+              .voorToestel(naam);
+      if (j == null) {
+        res.statusCode = HttpStatus.notFound;
+        return res.close();
+      }
+      return _json(res, j);
     }
     if (path.startsWith('/waarom/')) return _waarom(req);
 

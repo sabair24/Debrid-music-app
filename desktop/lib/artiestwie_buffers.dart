@@ -66,6 +66,8 @@ Future<ArtiestWijzer> zetArtiestWijzer(
     log: log,
   );
   await wijzer.laad();
+  // Op een toestel ook de discografie eerst aan de pc (Saber, 21-12-2026).
+  DiscographyService.vanDePc = owner ? null : (naam) async => library.remote?.discografie(naam);
   return ArtiestWijzer.vast = wijzer;
 }
 

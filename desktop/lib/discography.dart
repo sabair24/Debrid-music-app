@@ -1399,6 +1399,48 @@ DiscoZeef toonVast(VasteDisco vast, Map<String, String> hoezen, {bool toonAlles 
   );
 }
 
+/// Hoe lang de pagina na Deezer en MusicBrainz nog op Discogs wacht voor ze de lijst toont (Saber, 21-12-2026: "Na 1 s,
+/// Discogs vult aan"). Daarna komt wat Discogs nog brengt erbij met [laatBij], en verschuift er niets.
+const Duration kDiscogsUitstel = Duration(seconds: 1);
+
+/// Dezelfde plaat, ook als een bron er later iets aan toevoegde: zijn titel en zijn maat, zoals [mergeDiscography] ze
+/// uit elkaar houdt (een single en een album met dezelfde titel zijn twee platen).
+String plaatId(DiscoRelease r) => '${r.key}|${_isKlein(r.kind) ? _klein : ''}';
+
+/// Wat [vol] heeft en de lijst op het scherm nog niet: wat Discogs bracht nadat de lijst al zonder hem verscheen
+/// ([kDiscogsUitstel]). Alleen wat er nog niet staat, op [plaatId] of op zijn MusicBrainz-groep; een regel die al
+/// getoond wordt, blijft zoals hij is en krijgt hoogstens een hoes ([toonVast]).
+///
+/// GEMETEN op 21-12-2026 bij Tragedie en Diana Ross: nul. Kent MusicBrainz de artiest, dan beslist hij welke platen er
+/// zijn ([volgensMusicBrainz]) en brengt Discogs alleen hoezen. Alleen bij wie MusicBrainz niet (genoeg) kent, komt er iets
+/// bij.
+List<DiscoRelease> laatBij(VasteDisco vast, List<DiscoRelease> vol) {
+  final al = {for (final r in vast.samen) plaatId(r)};
+  final mbAl = {
+    for (final r in vast.samen)
+      if (r.refs[DiscoSource.musicbrainz] case final m?) m.id,
+  };
+  return [
+    for (final r in vouwHeruitgaves(vol))
+      if (!al.contains(plaatId(r)) && !mbAl.contains(r.refs[DiscoSource.musicbrainz]?.id)) r,
+  ];
+}
+
+/// [blokken] met de regels uit [laat] ([plaatId]) achteraan: achteraan hun blok, en een blok met alleen late regels
+/// achteraan de pagina. Wat er al stond, schuift zo niet op (Saber, 18-10-2026 en 21-12-2026).
+List<({RecordKind soort, List<DiscoRelease> rijen})> laatAchteraan(
+    List<({RecordKind soort, List<DiscoRelease> rijen})> blokken, Set<String> laat) {
+  if (laat.isEmpty) return blokken;
+  final oud = <({RecordKind soort, List<DiscoRelease> rijen})>[];
+  final nieuw = <({RecordKind soort, List<DiscoRelease> rijen})>[];
+  for (final b in blokken) {
+    final eerst = [for (final r in b.rijen) if (!laat.contains(plaatId(r))) r];
+    final later = [for (final r in b.rijen) if (laat.contains(plaatId(r))) r];
+    (eerst.isEmpty ? nieuw : oud).add((soort: b.soort, rijen: [...eerst, ...later]));
+  }
+  return [...oud, ...nieuw];
+}
+
 /// Waarop de gebruiker kan sorteren.
 ///
 /// [datumOud] staat vooraan omdat het menu de declaratievolgorde volgt en dit de stand is waarin de

@@ -42,6 +42,9 @@ dependencies:
   # Explicit, though audio_service already pulls it in transitively: this app now USES it
   # (initNowPlaying claims audio focus), and a dependency you call belongs in your own list.
   audio_session: ^0.2.4
+  # Explicit, though flutter_test already pulls it in: the source queues (lib/voorrang.dart) read the time from it, so
+  # that in a widget test the time runs on the same fake clock as their timers. Same version as before (lock 1.1.3).
+  clock: ^1.1.1
   # Read tags + embedded cover art from local files.
   audio_metadata_reader: ^1.4.0
   # Infra.

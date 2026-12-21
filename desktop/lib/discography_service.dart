@@ -55,7 +55,10 @@ class DiscoCache {
   /// De hoesregel van dit antwoord (zie [bevriesDiscografie]). Null in een bestand van vóór
   /// 18-10-2026.
   final bool? zeefHoezen;
-  const DiscoCache(this.releases, this.fetchedMs, {this.zeefHoezen});
+
+  /// Van de pc, niet van dit toestel ([DiscographyService.vanDePc]).
+  final bool vanPc;
+  const DiscoCache(this.releases, this.fetchedMs, {this.zeefHoezen, this.vanPc = false});
 
   bool ouderDan(Duration d) =>
       DateTime.now().millisecondsSinceEpoch - fetchedMs > d.inMilliseconds;
@@ -149,29 +152,80 @@ class DiscographyService {
     return File('$appDir${sep}discography$sep${fnv1a(sleutel)}.json');
   }
 
+  /// Op een toestel: vraag de discografie aan de pc (lan/client.dart, `/api/discografie`). Null op de pc zelf.
+  ///
+  /// Saber, 21-12-2026: *"dat laden van artiesten duurt toch altijd heel lang"*. Elk toestel haalde elke discografie zelf
+  /// bij drie bronnen, met een eigen lege buffer, terwijl de pc hem al had: van een eerder bezoek, of van zijn veeg
+  /// ([DiscografieVeeg]). Wat de pc geeft, gaat ook hier op schijf: het volgende bezoek kan zonder pc.
+  static Future<Map<String, dynamic>?> Function(String naam)? vanDePc;
+
+  /// De bewaarde discografie van [naam]: van dit toestel, anders van de pc ([vanDePc]), anders die van het vorige schema als
+  /// vaststaat dat niemand anders zo heet.
+  ///
+  /// **Hersteld op 21-12-2026.** Sinds 3.9.833 (v13) zocht dit "wie het is" alleen op dit toestel ([ArtiestWijzer.bekend]),
+  /// en op een gsm, iPad of Mac staat dat er meestal niet: daar telde elke discografie weer als eerste bezoek. Nu vraagt het
+  /// toestel eerst de pc, en die weet het wel.
   Future<DiscoCache?> lees(String naam) async {
     try {
-      var f = _bestand(naam);
-      if (!await f.exists()) {
-        final w = ArtiestWijzer.vast?.bekend(naam);
-        if (w == null || !w.mbKlaar || w.naamgenoten) return null;
-        f = bestandVoor(naam, schema: vorigSchema);
-        if (!await f.exists()) return null;
+      final hier = await _leesBestand(_bestand(naam));
+      // Een kopie van de pc die ouder is dan [verversNa]: eerst kijken of de pc een nieuwere heeft.
+      if (hier != null && !(hier.vanPc && hier.ouderDan(verversNa))) return hier;
+      final pc = vanDePc;
+      if (pc != null) {
+        Map<String, dynamic>? j;
+        try {
+          j = await pc(naam);
+        } catch (_) {/* geen pc: dan zoals vroeger */}
+        final c = j == null ? null : _uitJsonBestand(j, vanPc: true);
+        if (c != null && c.releases.isNotEmpty && (hier == null || c.fetchedMs > hier.fetchedMs)) {
+          try {
+            await _dir.create(recursive: true);
+            await _bestand(naam).writeAsString(jsonEncode({...j!, 'vanPc': true}));
+          } catch (_) {/* dan de volgende keer weer van de pc */}
+          return c;
+        }
       }
-      final j = jsonDecode(await f.readAsString());
-      if (j is! Map) return null;
-      // Een bestand dat niet te lezen is telt als AFWEZIG, niet als lege discografie. Een lege lijst
-      // zonder melding is precies de faalvorm die deze pagina moet wegnemen.
-      final rijen = j['releases'];
-      if (rijen is! List) return null;
-      return DiscoCache(
-        [for (final r in rijen) if (r is Map<String, dynamic>) _uitJson(r)].whereType<DiscoRelease>().toList(),
-        (j['fetchedMs'] as num?)?.toInt() ?? 0,
-        zeefHoezen: j['zeefHoezen'] is bool ? j['zeefHoezen'] as bool : null,
-      );
+      if (hier != null) return hier;
+      final w = ArtiestWijzer.vast?.bekend(naam);
+      if (w == null || !w.mbKlaar || w.naamgenoten) return null;
+      return await _leesBestand(bestandVoor(naam, schema: vorigSchema));
     } catch (_) {
       return null;
     }
+  }
+
+  /// Wat de pc een toestel geeft dat naar [naam] vraagt: het bestand zoals het hier staat, of null. Zonder de pc zelf te
+  /// vragen ([vanDePc] is op de pc null).
+  Future<Map<String, dynamic>?> voorToestel(String naam) async {
+    final w = ArtiestWijzer.vast?.bekend(naam);
+    final oudMag = w != null && w.mbKlaar && !w.naamgenoten;
+    for (final f in [_bestand(naam), if (oudMag) bestandVoor(naam, schema: vorigSchema)]) {
+      try {
+        if (!await f.exists()) continue;
+        final j = jsonDecode(await f.readAsString());
+        if (j is Map<String, dynamic> && _uitJsonBestand(j) != null) return j;
+      } catch (_) {/* onleesbaar telt als afwezig */}
+    }
+    return null;
+  }
+
+  Future<DiscoCache?> _leesBestand(File f) async {
+    if (!await f.exists()) return null;
+    final j = jsonDecode(await f.readAsString());
+    return j is Map ? _uitJsonBestand(j) : null;
+  }
+
+  DiscoCache? _uitJsonBestand(Map<dynamic, dynamic> j, {bool vanPc = false}) {
+    // Een bestand dat niet te lezen is telt als AFWEZIG, niet als lege discografie. Een lege lijst
+    // zonder melding is precies de faalvorm die deze pagina moet wegnemen.
+    final rijen = j['releases'];
+    if (rijen is! List) return null;
+    return DiscoCache(
+      [for (final r in rijen) if (r is Map<String, dynamic>) _uitJson(r)].whereType<DiscoRelease>().toList(),
+      (j['fetchedMs'] as num?)?.toInt() ?? 0,
+      zeefHoezen: j['zeefHoezen'] is bool ? j['zeefHoezen'] as bool : null,
+      vanPc: vanPc || j['vanPc'] == true,
+    );
   }
 
   /// [zeefHoezen]: de hoesregel die bij deze lijst hoort. Het volgende bezoek zet de lijst daarmee
@@ -185,6 +239,48 @@ class DiscographyService {
         'releases': [for (final r in releases) _naarJson(r)],
       }));
     } catch (_) {/* een cache die niet kan schrijven mag de pagina niet tegenhouden */}
+  }
+
+  /// De discografie van [naam] van de drie bronnen tot op schijf, zonder pagina: voor de veeg op de pc ([DiscografieVeeg]).
+  ///
+  /// Doet wat de artiestpagina na het tonen voor het volgende bezoek doet (main.dart, `_ArtistBrowsePageState._load`,
+  /// `_bewaar` en `_haalGroepHoezen`): samenvoegen zoals MusicBrainz het zegt, de uitgaven die MusicBrainz onder een album
+  /// zet, de regels die alleen Deezer kent nakijken, en hoezen uit het archief. Verandert daar iets, dan ook hier.
+  ///
+  /// Onwaar als er niets bewaard werd: een bron antwoordde niet (dan geen halve lijst die een week blijft staan), of er is
+  /// niets gevonden.
+  Future<bool> bouwEnBewaar(String naam) async {
+    final uit = await Future.wait([vanDeezer(naam), vanMusicBrainz(naam), vanDiscogs(naam)]);
+    if (uit.any((u) => u.status == BronStatus.onbereikbaar)) return false;
+    final dz = uit[0], mbU = uit[1], dg = uit[2];
+    final samen = mergeDiscography([dz.releases, mbU.releases, dg.releases]);
+    final eerst = vulHoezenAan(volgensMusicBrainz(samen, mbU.releases, artiest: naam), dg.hoezen);
+    if (eerst.isEmpty) return false;
+    var alles = eerst;
+    final weg = wegGevallenAlbums(samen, eerst);
+    if (weg.isNotEmpty && mbU.releases.isNotEmpty) {
+      final groepVan = await mbGroepenVoor(naam, weg);
+      if (groepVan.isNotEmpty) {
+        alles = vulHoezenAan(
+            volgensMusicBrainz(samen, mbU.releases, artiest: naam, mbGroepVan: groepVan), dg.hoezen);
+      }
+    }
+    final n = await nakijken(naam, alles);
+    final groepHoezen = <String, String>{};
+    for (final g in groepenZonderHoes(eerst)) {
+      try {
+        final url = await mb.groepHoes(g.mbid);
+        if (url != null) groepHoezen[g.sleutel] = url;
+      } catch (_) {/* dan blijft deze zonder hoes */}
+    }
+    await schrijf(
+        naam,
+        [
+          for (final r in vulHoezenAan(alles, groepHoezen))
+            if (!n.gasten.contains(r.key)) metNagekekenSoort(r, singles: n.maxisingles, remixen: n.remixAlbums),
+        ],
+        zeefHoezen: (dg.status != BronStatus.geenToken && dg.hoezen.isNotEmpty) || groepHoezen.isNotEmpty);
+    return true;
   }
 
   // ── De drie bronnen ────────────────────────────────────────────────────────
@@ -356,6 +452,7 @@ class DiscographyService {
       // Eén sweep, twee doelen: het formaat van elke master (anders valt die in "Overig") en een
       // miniatuurhoes voor regels die er geen hebben. Hier opgehaald en doorgegeven, zodat hij
       // gegarandeerd één keer gebeurt in plaats van te leunen op de schijfcache.
+      discogs.releasesVooraf(id);
       final sweep = await discogs.artistSweep(id);
       final rijen = await discogs.artistReleases(id, sweep_: sweep, naam: ArtiestWijzer.kaal(naam));
       return BronUitkomst(DiscoSource.discogs, BronStatus.klaar, rijen,

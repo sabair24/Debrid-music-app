@@ -26,6 +26,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'json_body.dart';
+import 'voorrang.dart';
 
 /// Deezer zei nee. Apart van "er is niets gevonden", want dat is een ander antwoord.
 class DeezerFout implements Exception {
@@ -47,8 +48,9 @@ class DeezerBaan {
   /// vijftig, met marge voor de andere schermen die dezelfde baan delen.
   static const Duration minimaleTussenpoos = Duration(milliseconds: 110);
 
-  static DateTime _laatste = DateTime.fromMillisecondsSinceEpoch(0);
-  static Future<void> _beurt = Future.value();
+  // Sinds 21-12-2026 een [Wachtrij]: wat iemand nu op een scherm wacht, gaat vóór het achtergrondwerk (voorrang.dart).
+  // De klok die te vroeg afgaat en de klok die terugspringt, vangt die rij nu op.
+  static var _rij = Wachtrij(wacht: (d) => wacht(d));
 
   /// Hoe er gewacht wordt. Een toets zet hier een klok die te vroeg afgaat; zie [haal].
   @visibleForTesting
@@ -85,7 +87,7 @@ class DeezerBaan {
   /// Alles vergeten. Voor tests, en voor de ververs-knop.
   static void vergeet() {
     _idPerNaam.clear();
-    _laatste = DateTime.fromMillisecondsSinceEpoch(0);
+    _rij = Wachtrij(wacht: (d) => wacht(d));
   }
 
   /// Eén verzoek, netjes in de rij.
@@ -94,19 +96,7 @@ class DeezerBaan {
   /// bruikbare JSON was. Dat onderscheid is de hele reden dat deze functie bestaat.
   static Future<Map<String, dynamic>?> haal(String url, {http.Client? client}) {
     final gevraagd = DateTime.now();
-    final mijn = _beurt.then((_) async {
-      // **Opnieuw kijken na het wachten, tot de tijd echt om is.** Hier stond één `delayed` en dan
-      // door. Op de bouwstraat (Linux) gemeten op 10-10-2026: drie verzoeken in minder dan 2 × 110
-      // ms — een klok die een fractie vóór zijn tijd afgaat, gemeten tegen `DateTime.now()`. Een
-      // klok die terugsprong (negatief) wacht niet; anders stond de baan een uur stil.
-      var sinds = DateTime.now().difference(_laatste);
-      while (!sinds.isNegative && sinds < minimaleTussenpoos) {
-        await wacht(minimaleTussenpoos - sinds);
-        sinds = DateTime.now().difference(_laatste);
-      }
-      _laatste = DateTime.now();
-    });
-    _beurt = mijn.catchError((_) {});
+    final mijn = _rij.beurt(minimaleTussenpoos);
     final voorMij = _wachtend;
     _wachtend++;
     return mijn.then((_) async {

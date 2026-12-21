@@ -11,6 +11,7 @@ import 'editions.dart';
 import 'organize.dart' show isAansprekingVan, isBeeldFormaat;
 import 'release_format.dart';
 import 'paths.dart';
+import 'voorrang.dart';
 
 /// MusicBrainz + the Cover Art Archive.
 ///
@@ -623,8 +624,10 @@ class MusicBrainzService {
   // each of those got a private lane. Five lanes spacing their own requests 1.1 s apart is about
   // 4.5 requests a second at musicbrainz.org, well over the one a second it asks for, while every
   // one of them believes it is being polite.
-  static final _lastCall = <String, DateTime>{};
-  static final _turn = <String, Future<void>>{};
+  //
+  // Sinds 21-12-2026 een [Wachtrij] per baan (voorrang.dart): wat iemand nu op een scherm wacht, gaat vóór het
+  // achtergrondwerk. De afstand blijft.
+  static final _rijen = <String, Wachtrij>{};
 
   /// Wait for a turn on [lane], and ONLY for the turn.
   ///
@@ -644,32 +647,13 @@ class MusicBrainzService {
   /// overleeft die terugloopt — de val die hierboven beschreven staat en die
   /// `CoverEnricher._audioDbSlot` nog altijd heeft. Elke nieuwe kopie is een plek waar iemand die
   /// val opnieuw kan zetten.
-  static Future<void> laneSlot(String lane, Duration gap) {
-    final slot = (_turn[lane] ?? Future.value()).then((_) async {
-      final last = _lastCall[lane] ?? DateTime.fromMillisecondsSinceEpoch(0);
-      final since = DateTime.now().difference(last);
-      // Never longer than the gap itself, whatever the arithmetic says.
-      //
-      // `gap - since` is only "the rest of the gap" while `since` is positive. Let the clock step
-      // backwards — a time sync, a suspend, a timezone shift — and `since` goes negative, so
-      // `gap - since` becomes the gap PLUS the whole jump. An hour's correction turns a 1.1 second
-      // spacing into an hour of silence, and because the lane is one chain, every request behind it
-      // waits too: no socket, no log line, nothing to see. Which is exactly what one record in the
-      // facts sweep did, twice, for three-quarters of an hour.
-      final wacht = since.isNegative || since > gap ? Duration.zero : gap - since;
-      if (wacht > Duration.zero) await Future<void>.delayed(wacht);
-      _lastCall[lane] = DateTime.now();
-    });
-    // The chain must survive a failed turn, or one thrown error deadlocks the lane for the session.
-    _turn[lane] = slot.catchError((_) {});
-    return slot;
-  }
+  static Future<void> laneSlot(String lane, Duration gap, {Object? sleutel}) =>
+      _rijen.putIfAbsent(lane, () => Wachtrij()).beurt(gap, sleutel: sleutel);
 
   /// Forget every lane's timing. Tests only — the lanes are static because the budget is.
   @visibleForTesting
   static void resetLanes() {
-    _lastCall.clear();
-    _turn.clear();
+    _rijen.clear();
   }
 
   /// Somewhere to write what this lane is doing. Set once by the warmer.
@@ -701,7 +685,11 @@ class MusicBrainzService {
   /// disappointment, a crashed one is a bug.
   Future<Map<String, dynamic>?> _get(String url, {required String lane, required Duration gap}) {
     final bezig = _onderweg[url];
-    if (bezig != null) return bezig;
+    if (bezig != null) {
+      // Wacht hij nog achteraan en wacht er nu iemand op een scherm op: dan alsnog voor ([Wachtrij.verhoog]).
+      if (heeftVoorrang) _rijen[lane]?.verhoog(url);
+      return bezig;
+    }
     final f = _getEcht(url, lane: lane, gap: gap);
     _onderweg[url] = f;
     f.whenComplete(() {
@@ -737,7 +725,7 @@ class MusicBrainzService {
         laneTrace?.call('  [$lane] WACHT AL 5s op een slot voor ${Uri.parse(url).path} '
             '(nog $_queued in de rij)');
       }));
-      await laneSlot(lane, gap);
+      await laneSlot(lane, gap, sleutel: url);
       binnen = true;
       _queued--;
       final wachtte = DateTime.now().difference(queuedAt);

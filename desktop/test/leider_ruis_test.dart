@@ -12,10 +12,20 @@ import 'package:debridmusic/samen.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// De klok van de pc (µs) op de neptijd [fa].
+///
+/// **Eén klok voor alles in deze toets: de leider, de volger en de speler.** Met een kale [KlokIjk] las de volger de echte
+/// wandklok, terwijl zijn lus op neptijd loopt: alles wat de machine tussen een anker en het bijsturen deed, telde als
+/// afwijking. Bij 61 ms was 2 ms genoeg voor een stap meer: 1,0075 in plaats van 1,005. Op 02-12-2026 viel de volle
+/// ronde daar één keer op om; op 18-12-2026 nagespeeld, onder last en met een vaste hapering van 3 ms.
+int _pcUs(FakeAsync fa) => 1000000000 + fa.elapsed.inMicroseconds;
+
+/// Speelt vanaf 60 s gewoon door op de neptijd. Hij luistert niet naar [zetSnelheid]: het verschil met de leider blijft wat
+/// de toets zet.
 class _Speler implements VolgSpeler {
-  _Speler(this.t);
+  _Speler(this.t, this.fa);
   final Track t;
-  Duration plek = const Duration(seconds: 60);
+  final FakeAsync fa;
   final seeks = <Duration>[];
   final snelheden = <double>[];
   @override
@@ -23,7 +33,7 @@ class _Speler implements VolgSpeler {
   @override
   Track? get current => t;
   @override
-  Duration get positieNauwkeurig => plek;
+  Duration get positieNauwkeurig => const Duration(seconds: 60) + fa.elapsed;
   @override
   List<Track> get queueTracks => [t];
   @override
@@ -70,23 +80,30 @@ void main() {
         speler: s,
         nummer: (_) => t,
         idVan: (x) => x.title,
-        klok: KlokIjk(),
+        klok: KlokIjk(wandUs: () => _pcUs(fa)),
         vertragingMs: () => 0,
-        nuMs: () => 1000000 + fa.elapsed.inMilliseconds);
+        nuMs: () => _pcUs(fa) ~/ 1000);
 
-    /// Een anker [i] van de leider: in werkelijkheid op 60 s plus [verschil] (de leider loopt zoveel voor), gemeld met [ruis].
-    SamenAnker anker(int i, {int ruis = 0, int verschil = 0, String id = 'x'}) {
-      final pc = KlokIjk().nuPcMs() + i;
-      return SamenAnker(
-          groep: 'spk:kef', trackId: id, rij: [id], index: 0, positieMs: 60000 + verschil + ruis + i, pcMs: pc, speelt: true);
-    }
+    /// Een anker [i] van de leider: in werkelijkheid waar de speler is plus [verschil] (de leider loopt zoveel voor), gemeld
+    /// met [ruis].
+    SamenAnker anker(FakeAsync fa, int i,
+            {int ruis = 0, int verschil = 0, String id = 'x', bool speelt = true, int onzekerMs = 0}) =>
+        SamenAnker(
+            groep: 'spk:kef',
+            trackId: id,
+            rij: [id],
+            index: 0,
+            positieMs: 60000 + fa.elapsed.inMilliseconds + verschil + ruis + i,
+            pcMs: _pcUs(fa) ~/ 1000 + i,
+            speelt: speelt,
+            onzekerMs: onzekerMs);
 
     test('DE KERN: de echte ruis van de KEF — de Shield staat gelijk en blijft vrijwel op 1,000', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < _kefRuis.length; i++) {
-          v.opAnker(anker(i, ruis: _kefRuis[i]));
+          v.opAnker(anker(fa, i, ruis: _kefRuis[i]));
           fa.elapse(const Duration(seconds: 1));
         }
         expect(v.ruisMs, greaterThan(15), reason: 'de volger ziet zelf dat deze leider ruist');
@@ -106,10 +123,10 @@ void main() {
 
     test('een echt verschil (de leider loopt 80 ms voor) werkt hij wel weg, zacht', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 8; i++) {
-          v.opAnker(anker(i, verschil: 80, ruis: i.isEven ? 4 : -4));
+          v.opAnker(anker(fa, i, verschil: 80, ruis: i.isEven ? 4 : -4));
           fa.elapse(const Duration(seconds: 1));
         }
         expect(s.snelheden.last, inInclusiveRange(1.006, 1.01), reason: 'de Shield loopt achter: iets sneller');
@@ -121,10 +138,10 @@ void main() {
 
     test('een precieze leider (een Sonos): vanaf 20 ms, zacht, zoals voorheen maar zonder sprong naar 1 %', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 6; i++) {
-          v.opAnker(anker(i, verschil: -30, ruis: i.isEven ? 1 : -1));
+          v.opAnker(anker(fa, i, verschil: -30, ruis: i.isEven ? 1 : -1));
           fa.elapse(const Duration(seconds: 1));
         }
         expect(v.ruisMs, lessThan(5));
@@ -140,16 +157,16 @@ void main() {
       expect(snelheidsstap(0.9963), 0.9975);
       expect(snelheidsstap(1.0038), 1.005);
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 3; i++) {
-          v.opAnker(anker(i, verschil: 60, ruis: i.isEven ? 1 : -1));
+          v.opAnker(anker(fa, i, verschil: 60, ruis: i.isEven ? 1 : -1));
         }
         fa.elapse(const Duration(milliseconds: 600));
         expect(s.snelheden, [1.005], reason: '60 ms achter: 0,6 % sneller, afgerond 0,5 %');
         // Meteen daarna staat hij 60 ms vóór: binnen 5 s niet omgooien.
         for (var i = 3; i < 9; i++) {
-          v.opAnker(anker(i, verschil: -60, ruis: i.isEven ? 1 : -1));
+          v.opAnker(anker(fa, i, verschil: -60, ruis: i.isEven ? 1 : -1));
         }
         fa.elapse(const Duration(seconds: 3));
         expect(s.snelheden, [1.005], reason: 'vasthouden');
@@ -162,31 +179,27 @@ void main() {
 
     test('na een pauze van de leider, of een onzekere meting, weet de volger dat de speler weer op 1,000 staat', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 3; i++) {
-          v.opAnker(anker(i, verschil: 60, ruis: i.isEven ? 1 : -1));
+          v.opAnker(anker(fa, i, verschil: 60, ruis: i.isEven ? 1 : -1));
         }
         fa.elapse(const Duration(milliseconds: 600));
         expect(s.snelheden.last, 1.005);
-        final pc = KlokIjk().nuPcMs();
         // De leider pauzeert en speelt weer, nog steeds 60 ms voor: de volger zet opnieuw 1,005 (hij weet dat de speler op
         // 1,000 staat).
-        v.opAnker(SamenAnker(
-            groep: 'spk:kef', trackId: 'x', rij: const ['x'], index: 0, positieMs: 60060, pcMs: pc + 60, speelt: false));
+        v.opAnker(anker(fa, 60, speelt: false));
         fa.elapse(const Duration(seconds: 6));
         expect(s.snelheden.last, 1.0);
         s.playing = true;
         for (var i = 70; i < 73; i++) {
-          v.opAnker(anker(i, verschil: 60, ruis: i.isEven ? 1 : -1));
+          v.opAnker(anker(fa, i, verschil: 60, ruis: i.isEven ? 1 : -1));
         }
         fa.elapse(const Duration(milliseconds: 600));
         expect(s.snelheden.last, 1.005, reason: 'na de pauze opnieuw gezet');
         // Een meting die de pc zelf niet vertrouwt: terug naar 1,000.
         fa.elapse(const Duration(seconds: 6));
-        v.opAnker(SamenAnker(
-            groep: 'spk:kef', trackId: 'x', rij: const ['x'], index: 0, positieMs: 60060, pcMs: pc + 90, speelt: true,
-            onzekerMs: 200));
+        v.opAnker(anker(fa, 90, verschil: -30, onzekerMs: 200));
         fa.elapse(const Duration(milliseconds: 600));
         expect(s.snelheden.last, 1.0);
         v.stop(pauzeer: false);
@@ -196,18 +209,15 @@ void main() {
 
     test('een anker dat de pc zelf niet vertrouwt (±242 ms na een wissel), telt niet mee in de ruis en de mediaan', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 5; i++) {
-          v.opAnker(anker(i, ruis: i.isEven ? 2 : -2));
+          v.opAnker(anker(fa, i, ruis: i.isEven ? 2 : -2));
         }
         final start = v.leiderStart;
         final ruis = v.ruisMs;
-        final pc = KlokIjk().nuPcMs();
         for (var i = 0; i < 3; i++) {
-          v.opAnker(SamenAnker(
-              groep: 'spk:kef', trackId: 'x', rij: const ['x'], index: 0, positieMs: 60300 + i, pcMs: pc + 10 + i,
-              speelt: true, onzekerMs: 242));
+          v.opAnker(anker(fa, 10 + i, verschil: 290, onzekerMs: 242));
         }
         expect(v.ruisMs, ruis, reason: 'live 16:34: de ruis schoot zo naar ±43 en ±63 ms');
         expect(v.leiderStart, start, reason: 'en de mediaan gaf één keer +188 ms');
@@ -218,20 +228,20 @@ void main() {
 
     test('de mediaan begint opnieuw bij een ander nummer, en bij een sprong van de leider', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 4; i++) {
-          v.opAnker(anker(i));
+          v.opAnker(anker(fa, i));
         }
         expect(v.leiderStart, isNotNull);
         // De leider spoelt twee seconden verder: de oude ankers gelden niet meer.
-        v.opAnker(anker(5, verschil: 2000));
+        v.opAnker(anker(fa, 5, verschil: 2000));
         expect(v.leiderStart, isNull, reason: 'nog maar één anker na de sprong');
-        v.opAnker(anker(6, verschil: 2000));
-        v.opAnker(anker(7, verschil: 2000));
+        v.opAnker(anker(fa, 6, verschil: 2000));
+        v.opAnker(anker(fa, 7, verschil: 2000));
         expect(v.leiderStart, isNotNull);
         // Een ander nummer op dezelfde tijdlijn (geen sprong): toch opnieuw.
-        v.opAnker(anker(8, id: 'y', verschil: 2000));
+        v.opAnker(anker(fa, 8, id: 'y', verschil: 2000));
         expect(v.leiderStart, isNull, reason: 'een ander nummer');
         v.stop(pauzeer: false);
         fa.flushTimers(flushPeriodicTimers: false);
@@ -241,14 +251,14 @@ void main() {
     test('alleen de laatste vijf ankers: schuift de leider langzaam (minder dan een seconde), dan schuift de mediaan mee',
         () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 8; i++) {
-          v.opAnker(anker(i));
+          v.opAnker(anker(fa, i));
         }
         final eerst = v.leiderStart!;
         for (var i = 8; i < 13; i++) {
-          v.opAnker(anker(i, verschil: 300));
+          v.opAnker(anker(fa, i, verschil: 300));
         }
         expect(eerst - v.leiderStart!, inInclusiveRange(295, 310), reason: 'de laatste vijf staan 300 ms verder');
         v.stop(pauzeer: false);
@@ -258,12 +268,12 @@ void main() {
 
     test('een klein echt verschil onder de ruis van de leider: niet bijsturen', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         // Ruis die de mediaan opheft (0, +60, −60, …), rond een echt verschil van 30 ms.
         const patroon = [0, 60, -60];
         for (var i = 0; i < 12; i++) {
-          v.opAnker(anker(i, verschil: -30, ruis: patroon[i % 3]));
+          v.opAnker(anker(fa, i, verschil: -30, ruis: patroon[i % 3]));
           fa.elapse(const Duration(seconds: 1));
         }
         expect(v.ruisMs, greaterThan(40));
@@ -275,17 +285,17 @@ void main() {
 
     test('de ruis telt geen sprong van de leider, en geen anker dat twee keer kwam', () {
       fakeAsync((fa) {
-        final s = _Speler(t);
+        final s = _Speler(t, fa);
         final v = volger(s, fa);
         for (var i = 0; i < 5; i++) {
-          v.opAnker(anker(i));
+          v.opAnker(anker(fa, i));
         }
-        v.opAnker(anker(5, verschil: 2000));
+        v.opAnker(anker(fa, 5, verschil: 2000));
         expect(v.ruisMs, lessThan(5), reason: 'een sprong van twee seconden is geen ruis');
-        final w = volger(_Speler(t), fa);
+        final w = volger(_Speler(t, fa), fa);
         const patroon = [0, 60, -60];
         for (var i = 0; i < 12; i++) {
-          final a = anker(i, ruis: patroon[i % 3]);
+          final a = anker(fa, i, ruis: patroon[i % 3]);
           w
             ..opAnker(a)
             ..opAnker(a);
