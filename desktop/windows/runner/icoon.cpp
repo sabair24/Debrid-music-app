@@ -74,11 +74,20 @@ bool Icoon::Zet() {
   g.uCallbackMessage = kIcoonBericht;
   g.hIcon = beeld_;
   Vul(g.szTip, L"DebridMusic");
-  // Staat het er volgens ons al, dan vraagt NIM_MODIFY of Windows dat ook vindt.
-  if (staat_ && ::Shell_NotifyIconW(NIM_MODIFY, &g) != FALSE) {
+  // Eerst vragen of het er al staat: NIM_MODIFY lukt alleen dan. Ook als wij denken dat het weg is: "TaskbarCreated"
+  // komt soms terwijl het er gewoon nog staat (een ander programma, of een toets, zendt het rond), en dan weigert
+  // NIM_ADD. GEMETEN 21-12-2026 om 19:13: daarna dacht de app twee uur dat er geen icoontje was, en sloot het
+  // kruisje echt.
+  const bool eerder = staat_;
+  if (::Shell_NotifyIconW(NIM_MODIFY, &g) != FALSE) {
+    staat_ = true;
+    ::KillTimer(venster_, kOpnieuwKlok);
+    pogingen_ = 0;
+    if (!eerder && bij_gezet_) {
+      bij_gezet_();
+    }
     return true;
   }
-  const bool eerder = staat_;
   staat_ = ::Shell_NotifyIconW(NIM_ADD, &g) != FALSE;
   if (staat_) {
     g.uVersion = NOTIFYICON_VERSION_4;
@@ -160,7 +169,7 @@ void Icoon::Bericht(UINT bericht) {
   if (taakbalk_nieuw_ == 0 || bericht != taakbalk_nieuw_ || !gewild_) {
     return;
   }
-  staat_ = false;
+  // Niet aannemen dat het weg is: Zet kijkt het na.
   pogingen_ = 0;
   Zet();
 }

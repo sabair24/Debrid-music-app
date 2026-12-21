@@ -288,5 +288,23 @@ void main() {
       // Het hoofdvenster is de eigenaar: anders telt Flutter twee vensters en meldt een update zich niet af.
       expect(File('windows/runner/icoon.cpp').readAsStringSync(), contains('WS_POPUP, 0, 0, 0, 0, hoofdvenster,'));
     });
+
+    // 21-12-2026, 19:13: "TaskbarCreated" kwam terwijl het icoontje er nog stond. NIM_ADD weigerde, en de app dacht
+    // twee uur dat er geen icoontje was: het kruisje sloot echt. Nagespeeld in een losse toets van icoon.cpp.
+    test('een rondzendbericht maakt een icoontje dat er nog staat niet "weg"', () {
+      final i = File('windows/runner/icoon.cpp')
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n')
+          .split('\n')
+          .map((r) => r.replaceFirst(RegExp(r'//.*$'), ''))
+          .join('\n');
+      final zet = i.substring(i.indexOf('bool Icoon::Zet() {'), i.indexOf('void Icoon::Weg() {'));
+      final kijk = zet.indexOf('if (::Shell_NotifyIconW(NIM_MODIFY, &g) != FALSE) {\n    staat_ = true;');
+      expect(kijk, isNonNegative, reason: 'eerst kijken of het er staat, ook als wij denken van niet');
+      expect(zet.indexOf('NIM_ADD'), greaterThan(kijk));
+      final bericht = i.substring(i.indexOf('void Icoon::Bericht('), i.indexOf('LRESULT Icoon::Verwerk('));
+      expect(bericht, isNot(contains('staat_ = false')));
+      expect(bericht, contains('Zet();'));
+    });
   });
 }
