@@ -75,6 +75,9 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  // Na het eerste tonen bij een start door Windows (StartKlein): het venster staat nu klein in de taakbalk.
+  virtual void NaKleinStarten() {}
+
  private:
   friend class WindowClassRegistrar;
 

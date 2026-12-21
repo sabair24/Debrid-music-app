@@ -110,6 +110,11 @@ void FlutterWindow::MaakIcoon() {
   };
   icoon_ = std::make_unique<Icoon>(
       GetHandle(), [zeg]() { zeg("openen"); }, [zeg]() { zeg("afsluiten"); });
+  icoon_->BijGezet([this]() {
+    if (wacht_op_icoon_) {
+      NaarDeKlokBijStart();
+    }
+  });
   icoon_kanaal_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& oproep,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> antwoord) {
@@ -233,6 +238,37 @@ void FlutterWindow::LogVensterBericht(UINT const message, WPARAM const wparam,
   ++logregels_;
 }
 
+// GESTART MET WINDOWS: ALLEEN HET ICOONTJE BIJ DE KLOK (Saber, 21-12-2026, op "bij het opstarten met Windows enkel
+// het icoontje, in plaats van klein in de taakbalk?": "Ja"). Win32Window::Show zette het venster na het eerste beeld
+// klein in de taakbalk; hier gaat het daaruit, zoals bij het kruisje. Eerst klein en dan verborgen, en niet meteen
+// verborgen: zo is het tekenvlak 0x0, hoort Dart dat het venster weg is (de achtergrondrust), en opent de eerste klik
+// op het icoontje het groot (WPF_RESTORETOMAXIMIZED).
+//
+// Zonder icoontje geen verbergen, net als bij het kruisje: er zou geen weg terug zijn. Vlak na het aanmelden is de
+// taakbalk er soms nog niet; dan blijft het venster klein in de taakbalk tot Windows het icoontje aanneemt
+// (Icoon::BijGezet). Opende je het intussen, dan blijft het open. Een pc die zelf geen bron is, zet geen icoontje
+// (lib/icoon_bij_de_klok.dart) en blijft dus klein in de taakbalk.
+void FlutterWindow::NaKleinStarten() {
+  if (icoon_ && icoon_->Staat()) {
+    NaarDeKlokBijStart();
+    return;
+  }
+  wacht_op_icoon_ = true;
+  StartLogRegel("runner: gestart met Windows, het icoontje staat nog niet bij de klok: tot dan klein in de taakbalk");
+}
+
+void FlutterWindow::NaarDeKlokBijStart() {
+  wacht_op_icoon_ = false;
+  const HWND venster = GetHandle();
+  if (tearing_down_ || moet_dicht_ || venster == nullptr || ::IsIconic(venster) == FALSE ||
+      ::IsWindowVisible(venster) == FALSE) {
+    return;
+  }
+  ::ShowWindow(venster, SW_HIDE);
+  StartLogRegel("runner: gestart met Windows: alleen het icoontje bij de klok, uit de taakbalk=%d",
+                ::IsWindowVisible(venster) == FALSE ? 1 : 0);
+}
+
 void FlutterWindow::OnDestroy() {
   // DE WAAKHOND VAN HET SLUITEN (05-12-2026). Het kruisje liet de app eeuwig hangen: de controller
   // weggooien (`FlutterDesktopViewControllerDestroy`) wacht op een slot van de tekendraad, en die
@@ -298,6 +334,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (!tearing_down_ && icoon_) {
     icoon_->Bericht(message);
+  }
+  // Opende je het venster terwijl het nog op het icoontje wachtte, dan blijft het open (zie NaKleinStarten).
+  if (wacht_op_icoon_ && message == WM_SIZE && wparam != SIZE_MINIMIZED) {
+    wacht_op_icoon_ = false;
   }
 
   // VERBORGEN IS OOK NIET TEKENEN (20-12-2026). Flutter vindt zijn tekenvlak zichtbaar zolang het een maat

@@ -86,6 +86,9 @@ bool Icoon::Zet() {
     ::KillTimer(venster_, kOpnieuwKlok);
     pogingen_ = 0;
     StartLogRegel("runner: icoontje bij de klok gezet%s", eerder ? " (het was weg)" : "");
+    if (bij_gezet_) {
+      bij_gezet_();
+    }
   } else if (pogingen_ < kOpnieuwHoogstens) {
     if (pogingen_ == 0) {
       StartLogRegel("runner: icoontje bij de klok niet aangenomen (fout %lu), opnieuw over %u s",

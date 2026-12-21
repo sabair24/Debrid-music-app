@@ -92,12 +92,12 @@ void main() {
   });
 
   group('de schakelaar', () {
-    Future<void> toon(WidgetTester t, {Size maat = const Size(480, 400)}) async {
+    Future<void> toon(WidgetTester t, {Size maat = const Size(480, 400), bool? bijDeKlok}) async {
       t.view.physicalSize = maat;
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       await t.pumpWidget(MaterialApp(
-          home: Scaffold(body: SingleChildScrollView(child: OpstartKeuze(opstart: opstart)))));
+          home: Scaffold(body: SingleChildScrollView(child: OpstartKeuze(opstart: opstart, bijDeKlok: bijDeKlok)))));
       await t.pumpAndSettle();
     }
 
@@ -124,6 +124,20 @@ void main() {
       await toon(t);
       expect(aan(t), isFalse);
       expect(find.textContaining('Apps → Opstarten'), findsOneWidget);
+    });
+
+    // Saber, 21-12-2026: "Ja" op "bij het opstarten met Windows enkel het icoontje, in plaats van klein in de
+    // taakbalk?"
+    testWidgets('zegt waar hij staat: bij de klok op de pc die de bron is, anders klein in de taakbalk', (t) async {
+      await toon(t, bijDeKlok: true);
+      expect(find.textContaining('icoontje bij de klok'), findsOneWidget);
+      expect(find.textContaining('taakbalk'), findsNothing);
+      await toon(t, bijDeKlok: false);
+      expect(find.textContaining('klein in de taakbalk'), findsOneWidget);
+      expect(find.textContaining('bij de klok'), findsNothing);
+      // Geen keuze meegegeven en geen icoontje (zoals hier in de toets): de taakbalk.
+      await toon(t);
+      expect(find.textContaining('klein in de taakbalk'), findsOneWidget);
     });
 
     testWidgets('lukt het niet, dan zegt hij dat', (t) async {
@@ -195,6 +209,53 @@ void main() {
       expect(eerst, greaterThan(0));
       expect(terug, greaterThan(eerst));
       expect(kind.indexOf('SetFocus(child_content_)', terug), greaterThan(terug));
+    });
+
+    // Saber, 21-12-2026: met Windows gestart staat DebridMusic alleen als icoontje bij de klok, niet in de taakbalk.
+    test('gestart met Windows gaat het venster naar het icoontje, maar pas als dat er staat', () {
+      final w = kaal(lees('windows/runner/win32_window.cpp'));
+      final show = w.substring(w.indexOf('bool Win32Window::Show() {'));
+      final tak = show.substring(show.indexOf('if (klein_starten_)'), show.indexOf('const int stand'));
+      // Eerst klein (tekenvlak 0x0, Dart hoort "weg", herstellen is groot), en dan pas verbergen.
+      expect(tak.indexOf('NaKleinStarten();'), greaterThan(tak.indexOf('::SetWindowPlacement(venster, &plek)')));
+      expect(tak.indexOf('return true;'), greaterThan(tak.indexOf('NaKleinStarten();')));
+      expect(lees('windows/runner/win32_window.h'), contains('virtual void NaKleinStarten() {}'));
+
+      final f = kaal(lees('windows/runner/flutter_window.cpp'));
+      String functie(String kop) {
+        final begin = f.indexOf(kop);
+        expect(begin, isNonNegative, reason: kop);
+        return f.substring(begin, f.indexOf('\n}\n', begin));
+      }
+
+      // Alleen met een icoontje dat Windows aannam; anders wachten tot het er is.
+      final na = functie('void FlutterWindow::NaKleinStarten() {');
+      expect(na, contains('if (icoon_ && icoon_->Staat()) {\n    NaarDeKlokBijStart();\n    return;'));
+      expect(na, contains('wacht_op_icoon_ = true;'));
+      // Alleen een venster dat nog klein en zichtbaar is: wie het intussen opende of sloot, houdt wat hij koos.
+      final naar = functie('void FlutterWindow::NaarDeKlokBijStart() {');
+      final verberg = naar.indexOf('::ShowWindow(venster, SW_HIDE);');
+      expect(verberg, isNonNegative);
+      for (final eerst in [
+        'wacht_op_icoon_ = false;',
+        'moet_dicht_',
+        '::IsIconic(venster) == FALSE',
+        '::IsWindowVisible(venster) == FALSE',
+      ]) {
+        expect(naar.indexOf(eerst), allOf(isNonNegative, lessThan(verberg)), reason: eerst);
+      }
+      // Komt het icoontje later (de taakbalk was er nog niet), dan gaat het venster alsnog.
+      final maak = functie('void FlutterWindow::MaakIcoon() {');
+      expect(maak, contains('icoon_->BijGezet([this]() {\n    if (wacht_op_icoon_) {\n      NaarDeKlokBijStart();'));
+      expect(f, contains('if (wacht_op_icoon_ && message == WM_SIZE && wparam != SIZE_MINIMIZED) {\n'
+          '    wacht_op_icoon_ = false;'));
+
+      // Het icoontje meldt elke keer dat Windows het aannam, ook na opnieuw proberen.
+      final i = kaal(lees('windows/runner/icoon.cpp'));
+      final zet = i.substring(i.indexOf('bool Icoon::Zet() {'), i.indexOf('void Icoon::Weg() {'));
+      final gelukt = zet.substring(zet.indexOf('if (staat_) {'), zet.indexOf('} else if (pogingen_'));
+      expect(gelukt, contains('if (bij_gezet_) {\n      bij_gezet_();'));
+      expect(lees('windows/runner/icoon.h'), contains('bool Staat() const { return staat_; }'));
     });
 
     test('de installer ruimt de opstartregel op bij het verwijderen', () {

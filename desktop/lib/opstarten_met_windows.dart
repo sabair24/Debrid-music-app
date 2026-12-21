@@ -2,7 +2,8 @@
 //
 // **Waarom (Saber, 19-12-2026).** Hij zet de pc 's avonds uit, en na het aanzetten startte DebridMusic niet mee. Gsm,
 // tv en speakers halen hun muziek op de pc, dus die vonden niets tot hij de app zelf opende. Zijn keuze: een
-// schakelaar in Instellingen, en de app opent dan klein in de taakbalk.
+// schakelaar in Instellingen, en de app opent dan klein in de taakbalk. Op 21-12-2026 daarop: alleen het icoontje bij de
+// klok, waar dat er is (windows/runner/flutter_window.cpp, `NaKleinStarten`).
 //
 // **Windows is de bron, niet settings.json.** Een opstart-app staat als regel onder [kRunSleutel]. Wie hem in
 // Taakbeheer uitzet, laat die regel staan; Windows noteert dat apart onder [kGoedgekeurdSleutel]. Gemeten op deze pc:

@@ -25,6 +25,7 @@ class FlutterWindow : public Win32Window {
   // Win32Window:
   bool OnCreate() override;
   void OnDestroy() override;
+  void NaKleinStarten() override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
                          LPARAM const lparam) noexcept override;
 
@@ -56,6 +57,10 @@ class FlutterWindow : public Win32Window {
 
   // Het kanaal "debridmusic/icoon" opzetten.
   void MaakIcoon();
+
+  // Gestart met Windows en nog klein in de taakbalk, tot het icoontje bij de klok er staat (zie NaKleinStarten).
+  bool wacht_op_icoon_ = false;
+  void NaarDeKlokBijStart();
 
   // Is het opruimen al begonnen?
   //

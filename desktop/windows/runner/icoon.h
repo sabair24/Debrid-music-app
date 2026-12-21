@@ -24,6 +24,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 
 class Icoon {
  public:
@@ -46,6 +47,13 @@ class Icoon {
   // Een berichtje van Windows bij het icoontje.
   void Meld(const std::wstring& titel, const std::wstring& tekst);
 
+  // Staat het bij de klok? Alleen wat Windows aannam telt.
+  bool Staat() const { return staat_; }
+
+  // Elke keer dat Windows het icoontje aanneemt, ook na opnieuw proberen. Voor een start met Windows: pas dan mag
+  // het venster uit de taakbalk (flutter_window.cpp, NaKleinStarten).
+  void BijGezet(std::function<void()> bij_gezet) { bij_gezet_ = std::move(bij_gezet); }
+
   // Voor de toets.
   HWND venster() const { return venster_; }
 
@@ -57,6 +65,7 @@ class Icoon {
 
   std::function<void()> bij_openen_;
   std::function<void()> bij_afsluiten_;
+  std::function<void()> bij_gezet_;
   HWND venster_ = nullptr;
   HICON beeld_ = nullptr;
   UINT taakbalk_nieuw_ = 0;

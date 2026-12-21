@@ -3,15 +3,19 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../icoon_bij_de_klok.dart';
 import '../opstarten_met_windows.dart';
 import '../tv.dart' show rijRand;
 import 'kleuren.dart';
 
 class OpstartKeuze extends StatefulWidget {
-  const OpstartKeuze({super.key, this.opstart});
+  const OpstartKeuze({super.key, this.opstart, this.bijDeKlok});
 
   /// Alleen voor de toets.
   final OpstartenMetWindows? opstart;
+
+  /// Start hij met Windows als icoontje bij de klok? Leeg: waar het kruisje de app laat draaien (de pc die de bron is).
+  final bool? bijDeKlok;
 
   @override
   State<OpstartKeuze> createState() => _OpstartKeuzeState();
@@ -53,8 +57,11 @@ class _OpstartKeuzeState extends State<OpstartKeuze> {
                 ? 'Dat lukte niet: Windows nam de wijziging niet aan.'
                 : _stand == OpstartStand.tegengehouden
                     ? 'In Windows zelf staat DebridMusic uit. Zet het daar aan: Instellingen → Apps → Opstarten.'
-                    : 'Zodra je je aanmeldt, staat DebridMusic klein in de taakbalk klaar. Zo vinden je gsm, tv en '
-                        'speakers je muziek meteen.',
+                    : (widget.bijDeKlok ?? IcoonBijDeKlok.actief != null)
+                        ? 'Zodra je je aanmeldt, staat DebridMusic klaar als icoontje bij de klok (soms achter het '
+                            'pijltje ^). Zo vinden je gsm, tv en speakers je muziek meteen.'
+                        : 'Zodra je je aanmeldt, staat DebridMusic klein in de taakbalk klaar. Zo vinden je gsm, tv '
+                            'en speakers je muziek meteen.',
             style: TextStyle(color: kGedempt, fontSize: 11.5)),
       );
 }

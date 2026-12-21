@@ -480,7 +480,8 @@ int titelRegels(BuildContext context) => isCompact(context) ? 3 : 1;
 const _instancePort = 47829;
 
 /// Startte Windows de app bij het aanmelden (opstarten_met_windows.dart)? Dan blijft het venster dicht tot het eerste
-/// beeld, en zet de runner het klein in de taakbalk; het eerste openen is groot (`Win32Window::Show`).
+/// beeld, en zet de runner het klein in de taakbalk; het eerste openen is groot (`Win32Window::Show`). Staat het icoontje
+/// bij de klok, dan gaat het venster ook uit de taakbalk (`FlutterWindow::NaKleinStarten`, Saber 21-12-2026).
 bool _kleinGestart = false;
 
 /// Eén regel in start.log, voor wat er gebeurt vóór er een logboek van de app bestaat (het slot na een herstart).
@@ -532,8 +533,8 @@ Future<bool> _claimSingleInstance({ServerSocket? vroeg}) async {
 /// Het venster naar voren: een tweede start, of een klik op het icoontje bij de klok.
 Future<void> _toonVenster() async {
   final icoon = IcoonBijDeKlok.actief;
-  // Klein gestart en nog geen eerste beeld: dan is het venster nog dicht, en opent het hier groot. Ging het met het
-  // kruisje weg, dan komt het terug zoals het was.
+  // Klein gestart en nog geen eerste beeld, of bij de start naar het icoontje gegaan: dan is het venster nog dicht, en
+  // opent het hier groot. Ging het met het kruisje weg, dan komt het terug zoals het was.
   final nogDicht = _kleinGestart && !(icoon?.verborgen ?? false) && !await venster.isVisible();
   icoon?.verborgen = false;
   await venster.show();
@@ -846,7 +847,7 @@ Future<void> main([List<String> args = const []]) async {
   // from the environment, it has to be asked for.
   await initAppPaths();
   _kleinGestart = Platform.isWindows && args.contains(kMetWindowsVlag);
-  if (_kleinGestart) _startRegel('gestart door Windows bij het aanmelden ($kMetWindowsVlag): klein in de taakbalk');
+  if (_kleinGestart) _startRegel('gestart door Windows bij het aanmelden ($kMetWindowsVlag): venster blijft dicht');
   // Na een herstart (herstart.dart) houdt de vorige kopie het slot nog even vast terwijl ze stopt: eerst daarop
   // wachten, vóór er hieronder iets opruimt, inleest of logt — anders werken er even twee kopieën in dezelfde map.
   final vroegSlot = _isDesktop && args.contains(kNaHerstartVlag)

@@ -178,7 +178,7 @@ bool Win32Window::Show() {
   // hier, na het eerste beeld: dat wordt zo op de gewone maat getekend en niet op 0x0, en je ziet niets
   // openspringen. SW_SHOWMINNOACTIVE en niet SW_SHOWMINIMIZED: die laatste pakt de voorgrond af van wie
   // al aan het werk is (19-12-2026 gemeten met een los venster; WPF_RESTORETOMAXIMIZED blijft bij beide
-  // staan).
+  // staan). Daarna gaat het naar het icoontje bij de klok (flutter_window.cpp, NaKleinStarten).
   if (klein_starten_) {
     klein_starten_ = false;
     WINDOWPLACEMENT plek = {};
@@ -198,6 +198,7 @@ bool Win32Window::Show() {
                   "stond vooraan=%d",
                   gelukt && ::IsIconic(venster) != FALSE ? 1 : 0, vooraan ? 1 : 0);
     if (gelukt) {
+      NaKleinStarten();
       return true;
     }
   }
