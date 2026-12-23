@@ -8,6 +8,12 @@
 // En mislukte zoekacties werden nergens vastgelegd. Sommige platen hebben nergens een hoes, dus die
 // werden bij ELKE start opnieuw langs Deezer, Discogs en het archief gestuurd. Gemeten op deze
 // bibliotheek: 23 van de 136 vonden niets.
+//
+// GEEN ENKELE TOETS HIER GAAT HET INTERNET OP (22-12-2026). Ze belden Deezer, TheAudioDB en MusicBrainz echt, en een
+// trage dienst liet drie keer een bouw omvallen op een time-out van 30 s (3.9.803, en twee keer rond 3.9.835)
+// terwijl de code goed was. Nu gaat elke verbinding uit dit bestand naar [_KentNiets] op deze machine.
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -15,8 +21,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:debridmusic/enrichment.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/models.dart';
+import 'package:debridmusic/musicbrainz.dart';
 import 'package:debridmusic/paths.dart';
 import 'package:debridmusic/settings.dart';
+import 'package:debridmusic/voorrang.dart';
 
 Album albumOf(String artist, String title) => Album(title, artist, [
       Track(path: 'X:\\$artist\\$title.flac', title: 'een', artist: artist, album: title, trackNo: 1),
@@ -25,8 +33,18 @@ Album albumOf(String artist, String title) => Album(title, artist, [
 void main() {
   late Directory scratch;
   late AppSettings settings;
+  late _KentNiets net;
+
+  setUpAll(() async => HttpOverrides.global = net = await _KentNiets.start());
+  tearDownAll(() async {
+    HttpOverrides.global = null;
+    await net.stop();
+  });
 
   setUp(() {
+    net.gevraagd.clear();
+    // De afstand tussen twee vragen aan MusicBrainz geldt tegen de echte dienst, niet tussen twee toetsen.
+    MusicBrainzService.resetLanes();
     scratch = Directory.systemTemp.createTempSync('dm_sweep_');
     setAppDirForTest(scratch.path);
     // Geen tokens: dan doet de zoekketen geen enkel verzoek dat een sleutel nodig heeft.
@@ -34,6 +52,7 @@ void main() {
   });
 
   tearDown(() {
+    CoverEnricher.zoekVoorToets = null;
     try {
       scratch.deleteSync(recursive: true);
     } catch (_) {}
@@ -44,10 +63,15 @@ void main() {
     final a = albumOf('Niemand', 'Bestaat Niet');
     expect(await e.searchedAndEmpty(a), isFalse, reason: 'nog nooit gezocht');
 
-    // fetchAndCache legt de mislukking vast; hier zonder netwerk, dus die vindt niets.
-    await e.fetchAndCache(a);
+    // De hele echte keten, tegen een net dat overal antwoordt en de plaat nergens kent. Met voorrang, anders staat deze
+    // vraag 3 s in de rij van TheAudioDB achter die van een andere toets.
+    await metVoorrang(() => e.fetchAndCache(a));
+    expect(net.gevraagd, ['api.deezer.com', 'www.theaudiodb.com', 'musicbrainz.org'],
+        reason: 'elke bron zonder sleutel is gevraagd, en geen andere');
     expect(await e.searchedAndEmpty(a), isTrue,
         reason: 'de volgende start moet dit album kunnen overslaan');
+    final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
+    expect(marker.readAsStringSync(), '', reason: 'elke bron antwoordde: dit zegt iets over de plaat, dus twee weken');
   });
 
   // Controle 06-12-2026: elke bron slikte haar fout in, dus "geen verbinding" werd "niets gevonden" — veertien dagen
@@ -56,7 +80,7 @@ void main() {
     await HttpOverrides.runWithHttpOverrides(() async {
       final e = CoverEnricher(settings);
       final a = albumOf('Stil', 'Geen Verbinding');
-      await e.fetchAndCache(a);
+      await metVoorrang(() => e.fetchAndCache(a)); // niet in de rij van TheAudioDB, zie hierboven
       expect(await e.searchedAndEmpty(a), isTrue, reason: 'vandaag niet nog eens de hele keten');
       final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
       expect(marker.readAsStringSync(), 'stil', reason: 'de bronnen bleven stil: dat zegt niets over de plaat');
@@ -66,8 +90,6 @@ void main() {
   });
 
   group('wat er op het briefje komt', () {
-    tearDown(() => CoverEnricher.zoekVoorToets = null);
-
     test('niets gevonden en geen bron die faalde: een gewoon briefje', () async {
       CoverEnricher.zoekVoorToets = (_, __) async => null;
       final e = CoverEnricher(settings);
@@ -117,15 +139,23 @@ void main() {
   test('een latere vondst haalt het album van de lijst af', () async {
     final e = CoverEnricher(settings);
     final a = albumOf('Later', 'Gevonden');
+    CoverEnricher.zoekVoorToets = (_, __) async => null;
     await e.fetchAndCache(a);
     expect(await e.searchedAndEmpty(a), isTrue);
 
     // Alsof de gebruiker zelf een hoes kiest, of een catalogus er een bij krijgt.
     await e.putCached(a, Uint8List.fromList(List.filled(2000, 3)));
     // putCached zet de hoes; de markering hoort dan te verdwijnen bij de volgende geslaagde fetch.
-    // Rechtstreeks nagaan dat een geslaagde fetch hem opruimt:
     final marker = File('${e.cacheDir.path}${Platform.pathSeparator}${e.keyFor(a)}.none');
     expect(await marker.exists(), isTrue);
+
+    // Rechtstreeks nagaan dat een geslaagde fetch hem opruimt:
+    final hoes = Uint8List.fromList(List.filled(2000, 7));
+    CoverEnricher.zoekVoorToets = (_, __) async => hoes;
+    expect(await e.fetchAndCache(a), hoes);
+    expect(await marker.exists(), isFalse, reason: 'wat gevonden is, staat niet meer op de lijst');
+    expect(await e.searchedAndEmpty(a), isFalse);
+    expect(await e.cached(a), hoes);
   });
 
   test('enrich() wacht niet op het web', () async {
@@ -134,13 +164,15 @@ void main() {
         Track(path: 'X:\\a\\01.flac', title: 'een', artist: 'Iemand', album: 'Plaat', trackNo: 1));
     lib.rebuildAlbums();
 
-    final sw = Stopwatch()..start();
-    await lib.enrich(settings);
-    sw.stop();
-    // De schijffase is puur I/O op een lege map. Alles boven een seconde betekent dat er alsnog
-    // gewacht wordt op iets dat over het netwerk gaat.
-    expect(sw.elapsedMilliseconds, lessThan(1000),
-        reason: 'enrich() is de schijffase; de sweep loopt erachter');
+    // Een stopwatch stond hier: onder een seconde was goed. Met een net dat meteen antwoordt zegt die niets meer. Deze
+    // zoektocht is pas klaar als de toets dat zegt, dus wie erop wacht, komt niet terug.
+    final zoek = _Zoektocht();
+    await lib.enrich(settings).timeout(const Duration(seconds: 5),
+        onTimeout: () => fail('enrich() is de schijffase; hij mag niet op de sweep wachten'));
+    await zoek.begonnen;
+    expect(lib.enriching, isTrue, reason: 'de sweep loopt erachter');
+    zoek.rondAf();
+    await lib.enrichFromWeb(settings);
   });
 
   test('twee sweeps tegelijk worden één sweep', () async {
@@ -149,11 +181,14 @@ void main() {
         Track(path: 'X:\\b\\01.flac', title: 'een', artist: 'Iemand', album: 'Plaat', trackNo: 1));
     lib.rebuildAlbums();
 
+    final zoek = _Zoektocht();
     final a = lib.enrichFromWeb(settings);
     final b = lib.enrichFromWeb(settings);
     expect(identical(a, b), isTrue,
         reason: 'de tweede aanroeper krijgt het lopende werk, niet een tweede ronde');
+    zoek.rondAf();
     await Future.wait([a, b]);
+    expect(zoek.aantal, 1, reason: 'dus is de plaat ook maar één keer opgezocht');
   });
 
   test('en de tweede aanroeper wacht echt, in plaats van meteen klaar te zijn', () async {
@@ -164,8 +199,15 @@ void main() {
         Track(path: 'X:\\c\\01.flac', title: 'een', artist: 'Iemand', album: 'Plaat', trackNo: 1));
     lib.rebuildAlbums();
 
+    final zoek = _Zoektocht();
     unawaited2(lib.enrichFromWeb(settings));
-    await lib.enrichFromWeb(settings);
+    await zoek.begonnen;
+    var tweedeKlaar = false;
+    final tweede = lib.enrichFromWeb(settings).then((_) => tweedeKlaar = true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(tweedeKlaar, isFalse, reason: 'de eerste zoekt nog');
+    zoek.rondAf();
+    await tweede;
     expect(lib.enriching, isFalse, reason: 'na het wachten is de sweep ook echt afgelopen');
   });
 
@@ -202,9 +244,77 @@ void main() {
     lib.tracks.add(
         Track(path: 'X:\\d\\01.flac', title: 'een', artist: 'Iemand', album: 'Plaat', trackNo: 1));
     lib.rebuildAlbums();
-    await lib.enrichFromWeb(settings);
+    final zoek = _Zoektocht();
+    final sweep = lib.enrichFromWeb(settings);
+    await zoek.begonnen;
+    expect(lib.enriching, isTrue, reason: 'tijdens het zoeken staat hij aan');
+    zoek.rondAf();
+    await sweep;
     expect(lib.enriching, isFalse);
   });
+}
+
+/// Een zoektocht op het net die loopt tot de toets hem afrondt, en dan niets gevonden heeft.
+class _Zoektocht {
+  _Zoektocht() {
+    CoverEnricher.zoekVoorToets = (_, __) async {
+      aantal++;
+      if (!_begonnen.isCompleted) _begonnen.complete();
+      await _mag.future;
+      return null;
+    };
+  }
+
+  final _begonnen = Completer<void>();
+  final _mag = Completer<void>();
+  int aantal = 0;
+
+  Future<void> get begonnen => _begonnen.future.timeout(const Duration(seconds: 5));
+
+  void rondAf() => _mag.complete();
+}
+
+/// Elke bron is bereikbaar en antwoordt netjes, maar kent de plaat niet. Dat is iets anders dan [_GeenNet]: hier hoort
+/// een gewoon briefje bij, daar een kort.
+///
+/// Elke verbinding komt uit bij een servertje op deze machine, ook een `https`: de eigen connectionFactory geeft een
+/// gewone verbinding terug, en dan komt er geen TLS aan te pas. Wat Deezer en TheAudioDB hier zeggen, zeiden ze op
+/// 22-12-2026 echt over een verzonnen plaat.
+class _KentNiets extends HttpOverrides {
+  _KentNiets._(this._server) {
+    _server.listen(_antwoord);
+  }
+
+  static Future<_KentNiets> start() async => _KentNiets._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+
+  static const _niets = {
+    'api.deezer.com': {'data': <Object>[], 'total': 0},
+    'www.theaudiodb.com': {'album': null},
+    'musicbrainz.org': {'count': 0, 'offset': 0, 'releases': <Object>[]},
+  };
+
+  final HttpServer _server;
+
+  /// Welke bronnen gevraagd zijn, op volgorde.
+  final gevraagd = <String>[];
+
+  void _antwoord(HttpRequest vraag) {
+    final bron = vraag.headers.host ?? '';
+    gevraagd.add(bron);
+    final antwoord = _niets[bron];
+    vraag.response
+      ..statusCode = antwoord == null ? HttpStatus.badGateway : HttpStatus.ok
+      ..headers.contentType = ContentType.json
+      ..write(jsonEncode(antwoord));
+    vraag.response.close().ignore();
+  }
+
+  Future<void> stop() => _server.close(force: true);
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => super.createHttpClient(context)
+    ..findProxy = ((_) => 'DIRECT')
+    ..connectionFactory = (uri, proxyHost, proxyPort) => Socket.startConnect(_server.address, _server.port);
 }
 
 /// Geen enkele verbinding lukt: elke bron faalt meteen, zoals bij een start zonder internet.

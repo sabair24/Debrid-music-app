@@ -106,20 +106,14 @@ void main() {
   group('hits op de albumpagina', () {
     test('DE KERN: hoogstens drie, de bekendste, elk minstens 30 % van de top en 1000 luisteraars', () {
       // Clouseau — Hoezo?: Daar Gaat Ze 36.681, Domino 14.820, Anne 14.820, de rest ver eronder.
-      expect(hitsVanAlbum([36681, 900, 14820, 14820, 3000, null]), {0, 2, 3});
-      expect(hitsVanAlbum([36681, 9000, 500]), {0}, reason: '9000 is minder dan 30 % van 36.681');
+      expect(hitsVanAlbum([971418, 90000, 708590, 708590, 378910, null]), {0, 2, 3});
+      expect(hitsVanAlbum([199453, 118000, 66192]), {0}, reason: '118.000 is minder dan 60 % van 199.453');
     });
 
-    test('een plaat van een kleine artiest krijgt geen sterren; Last.fm kent niets: geen sterren', () {
-      expect(hitsVanAlbum([347, 120, 80]), isEmpty, reason: 'Petra — Ik Leef Voor Jou: 347 luisteraars');
+    test('een plaat van een kleine artiest krijgt geen sterren; staat er niets van bij zijn bekendste: geen sterren', () {
+      expect(hitsVanAlbum([38293, 36477, 22231]), isEmpty);
       expect(hitsVanAlbum([null, null]), isEmpty);
       expect(hitsVanAlbum(const []), isEmpty);
-    });
-
-    test('luisteraars met punten, zoals in het Nederlands', () {
-      expect(metPunten(36681), '36.681');
-      expect(metPunten(3396067), '3.396.067');
-      expect(metPunten(999), '999');
     });
   });
 

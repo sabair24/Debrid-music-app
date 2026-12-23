@@ -744,7 +744,7 @@ void main() {
 
     test('aangesloten: de zin-radio vraagt het model, en zijn vangnet neemt alleen wat het goedkeurde', () {
       final m = File('lib/main.dart').readAsStringSync();
-      final zin = m.substring(m.indexOf('    final lastfmSleutelZin = '), m.indexOf('    final sessie = gestart;'));
+      final zin = m.substring(m.indexOf('    log.line(\'radio uit een zin "\${o.naam}": genre'), m.indexOf('    final sessie = gestart;'));
       expect(
           zin,
           contains("      sfeerVoorReserve: ai == null ? null : (plekken) => keuring.sfeerJa(plekken, laag: 'zin'),"
@@ -1005,12 +1005,12 @@ void main() {
     });
   });
 
-  // Saber, 22-10-2026: "radio blijft ontdekken". Elke ronde ook wat Last.fm vergelijkbaar vindt met een nummer dat net
-  // speelde — streng op sfeer, en het model pas als ook Last.fm niets nieuws gaf.
-  group('Last.fm onderweg', () {
+  // Saber, 22-10-2026: "radio blijft ontdekken". Elke ronde ook nummers van wie verwant is aan een
+  // artiest die net speelde — streng op sfeer, en het model pas als ook dat niets nieuws gaf.
+  group('verwanten onderweg', () {
     const krap = (nood: false, verwacht: 1.0, reserveNodig: 0, reserveKlaar: 0);
 
-    test('DE KERN: elke ronde Last.fm; eerst vanaf het zaad, dan vanaf wat net speelde, nooit twee keer hetzelfde', () async {
+    test('DE KERN: elke ronde de verwanten; eerst vanaf het zaad, dan vanaf wat net speelde, nooit twee keer hetzelfde', () async {
       final r = await radio();
       final gevraagd = <String>[];
       final sfeer = <String>[];
@@ -1021,33 +1021,33 @@ void main() {
         ankers: const ['Niels Destadsbader'],
         metVerwant: true,
         maakPlan: _plan,
-        lastfmVan: (a, t) async {
+        verwantVan: (a, t) async {
           gevraagd.add('$a — $t');
           return [
-            Radioplek(artiest: 'X-Session', titel: 'On and On ${gevraagd.length}', bron: 'lastfm'),
-            Radioplek(artiest: 'T-Spoon', titel: 'Mercedes Benz ${gevraagd.length}', bron: 'lastfm'),
+            Radioplek(artiest: 'X-Session', titel: 'On and On ${gevraagd.length}', bron: 'verwant'),
+            Radioplek(artiest: 'T-Spoon', titel: 'Mercedes Benz ${gevraagd.length}', bron: 'verwant'),
           ];
         },
-        vraagSfeer: (plekken) => sfeer.addAll([for (final p in plekken) if (p.bron == 'lastfm') p.artiest]),
+        vraagSfeer: (plekken) => sfeer.addAll([for (final p in plekken) if (p.bron == 'verwant') p.artiest]),
         spoor: log.add,
         toeval: Random(1),
       );
       await b(r.sessie, r.bijvulRonde, _vraag);
       expect(gevraagd, ['Niels Destadsbader — Vuur en vlam'], reason: 'nog niets gehoord: het zaad');
-      expect([for (final p in r.plan) if (p.bron == 'lastfm') p.artiest], ['X-Session', 'T-Spoon']);
+      expect([for (final p in r.plan) if (p.bron == 'verwant') p.artiest], ['X-Session', 'T-Spoon']);
       expect(sfeer, ['X-Session', 'T-Spoon'], reason: 'streng op sfeer, zoals de buurt');
-      expect(log.last, contains('Last.fm vanaf "Niels Destadsbader — Vuur en vlam": 2 gevonden → 2 te halen'));
+      expect(log.last, contains('verwant vanaf "Niels Destadsbader — Vuur en vlam": 2 gevonden → 2 te halen'));
       // Nu speelde X-Session echt: de volgende ronde vertrekt daarvan.
       r.plan.firstWhere((p) => p.artiest == 'X-Session').gehoord = true;
       await b(r.sessie, r.bijvulRonde, _vraag);
       expect(gevraagd.last, 'X-Session — On and On 1');
       await b(r.sessie, r.bijvulRonde, _vraag);
       expect(gevraagd.length, 2, reason: 'niets nieuws gehoord: geen vraag');
-      expect(log.last, contains('Last.fm: niets nieuws gehoord om van te vertrekken'));
+      expect(log.last, contains('verwant: niets nieuws gehoord om van te vertrekken'));
       r.stop();
     });
 
-    test('gaf Last.fm iets nieuws, dan wordt het model niet gevraagd; gaf het niets, dan wel', () async {
+    test('gaven de verwanten iets nieuws, dan wordt het model niet gevraagd; gaven ze niets, dan wel', () async {
       final r = await radio();
       r.plan.first.voorbijOp = r.voorbijteller - kArtiestTerug;
       var modelVragen = 0;
@@ -1067,12 +1067,12 @@ void main() {
         metVerwant: true,
         maakPlan: _plan,
         model: model,
-        lastfmVan: (a, t) async => geeft ? [Radioplek(artiest: 'Bazart', titel: 'Goud', bron: 'lastfm')] : const [],
+        verwantVan: (a, t) async => geeft ? [Radioplek(artiest: 'Bazart', titel: 'Goud', bron: 'verwant')] : const [],
         spoor: log.add,
       );
       await b(r.sessie, r.bijvulRonde, krap);
       expect(modelVragen, 0, reason: 'elke modelvraag kost geld');
-      expect(log.last, contains('[lastfm]'));
+      expect(log.last, contains('[verwant]'));
       geeft = false;
       r.plan.firstWhere((p) => p.artiest == 'Bazart').gehoord = true;
       await b(r.sessie, r.bijvulRonde, krap);
@@ -1080,7 +1080,7 @@ void main() {
       r.stop();
     });
 
-    test('een fout van Last.fm is geen stilte: de rest van de ronde gaat door', () async {
+    test('een fout bij de verwanten is geen stilte: de rest van de ronde gaat door', () async {
       final r = await radio();
       final log = <String>[];
       final b = Radiobijvuller(
@@ -1089,13 +1089,13 @@ void main() {
         ankers: const ['Niels Destadsbader'],
         metVerwant: true,
         maakPlan: _plan,
-        lastfmVan: (a, t) async => throw Exception('geen net'),
+        verwantVan: (a, t) async => throw Exception('geen net'),
         spoor: log.add,
         toeval: Random(1),
       );
       expect(await b(r.sessie, r.bijvulRonde, _vraag), greaterThan(0), reason: 'de buurt vulde gewoon');
-      expect(log.last, contains('Last.fm gaf niets'));
-      expect(kLastfmPerRonde, 8);
+      expect(log.last, contains('verwant gaf niets'));
+      expect(kVerwantPerRonde, 8);
       r.stop();
     });
   });
@@ -1103,7 +1103,7 @@ void main() {
   // Saber, 23-10-2026, op de vraag wat "Past" moet doen: "Meteen meer in die richting" — 3 tot 5 nummers van verwante
   // artiesten die bij de sfeer passen, vooraan; dezelfde artiest pas na 50.
   group('Past: meteen meer in die richting', () {
-    test('DE KERN: Last.fm bij precies dat nummer, andere artiesten, één per artiest, hoogstens vijf, op sfeer', () async {
+    test('DE KERN: de verwanten van dat nummer, andere artiesten, één per artiest, hoogstens vijf, op sfeer', () async {
       final r = await radio();
       final gevraagd = <String>[];
       final sfeer = <String>[];
@@ -1114,17 +1114,17 @@ void main() {
         ankers: const ['Niels Destadsbader'],
         metVerwant: true,
         maakPlan: _plan,
-        lastfmVan: (a, t) async {
+        verwantVan: (a, t) async {
           gevraagd.add('$a — $t');
           return [
-            Radioplek(artiest: 'Bazart', titel: 'Nog een', bron: 'lastfm'),
-            Radioplek(artiest: 'X-Session', titel: 'On and On', bron: 'lastfm'),
-            Radioplek(artiest: 'X-Session', titel: 'Revolution', bron: 'lastfm'),
-            Radioplek(artiest: 'T-Spoon', titel: 'Mercedes Benz', bron: 'lastfm'),
-            Radioplek(artiest: 'Regi', titel: 'Kom wat dichterbij', bron: 'lastfm'),
-            Radioplek(artiest: 'Natalia', titel: 'Gone to Stay', bron: 'lastfm'),
-            Radioplek(artiest: 'Camille', titel: 'Vleugels', bron: 'lastfm'),
-            Radioplek(artiest: 'Clouseau', titel: 'Daar gaat ze', bron: 'lastfm'),
+            Radioplek(artiest: 'Bazart', titel: 'Nog een', bron: 'verwant'),
+            Radioplek(artiest: 'X-Session', titel: 'On and On', bron: 'verwant'),
+            Radioplek(artiest: 'X-Session', titel: 'Revolution', bron: 'verwant'),
+            Radioplek(artiest: 'T-Spoon', titel: 'Mercedes Benz', bron: 'verwant'),
+            Radioplek(artiest: 'Regi', titel: 'Kom wat dichterbij', bron: 'verwant'),
+            Radioplek(artiest: 'Natalia', titel: 'Gone to Stay', bron: 'verwant'),
+            Radioplek(artiest: 'Camille', titel: 'Vleugels', bron: 'verwant'),
+            Radioplek(artiest: 'Clouseau', titel: 'Daar gaat ze', bron: 'verwant'),
           ];
         },
         vraagSfeer: (plekken) => sfeer.addAll([for (final p in plekken) p.artiest]),
@@ -1133,15 +1133,15 @@ void main() {
       );
       final n = await b.groenRonde(r.sessie, 'Bazart', 'Goud');
       expect(gevraagd, ['Bazart — Goud'], reason: 'vanaf het nummer dat je goed vond');
-      final erbij = [for (final p in r.plan) if (p.bron == 'lastfm') p.artiest];
+      final erbij = [for (final p in r.plan) if (p.bron == 'verwant') p.artiest];
       expect(erbij, ['X-Session', 'T-Spoon', 'Regi', 'Natalia', 'Camille'],
           reason: 'niet Bazart zelf, één X-Session, en na vijf houdt het op');
       expect(n, kGroenPerRonde);
-      expect(sfeer, erbij, reason: 'streng op sfeer, zoals elke Last.fm-ronde');
+      expect(sfeer, erbij, reason: 'streng op sfeer, zoals elke verwant-ronde');
       expect(log.last, allOf(contains('radio-past "Bazart — Goud"'), contains('vooraan')));
-      // Dit nummer is daarna geen vertrekpunt meer voor een gewone Last.fm-ronde.
+      // Dit nummer is daarna geen vertrekpunt meer voor een gewone verwant-ronde.
       r.plan.firstWhere((p) => p.zaad).gehoord = false;
-      expect(b.lastfmZaad()?.titel, isNot('Goud'));
+      expect(b.verwantZaad()?.titel, isNot('Goud'));
       r.stop();
     });
 
@@ -1156,7 +1156,7 @@ void main() {
         ankers: const ['Niels Destadsbader'],
         metVerwant: true,
         maakPlan: _plan,
-        lastfmVan: (a, t) async => [Radioplek(artiest: 'X-Session', titel: 'On and On', bron: 'lastfm')],
+        verwantVan: (a, t) async => [Radioplek(artiest: 'X-Session', titel: 'On and On', bron: 'verwant')],
         toeval: Random(1),
       );
       await b.groenRonde(r.sessie, 'Bazart', 'Goud');
@@ -1166,7 +1166,7 @@ void main() {
       r.stop();
     });
 
-    test('zonder Last.fm gebeurt er niets, en een oude radio krijgt niets', () async {
+    test('zonder die trap gebeurt er niets, en een oude radio krijgt niets', () async {
       final r = await radio();
       final zonder = Radiobijvuller(
           radio: r, deezer: _Deezer().als, ankers: const ['Niels Destadsbader'], metVerwant: true, maakPlan: _plan);
@@ -1177,7 +1177,7 @@ void main() {
         ankers: const ['Niels Destadsbader'],
         metVerwant: true,
         maakPlan: _plan,
-        lastfmVan: (a, t) async => [Radioplek(artiest: 'X-Session', titel: 'On and On', bron: 'lastfm')],
+        verwantVan: (a, t) async => [Radioplek(artiest: 'X-Session', titel: 'On and On', bron: 'verwant')],
       );
       expect(await met.groenRonde(r.sessie - 1, 'Bazart', 'Goud'), 0, reason: 'een tik op een radio die al voorbij is');
       r.stop();
@@ -1202,7 +1202,7 @@ void main() {
       expect(met.meerZoals(_t('Bazart', 'Goud')), isFalse, reason: 'een gestopte radio zoekt niets meer');
 
       final m = File('lib/main.dart').readAsStringSync();
-      expect(RegExp(r'groen: bijvuller\.lastfmVan == null \? null : bijvuller\.groenRonde').allMatches(m).length, 2,
+      expect(RegExp(r'groen: bijvuller\.groenRonde').allMatches(m).length, 2,
           reason: 'de gewone radio en de radio uit een zin');
       expect(m, contains('return radio.meerZoals(t)'));
     });

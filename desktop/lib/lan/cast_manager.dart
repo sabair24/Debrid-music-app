@@ -9,6 +9,7 @@ import '../audioformaten.dart' show alsFlacVersturen;
 import '../dsp.dart' show metEq, speakerSleutel;
 import '../dsp_winkel.dart';
 import '../models.dart';
+import '../schudvolgorde.dart' show telMeeAlsGespeeld;
 import '../warm_log.dart';
 import 'catalog.dart';
 import 'dtos.dart';
@@ -339,6 +340,42 @@ class CastManager {
   /// Een nummer begon op een speaker die als zone speelt: [trackId] (het id in de rij) op [speakerId]. main.dart meldt
   /// het aan de gedeelde staat, net als op een toestel (`opened`), zodat elke shuffle het drie dagen achteraan houdt.
   void Function(String trackId, String speakerId)? bijGeopend;
+
+  /// Een nummer is op een speaker die als zone speelt werkelijk beluisterd ([telMeeAlsGespeeld], zoals op een toestel): één keer
+  /// per beurt. main.dart telt het als `played`. Saber, 23-12-2026: speakers tellen volledig mee — tot dan telde de KEF, de Move
+  /// en de Nest Mini alleen als "geopend".
+  void Function(String trackId, String speakerId)? bijGehoord;
+
+  /// De luistertijd op [s] tot deze melding: zoveel als de plek opschoof, en nooit meer dan de klok (plus een seconde, want een
+  /// Sonos meldt hele seconden). Zo telt spoelen niet als luisteren, en pauze ook niet.
+  void _telLuistertijd(_Session s, Duration? positie, bool nieuw) {
+    final nu = _klokUs();
+    final vorigeUs = s.telUs, vorige = s.telPlek;
+    if (nieuw) {
+      s
+        ..geluisterd = Duration.zero
+        ..geteld = false
+        ..telPlek = positie ?? Duration.zero
+        ..telUs = nu;
+      return;
+    }
+    if (positie == null) return;
+    s
+      ..telPlek = positie
+      ..telUs = nu;
+    if (vorigeUs == null || vorige == null) return;
+    final stap = positie - vorige;
+    if (stap <= Duration.zero) return;
+    final hoogstens = Duration(microseconds: nu - vorigeUs) + const Duration(seconds: 1);
+    s.geluisterd += stap < hoogstens ? stap : hoogstens;
+    if (s.geteld) return;
+    final id = s.queue.elementAtOrNull(s.index);
+    if (id == null) return;
+    final duur = (s.duur ?? Duration.zero) > Duration.zero ? s.duur : catalog.track(id)?.duration;
+    if (!telMeeAlsGespeeld(geluisterd: s.geluisterd, duur: duur)) return;
+    s.geteld = true;
+    bijGehoord?.call(id, s.renderer.id);
+  }
 
   /// [trackId] opende ergens anders: in elke geschudde zone-sessie (behalve op [behalve]) naar achteren, na het volgende
   /// nummer ([naarAchterIds]). Hoeveel sessies er iets verschoven.
@@ -1057,6 +1094,7 @@ class CastManager {
     s.gezienOp = nu;
     // Een ander nummer, of hetzelfde opnieuw (herhalen: [_Session.beurt]).
     final nieuw = s.zagIndex != s.index || s.zagBeurt != s.beurt;
+    if (s.alsZone) _telLuistertijd(s, positie, nieuw);
     if (speeltWas != s.speelt || nieuw || gesprongen) {
       if (nieuw && s.alsZone) {
         final id = s.queue.elementAtOrNull(s.index);
@@ -2687,6 +2725,13 @@ class _Session {
   bool? speelt;
   Duration? positie, duur;
   int? gezienOp;
+
+  /// Hoe lang dit nummer op deze speaker werkelijk klonk, of het al meetelde, en vanaf waar verder geteld wordt
+  /// ([CastManager._telLuistertijd]).
+  Duration geluisterd = Duration.zero;
+  bool geteld = false;
+  Duration? telPlek;
+  int? telUs;
 
   /// De index bij de laatste melding naar buiten: een nieuw nummer is ook iets nieuws.
   int zagIndex = -1;

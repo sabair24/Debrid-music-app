@@ -42,7 +42,7 @@ const int kVerzamelMaxTokens = 24000;
 /// Drie dingen die er bewust NIET in staan, elk goed voor een 400: `budget_tokens` (afgeschaft op dit
 /// model), een assistent-bericht om het antwoord voor te bakken (mag niet samen met een schema), en
 /// getalgrenzen in het schema zelf.
-Map<String, dynamic> anthropicBody(String zin) => {
+Map<String, dynamic> anthropicBody(String zin, {String smaak = ''}) => {
       'model': kRadioModel,
       'max_tokens': kRadioMaxTokens,
       'output_config': {
@@ -52,7 +52,7 @@ Map<String, dynamic> anthropicBody(String zin) => {
         'format': {'type': 'json_schema', 'schema': radioSchema()},
       },
       'messages': [
-        {'role': 'user', 'content': radioPrompt(zin)}
+        {'role': 'user', 'content': '${radioPrompt(zin)}$smaak'}
       ],
     };
 
@@ -172,8 +172,9 @@ class AiService {
     return uit;
   }
 
-  /// Van een zin naar een opdracht. Gooit [AiFout] met een leesbare reden.
-  Future<RadioOpdracht> maakRadioplan(String zin) async {
+  /// Van een zin naar een opdracht. Gooit [AiFout] met een leesbare reden. [smaak]: jouw smaak, alleen voor wat de zin
+  /// openlaat (`smaakZin`; Saber, 23-12-2026).
+  Future<RadioOpdracht> maakRadioplan(String zin, {String smaak = ''}) async {
     final sleutel = sleutelVan().trim();
     if (sleutel.isEmpty) {
       throw const AiFout('Er staat geen AI-sleutel in Instellingen. Zonder die kan de app je zin niet '
@@ -182,7 +183,7 @@ class AiService {
     if (zin.trim().isEmpty) throw const AiFout('Typ eerst wat je wil horen.');
     final werkruimte = werkruimteVan().trim();
 
-    final body = await _verstuur(anthropicBody(zin), sleutel, werkruimte);
+    final body = await _verstuur(anthropicBody(zin, smaak: smaak), sleutel, werkruimte);
     final opdracht = leesRadioOpdracht(jsonUitAntwoord(body));
     if (!opdracht.bruikbaar) {
       throw const AiFout('Ik heb er geen artiesten uit kunnen halen. Probeer het wat concreter — '
@@ -413,11 +414,11 @@ class AiService {
   /// het model al weet; elk nummer wordt daarna nagetrokken. Ruim de tijd en de ruimte: 200 nummers en een reserve van
   /// honderd is een lang antwoord. [eigen]: een greep uit je bibliotheek, zodat hij vooral iets anders kiest. Gooit
   /// [AiFout] met een leesbare reden.
-  Future<AiLijstVoorstel> maakAiLijst(String zin, {List<String> eigen = const []}) async {
+  Future<AiLijstVoorstel> maakAiLijst(String zin, {List<String> eigen = const [], String smaak = ''}) async {
     final sleutel = sleutelVan().trim();
     if (sleutel.isEmpty) throw const AiFout('Er staat geen AI-sleutel in Instellingen.');
     if (zin.trim().isEmpty) throw const AiFout('Typ eerst wat voor lijst je wil.');
-    final body = await _verstuur(_aiLijstVraag(aiLijstPrompt(zin, eigen: eigen), aiLijstSchema()), sleutel, werkruimteVan().trim(),
+    final body = await _verstuur(_aiLijstVraag('${aiLijstPrompt(zin, eigen: eigen)}$smaak', aiLijstSchema()), sleutel, werkruimteVan().trim(),
         wacht: const Duration(minutes: 8));
     _meldGebruik('ai-lijst', body);
     _nietAfgebroken(body);

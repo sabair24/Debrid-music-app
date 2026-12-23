@@ -6,11 +6,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:debridmusic/nieuwe_releases.dart' show EigenArtiest;
+import 'package:debridmusic/nieuwe_releases.dart' show EigenArtiest, relevantie;
 import 'package:debridmusic/ontdek.dart';
 import 'package:debridmusic/ontdekvraag.dart';
 import 'package:debridmusic/ontdek_bronnen.dart' show deezerNummers, omDeBeurt;
 import 'package:debridmusic/recommend.dart' show RecTrack, RecommendService;
+import 'package:debridmusic/smaak.dart' show SmaakGegevens;
 import 'package:flutter_test/flutter_test.dart';
 
 const _dag = 24 * 3600 * 1000;
@@ -76,25 +77,14 @@ void main() {
     });
   });
 
-  group('gewicht: gedraaid, de laatste weken, duimen, hartjes, en wat er weggetikt werd', () {
+  group('gewicht: je smaak (smaak_test.dart), min wat er weggetikt werd', () {
     const basis = EigenArtiest(naam: 'Sade', beurten: 10, nummers: 17);
-    test('elke reden telt erbij', () {
-      final g = ontdekGewicht(basis, nuMs: _nuMs);
-      expect(ontdekGewicht(basis, nuMs: _nuMs, groen: true), g + kGroenBonusVoorToets);
-      expect(ontdekGewicht(basis, nuMs: _nuMs, favoriet: true), g + kFavorietBonus);
-      final kort = EigenArtiest(naam: 'Sade', beurten: 10, nummers: 17, laatstMs: _nuMs - 3 * _dag);
-      final maand = EigenArtiest(naam: 'Sade', beurten: 10, nummers: 17, laatstMs: _nuMs - 20 * _dag);
-      expect(
-        ontdekGewicht(kort, nuMs: _nuMs) - ontdekGewicht(maand, nuMs: _nuMs),
-        kKortGeledenBonus,
-        reason: 'de laatste twee weken tellen bovenop de dertig dagen',
-      );
-    });
     test('wegtikken weegt het zaad minder, hoogstens drie, nooit onder nul', () {
-      final g = ontdekGewicht(basis, nuMs: _nuMs);
-      expect(ontdekGewicht(basis, nuMs: _nuMs, wegVia: 1), g - 1);
-      expect(ontdekGewicht(basis, nuMs: _nuMs, wegVia: 9), g - 3);
-      expect(ontdekGewicht(const EigenArtiest(naam: 'x'), nuMs: _nuMs, wegVia: 3), 0);
+      final g = ontdekGewicht(basis);
+      expect(g, relevantie(basis));
+      expect(ontdekGewicht(basis, wegVia: 1), g - 1);
+      expect(ontdekGewicht(basis, wegVia: 9), g - 3);
+      expect(ontdekGewicht(const EigenArtiest(naam: 'x'), wegVia: 3), 0);
     });
   });
 
@@ -103,7 +93,7 @@ void main() {
       expect(hoekVan(['nederlandstalig', 'pop'], ['Pop']), 'Nederlandstalig');
     });
     test('zonder groep: de familie die de eigen genres het vaakst noemen; zonder iets: overig', () {
-      expect(hoekVan(const [], ['Rock', 'Pop Rock', 'Pop']), 'rock');
+      expect(hoekVan(const [], ['Rock', 'Pop Rock', 'Pop']), 'Rock');
       expect(hoekVan(const [], [null, '']), 'overig');
     });
   });
@@ -316,25 +306,24 @@ void main() {
     test('zaadnummers: groen of hartje eerst, dan het meest gedraaid', () {
       final a = ontdekArtiesten(
         [e('Sade', 'Veel', beurten: 40), e('Sade', 'Groen', beurten: 1, groen: true), e('Sade', 'Weinig', beurten: 2)],
-        tags: (_) => const [],
-        nuMs: _nuMs,
+        smaak: const SmaakGegevens(),
       );
       expect(a.single.zaadNummers, ['Groen', 'Veel', 'Weinig']);
       expect(a.single.nummers, 3);
     });
 
-    test('het profiel: wie zwaar weegt, wat recent is, wat groen is, en de verdeling in procenten', () {
+    test('het profiel: wie zwaar weegt, wat groen is, en de verdeling in procenten', () {
       final ns = [
         e('Sade', 'A', beurten: 40, laatst: _nuMs - _dag, genre: 'Soul', jaar: 1985),
         e('Clouseau', 'B', groen: true, genre: 'Pop', jaar: 1995),
         e('Clouseau', 'C', jaar: 1996),
       ];
-      final as = ontdekArtiesten(ns, tags: (a) => a == 'Clouseau' ? ['nederlandstalig'] : const [], nuMs: _nuMs);
-      final p = ontdekProfiel(ns, as, nuMs: _nuMs, weggetikt: const ['X — Y']);
-      expect(p.zwaarst.first, 'Sade');
-      expect(p.recent, ['Sade — A']);
+      final as = ontdekArtiesten(ns, 
+          smaak: SmaakGegevens(tags: (a) => a == 'Clouseau' ? ['nederlandstalig'] : const []));
+      final p = ontdekProfiel(ns, as, weggetikt: const ['X — Y']);
+      expect(p.zwaarst, unorderedEquals(['Sade', 'Clouseau']));
       expect(p.groen, ['Clouseau — B']);
-      expect(p.hoeken, {'popsoul': 33, 'Nederlandstalig': 67});
+      expect(p.hoeken, {'Pop': 33, 'Nederlandstalig': 67});
       expect(p.decennia, {1980: 33, 1990: 67});
       expect(p.weggetikt, ['X — Y']);
     });
@@ -559,6 +548,3 @@ void main() {
     });
   });
 }
-
-/// [kGroenBonus] uit aanbevolen.dart, zonder die hele bibliotheek hier in te halen.
-const double kGroenBonusVoorToets = 3;

@@ -82,11 +82,9 @@ void main() {
     });
 
     test('"Bekend, nog niet van jou" krijgt album en hoes van Deezer, voor de hoes en de cd tijdens het streamen', () {
-      final laad = _stuk(main, '  Future<void> _loadLastfmTop() async {', '\n  }\n');
-      expect(laad, contains(".lijstOpDeezer([AiNummer(n.artiest, n.titel)],\n                  elders: _itunesVoorModel, eldersNaam: 'iTunes', van: 'Last.fm')"),
-          reason: 'kent Deezer het niet, dan iTunes');
-      expect(laad, contains('setState(() => _lastfmOpDeezer = {'));
-      expect(main, contains('_BekendNietVanJou(nummers: _lastfmTop, opDeezer: _lastfmOpDeezer, marge: _marge)'));
+      final laad = _stuk(main, '  Future<void> _laadBekendNietVanJou() async {', '\n  }\n');
+      expect(laad, contains('_bekendNietVanJou = [for (final n in mis) ?op[eigenSleutel(n.artiest, n.titel)]]'));
+      expect(main, contains('_BekendNietVanJou(nummers: _bekendNietVanJou, marge: _marge)'));
     });
   });
 }

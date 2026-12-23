@@ -89,7 +89,6 @@ void main() {
           return [for (var i = 0; i < 400; i++) _t('R$ronde-A$i', 'T$i')];
         },
         artiesten: () => [for (var i = 0; i < 50; i++) EigenArtiest(naam: 'E$i', beurten: 60 - i, nummers: 10)],
-        groen: () => {},
         bezit: () => {},
         bestand: File('${map.path}${Platform.pathSeparator}aanbevolen.json'),
       );

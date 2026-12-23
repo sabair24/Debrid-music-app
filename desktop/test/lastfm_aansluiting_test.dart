@@ -11,18 +11,18 @@ void main() {
   final main = _lees('lib/main.dart');
 
   test('de artiestpagina: "Bekend, nog niet van jou" tussen je eigen platen en de discografie', () {
-    expect(main, contains('    _loadLastfmTop();\n'));
-    expect(main, contains('final mis = bekendeNummersDieJeMist(top, van);'));
+    expect(main, contains('    _laadBekendNietVanJou();\n'));
+    expect(main, contains('final mis = bekendeNummersDieJeMist('));
     final eigen = main.indexOf("_sectionTitle('In mijn bibliotheek'");
-    final bekend = main.indexOf("_sectionTitle('Bekend, nog niet van jou', 'Last.fm')");
+    final bekend = main.indexOf("_sectionTitle('Bekend, nog niet van jou'");
     final disco = main.indexOf("mine.isEmpty ? 'Discografie' : 'Volledige discografie'");
     expect(eigen < bekend && bekend < disco, isTrue);
-    expect(main, contains('SpeelNuKnop(artiest: n.artiest, titel: n.titel, seconden: seconden, album: album, hoes: d?.cover),'),
+    expect(main, contains('SpeelNuKnop(artiest: n.artist, titel: n.title, seconden: seconden, album: album, hoes: n.cover),'),
         reason: 'halen en laten klinken, met album en hoes van Deezer');
   });
 
   test('het startscherm: "Vroeger veel gespeeld, nog niet van jou" uit je geschiedenis, opgezocht met hoes', () {
-    expect(main, contains("final vroegerF = _vroegerGespeeld(cfg, lib.tracks.toList());"));
+    expect(main, contains("final vroegerF = _vroegerGespeeld(lib.tracks.toList());"));
     expect(main, contains('final mis = nogNietVanJou(g.nummers, bibliotheek).take(30).toList();'));
     expect(main, contains("elders: _itunesVoorModel, eldersNaam: 'iTunes', van: 'je Last.fm');"));
     expect(
@@ -35,8 +35,6 @@ void main() {
   });
 
   test('het startscherm: "Nieuwe artiesten voor jou" — verwanten van wie je speelt, die je niet hebt, met foto', () {
-    expect(main, contains('final nieuweArtiestenF = _zoekNieuweArtiesten('));
-    expect(main, contains('for (final n in nieuweArtiestenVoorJou(verwant, jouwArtiesten: jouw)) {'));
     expect(
       main,
       contains("_section('Nieuwe artiesten voor jou', _artiestRij(_nieuweArtiesten), bij: 'lijkt op wie je draait'),"),
@@ -60,24 +58,23 @@ void main() {
     'Bekend / Ontdekken: wie in je bibliotheek of je Last.fm-geschiedenis staat, ken je — niet alleen wat het model raadt',
     () {
       expect(main, contains('return (n) => n.bekend || jouw.contains(artiestSleutel(n.artiest));'));
-      expect('modelVolgorde(lijst, await _kentJe(lib, cfg),'.allMatches(main).length, 2, reason: 'start en afstemmen');
+      expect('modelVolgorde(lijst, await _kentJe(lib),'.allMatches(main).length, 2, reason: 'start en afstemmen');
       expect(main, isNot(contains('modelVolgorde(lijst, (n) => n.bekend,')));
     },
   );
 
   test('de albumpagina: een sterretje bij de bekendste nummers, na het laden van de nummers', () {
     expect(main, contains('    _load().then((_) => _laadHits());\n'));
-    expect(main, contains('final hits = hitsVanAlbum(luisteraars);'));
-    expect(main, contains('if (_hits[i] case final n?)'));
-    expect(main, contains("luisteraars op Last.fm',"));
+    expect(main, contains('final hits = hitsVanAlbum('));
+    expect(main, contains('if (_hits.contains(i))'));
   });
 
-  test('het smaakprofiel: ook wie je volgens Last.fm het meest speelde — op het startscherm en bij de radio', () {
-    expect(main, contains('final lfmArtiestenF = _lastfmTopArtiesten(cfg, al: gespeeldeNamen);'));
-    expect(main, contains('gespeeld: [...gespeeldeNamen, ...extra].take(15).toList(),'));
+  test('het smaakprofiel: je smaak op het startscherm, en bij de radio ook wie je vroeger het meest speelde', () {
+    expect(main, contains('final smaakF = remote == null ? Future.value(_smaakOpPc?.call()) : remote.smaak();'));
+    expect(main, contains('gespeeld: [for (final a in wie.take(15)) a.naam],'));
     expect(
       main,
-      contains("final lfm = await _lastfmTopArtiesten(cfg, al: gespeeld, geduld: const Duration(milliseconds: 800));"),
+      contains("final lfm = await _vroegereArtiesten(al: gespeeld, geduld: const Duration(milliseconds: 800));"),
       reason: 'een radio wacht niet op een koude vraag',
     );
     expect(main, contains('gespeeld: [...gespeeld, ...lfm].take(15).toList(),'));

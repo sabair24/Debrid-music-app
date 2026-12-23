@@ -605,7 +605,9 @@ void main() {
       final onderweg = File('lib/onderweg.dart').readAsStringSync();
       expect(onderweg, contains('magNog: _tik == _van._tikken && s.keuzes == _keuzes,'));
       final player = File('lib/player.dart').readAsStringSync();
-      for (final m in ['Future<void> playQueue(', 'Future<void> playUrl(', 'Future<void> playRadio(']) {
+      // playQueue meldt sinds 23-12-2026 eerst wat je koos (smaak) en speelt dan via [_speelRij].
+      expect(player, contains('    return _speelRij(tracks, index, cover: cover);\n'));
+      for (final m in ['Future<void> _speelRij(', 'Future<void> playUrl(', 'Future<void> playRadio(']) {
         final lijf = player.substring(player.indexOf(m), player.indexOf(m) + 160);
         expect(lijf, contains('keuzes++;'), reason: m);
       }

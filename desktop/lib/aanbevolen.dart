@@ -32,13 +32,13 @@ import 'recommend.dart' show RecTrack;
 /// Eén zaad: een artiest van jou, met hoe zwaar hij meetelt.
 typedef Zaad = ({String naam, double gewicht});
 
-/// De zaden: je artiesten op [relevantie], groen geeft er [kGroenBonus] bij. Uit de bovenste
+/// De zaden: je artiesten op [relevantie]. Uit de bovenste
 /// [poel] worden er [aantal] gewogen getrokken: de zwaarste vaker, maar niet altijd dezelfde.
 List<Zaad> kiesZaden(List<EigenArtiest> artiesten,
-    {required int nuMs, Set<String> groen = const {}, int aantal = 6, int poel = 12, math.Random? toeval}) {
+    {int aantal = 6, int poel = 12, math.Random? toeval}) {
   final gewogen = [
     for (final a in artiesten)
-      (naam: a.naam, gewicht: relevantie(a, nuMs: nuMs) + (groen.contains(artistKey(a.naam)) ? kGroenBonus : 0)),
+      (naam: a.naam, gewicht: relevantie(a)),
   ]..sort((a, b) {
       final v = b.gewicht.compareTo(a.gewicht);
       return v != 0 ? v : a.naam.compareTo(b.naam);
@@ -60,9 +60,6 @@ List<Zaad> kiesZaden(List<EigenArtiest> artiesten,
   }
   return uit;
 }
-
-/// Wat een groene duim bij een artiest optelt: zoveel als ongeveer drie keer zo vaak gedraaid.
-const double kGroenBonus = 3;
 
 /// Een artiest die je nog niet hebt, met waarom hij erin staat.
 typedef Kandidaat = ({int id, String naam, double score, List<String> via});
@@ -349,8 +346,8 @@ class AanbevolenVoorJou {
   AanbevolenVoorJou({
     required this.zoeker,
     required this.artiesten,
-    required this.groen,
     required this.bezit,
+    this.niet,
     required this.bestand,
     this.log,
     DateTime Function()? klok,
@@ -361,8 +358,10 @@ class AanbevolenVoorJou {
 
   final OntdekZoeker zoeker;
   final List<EigenArtiest> Function() artiesten;
-  final Set<String> Function() groen;
   final Set<String> Function() bezit;
+
+  /// Artiesten die je niet voorgesteld wil krijgen (`SmaakGegevens.niet`), als [artistKey]: ook weg uit wat er al ligt.
+  final Set<String> Function()? niet;
   final File bestand;
   final void Function(String regel)? log;
   final DateTime Function() klok;
@@ -370,7 +369,12 @@ class AanbevolenVoorJou {
   static const houdbaar = Duration(hours: 6);
 
   AanbevolenLijst? _lijst;
-  AanbevolenLijst? get lijst => _lijst;
+  AanbevolenLijst? get lijst {
+    final l = _lijst, weg = niet?.call() ?? const <String>{};
+    if (l == null || weg.isEmpty) return l;
+    return AanbevolenLijst(l.berekendMs, [for (final t in l.nummers) if (!weg.contains(artistKey(t.artist))) t]);
+  }
+
   Future<AanbevolenLijst?>? _bezig;
   Timer? _klokje;
 
@@ -446,7 +450,7 @@ class AanbevolenVoorJou {
     await _trek(klok());
     if (nogVers < kAanbevolenNummers && _bezig == null) unawaited(ververs(bijvullen: true));
     log?.call('aanbevolen: ververst — ${_lijst?.nummers.length ?? 0} nummers, nog $nogVers nieuw in de voorraad');
-    return _lijst;
+    return lijst;
   }
 
   /// Alleen de voorraad bewaren, bij de lijst die er staat.
@@ -487,16 +491,15 @@ class AanbevolenVoorJou {
     if (alle.isEmpty) {
       log?.call('aanbevolen: nog geen bibliotheek — over twee minuten opnieuw');
       Timer(const Duration(minutes: 2), () => unawaited(ververs()));
-      return _lijst;
+      return lijst;
     }
-    final zaden = kiesZaden(alle,
-        nuMs: nu.millisecondsSinceEpoch, groen: groen(), aantal: kAanbevolenZaden, poel: kAanbevolenPoel);
+    final zaden = kiesZaden(alle, aantal: kAanbevolenZaden, poel: kAanbevolenPoel);
     try {
       final voorraad = await zoeker(zaden, bezit());
       // Niets gevonden is geen beter antwoord dan wat er lag.
       if (voorraad.isEmpty && _lijst != null) {
         log?.call('aanbevolen: niets gevonden — de vorige lijst blijft');
-        return _lijst;
+        return lijst;
       }
       _voorraad = voorraad;
       if (bijvullen && _lijst != null) {
@@ -507,10 +510,10 @@ class AanbevolenVoorJou {
       log?.call('aanbevolen: ${_lijst!.nummers.length} nummers (voorraad ${voorraad.length}, nog $nogVers nieuw) uit '
           '${zaden.length} zaden: ${zaden.map((z) => z.naam).join(', ')} '
           'in ${DateTime.now().difference(t0).inMilliseconds} ms');
-      return _lijst;
+      return lijst;
     } catch (e) {
       log?.call('aanbevolen: mislukt na ${DateTime.now().difference(t0).inMilliseconds} ms — $e');
-      return _lijst;
+      return lijst;
     }
   }
 }

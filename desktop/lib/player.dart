@@ -1421,6 +1421,10 @@ class PlayerStore extends ChangeNotifier
   /// (`Speelstanden.geopend`), zodat de shuffles op de andere toestellen het naar achteren schuiven.
   void Function(Track track)? bijGeopend;
 
+  /// Je koos zelf iets, hier of via de speaker van dit toestel: de rij, en de plek die je aantikte (-1: een shuffle van de hele
+  /// rij). main.dart meldt het voor je smaak (`Speelstanden.zelfGekozen`). Overnemen van een ander toestel telt niet.
+  void Function(List<Track> rij, int plek)? bijZelfGekozen;
+
   /// Was dit nummer deze ronde al aan de beurt, op een van je toestellen (`Speelstanden.alAanDeBeurt`)? Null: onbekend
   /// (een pc die nog geen ronde kent). Wat nog niet aan de beurt was, komt in elke shuffle eerst ([schudLaag]; Saber,
   /// 11-12-2026: "eerst alles één keer").
@@ -2961,7 +2965,12 @@ class PlayerStore extends ChangeNotifier
   int keuzes = 0;
 
   @override
-  Future<void> playQueue(List<Track> tracks, int index, {Uint8List? cover}) async {
+  Future<void> playQueue(List<Track> tracks, int index, {Uint8List? cover}) {
+    bijZelfGekozen?.call(tracks, index);
+    return _speelRij(tracks, index, cover: cover);
+  }
+
+  Future<void> _speelRij(List<Track> tracks, int index, {Uint8List? cover}) async {
     keuzes++;
     if (await _handedToSpeaker(tracks, index, cover)) return;
     verderOmdat(kVerderZelfGekozen);
@@ -2991,7 +3000,7 @@ class PlayerStore extends ChangeNotifier
     if (rij.isEmpty) return;
     final plek = index.clamp(0, rij.length - 1);
     if (_bijSpeaker != null) {
-      await playQueue(rij, plek);
+      await _speelRij(rij, plek);
       if (positie > const Duration(seconds: 1)) seek(positie);
       return;
     }
@@ -3112,6 +3121,7 @@ class PlayerStore extends ChangeNotifier
   /// off), starting from a random one. Scales to tens of thousands of tracks.
   @override
   Future<void> shuffleAll(List<Track> tracks) async {
+    bijZelfGekozen?.call(tracks, -1);
     // Shuffled HERE and then handed over in that order: the speaker is given one track at a time,
     // so it has no notion of shuffling a queue itself.
     //
@@ -3612,6 +3622,7 @@ class PlayerStore extends ChangeNotifier
     _resumable = false;
     currentCover = null;
     _original = [Track(path: url, title: title, artist: artist, album: album)];
+    bijZelfGekozen?.call(_original, 0);
     _order = List.of(_original);
     _index = 0;
     await _openCurrent();
@@ -4407,6 +4418,7 @@ class PlayerStore extends ChangeNotifier
 
   void _voegIn(List<Track> nieuw, {required bool hierna}) {
     if (nieuw.isEmpty) return;
+    bijZelfGekozen?.call(nieuw, 0);
     if (radioMode) {
       _voegInRadio(nieuw, hierna: hierna);
       return;
@@ -4415,7 +4427,7 @@ class PlayerStore extends ChangeNotifier
     // Niets om achter te zetten: dan is dit gewoon "speel dit". Anders zou de eerste klik op
     // "toevoegen aan de wachtrij" bij een stille app niets hoorbaars doen.
     if (_order.isEmpty) {
-      playQueue(nieuw, 0);
+      _speelRij(nieuw, 0);
       return;
     }
     _pas(voegInWachtrijVerplaatsend(_nu, nieuw, hierna: hierna));
@@ -4447,16 +4459,17 @@ class PlayerStore extends ChangeNotifier
   /// stond, blijft erachter staan. Het nummer dat speelde, gaat naar "Eerder gespeeld". In een radio net zo.
   @override
   Future<void> speelNuMetRest(Track t) async {
+    bijZelfGekozen?.call([t], 0);
     if (radioMode) {
       final doel = _radioIndex + 1;
       _voegInRadio([t], hierna: true);
       if (_radioIndex != doel) await springInRadio(doel);
       return;
     }
-    if (_order.isEmpty || current == null) return playQueue([t], 0);
+    if (_order.isEmpty || current == null) return _speelRij([t], 0);
     _zelfGekozen.add(t.path);
     _pas(voegInWachtrijVerplaatsend(_nu, [t], hierna: true));
-    await springNaar(_index + 1);
+    await _springNaar(_index + 1);
   }
 
   /// Zoals [speelNuMetRest], voor een nummer dat nog binnenkomt: [adres] is een groeistroom (groeistroom.dart). Landt
@@ -4466,6 +4479,7 @@ class PlayerStore extends ChangeNotifier
   Future<void> speelStroomNuMetRest(String adres,
       {required String titel, required String artiest, String album = ''}) async {
     if (!radioMode) return speelNuMetRest(Track(path: adres, title: titel, artist: artiest, album: album));
+    bijZelfGekozen?.call([Track(path: adres, title: titel, artist: artiest, album: album)], 0);
     final plek = (_radioIndex + 1).clamp(0, _radio.length);
     _radio.insert(plek, RadioItem(artist: artiest, title: titel)..url = adres);
     await springInRadio(plek);
@@ -4492,8 +4506,19 @@ class PlayerStore extends ChangeNotifier
   /// Nu blijft de volgorde staan en gaat het daarna verder waar je in de rij zat.
   @override
   Future<void> springNaar(int plek) async {
-    if (radioMode) return springInRadio(plek);
+    if (radioMode) {
+      if (plek >= 0 && plek < _radio.length) {
+        final r = _radio[plek];
+        bijZelfGekozen?.call([r.local ?? Track(path: '', title: r.title, artist: r.artist, album: '')], 0);
+      }
+      return springInRadio(plek);
+    }
     if (plek < 0 || plek >= _order.length) return;
+    bijZelfGekozen?.call([_order[plek]], 0);
+    return _springNaar(plek);
+  }
+
+  Future<void> _springNaar(int plek) async {
     keuzes++;
     if (_bijSpeaker != null && await _handedToSpeaker(List.of(_order), plek, currentCover)) return;
     verderOmdat(kVerderZelfGekozen);

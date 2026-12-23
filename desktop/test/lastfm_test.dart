@@ -135,29 +135,4 @@ void main() {
       expect(vragen, 1);
     });
   });
-
-  test(
-    'aangesloten: bij de start, opgezocht als de modellijst, streng op sfeer, en de sleutel nooit in het logboek',
-    () {
-      final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
-      final i = main.indexOf('    final lastfmSleutel = cfg.lastfmKey.trim();');
-      expect(i, greaterThan(0));
-      final blok = main.substring(i, main.indexOf('    // En de nummers van het model erbij', i));
-      expect(blok, contains('await _lastfmBron.vergelijkbaar(artist, lastfmTitel, sleutel: lastfmSleutel);'));
-      expect(blok, contains("van: 'Last.fm');"));
-      expect(blok, contains("bron: 'lastfm');"));
-      expect(blok, contains('keuring.vraagSfeer(vanLastfm);\n'), reason: 'streng: niet `gekozen`');
-      expect(blok, contains('_voegGekeurdBij(radio, sessie, _afstemBeurt, keuring, vanLastfm);'));
-      expect(
-        RegExp(r"log\.line\([^;]*lastfmSleutel").hasMatch(blok),
-        isFalse,
-        reason: 'de sleutel nooit in een logregel',
-      );
-      expect(
-        main.indexOf('    final lastfmSleutel'),
-        lessThan(main.indexOf('    final model = ai, wie = profiel;')),
-        reason: 'los van het model: ook zonder taalmodel',
-      );
-    },
-  );
 }

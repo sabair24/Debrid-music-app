@@ -696,7 +696,8 @@ void main() {
       // Sinds 02-11-2026 ook op mobiele data op dit toestel (alleenHier = zonder pc, of op mobiele data).
       expect(main, contains('  final Rijbediening speler = alleenHier ? context.read<PlayerStore>() : rijVoor(context);\n'));
       final radio = main.substring(main.indexOf('Future<void> startRadio(BuildContext context, String artist,'));
-      expect(radio.substring(0, 1200), contains('return afstand.startRadio(artist, zaad: zaad, titel: titel);'));
+      // 1500: sinds 23-12-2026 telt een radio starten eerst mee voor je smaak.
+      expect(radio.substring(0, 1500), contains('return afstand.startRadio(artist, zaad: zaad, titel: titel);'));
       expect(main, contains('await startRadio(ctx, radioArtiest, zaad: zaad, hier: true);'),
           reason: 'overnemen start de radio HIER, niet in de gekozen zone');
     });

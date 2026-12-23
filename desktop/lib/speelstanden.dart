@@ -8,6 +8,7 @@ import 'gedeelde_ops.dart';
 import 'lan/state_store.dart';
 import 'models.dart';
 import 'schudvolgorde.dart';
+import 'smaak.dart' show Sturing, gekozenArtiest;
 
 /// Hoe vaak en hoe lang geleden je een nummer werkelijk beluisterd hebt.
 ///
@@ -310,6 +311,32 @@ class Speelstanden extends GedeeldeOps {
       // Geen pc: hier weet hij het toch (vooruit), en de volgende shuffle op dit toestel houdt er rekening mee.
     }
     _bewaarStraks();
+  }
+
+  /// Je koos zelf iets: [artiesten] van de rij, en [plek] die je aantikte (-1: een shuffle van de hele rij). Voor je smaak op
+  /// de pc ([gekozenArtiest]); stil bij een fout, zoals elke telling hier.
+  Future<void> zelfGekozen(List<String> artiesten, int plek) async {
+    final wie = gekozenArtiest(artiesten, plek);
+    if (wie == null) return;
+    try {
+      await pasToe([
+        {'type': 'zelf', 'artiest': wie, 'at': nu}
+      ]);
+    } catch (_) {/* geen pc: dan telt deze ene keer niet */}
+  }
+
+  /// Bijsturen op "Jouw smaak": [soort] is `artiest` of `hoek`, [v] null zet het terug. False als de pc het niet aannam; het
+  /// scherm zegt dat dan.
+  Future<bool> zetSmaak(String soort, String naam, Sturing? v) async {
+    if (isClient && duwOps == null) return false;
+    try {
+      await pasToe([
+        {'type': 'smaak', 'soort': soort, 'naam': naam, 'v': v?.name ?? '', 'at': nu}
+      ]);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Wat er van dit nummer bekend is, of null als het nooit klonk.

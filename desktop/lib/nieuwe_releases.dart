@@ -48,6 +48,7 @@ import 'haperlog.dart';
 import 'isrc.dart';
 import 'organize.dart' show artistKey, normKey, versionMarkers, withoutVersionText;
 import 'startrijen.dart' show bezitssleutel, zonderHerlevering;
+import 'smaak.dart' show SmaakGegevens, smaakGewicht;
 
 export 'isrc.dart' show isrcJaar;
 
@@ -68,6 +69,12 @@ class EigenArtiest {
   /// (Extended Version)" van september 2026 is een nummer uit 2011.
   final Map<String, int> titelJaar;
 
+  /// Voor zijn gewicht ([relevantie]): hoe vaak je iets van hem zelf koos, hoeveel nummers met een duim of hartje, hoe vaak je
+  /// hem vóór deze app draaide, en wat je op "Jouw smaak" instelde. [hoek]: zijn genre of taal (`smaak.dart`).
+  final int zelf, geliefd, vroeger;
+  final double factor;
+  final String hoek;
+
   const EigenArtiest({
     required this.naam,
     this.beurten = 0,
@@ -76,6 +83,11 @@ class EigenArtiest {
     this.albums = const {},
     this.titels = const {},
     this.titelJaar = const {},
+    this.zelf = 0,
+    this.geliefd = 0,
+    this.vroeger = 0,
+    this.factor = 1,
+    this.hoek = 'overig',
   });
 }
 
@@ -84,6 +96,10 @@ class EigenNummer {
   final String artiest, album, titel;
   final int beurten, laatstMs;
   final int? jaar;
+  final String? genre;
+
+  /// Een groene duim, of een hartje op het nummer of zijn album.
+  final bool geliefd;
   const EigenNummer({
     required this.artiest,
     this.album = '',
@@ -91,6 +107,8 @@ class EigenNummer {
     this.beurten = 0,
     this.laatstMs = 0,
     this.jaar,
+    this.genre,
+    this.geliefd = false,
   });
 }
 
@@ -118,13 +136,17 @@ String vergelijkTitel(String titel) {
   return normKey(t);
 }
 
-/// Wat de bibliotheek over elke artiest weet. [overslaan] houdt "Various Artists" en dergelijke weg.
+/// Wat de bibliotheek over elke artiest weet. [overslaan] houdt "Various Artists" en dergelijke weg; [smaak] legt erbij wat er
+/// buiten de bibliotheek over je smaak bekend is.
 List<EigenArtiest> eigenArtiesten(
   Iterable<EigenNummer> nummers, {
   bool Function(String artiest)? overslaan,
+  SmaakGegevens smaak = const SmaakGegevens(),
 }) {
   final per = <String,
       ({String naam, int beurten, int laatstMs, int nummers, Set<String> albums, Set<String> titels, Map<String, int> jaren})>{};
+  final genres = <String, List<String?>>{};
+  final geliefd = <String, int>{};
   final spelling = <String, Map<String, int>>{};
   for (final n in nummers) {
     final naam = hoofdartiest(n.artiest);
@@ -132,6 +154,8 @@ List<EigenArtiest> eigenArtiesten(
     final k = artistKey(naam);
     if (k.isEmpty) continue;
     (spelling[k] ??= {})[naam] = (spelling[k]![naam] ?? 0) + 1;
+    (genres[k] ??= []).add(n.genre);
+    if (n.geliefd) geliefd[k] = (geliefd[k] ?? 0) + 1;
     final oud = per[k];
     final albums = oud?.albums ?? <String>{};
     final titels = oud?.titels ?? <String>{};
@@ -155,33 +179,38 @@ List<EigenArtiest> eigenArtiesten(
   }
   return [
     for (final e in per.entries)
-      EigenArtiest(
+      () {
         // De spelling die het vaakst voorkomt.
-        naam: (spelling[e.key]!.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key,
-        beurten: e.value.beurten,
-        laatstMs: e.value.laatstMs,
-        nummers: e.value.nummers,
-        albums: e.value.albums..remove(''),
-        titels: e.value.titels..remove(''),
-        titelJaar: e.value.jaren..remove(''),
-      ),
+        final naam = (spelling[e.key]!.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+        final hoek = smaak.hoek(naam, genres[e.key] ?? const []);
+        return EigenArtiest(
+          naam: naam,
+          beurten: e.value.beurten,
+          laatstMs: e.value.laatstMs,
+          nummers: e.value.nummers,
+          albums: e.value.albums..remove(''),
+          titels: e.value.titels..remove(''),
+          titelJaar: e.value.jaren..remove(''),
+          zelf: smaak.zelf[e.key] ?? 0,
+          geliefd: geliefd[e.key] ?? 0,
+          vroeger: smaak.vroeger[e.key] ?? 0,
+          factor: smaak.factor(naam, hoek),
+          hoek: hoek,
+        );
+      }(),
   ];
 }
 
-/// Hoe zwaar een artiest weegt: beurten tellen dubbel, bezit telt, en wie je de laatste dertig dagen
-/// draaide krijgt er twee bij. Logaritmisch, zodat duizend beurten van één artiest de rest niet
-/// wegdrukken.
-double relevantie(EigenArtiest a, {required int nuMs}) {
-  double log2(num x) => math.log(x) / math.ln2;
-  final recent = a.laatstMs > 0 && nuMs - a.laatstMs < const Duration(days: 30).inMilliseconds;
-  return 2 * log2(1 + a.beurten) + log2(1 + a.nummers) + (recent ? 2 : 0);
-}
+/// Hoe zwaar een artiest weegt ([smaakGewicht]). Tot 23-12-2026 telden vooral beurten, met iets extra voor de laatste dertig
+/// dagen; Saber: zelf kiezen, duimen en veel nummers zwaar, en alles even zwaar in de tijd.
+double relevantie(EigenArtiest a) => smaakGewicht(
+    nummers: a.nummers, zelf: a.zelf, geliefd: a.geliefd, beurten: a.beurten, vroeger: a.vroeger, factor: a.factor);
 
 /// De bovenste [max] artiesten op [relevantie]. Bij gelijke stand op naam, zodat de lijst niet per
-/// berekening van volgorde wisselt.
-List<EigenArtiest> relevanteArtiesten(List<EigenArtiest> alle, {required int nuMs, int max = 40}) {
-  final r = {for (final a in alle) a: relevantie(a, nuMs: nuMs)};
-  final uit = [...alle]..sort((a, b) {
+/// berekening van volgorde wisselt. Wie je "niet gebruiken" gaf, staat er niet bij.
+List<EigenArtiest> relevanteArtiesten(List<EigenArtiest> alle, {int max = 40}) {
+  final r = {for (final a in alle) if (a.factor > 0) a: relevantie(a)};
+  final uit = r.keys.toList()..sort((a, b) {
       final v = r[b]!.compareTo(r[a]!);
       return v != 0 ? v : a.naam.compareTo(b.naam);
     });
@@ -1144,7 +1173,7 @@ class NieuweReleasesZoeker {
       v.herkend++;
       herkend.add((eigen: a, id: h.id));
       aanbod.add(Aanbod(
-          artiest: a.naam, relevantie: relevantie(a, nuMs: nuMs), albums: h.albums, eerder: a.titelJaar));
+          artiest: a.naam, relevantie: relevantie(a), albums: h.albums, eerder: a.titelJaar));
     }
     var gekozen = kiesUitgaven(aanbod, nu: nu, alInBezit: alInBezit, weg: v.weg);
 
@@ -1260,7 +1289,7 @@ class NieuweReleasesZoeker {
       v.herkend++;
       herkend.add((eigen: a, id: h.id));
       aanbod.add(Aanbod(
-          artiest: a.naam, relevantie: relevantie(a, nuMs: nuMs), albums: h.albums, eerder: a.titelJaar));
+          artiest: a.naam, relevantie: relevantie(a), albums: h.albums, eerder: a.titelJaar));
     }
 
     // Op een eigen draad ([kiesUitgavenApart]): op de tekendraad hield dit hem 0,84 s vast (haper.log 28-10-2026, 534
@@ -1597,7 +1626,7 @@ class NieuweReleases {
     }
     // Al je artiesten (Saber, 19-10-2026), de meest gedraaide eerst: die worden elke ronde opnieuw
     // gevraagd, de rest één keer per dag. Zie [NieuweReleasesZoeker.zoekAlles].
-    final top = relevanteArtiesten(alle, nuMs: nu.millisecondsSinceEpoch, max: 2000);
+    final top = relevanteArtiesten(alle, max: 2000);
     final v = ReleasesVerslag();
     try {
       final uit = await zoeker.zoekAlles(top,

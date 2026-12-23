@@ -62,17 +62,17 @@ void main() {
       expect(log.last, contains('niet gevonden: Plaza — Yo Yo'));
     });
 
-    test('aangesloten: alle vier de plekken waar de radio een lijst namen opzoekt, kijken ook bij jou', () {
+    test('aangesloten: alle drie de plekken waar de radio een lijst namen opzoekt, kijken ook bij jou', () {
       final main = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
       expect(
         'vanJou: eigenVoorModel(lib.tracks)'.allMatches(main).length,
-        5,
-        reason: 'de startlijst, de vervolglijst, het afstemmen, Last.fm bij de start en Last.fm onderweg',
+        3,
+        reason: 'de startlijst, de vervolglijst en het afstemmen. Last.fm ging er op 23-12-2026 uit: verwanten komen nu met '
+            'nummer en al van Deezer (verwant.dart) en gaan door `_radioplan`, dat je eigen exemplaar vindt',
       );
-      // Drie zonder, met reden: de rijen "Vroeger veel gespeeld, nog niet van jou" en "Bekend, nog niet van jou" zoeken
-      // per definitie wat je níét hebt, en de genretag van een radio uit een zin gaat daarna door `_radioplan`, die je
-      // eigen exemplaar al vindt.
-      expect(RegExp(r'lijstOpDeezer\(').allMatches(main).length, 8, reason: 'geen negende zonder opzoeker');
+      // Twee zonder, met reden: de rij "Vroeger veel gespeeld, nog niet van jou" zoekt per definitie wat je níét hebt, en de
+      // genretag van een radio uit een zin gaat daarna door `_radioplan`, die je eigen exemplaar al vindt.
+      expect(RegExp(r'lijstOpDeezer\(').allMatches(main).length, 5, reason: 'geen zesde zonder opzoeker');
       expect(main, contains("van: 'je Last.fm');"));
     });
   });

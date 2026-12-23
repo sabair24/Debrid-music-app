@@ -23,6 +23,8 @@ import 'package:http/http.dart' as http;
 
 import '../album_facts.dart';
 import '../dataverbruik.dart' show TellendeClient;
+import '../luistergeschiedenis.dart' show Luistergeschiedenis;
+import '../smaak_overzicht.dart' show SmaakOverzicht;
 import '../twijfel.dart' show GenoegStand;
 import 'dtos.dart';
 import 'state_store.dart' show rijMerk;
@@ -883,6 +885,26 @@ class RemoteClient {
       return (lijst: null, onbekend: e.statusCode == 404);
     } catch (_) {
       return (lijst: null, onbekend: false);
+    }
+  }
+
+  /// "Jouw smaak" zoals de pc hem kent (`smaak_overzicht.dart`), of null: geen antwoord, of een oudere pc.
+  Future<SmaakOverzicht?> smaak() async {
+    try {
+      final res = await _get('/api/smaak');
+      return SmaakOverzicht.fromJson(jsonDecode(utf8.decode(res.bodyBytes)));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Wat je vóór deze app draaide (`luistergeschiedenis.dart`): één keer, daarna bewaart dit toestel het zelf.
+  Future<Luistergeschiedenis?> luistergeschiedenis() async {
+    try {
+      final res = await _get('/api/luistergeschiedenis');
+      return Luistergeschiedenis.fromJson(jsonDecode(utf8.decode(res.bodyBytes)));
+    } catch (_) {
+      return null;
     }
   }
 

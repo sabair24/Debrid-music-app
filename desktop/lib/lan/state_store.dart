@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show min;
 
+import '../organize.dart' show artistKey;
 import '../schudvolgorde.dart'
     show kRondeEersteKeer, kSchudWeg, kortId, overslaanCijfer, overslaanDrukNa;
 
@@ -307,6 +308,17 @@ class LanStateStore {
 
   void _snoeiOvergeslagen(int nu) => overgeslagen.removeWhere((id, _) => overslaanCijfer(overslaanDruk(id, nuMs: nu)) == 0);
 
+  /// Van wie je zelf iets koos — aangetikt, opgezocht, een radio van gestart: artistKey → `{n, at, naam}`. Voor je smaak
+  /// (`smaak.dart`, 23-12-2026). Alleen op de pc nodig, dus niet in [snapshot].
+  final Map<String, Map<String, dynamic>> zelfGekozen = {};
+
+  /// Hetzelfde gekozen vanaf een ander toestel (een zone op afstand meldt het, en het toestel zelf ook) is één keuze.
+  static const _zelfDubbel = 15000;
+
+  /// Wat je op "Jouw smaak" instelde: `artiest:<artistKey>` of `hoek:<hoek>` → `{v, naam, at}`, met `v` een `Sturing` of
+  /// leeg (weer gewoon). Leeg blijft staan, zodat een late op van een toestel dat offline was het niet terugzet.
+  final Map<String, Map<String, dynamic>> smaakSturing = {};
+
   final _geopendNu = StreamController<({String trackId, String dev, int at})>.broadcast();
 
   /// Elk nummer dat ergens opent, meteen: zo schuiven de shuffles die elders lopen het naar achteren (de pc zegt het
@@ -476,6 +488,15 @@ class LanStateStore {
         if (v is Map) overgeslagen[k.toString()] = v.cast<String, dynamic>();
       });
       _snoeiOvergeslagen(DateTime.now().millisecondsSinceEpoch);
+      (m['zelfGekozen'] as Map?)?.forEach((k, v) {
+        if (v is Map) zelfGekozen[k.toString()] = v.cast<String, dynamic>();
+      });
+      (m['smaakSturing'] as Map?)?.forEach((k, v) {
+        if (v is! Map) return;
+        final r = v.cast<String, dynamic>();
+        if ('${r['v'] ?? ''}'.isEmpty && ((r['at'] as num?) ?? 0) < oud) return;
+        smaakSturing[k.toString()] = r;
+      });
       final tweeWekenGeleden = DateTime.now().millisecondsSinceEpoch - const Duration(days: 14).inMilliseconds;
       (m['radioOpProef'] as Map?)?.forEach((k, v) {
         if (v is Map && ((v['at'] as num?) ?? 0) >= tweeWekenGeleden) radioOpProef[k.toString()] = v.cast<String, dynamic>();
@@ -505,6 +526,8 @@ class LanStateStore {
         'geopend': geopend,
         'rondeBegin': rondeBegin,
         if (overgeslagen.isNotEmpty) 'overgeslagen': overgeslagen,
+        if (zelfGekozen.isNotEmpty) 'zelfGekozen': zelfGekozen,
+        if (smaakSturing.isNotEmpty) 'smaakSturing': smaakSturing,
         if (radioOpProef.isNotEmpty) 'radioOpProef': radioOpProef,
         'progress': progress.toJson(),
       };
@@ -759,6 +782,36 @@ class LanStateStore {
               ? {'d': _drie(overslaanDrukNa(d, (at - was) / Duration.millisecondsPerDay) + 1), 'at': at}
               : {'d': _drie(d + overslaanDrukNa(1, (was - at) / Duration.millisecondsPerDay)), 'at': was};
           _snoeiOvergeslagen(now);
+          stilBewaren = true;
+
+        case 'zelf':
+          // Je koos zelf iets van deze artiest — zie [zelfGekozen].
+          final naam = '${op['artiest'] ?? ''}'.trim();
+          final sleutel = artistKey(naam);
+          if (sleutel.isEmpty) break;
+          final was = zelfGekozen[sleutel];
+          final wanneer = (was?['at'] as num?)?.toInt() ?? 0;
+          if (was != null && (at - wanneer).abs() < _zelfDubbel) break;
+          zelfGekozen[sleutel] = {
+            'n': ((was?['n'] as num?)?.toInt() ?? 0) + 1,
+            'at': at > wanneer ? at : wanneer,
+            'naam': naam,
+          };
+          stilBewaren = true;
+
+        case 'smaak':
+          // − / + / ⊘ op "Jouw smaak" — zie [smaakSturing]. De laatste op `at` wint.
+          final soort = '${op['soort'] ?? ''}', naam = '${op['naam'] ?? ''}'.trim();
+          final kern = soort == 'artiest' ? artistKey(naam) : (soort == 'hoek' ? naam : '');
+          if (kern.isEmpty) break;
+          final was = smaakSturing['$soort:$kern'];
+          if (was != null && ((was['at'] as num?) ?? 0) > at) break;
+          final v = '${op['v'] ?? ''}';
+          smaakSturing['$soort:$kern'] = {
+            'v': const {'meer', 'minder', 'niet'}.contains(v) ? v : '',
+            'naam': naam,
+            'at': at,
+          };
           stilBewaren = true;
 
         case 'ronde':

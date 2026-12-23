@@ -17,7 +17,7 @@ const int kOntdekVragenVerder = 8;
 class OntdekProfiel {
   const OntdekProfiel({
     this.zwaarst = const [],
-    this.recent = const [],
+    this.zelf = const [],
     this.groen = const [],
     this.hoeken = const {},
     this.decennia = const {},
@@ -25,11 +25,11 @@ class OntdekProfiel {
     this.alGetoond = const [],
   });
 
-  /// De artiesten die het zwaarst wegen (gedraaid, bezit, duimen), zwaarst eerst.
+  /// De artiesten die het zwaarst wegen (`smaakGewicht`), zwaarst eerst.
   final List<String> zwaarst;
 
-  /// Wat hij de laatste twee weken draaide (artiest — titel).
-  final List<String> recent;
+  /// Van wie hij het vaakst zelf iets aantikt of opzoekt, vaakst eerst.
+  final List<String> zelf;
 
   /// Nummers met een groene duim of een hartje (artiest — titel).
   final List<String> groen;
@@ -46,7 +46,7 @@ class OntdekProfiel {
   /// Wat er nu al in zijn lijst staat (artiest — titel): verversen moet iets ANDERS geven (21-11-2026).
   final List<String> alGetoond;
 
-  bool get leeg => zwaarst.isEmpty && recent.isEmpty;
+  bool get leeg => zwaarst.isEmpty && groen.isEmpty;
 }
 
 /// Eén voorstel.
@@ -97,9 +97,8 @@ String ontdekPrompt(OntdekProfiel p) {
 Iemand gebruikt een muziekapp en wil elke dag nieuwe nummers ontdekken die passen bij zijn bibliotheek.
 
 Zijn smaak:
-- Wie hij het meest draait en heeft: ${p.zwaarst.take(30).join(', ')}
-- Wat hij de laatste weken draaide: ${p.recent.take(15).join('; ')}
-- Waar hij een duim of hartje op zette: ${p.groen.take(15).join('; ')}
+- Van wie hij het meest houdt, de liefste eerst: ${p.zwaarst.take(30).join(', ')}
+${p.zelf.isEmpty ? '' : '- Wie hij het vaakst zelf opzoekt: ${p.zelf.take(15).join(', ')}\n'}- Waar hij een duim of hartje op zette: ${p.groen.take(15).join('; ')}
 - Zijn bibliotheek naar hoek: ${procent(p.hoeken)}
 - Naar decennium: ${procent(p.decennia)}
 ${p.weggetikt.isEmpty ? '' : '- Wat hij wegtikte als "niet voor mij": ${p.weggetikt.take(15).join('; ')}\n'}${p.alGetoond.isEmpty ? '' : '- Wat er al in zijn lijst staat — noem die NIET opnieuw, hij wil iets nieuws: ${p.alGetoond.take(60).join('; ')}\n'}
@@ -109,8 +108,10 @@ Wat er echt toe doet:
 1. Alleen nummers die BESTAAN, met de titel zoals hij op de plaat staat. Elk voorstel wordt opgezocht in een
    muziekcatalogus; een verzonnen titel verdwijnt.
 2. Elke artiest hoogstens één keer: hij wil variatie.
-3. Volg de verhouding van zijn bibliotheek: ongeveer evenveel uit elke hoek en elk decennium als hierboven staat. Als
-   er Nederlandstalige, Franse of Latijnse muziek in staat, hoort daar iets bij.
+3. Hij houdt van veel verschillende genres: verdeel over alle hoeken hierboven, ongeveer in die verhouding. Als er
+   Nederlandstalige, Franse of Latijnse muziek in staat, hoort daar iets bij.
+   Hij ontdekt nieuwe muziek van nu, maar VOORAL van vroeger: minstens de helft komt uit de jaren 70, 80 en 90, en dan
+   liefst nummers die hij gemist kan hebben, niet de grootste hits die iedereen kent.
 4. Vooral dichtbij zijn smaak. Precies $kOntdekVragenVerder nummers gaan een stap verder (een aangrenzend genre of
    tijdvak dat aansluit bij wat hij draait): zet daar "verder" op true, bij de rest op false.
 5. Artiesten die hij al heeft mogen, maar dan met een nummer dat niet bij hun grootste hits hoort (die heeft hij

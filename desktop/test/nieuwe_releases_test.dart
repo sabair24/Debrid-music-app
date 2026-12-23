@@ -173,18 +173,13 @@ void main() {
   });
 
   group('wie', () {
-    final nuMs = _nu.millisecondsSinceEpoch;
-    final dag = const Duration(days: 1).inMilliseconds;
-
-    test('beurten wegen zwaarder dan bezit, en wie je net draaide krijgt er wat bij', () {
-      final veel = EigenArtiest(naam: 'Britney Spears', beurten: 60, nummers: 20, laatstMs: nuMs - 2 * dag);
-      final bezit = EigenArtiest(naam: 'Kaoma', beurten: 2, nummers: 30, laatstMs: nuMs - 200 * dag);
-      final vergeten = EigenArtiest(naam: 'Europe', beurten: 2, nummers: 1, laatstMs: nuMs - 300 * dag);
-      expect(relevanteArtiesten([vergeten, bezit, veel], nuMs: nuMs).map((a) => a.naam),
-          ['Britney Spears', 'Kaoma', 'Europe']);
-      // Ook zonder recente beurt: wie je veel draaide gaat voor wie je veel hebt.
-      final gedraaid = EigenArtiest(naam: 'Dua Lipa', beurten: 60, nummers: 10, laatstMs: nuMs - 100 * dag);
-      expect(relevanteArtiesten([bezit, gedraaid], nuMs: nuMs).first.naam, 'Dua Lipa');
+    test('je smaak bepaalt de volgorde: veel nummers en een duim voor veel beurten (23-12-2026)', () {
+      const veel = EigenArtiest(naam: 'Britney Spears', beurten: 60, nummers: 20);
+      const duim = EigenArtiest(naam: 'Stromae', beurten: 5, nummers: 12, geliefd: 2);
+      const vergeten = EigenArtiest(naam: 'Europe', beurten: 60, nummers: 1);
+      const niet = EigenArtiest(naam: 'Kaoma', beurten: 60, nummers: 40, factor: 0);
+      expect(relevanteArtiesten([vergeten, niet, veel, duim]).map((a) => a.naam),
+          ['Stromae', 'Britney Spears', 'Europe']);
     });
 
     test('de bibliotheek per artiest, gasten niet als aparte artiest', () {
@@ -321,7 +316,7 @@ void main() {
         },
         '/artist/20/albums': albums([('Nieuw van Raye', '2026-10-01', 'single')]),
       });
-      final u = await d.z.zoek(relevanteArtiesten(dua, nuMs: _nu.millisecondsSinceEpoch), nu: _nu);
+      final u = await d.z.zoek(relevanteArtiesten(dua), nu: _nu);
       expect(_titels(u), ['Nieuw van Raye']);
       expect(u.single.lijktOp, 'Dua Lipa');
       expect(d.gevraagd.where((p) => p.startsWith('/chart')), isEmpty, reason: 'nooit een hitlijst');
@@ -381,7 +376,7 @@ void main() {
       if (pad.startsWith('/artist/30/albums')) return albums([('Thérèse, ma petite voie', '2026-10-02')]);
       return {'data': []};
     });
-    final u = await z.zoek(relevanteArtiesten(eigen, nuMs: _nu.millisecondsSinceEpoch),
+    final u = await z.zoek(relevanteArtiesten(eigen),
         nu: _nu, alInBezit: {bezitssleutel('Céline Dion', 'Bonjour, Pardon, Merci (Bon Entendeur Remix)')});
     expect(_titels(u), ['Thérèse, ma petite voie']);
     expect(gevraagd, isNot(contains(startsWith('/artist/1/related'))));

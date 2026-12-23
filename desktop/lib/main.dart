@@ -26,6 +26,7 @@ import 'ai.dart';
 import 'ai_lijst.dart';
 import 'ai_lijst_vraag.dart';
 import 'voorproef.dart';
+import 'ui/smaak_scherm.dart';
 import 'ui/voorproef_knop.dart';
 import 'ui/opdracht_kaart.dart';
 import 'versie_zeef.dart';
@@ -126,6 +127,7 @@ import 'deezerbaan.dart';
 import 'itunes.dart';
 import 'lastfm.dart';
 import 'lengtes_aanvullen.dart' show eersteTracklijst, lengteTekst, lengtesAanvullen, lengtesOntbreken, schattingen;
+import 'luistergeschiedenis.dart';
 import 'lastfm_geschiedenis.dart';
 import 'artiest_tags.dart';
 import 'radiosfeer.dart';
@@ -202,6 +204,7 @@ import 'kwaliteit_blad.dart';
 import 'overblok.dart';
 import 'ui/wikifoto_beeld.dart';
 import 'wikifotos.dart';
+import 'verwant.dart';
 import 'zoek_artiesten.dart';
 import 'wikipedia.dart';
 import 'warm_log.dart' show WarmLog;
@@ -331,6 +334,8 @@ import 'ui/tegel.dart';
 import 'ui/tegel_spiegel.dart';
 import 'ui/getekende_schijf.dart';
 import 'ui/glasproef.dart';
+import 'smaak.dart';
+import 'smaak_overzicht.dart';
 import 'schudlog.dart' show SchudLogboek, SchudZender, isAlles, kSchudLogBytes;
 import 'ui/kantel_hoes.dart';
 import 'meetronde.dart' show MeetBlok, MeetHaken, meetTel, meetrondeLoopt, voerMeetrondeUit, zonderVoorMeting;
@@ -2089,6 +2094,17 @@ Future<void> main([List<String> args = const []]) async {
   // op de pc.
   final speelstanden = Speelstanden()..idVanPad = library.gedeeldId;
   if (mode.owner) speelstanden.winkel = sharing.state;
+  // Wat je vóór deze app draaide: één keer halen, daarna altijd uit het eigen bestand (luistergeschiedenis.dart).
+  _geschiedenis = Geschiedeniskast(
+    bestand: appFile('luistergeschiedenis.json'),
+    bron: () async {
+      if (!mode.owner) return library.remote?.luistergeschiedenis();
+      final g = await haalGeschiedenis(_lastfmBron, gebruiker: settings.lastfmGebruiker, sleutel: settings.lastfmKey);
+      return g == null ? null : Luistergeschiedenis(nummers: g.nummers, artiesten: g.artiesten);
+    },
+  );
+  _lastfmBron.bijWeigering = (w) => WarmLog('$logDir${Platform.pathSeparator}releases.log').line(
+      'last.fm weigert: ${w.code} ${w.tekst} — de app gaat verder zonder, met wat er bewaard is');
   // Op een toestel ook bewaard (Saber, 03-11-2026: "Geheugen op de gsm"): zonder pc weet een shuffle dan nog wat je de
   // laatste dagen hoorde. Vóór het hervatten van de speler, die het klaarstaande nummer ernaar beoordeelt.
   if (!mode.owner) {
@@ -2100,6 +2116,10 @@ Future<void> main([List<String> args = const []]) async {
   // opende, komt in elke shuffle achteraan (schudvolgorde.dart, kSchudWeg).
   player.geopendOp = speelstanden.geopendOp;
   player.bijGeopend = (t) => unawaited(speelstanden.geopend(t));
+  // Wat je zelf aantikt of opzoekt, weegt het zwaarst in je smaak (Saber, 23-12-2026; smaak.dart).
+  void zelfGekozen(List<Track> rij, int plek) =>
+      unawaited(speelstanden.zelfGekozen([for (final t in rij) t.artist], plek));
+  player.bijZelfGekozen = zelfGekozen;
   // Eerst alles één keer, en overslaan duwt verder weg (Saber, 11-12-2026; schudvolgorde.dart). Een nieuwe ronde alleen
   // als de lijst alles is — de bibliotheek, of alles op dit toestel — niet als een album helemaal klonk.
   player.alAanDeBeurt = speelstanden.alAanDeBeurt;
@@ -2213,6 +2233,17 @@ Future<void> main([List<String> args = const []]) async {
   // Duim omhoog of omlaag. Dezelfde vorm, dezelfde weg, en dezelfde `idVanPad` — zie hierboven.
   final oordelen = Oordelen()..idVanPad = library.gedeeldId;
   if (mode.owner) oordelen.winkel = sharing.state;
+  if (mode.owner) {
+    // Jouw smaak (Saber, 23-12-2026; smaak.dart): één gewicht voor Nieuwe releases, Aanbevolen, Ontdek en de AI.
+    _geliefdNu = (t) {
+      if (oordelen.vanTrack(t) == Oordeel.omhoog || favorieten.isFavorietTrack(t)) return true;
+      final al = library.albumForPath(t.path);
+      return al != null && favorieten.isFavorietAlbum(al);
+    };
+    _smaakNu = () => SmaakGegevens.uitStaat(sharing.state.zelfGekozen, sharing.state.smaakSturing,
+        vroeger: _geschiedenis?.nu?.perArtiest ?? const {}, tags: library.tagsOf);
+    unawaited(_geschiedenis!.haal());
+  }
   // "Past / past niet in deze radio" — zie `radiosfeer.dart`. Dezelfde gedeelde staat als de duimen.
   final radioSfeer = RadioSfeer();
   if (mode.owner) radioSfeer.winkel = sharing.state;
@@ -2286,17 +2317,8 @@ Future<void> main([List<String> args = const []]) async {
     final aanbevolen = AanbevolenVoorJou(
       zoeker: (zaden, bezit) => rec.ontdekVoorJou(zaden, bezit),
       // De smaak uit de mix ([LibraryStore.mixTracks]): wat in een verzameling staat, telt alleen daar (21-11-2026).
-      artiesten: () => eigenArtiesten(
-          library.mixTracks.map((t) {
-            final s = speelstanden.standVan(t);
-            return EigenNummer(
-                artiest: t.artist, album: t.album, titel: t.title, beurten: s?.aantal ?? 0, laatstMs: s?.laatstMs ?? 0);
-          }),
-          overslaan: _genericArtist),
-      groen: () => {
-        for (final t in library.mixTracks)
-          if (oordelen.vanTrack(t) == Oordeel.omhoog) artistKey(hoofdartiest(t.artist)),
-      },
+      artiesten: () => _mijnArtiesten(library, speelstanden),
+      niet: () => _smaakNu?.call().niet ?? const {},
       bezit: () => {for (final t in library.tracks) artistKey(hoofdartiest(t.artist))},
       bestand: appFile('aanbevolen.json'),
       log: WarmLog('$logDir${Platform.pathSeparator}releases.log').line,
@@ -2309,7 +2331,6 @@ Future<void> main([List<String> args = const []]) async {
           for (final t in library.mixTracks)
             () {
               final s = speelstanden.standVan(t);
-              final al = library.albumForPath(t.path);
               return (
                 artiest: t.artist,
                 album: t.album,
@@ -2319,7 +2340,7 @@ Future<void> main([List<String> args = const []]) async {
                 beurten: s?.aantal ?? 0,
                 laatstMs: s?.laatstMs ?? 0,
                 groen: oordelen.vanTrack(t) == Oordeel.omhoog,
-                favoriet: favorieten.isFavorietTrack(t) || (al != null && favorieten.isFavorietAlbum(al)),
+                favoriet: _geliefdNu?.call(t) ?? false,
               );
             }(),
         ];
@@ -2327,8 +2348,9 @@ Future<void> main([List<String> args = const []]) async {
     library.addListener(() => ontdekBezit = null);
     late final OntdekVoorJou ontdek;
     ontdek = OntdekVoorJou(
-      artiesten: (weg) => ontdekArtiesten(ontdekEigen(),
-          tags: library.tagsOf, nuMs: DateTime.now().millisecondsSinceEpoch, weg: weg, overslaan: _genericArtist),
+      artiesten: (weg) =>
+          ontdekArtiesten(ontdekEigen(), smaak: _smaakNu!.call(), weg: weg, overslaan: _genericArtist),
+      niet: () => _smaakNu!.call().niet,
       heb: (a, t) => inBezit(
           ontdekBezit ??= {
             for (final x in library.tracks) ...bezitSleutelsVan(x.artist, x.title),
@@ -2341,14 +2363,14 @@ Future<void> main([List<String> args = const []]) async {
       lastfm: lastfmOntdekBron(_lastfmBron, () => settings.lastfmKey, rec),
       claude: claudeOntdekBron(AiService(() => settings.anthropicKey, werkruimteVan: () => settings.anthropicWorkspace),
           () {
-        final eigen = ontdekEigen();
-        final nuMs = DateTime.now().millisecondsSinceEpoch;
-        return ontdekProfiel(
-            eigen, ontdekArtiesten(eigen, tags: library.tagsOf, nuMs: nuMs, weg: ontdek.weg, overslaan: _genericArtist),
-            nuMs: nuMs, weggetikt: ontdek.weg.namen(), alGetoond: ontdek.alGetoond());
+        final eigen = ontdekEigen(), smaak = _smaakNu!.call();
+        return ontdekProfiel(eigen, ontdekArtiesten(eigen, smaak: smaak, weg: ontdek.weg, overslaan: _genericArtist),
+            zelf: smaak.zelf, weggetikt: ontdek.weg.namen(), alGetoond: ontdek.alGetoond());
       }, rec),
       log: WarmLog('$logDir${Platform.pathSeparator}releases.log').line,
     );
+    _smaakOpPc = () => maakSmaakOverzicht(
+        ontdekEigen(), _mijnArtiesten(library, speelstanden), _smaakNu!.call(), melding: _lastfmMelding());
     OntdekVoorJou.pc = ontdek;
     unawaited(ontdek.laad().then((_) => ontdek.start()));
     // Taal en stijl per artiest (Last.fm), voor de bibliotheek — zie [_vulArtiestTags].
@@ -2768,6 +2790,7 @@ Future<void> main([List<String> args = const []]) async {
       nummer: verder.bron.nummer,
       idVan: (t) => library.gedeeldId(t.path),
       hoesVan: library.coverForTrack,
+      bijZelfGekozen: zelfGekozen,
       stuur: (op) => stuurNaarZone(zone, op),
       // De andere leden van haar groep, voor het volume (zone_speler.dart, `_volumeNaarVolgers`).
       stuurLid: stuurNaarZone,
@@ -3006,8 +3029,13 @@ Future<void> main([List<String> args = const []]) async {
           if (v == null) throw const AiFout('De lijst kwam niet goed aan.');
           return {'bijsturing': (await ai.stuurAiLijstBij(v, zin)).toJson()};
         }
-        return {'voorstel': (await ai.maakAiLijst(zin, eigen: aiLijstEigen([for (final t in library.tracks) '${t.artist} — ${t.title}']))).toJson()};
+        return {'voorstel': (await ai.maakAiLijst(zin,
+                  smaak: smaakZin(_smaakOpPc?.call()),
+                  eigen: aiLijstEigen([for (final t in library.tracks) '${t.artist} — ${t.title}'])))
+              .toJson()};
       });
+      s.smaak = () => _smaakOpPc?.call() ?? const SmaakOverzicht();
+      s.geschiedenis = () async => _geschiedenis?.haal();
       // De voorstellen van Claude voor verzamelingen, ook voor een toestel (verzamelvoorstellen.dart).
       s.verzamelvoorstellen = verzamelvoorstellen;
       s.vraagVerzamelvoorstellen = () => verzamelvoorstellen.vraagOpPc(() => maakVerzamelvoorstellen(library,
@@ -3021,6 +3049,10 @@ Future<void> main([List<String> args = const []]) async {
       // alles" naar een speaker weegt zoals hier.
       s.cast.bijGeopend = (id, speaker) => s.state.applyOps([
             {'type': 'opened', 'trackId': id, 'at': DateTime.now().millisecondsSinceEpoch}
+          ], deviceId: 'spk:$speaker');
+      // En wat er beluisterd werd, telt als op een toestel (Saber, 23-12-2026: "Alles telt mee").
+      s.cast.bijGehoord = (id, speaker) => s.state.applyOps([
+            {'type': 'played', 'trackId': id, 'at': DateTime.now().millisecondsSinceEpoch}
           ], deviceId: 'spk:$speaker');
       s.schudIds = (ids) =>
           schudIdsGewogen(ids, nummer: verder.bron.nummer, gewicht: player.schudGewicht, laag: player.schudLaag);
@@ -22272,7 +22304,7 @@ Future<RadioOpdracht> _vraagRadioplan(BuildContext context, String zin) async {
   }
   final cfg = context.read<AppSettings>();
   return AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace)
-      .maakRadioplan(zin);
+      .maakRadioplan(zin, smaak: smaakZin(_smaakOpPc?.call()));
 }
 
 /// Wat je typte of insprak in "Zeg wat je wil horen" en wat de app ervan maakte (zinnen.log). Op 17-12-2026 was niet
@@ -23145,7 +23177,6 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
         '${ai == null ? ', zonder model' : ''}');
     final beurt = ++_afstemBeurt;
     // Bijvullen uit de toppers van de genoemde artiesten zelf — die zíjn het genre — en gekeurd.
-    final lastfmSleutelZin = context.read<AppSettings>().lastfmKey.trim();
     final bijvuller = Radiobijvuller(
       radio: radio,
       deezer: Radiodeezer(
@@ -23169,18 +23200,14 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
       sfeerVoorReserve: ai == null ? null : (plekken) => keuring.sfeerJa(plekken, laag: 'zin'),
       ankersOpSfeer: true,
       vraagSfeer: ai == null ? null : (plekken) => keuring.vraagSfeer(plekken, onderweg: true),
-      // Ontdekken onderweg: wat Last.fm vergelijkbaar vindt met wat net speelde (zie [kLastfmPerRonde]).
-      lastfmVan: lastfmSleutelZin.isEmpty
-          ? null
-          : (a, t) => _lastfmPlekken(a, t,
-              sleutel: lastfmSleutelZin,
-              lib: lib,
-              rec: rec,
-              spoor: log.line,
-              maakPlan: (recs) => _radioplan(recs, lib,
-                  al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
-                  bron: 'lastfm',
-                  kerst: keuring.kerst)),
+      // Ontdekken onderweg: wie verwant is aan wat net speelde (zie [kVerwantPerRonde]).
+      verwantVan: (a, t) => _verwantPlekken(
+          a,
+          rec,
+          (recs) => _radioplan(recs, lib,
+              al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
+              bron: 'verwant',
+              kerst: keuring.kerst)),
       spoor: log.line,
     );
     log.line('radio uit een zin "${o.naam}": ${o.zaadArtiesten.length} artiesten, '
@@ -23195,7 +23222,7 @@ class _RadioUitZinBladState extends State<_RadioUitZinBlad> {
         naam: o.naam,
         keur: keuring.keur,
         bijvul: bijvuller.call,
-        groen: bijvuller.lastfmVan == null ? null : bijvuller.groenRonde,
+        groen: bijvuller.groenRonde,
         spoor: log.line,
         aantal: o.aantalGenoemd ? o.aantal : null,
         verzameling: verz,
@@ -27304,31 +27331,59 @@ Future<RecTrack?> _itunesVoorModel(AiNummer n) => _itunes.vind(n.artiest, n.tite
 /// geschiedenis. Met een buffer op schijf, zodat dezelfde vraag niet elke keer opnieuw gaat.
 final LastfmZoeker _lastfmBron = LastfmZoeker(buffer: '$appDir${Platform.pathSeparator}lastfm');
 
-/// Wat Last.fm vergelijkbaar vindt met [titel] van [artiest], opgezocht zoals de modellijst (Deezer, je eigen
-/// bibliotheek, iTunes; hoogstens [hoeveel]) en tot plekken gemaakt met [maakPlan] — de Last.fm-trap van de bijvuller
-/// (zie [kLastfmPerRonde]). Leeg zonder antwoord of bij naamgenoten ([lastfmVergelijkbaar]).
-Future<List<Radioplek>> _lastfmPlekken(String artiest, String titel,
-    {required String sleutel,
-    required LibraryStore lib,
-    required RecommendService rec,
-    required List<Radioplek> Function(List<RecTrack> recs) maakPlan,
-    void Function(String)? spoor,
-    int hoeveel = 20}) async {
-  final lf = await _lastfmBron.vergelijkbaar(artiest, titel, sleutel: sleutel);
-  if (lf == null || lf.nummers.isEmpty) return const [];
-  final gevonden = await rec.lijstOpDeezer([for (final n in lf.nummers.take(hoeveel)) AiNummer(n.artiest, n.titel)],
-      spoor: spoor, vanJou: eigenVoorModel(lib.tracks), elders: _itunesVoorModel, eldersNaam: 'iTunes', van: 'Last.fm');
-  return maakPlan(gevonden);
+/// Wat je vóór deze app draaide, blijvend bewaard (luistergeschiedenis.dart). Gezet bij het opstarten.
+Geschiedeniskast? _geschiedenis;
+
+/// Jouw smaak, alleen op de pc (smaak.dart): wat je zelf koos en bijstuurde, welk nummer je liefhebt, en het overzicht voor
+/// het scherm en de AI. Op een toestel null: dat vraagt de pc (`/api/smaak`).
+SmaakGegevens Function()? _smaakNu;
+bool Function(Track t)? _geliefdNu;
+SmaakOverzicht Function()? _smaakOpPc;
+
+/// Wat er op "Jouw smaak" over Last.fm staat als het weigert. Saber, 23-12-2026: dan hoort de app het te zeggen.
+String _lastfmMelding() {
+  final w = _lastfmBron.weigering;
+  if (w == null) return '';
+  final keer = _geschiedenis?.nu?.nummers.fold(0, (s, n) => s + n.keer) ?? 0;
+  final bewaard = keer > 0 ? ' Wat je er vroeger draaide, is bewaard en telt mee.' : '';
+  return w.betaald
+      ? 'Last.fm geeft niets meer zonder betaald account. De app doet het zonder.$bewaard'
+      : 'Last.fm weigert je sleutel. De app doet het zonder.$bewaard';
 }
+
+/// Je artiesten met hun gewicht, uit de mix ([LibraryStore.mixTracks]): wat in een verzameling staat, telt alleen daar
+/// (21-11-2026).
+List<EigenArtiest> _mijnArtiesten(LibraryStore library, Speelstanden standen) => eigenArtiesten(
+    library.mixTracks.map((t) {
+      final s = standen.standVan(t);
+      return EigenNummer(
+        artiest: t.artist,
+        album: t.album,
+        titel: t.title,
+        beurten: s?.aantal ?? 0,
+        laatstMs: s?.laatstMs ?? 0,
+        jaar: t.year,
+        genre: t.genre,
+        geliefd: _geliefdNu?.call(t) ?? false,
+      );
+    }),
+    overslaan: _genericArtist,
+    smaak: _smaakNu?.call() ?? const SmaakGegevens());
+
+/// De verwant-trap van de bijvuller en "Past": één nummer van elk van de artiesten die Deezer verwant vindt aan [artiest]
+/// (`verwant.dart`), tot plekken gemaakt met [maakPlan]. Tot 23-12-2026 kwam dit van Last.fm.
+Future<List<Radioplek>> _verwantPlekken(
+        String artiest, RecommendService rec, List<Radioplek> Function(List<RecTrack> recs) maakPlan) async =>
+    maakPlan(await verwanteNummers(artiest,
+        bron: rec.bronArtiesten, toppers: (id, naam, limit) => rec.toppers(id, naam, limit: limit)));
 
 /// Kent de luisteraar deze artiest? Het model raadt het ([AiNummer.bekend]); wie in je bibliotheek of in je
 /// Last.fm-geschiedenis staat (uit de buffer, of niet als die er nog niet is), ken je zeker. Voor de stand
 /// Bekend / Ontdekken ([modelVolgorde]) — Saber staat op "Bekend".
-Future<bool Function(AiNummer n)> _kentJe(LibraryStore lib, AppSettings cfg) async {
+Future<bool Function(AiNummer n)> _kentJe(LibraryStore lib) async {
   final jouw = {for (final t in lib.tracks) artiestSleutel(t.artist)};
   try {
-    final g = await haalGeschiedenis(_lastfmBron, gebruiker: cfg.lastfmGebruiker, sleutel: cfg.lastfmKey)
-        .timeout(const Duration(seconds: 2));
+    final g = await _geschiedenis?.haal().timeout(const Duration(seconds: 2));
     if (g != null) {
       jouw.addAll([for (final n in g.nummers) artiestSleutel(n.artiest)]);
       jouw.addAll([for (final a in g.artiesten) artiestSleutel(a.naam)]);
@@ -27363,11 +27418,10 @@ Future<void> _vulArtiestTags(LibraryStore lib, AppSettings cfg) async {
 /// De artiesten die je volgens Last.fm het meest speelde, voor het smaakprofiel — zonder wat [al] al noemt. Leeg
 /// zonder sleutel of gebruiker, of als Last.fm niet binnen [geduld] antwoordt; de vraag loopt dan door en vult de
 /// buffer (een dag), zodat het de volgende keer meteen klaarligt.
-Future<List<String>> _lastfmTopArtiesten(AppSettings cfg,
+Future<List<String>> _vroegereArtiesten(
     {Iterable<String> al = const [], Duration geduld = const Duration(seconds: 3)}) async {
   try {
-    final g = await haalGeschiedenis(_lastfmBron, gebruiker: cfg.lastfmGebruiker, sleutel: cfg.lastfmKey)
-        .timeout(geduld);
+    final g = await _geschiedenis?.haal().timeout(geduld);
     return g == null ? const [] : geschiedenisArtiesten(g.artiesten, al: al);
   } catch (_) {
     return const [];
@@ -27389,6 +27443,8 @@ Future<void> startRadio(BuildContext context, String artist,
   //
   // [manueel] (Saber, 19-11-2026): wat je niet hebt komt als voorstel in de rij, en jij kiest wat er gehaald wordt. Dat
   // kiezen gebeurt op dit scherm, dus deze radio draait altijd hier.
+  // Een radio van een artiest starten is hem zelf kiezen ([hier]: een ander toestel vroeg het, en telde het al).
+  if (!hier) unawaited(_misschien<Speelstanden>(context)?.zelfGekozen([artist], 0) ?? Future<void>.value());
   final afstand = hier || manueel ? null : _misschien<GekozenZone>(context)?.opAfstand;
   if (afstand != null) {
     // Ook een speaker: dan draait de pc de radio en speelt de speaker (`speaker_radio.dart`).
@@ -27483,8 +27539,8 @@ Future<void> startRadio(BuildContext context, String artist,
       if (n != null && !gespeeld.contains(n)) gespeeld.add(n);
     }
     // En wie je volgens Last.fm het meest speelde — uit de buffer, of niet als hij er nog niet ligt: een radio wacht
-    // daar niet op (zie [_lastfmTopArtiesten]).
-    final lfm = await _lastfmTopArtiesten(cfg, al: gespeeld, geduld: const Duration(milliseconds: 800));
+    // daar niet op (zie [_vroegereArtiesten]).
+    final lfm = await _vroegereArtiesten(al: gespeeld, geduld: const Duration(milliseconds: 800));
     profiel = profielUit(
       nummers: [for (final t in radioEigen(lib, verz, verzStore)) (artiest: t.artist, jaar: t.year, genre: t.genre)],
       gespeeld: [...gespeeld, ...lfm].take(15).toList(),
@@ -27573,23 +27629,20 @@ Future<void> startRadio(BuildContext context, String artist,
         : () async => _familieUit(lib, (await keuring.zaadStijl).familie,
             verzameling: verz, koppel: verzStore),
     sfeerVoorReserve: ai == null ? null : keuring.sfeerJa,
-    // Ontdekken onderweg (Saber, 22-10-2026: "radio blijft ontdekken"): elke ronde wat Last.fm vergelijkbaar vindt
-    // met een nummer dat net speelde, streng op sfeer — zie [kLastfmPerRonde].
-    lastfmVan: cfg.lastfmKey.trim().isEmpty
-        ? null
-        : (a, t) => _lastfmPlekken(a, t,
-            sleutel: cfg.lastfmKey,
-            lib: lib,
-            rec: rec,
-            spoor: log.line,
-            maakPlan: (recs) => _radioplan(recs, lib,
-                zaadArtiest: artist,
-                zaad: zaad,
-                zaadTitel: zaadTitel,
-                al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
-                weert: steedsGeweigerd(radio.plan),
-                elkeLengte: keuring.elkeLengte, kerst: keuring.kerst,
-                bron: 'lastfm')),
+    // Ontdekken onderweg (Saber, 22-10-2026: "radio blijft ontdekken"): elke ronde nummers van wie verwant is aan een
+    // artiest die net speelde, streng op sfeer — zie [kVerwantPerRonde].
+    verwantVan: (a, t) => _verwantPlekken(
+        a,
+        rec,
+        (recs) => _radioplan(recs, lib,
+            zaadArtiest: artist,
+            zaad: zaad,
+            zaadTitel: zaadTitel,
+            al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
+            weert: steedsGeweigerd(radio.plan),
+            elkeLengte: keuring.elkeLengte,
+            kerst: keuring.kerst,
+            bron: 'verwant')),
     // Met een sleutel: ook de buurt op sfeer, en een vervolglijst van het model als de buurt niets nieuws
     // meer geeft — binnen het budget (uitlevering 2 van het radioplan, zie `modelbudget.dart`).
     vraagSfeer: ai == null ? null : (plekken) => keuring.vraagSfeer(plekken, onderweg: true),
@@ -27674,7 +27727,7 @@ Future<void> startRadio(BuildContext context, String artist,
           zaad: true),
     for (final p in plan)
       if (p.eigen == null || artiestSleutel(p.artiest) == zelf) p,
-  ], naar: uitgang, naam: artist, zaadArtiest: artist, zaad: zaad, keur: keuring.keur, bijvul: bijvuller.call, groen: bijvuller.lastfmVan == null ? null : bijvuller.groenRonde, spoor: log.line,
+  ], naar: uitgang, naam: artist, zaadArtiest: artist, zaad: zaad, keur: keuring.keur, bijvul: bijvuller.call, groen: bijvuller.groenRonde, spoor: log.line,
       door: door,
       manueel: manueel,
       verzameling: verz,
@@ -27704,44 +27757,6 @@ Future<void> startRadio(BuildContext context, String artist,
       for (final p in plan)
         if (p.eigen != null && artiestSleutel(p.artiest) != zelf) p
     ]);
-    // De vergelijkbare nummers van Last.fm, als er een sleutel is — zie `lastfm.dart`. Opgezocht zoals de lijst van
-    // het model (Deezer, je eigen bibliotheek, iTunes), maar streng op sfeer gekeurd: dit koos niemand voor deze radio.
-    final lastfmSleutel = cfg.lastfmKey.trim();
-    final lastfmTitel = zaadTitel?.trim() ?? '';
-    if (lastfmSleutel.isNotEmpty && lastfmTitel.isNotEmpty) {
-      unawaited(() async {
-        try {
-          final lf = await _lastfmBron.vergelijkbaar(artist, lastfmTitel, sleutel: lastfmSleutel);
-          if (sessie != radio.sessie) return;
-          if (lf == null) {
-            log.line('radio-lastfm: geen antwoord');
-            return;
-          }
-          log.line('radio-lastfm: ${lf.totaal} vergelijkbare nummers, ${lf.vanZelf} van $artist zelf'
-              '${lf.nummers.isEmpty ? ' — te weinig van anderen (naamgenoten?), overgeslagen' : ''}');
-          if (lf.nummers.isEmpty) return;
-          final gevonden = await rec.lijstOpDeezer([for (final n in lf.nummers) AiNummer(n.artiest, n.titel)],
-              spoor: log.line,
-              vanJou: eigenVoorModel(lib.tracks),
-              elders: _itunesVoorModel,
-              eldersNaam: 'iTunes',
-              van: 'Last.fm');
-          if (sessie != radio.sessie) return;
-          final vanLastfm = _radioplan(gevonden, lib,
-              zaadArtiest: artist,
-              zaad: zaad,
-              zaadTitel: zaadTitel,
-              al: artiestenVoorPlafond(radio.plan, voorbijteller: radio.voorbijteller),
-              weert: steedsGeweigerd(radio.plan),
-              elkeLengte: keuring.elkeLengte, kerst: keuring.kerst,
-              bron: 'lastfm');
-          keuring.vraagSfeer(vanLastfm);
-          _voegGekeurdBij(radio, sessie, _afstemBeurt, keuring, vanLastfm);
-        } catch (e) {
-          log.line('radio-lastfm: $e');
-        }
-      }());
-    }
     // En de nummers van het model erbij zodra ze er zijn — de radio speelt intussen al.
     //
     // Het model doet er 25 tot 30 seconden over (gemeten 12-09-2026). Daar mag een radio niet op
@@ -27779,7 +27794,7 @@ Future<void> startRadio(BuildContext context, String artist,
           // bij díé afstemming — anders ging hij verloren, en afstemmen gebruikt hem ook.
           final nu = beurt == _afstemBeurt
               ? lijst
-              : modelVolgorde(lijst, await _kentJe(lib, cfg), Radiosmaak.uit(cfg.radioSmaak));
+              : modelVolgorde(lijst, await _kentJe(lib), Radiosmaak.uit(cfg.radioSmaak));
           final gevonden = await rec.lijstOpDeezer(nu,
               spoor: log.line, vanJou: eigenVoorModel(lib.tracks), elders: _itunesVoorModel, eldersNaam: 'iTunes');
           if (sessie != radio.sessie) return;
@@ -28328,7 +28343,7 @@ Future<void> stemRadioAf(BuildContext context, Radiosmaak smaak) async {
   if (lijst.isEmpty) return;
   try {
     final gevonden =
-        await rec.lijstOpDeezer(modelVolgorde(lijst, await _kentJe(lib, cfg), smaak),
+        await rec.lijstOpDeezer(modelVolgorde(lijst, await _kentJe(lib), smaak),
             spoor: keuring?.log.line,
             vanJou: eigenVoorModel(lib.tracks),
             elders: _itunesVoorModel,
@@ -28358,19 +28373,7 @@ bool _genericArtist(String s) {
 NieuweReleases maakNieuweReleases(LibraryStore library, Speelstanden standen, {required String naam}) =>
     NieuweReleases(
       zoeker: NieuweReleasesZoeker(DeezerBaan.haal),
-      nummers: () => eigenArtiesten(
-          library.mixTracks.map((t) {
-            final s = standen.standVan(t);
-            return EigenNummer(
-              artiest: t.artist,
-              album: t.album,
-              titel: t.title,
-              beurten: s?.aantal ?? 0,
-              laatstMs: s?.laatstMs ?? 0,
-              jaar: t.year,
-            );
-          }),
-          overslaan: _genericArtist),
+      nummers: () => _mijnArtiesten(library, standen),
       bezit: () => {for (final a in library.albums) bezitssleutel(a.artist, a.title)},
       bezitNummers: () => {for (final t in library.tracks) bezitssleutel(t.artist, t.title)},
       bestand: appFile('$naam.json'),
@@ -28997,30 +29000,22 @@ class _HomeStartViewState extends State<HomeStartView> {
   /// The personal rows depend on the scanned library. On a cold start the scan is still running
   /// when this view first builds, so we load these ONCE the library actually has artists (driven
   /// from build via context.watch) — not eagerly with an empty seed list.
-  /// De verwanten (Last.fm) van wie je het meest speelt — wat de app telt, aangevuld met je Last.fm-geschiedenis —
-  /// zonder wie je al hebt ([jouw], als [artiestSleutel]s; zie [nieuweArtiestenVoorJou]), en bij Deezer opgezocht voor
-  /// een foto. Gemeten op 22-10-2026 vanaf Sabers acht meest gespeelde: Solange (via Janet Jackson, Beyoncé en Sade),
-  /// Erykah Badu, Anita Baker, Frank Ocean, Cheb Hasni (via Khaled), in 2,9 s.
-  Future<List<CatalogArtist>> _zoekNieuweArtiesten(
-      AppSettings cfg, List<String> gespeeld, Future<List<String>> lastfm, Set<String> jouw) async {
-    final sleutel = cfg.lastfmKey.trim();
-    if (sleutel.isEmpty) return const [];
-    final ankers = [...gespeeld, ...await lastfm].take(8).toList();
-    if (ankers.isEmpty) return const [];
-    final verwant = <String, List<({String naam, double maat})>>{};
-    for (final a in ankers) {
-      final v = await _lastfmBron.verwanteArtiesten(a, sleutel: sleutel);
-      if (v != null) verwant[a] = v;
-    }
-    final uit = <CatalogArtist>[];
-    for (final n in nieuweArtiestenVoorJou(verwant, jouwArtiesten: jouw)) {
-      try {
-        final hits = await _catalog.searchArtists(n.naam);
-        final hit = hits.where((a) => artistKey(a.name) == artistKey(n.naam)).firstOrNull;
-        if (hit != null) uit.add(hit);
-      } catch (_) {/* zonder foto liever niet: dan is het ook niet zeker dezelfde */}
-    }
-    return uit;
+  /// Wie Deezer verwant vindt aan je liefste artiesten ([ankers]), zonder wie je al hebt ([jouw], als [artiestSleutel]s) —
+  /// zie [nieuweArtiesten]. Deezer geeft de foto en het nummer meteen mee.
+  Future<List<CatalogArtist>> _zoekNieuweArtiesten(List<String> ankers, Set<String> jouw) async {
+    final wijzer = ArtiestWijzer.vast;
+    if (wijzer == null) return const [];
+    final verwant = <String, List<CatalogArtist>>{};
+    await Future.wait([
+      for (final a in ankers)
+        () async {
+          try {
+            if (await wijzer.opDeezer(a) case final id?) verwant[a] = await _catalog.relatedArtists(id);
+          } catch (_) {/* dan de andere ankers */}
+        }(),
+    ]);
+    // Op de volgorde van de ankers, niet van wie het eerst antwoordde.
+    return nieuweArtiesten({for (final a in ankers) if (verwant[a] case final l?) a: l}, jouw: jouw);
   }
 
   /// Een rij artiesten, zoals "Klinkt als" op de artiestpagina.
@@ -29038,8 +29033,8 @@ class _HomeStartViewState extends State<HomeStartView> {
 
   /// Wat je volgens Last.fm vroeger veel speelde en nog niet hebt ([nogNietVanJou]), opgezocht zoals de lijst van het
   /// model — Deezer, dan iTunes — zodat de tegels een hoes en een album hebben. Hoogstens 30 nummers opzoeken.
-  Future<List<RecTrack>> _vroegerGespeeld(AppSettings cfg, List<Track> bibliotheek) async {
-    final g = await haalGeschiedenis(_lastfmBron, gebruiker: cfg.lastfmGebruiker, sleutel: cfg.lastfmKey);
+  Future<List<RecTrack>> _vroegerGespeeld(List<Track> bibliotheek) async {
+    final g = await _geschiedenis?.haal();
     if (g == null) return const [];
     final mis = nogNietVanJou(g.nummers, bibliotheek).take(30).toList();
     if (mis.isEmpty) return const [];
@@ -29091,21 +29086,27 @@ class _HomeStartViewState extends State<HomeStartView> {
       final n = meestGespeeldeArtiest(beurten, nuMs: nuMs, overslaan: i);
       if (n != null && !gespeeldeNamen.contains(n)) gespeeldeNamen.add(n);
     }
-    // En wie je volgens Last.fm het meest speelde (2017–2023 bij Saber): de smaak van vóór deze app.
-    final lfmArtiestenF = _lastfmTopArtiesten(cfg, al: gespeeldeNamen);
+    // Je smaak (smaak.dart), van de pc; van een oudere pc wie je het meest speelde.
+    final remote = lib.remote;
+    final smaakF = remote == null ? Future.value(_smaakOpPc?.call()) : remote.smaak();
+    Future<List<SmaakArtiest>> liefsteArtiesten() async => switch (await smaakF) {
+          final o? when !o.leeg => [for (final a in o.artiesten) if (a.sturing != Sturing.niet) a],
+          _ => [for (final n in gespeeldeNamen) (naam: n, gewicht: 0.0, reden: '', sturing: null)],
+        };
     final aiF = (lib.isRemote || cfg.anthropicKey.trim().isEmpty)
         ? Future.value(<AiVoorstel>[])
-        : lfmArtiestenF.then((extra) => AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace)
+        : liefsteArtiesten().then((wie) => AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace)
             .maakAanbevelingen(profielUit(
               nummers: [for (final t in lib.mixTracks) (artiest: t.artist, jaar: t.year, genre: t.genre)],
-              gespeeld: [...gespeeldeNamen, ...extra].take(15).toList(),
+              gespeeld: [for (final a in wie.take(15)) a.naam],
               overslaan: _genericArtist,
             )));
     // "Vroeger veel gespeeld, nog niet van jou" — zie [_vroegerGespeeld].
-    final vroegerF = _vroegerGespeeld(cfg, lib.tracks.toList());
+    final vroegerF = _vroegerGespeeld(lib.tracks.toList());
     // "Nieuwe artiesten voor jou" — zie [_zoekNieuweArtiesten].
-    final nieuweArtiestenF = _zoekNieuweArtiesten(
-        cfg, gespeeldeNamen, lfmArtiestenF, {for (final t in lib.tracks) artiestSleutel(t.artist)});
+    final jouwArtiesten = {for (final t in lib.tracks) artiestSleutel(t.artist)};
+    final nieuweArtiestenF = liefsteArtiesten()
+        .then((wie) => _zoekNieuweArtiesten(smaakAnkers(wie, dag: DateTime.now()), jouwArtiesten));
     // De nieuwe releases staan hier niet meer tussen: die komen apart, en meteen — zie [_laadNieuw].
     final fyF = _haalAanbevolen(seeds);
     // Aanbevolen meteen tonen zodra het er is, niet pas als ALLE rijen hieronder klaar zijn. Saber, 28-11-2026: de Mac
@@ -31000,6 +31001,12 @@ class _OntdekViewState extends State<OntdekView> {
                   ],
                 ),
               ),
+              IconButton(
+                  key: const ValueKey('ontdek-smaak'),
+                  onPressed: () => openSmaak(context),
+                  icon: const Icon(Icons.tune_rounded),
+                  color: _muted,
+                  tooltip: 'Jouw smaak'),
               TvLabelled(
                 label: 'Ververs',
                 child: _ververst
@@ -31934,6 +31941,21 @@ Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t, {requ
   }
 }
 
+/// "Jouw smaak" (ui/smaak_scherm.dart; Saber, 23-12-2026): wat de app van je denkt te weten, en bijsturen. De pc rekent het
+/// zelf uit; een toestel vraagt het hem, en stuurt een aanpassing zoals elke andere (`speelstanden.dart`).
+///
+/// [bovenop]: vanuit het venster Instellingen, dus over dat venster heen; een artiest openen zou er dan achter gebeuren.
+Future<void> openSmaak(BuildContext context, {bool bovenop = false}) {
+  final lib = context.read<LibraryStore>();
+  final standen = context.read<Speelstanden>();
+  Widget pagina(BuildContext ctx) => SmaakPagina(
+        laad: () async => lib.remote == null ? _smaakOpPc?.call() : lib.remote!.smaak(),
+        zet: standen.zetSmaak,
+        openArtiest: bovenop ? null : (naam) => openArtist(ctx, naam),
+      );
+  return bovenop ? Navigator.of(context).push<void>(volleRoute<void>(pagina)) : openPagina<void>(context, pagina);
+}
+
 /// Het scherm van een AI-lijst openen (ui/ai_lijst_scherm.dart): nieuw (met [zin], of leeg) of een bewaarde ([lijstId])
 /// bijsturen. Op de pc vraagt hij het de AI zelf; op een toestel via de pc (`/api/ailijst`). Natrekken gebeurt hier:
 /// je eigen bibliotheek, Deezer en iTunes.
@@ -31945,7 +31967,9 @@ Future<void> openAiLijst(BuildContext context, {String? zin, String? lijstId}) {
   AiService ai() => AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace);
   final vrager = remote == null
       ? AiLijstVrager(
-          maakLokaal: (z) => ai().maakAiLijst(z, eigen: aiLijstEigen([for (final t in lib.tracks) '${t.artist} — ${t.title}'])),
+          maakLokaal: (z) => ai().maakAiLijst(z,
+              smaak: smaakZin(_smaakOpPc?.call()),
+              eigen: aiLijstEigen([for (final t in lib.tracks) '${t.artist} — ${t.title}'])),
           bijsturenLokaal: (v, z) => ai().stuurAiLijstBij(v, z))
       : AiLijstVrager(ask: (pad, body) => remote.ask(pad, body));
   final bestaand = lijstId == null ? null : AiLijstVoorstel.fromJson(lijsten.byId(lijstId)?.ai);
@@ -38717,16 +38741,13 @@ class _AlbumInfoPanelState extends State<AlbumInfoPanel> {
 }
 
 // ── Stremio-style online browse: artist → albums → tracks → sources ──────────
-/// De bekendste nummers van een artiest die je nog niet hebt (Last.fm), met het aantal luisteraars en ▶ ([SpeelNuKnop]:
+/// De bekendste nummers van een artiest die je nog niet hebt (Deezer), met hun lengte en ▶ ([SpeelNuKnop]:
 /// halen en laten klinken; daarna staat het in je bibliotheek). Een tik op de regel doet hetzelfde als ▶: met een
 /// wachtrij eerst het keuzemenu ([speelGetiktNieuw]).
 class _BekendNietVanJou extends StatelessWidget {
-  const _BekendNietVanJou({required this.nummers, required this.marge, this.opDeezer = const {}});
-  final List<LastfmTopper> nummers;
+  const _BekendNietVanJou({required this.nummers, required this.marge});
+  final List<RecTrack> nummers;
   final double marge;
-
-  /// Album, hoes en lengte bij Deezer, op [eigenSleutel] — zolang die er niet zijn, zonder.
-  final Map<String, RecTrack> opDeezer;
 
   @override
   Widget build(BuildContext context) {
@@ -38737,24 +38758,26 @@ class _BekendNietVanJou extends StatelessWidget {
         children: [
           for (final (i, n) in nummers.indexed)
             Builder(builder: (context) {
-              final d = opDeezer[eigenSleutel(n.artiest, n.titel)];
-              final seconden = d == null || d.seconds <= 0 ? null : d.seconds;
-              final album = d == null || d.album.isEmpty ? null : d.album;
+              final seconden = n.seconds <= 0 ? null : n.seconds;
+              final album = n.album.isEmpty ? null : n.album;
               return InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => speelGetiktNieuw(context,
-                    artiest: n.artiest, titel: n.titel, seconden: seconden, album: album, hoes: d?.cover),
+                    artiest: n.artist, titel: n.title, seconden: seconden, album: album, hoes: n.cover),
                 child: Row(children: [
-                  oortje('artiest:${n.artiest}|${n.titel}',
-                      artiest: n.artiest, titel: n.titel, seconden: seconden, album: album, fragment: d?.preview),
-                  SpeelNuKnop(artiest: n.artiest, titel: n.titel, seconden: seconden, album: album, hoes: d?.cover),
+                  oortje('artiest:${n.artist}|${n.title}',
+                      artiest: n.artist, titel: n.title, seconden: seconden, album: album, fragment: n.preview),
+                  SpeelNuKnop(artiest: n.artist, titel: n.title, seconden: seconden, album: album, hoes: n.cover),
                   const SizedBox(width: 4),
                   Expanded(
-                    child: Text('${i + 1}. ${n.titel}',
+                    child: Text('${i + 1}. ${n.title}',
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
                   ),
-                  const SizedBox(width: 10),
-                  Text('${metPunten(n.luisteraars)} luisteraars', style: TextStyle(color: _muted, fontSize: 12)),
+                  if (seconden != null) ...[
+                    const SizedBox(width: 10),
+                    Text('${seconden ~/ 60}:${'${seconden % 60}'.padLeft(2, '0')}',
+                        style: TextStyle(color: _muted, fontSize: 12)),
+                  ],
                 ]),
               );
             }),
@@ -38920,11 +38943,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// waar je vandaan kwam. Nu is er één pagina en staat alles erop.
   List<CatalogArtist> _related = const [];
 
-  /// De bekendste nummers van Last.fm die je van deze artiest nog niet hebt — zie [bekendeNummersDieJeMist].
-  List<LastfmTopper> _lastfmTop = const [];
-
-  /// Hetzelfde nummer bij Deezer (album, hoes, lengte), op [eigenSleutel] — zie [_loadLastfmTop].
-  Map<String, RecTrack> _lastfmOpDeezer = const {};
+  /// De bekendste nummers die je van deze artiest nog niet hebt — zie [_laadBekendNietVanJou].
+  List<RecTrack> _bekendNietVanJou = const [];
 
   /// De scroller van deze pagina: het glas achter de zwevende balk komt op naarmate je scrolt.
   final _rol = ScrollController();
@@ -38995,7 +39015,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     _load();
     _loadBio();
     _loadRelated();
-    _loadLastfmTop();
+    _laadBekendNietVanJou();
     _loadArt();
     _loadWie();
   }
@@ -39697,43 +39717,27 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// Een pagina die vanuit MusicBrainz of vanuit een kale naam is geopend draagt geen Deezer-id, dus
   /// die wordt hier alsnog opgezocht — met dezelfde naamcontrole als de discografie, want een
   /// naamgenoot levert een rij "klinkt als" op die nergens op slaat.
-  /// Saber, 22-10-2026: "bekende liedjes die ik nog niet heb". Alleen met een Last.fm-sleutel; de rij blijft weg als
-  /// Last.fm een naamgenoot lijkt te bedoelen (zie [bekendeNummersDieJeMist]).
-  Future<void> _loadLastfmTop() async {
-    final sleutel = context.read<AppSettings>().lastfmKey.trim();
-    if (sleutel.isEmpty) return;
+  /// Saber, 22-10-2026: "bekende liedjes die ik nog niet heb". Van Deezer, op het nummer van de artiest; de rij blijft weg als
+  /// je geen van zijn bekendste hebt (zie [bekendeNummersDieJeMist]).
+  Future<void> _laadBekendNietVanJou() async {
     try {
       final naam = _naam;
-      // Last.fm gooit naamgenoten op één hoop: dan alleen op zijn nummer.
-      final w = await ArtiestWijzer.vraag(naam);
-      if (w != null && w.naamgenoten && w.mbid == null) return;
-      final top = await _lastfmBron.topNummers(ArtiestWijzer.kaal(naam),
-          sleutel: sleutel, mbid: w != null && w.naamgenoten ? w.mbid : null);
-      if (top == null || !mounted || naam != _naam) return;
+      final id = await ArtiestWijzer.vast?.opDeezer(naam);
+      if (id == null) return;
+      final top = await RecommendService().toppers(id, ArtiestWijzer.kaal(naam), limit: 50);
+      if (!mounted || naam != _naam) return;
       final zelf = artistKey(naam);
       final van = [
         for (final t in context.read<LibraryStore>().tracks)
           if (artistKey(t.artist) == zelf) t,
       ];
-      final mis = bekendeNummersDieJeMist(top, van);
+      final mis = bekendeNummersDieJeMist(
+          [for (final t in top) (artiest: t.artist, titel: t.title, luisteraars: t.rank)], van, toets: top.length);
       if (mis.isEmpty) return;
-      setState(() => _lastfmTop = mis);
-      // Album, hoes en lengte bij Deezer: Last.fm geeft geen album mee, en zonder album zoekt Nu speelt de achterkant
-      // en de cd pas als het nummer geland is (Saber, 22-10-2026, Anouk — Lost: "man wat duurde het weer lang eer die
-      // afbeelding van de cd laade"). Hoogstens tien zoekvragen, met de naamcontrole van de radio ([besteTreffer]).
-      final rec = RecommendService();
-      final gevonden = await Future.wait([
-        for (final n in mis)
-          rec
-              .lijstOpDeezer([AiNummer(n.artiest, n.titel)],
-                  elders: _itunesVoorModel, eldersNaam: 'iTunes', van: 'Last.fm')
-              .then<RecTrack?>((l) => l.firstOrNull, onError: (Object _) => null),
-      ]);
-      if (!mounted || naam != _naam) return;
-      setState(() => _lastfmOpDeezer = {
-            for (final (i, n) in mis.indexed)
-              if (gevonden[i] case final t?) eigenSleutel(n.artiest, n.titel): t,
-          });
+      // Met album, hoes en lengte: zonder album zoekt Nu speelt de achterkant en de cd pas als het nummer geland is
+      // (Saber, 22-10-2026, Anouk — Lost: "man wat duurde het weer lang eer die afbeelding van de cd laade").
+      final op = {for (final t in top.reversed) eigenSleutel(t.artist, t.title): t};
+      setState(() => _bekendNietVanJou = [for (final n in mis) ?op[eigenSleutel(n.artiest, n.titel)]]);
     } catch (_) {/* een pagina zonder deze rij is nog steeds een goede pagina */}
   }
 
@@ -40138,10 +40142,9 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
             SliverToBoxAdapter(child: _sectionTitle('In mijn bibliotheek', '${mine.length}')),
             SliverToBoxAdapter(child: GetrapteLijst(albums: mine)),
           ],
-          if (_lastfmTop.isNotEmpty) ...[
-            SliverToBoxAdapter(child: _sectionTitle('Bekend, nog niet van jou', 'Last.fm')),
-            SliverToBoxAdapter(
-                child: _BekendNietVanJou(nummers: _lastfmTop, opDeezer: _lastfmOpDeezer, marge: _marge)),
+          if (_bekendNietVanJou.isNotEmpty) ...[
+            SliverToBoxAdapter(child: _sectionTitle('Bekend, nog niet van jou', '${_bekendNietVanJou.length}')),
+            SliverToBoxAdapter(child: _BekendNietVanJou(nummers: _bekendNietVanJou, marge: _marge)),
           ],
           if (_busy)
             SliverToBoxAdapter(
@@ -40769,8 +40772,8 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
   List<SoulseekFile> _albumSlsk = [];
   bool _slskBusy = false;
 
-  /// De hits van dit album volgens Last.fm (plaats in [_tracks] → luisteraars) — zie [hitsVanAlbum].
-  Map<int, int> _hits = const {};
+  /// De bekendste nummers van dit album (hun plaats in [_tracks]) — zie [hitsVanAlbum].
+  Set<int> _hits = const {};
 
   @override
   void initState() {
@@ -40783,22 +40786,22 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
     }
   }
 
-  /// Saber, 22-10-2026, bij de Last.fm-ideeën: "hits aanduiden". Per nummer de luisteraars (een maand in de buffer),
-  /// en een sterretje bij de bekendste — alleen met een Last.fm-sleutel.
+  /// Saber, 22-10-2026, bij de Last.fm-ideeën: "hits aanduiden". Een sterretje bij de bekendste: wat van dit album bij
+  /// Deezer in de honderd bekendste van de artiest staat.
   Future<void> _laadHits() async {
     _tracksKlaar = true;
     _zorgVoorPerNummer();
-    final sleutel = context.read<AppSettings>().lastfmKey.trim();
-    final lijst = _tracks;
-    if (sleutel.isEmpty || lijst.isEmpty || lijst.length > 40) return;
-    final luisteraars = <int?>[];
-    for (final t in lijst) {
-      luisteraars.add(await _lastfmBron.luisteraars(t.artist.isEmpty ? _artiest : t.artist, t.title,
-          sleutel: sleutel));
+    final lijst = _tracks, artiest = _artiest;
+    if (lijst.isEmpty || lijst.length > 40 || _genericArtist(artiest)) return;
+    try {
+      final id = await ArtiestWijzer.vast?.opDeezer(artiest);
+      if (id == null) return;
+      final top = await RecommendService().toppers(id, ArtiestWijzer.kaal(artiest), limit: 100);
       if (!mounted || !identical(lijst, _tracks)) return;
-    }
-    final hits = hitsVanAlbum(luisteraars);
-    if (hits.isNotEmpty) setState(() => _hits = {for (final i in hits) i: luisteraars[i]!});
+      final rang = {for (final t in top.reversed) basisTitel(t.title): t.rank};
+      final hits = hitsVanAlbum([for (final t in lijst) rang[basisTitel(t.title)]]);
+      if (hits.isNotEmpty) setState(() => _hits = hits);
+    } catch (_) {/* dan zonder sterretjes */}
   }
 
   @override
@@ -41648,12 +41651,12 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
                     child: Text(t.title,
                         maxLines: titelRegels(context), overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500))),
-                // Een van de bekendste nummers van dit album (Last.fm) — zie [_laadHits].
-                if (_hits[i] case final n?)
+                // Een van de bekendste nummers van dit album — zie [_laadHits].
+                if (_hits.contains(i))
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: Tooltip(
-                      message: 'Een van de bekendste van dit album — ${metPunten(n)} luisteraars op Last.fm',
+                      message: 'Een van de bekendste van dit album',
                       child: Icon(Icons.star_rounded, size: 15, color: _accent2),
                     ),
                   ),
@@ -43357,6 +43360,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     DspInstellingRegel(speler: context.read<PlayerStore>()),
                     Divider(color: _line, height: 1),
                     const SizedBox(height: 12),
+                    // Wat de app van je denkt te weten (Saber, 23-12-2026). Zie ui/smaak_scherm.dart.
+                    const Text('Jouw smaak', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text('Waarop de app kiest wat ze je voorstelt. Je kan het bijsturen.',
+                        style: TextStyle(color: _muted, fontSize: 11.5, height: 1.35)),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: TextButton.icon(
+                        key: const ValueKey('instelling-smaak'),
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('Bekijken'),
+                        onPressed: () => openSmaak(context, bovenop: true),
+                      ),
+                    ),
+                    Divider(color: _line, height: 1),
+                    const SizedBox(height: 12),
                     // Weergave: licht of donker, het glas en waarom het lichter staat (Saber, 18-10-2026).
                     const ThemaKeuzeRegel(),
                     const GlasRegel(),
@@ -43568,6 +43587,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     const SizedBox(height: 8),
                     _field('Last.fm API-sleutel', _lastfm, obscure: true),
                     _field('Last.fm-gebruikersnaam (je luistergeschiedenis)', _lastfmGebruiker),
+                    if (_lastfmMelding() case final m when m.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(m, style: TextStyle(color: _muted, fontSize: 11.5, height: 1.4)),
+                      ),
                     const SizedBox(height: 8),
                     // Alleen voor "Zeg wat je wil horen" op het startscherm. Zonder deze sleutel
                     // werkt de rest van de app precies zoals hij deed; met sleutel kun je een radio

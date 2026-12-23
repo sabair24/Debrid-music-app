@@ -72,13 +72,13 @@ const int kArtiestenPerRonde = 8;
 const int kReserveAnker = 1;
 const int kReservePerArtiest = 2;
 
-/// Hoeveel nummers de Last.fm-trap per ronde hoogstens aanbiedt.
+/// Hoeveel nummers de verwant-trap per ronde hoogstens aanbiedt: van artiesten die Deezer verwant vindt aan wie net speelde
+/// (`verwant.dart`). Tot 23-12-2026 was dit Last.fm; dat geeft sinds 01-12-2026 niets meer zonder betaald account.
 ///
 /// Saber, 22-10-2026: "radio blijft ontdekken". De buurt (toppers van Deezer) geeft vooral de bekende hits van
-/// verwante artiesten; Last.fm geeft wat luisteraars ná een nummer draaien, en dat gaat dieper (gemeten bij 2 Fabiola —
-/// Freak Out: X-Session, Da Boy Tommy, 2 Brothers on the 4th Floor, T-Spoon). Elke ronde vanaf een ander nummer dat
+/// verwante artiesten van het begin; deze trap gaat een stap verder. Elke ronde vanaf een ander nummer dat
 /// net echt speelde, zodat de radio meebeweegt met wat er klinkt.
-const int kLastfmPerRonde = 8;
+const int kVerwantPerRonde = 8;
 
 /// Hoeveel nummers één "Past" er meteen bij haalt — zie [Radiobijvuller.groenRonde].
 ///
@@ -105,7 +105,7 @@ class Radiobijvuller {
     this.sfeerVoorReserve,
     this.ankersOpSfeer = false,
     this.model,
-    this.lastfmVan,
+    this.verwantVan,
     this.vraagSfeer,
     this.spoor,
     DateTime Function()? klok,
@@ -154,9 +154,9 @@ class Radiobijvuller {
   /// Het model, als er een sleutel is: een vervolglijst als de buurt niets nieuws gaf. Null: zoals voorheen.
   final Radiomodel? model;
 
-  /// Wat Last.fm vergelijkbaar vindt met een nummer, al opgezocht en tot plekken gemaakt (met het plafond per artiest)
-  /// — zie [kLastfmPerRonde]. Null: geen Last.fm-sleutel.
-  final Future<List<Radioplek>> Function(String artiest, String titel)? lastfmVan;
+  /// Nummers van artiesten die verwant zijn aan die van een nummer, al tot plekken gemaakt (met het plafond per artiest) —
+  /// zie [kVerwantPerRonde]. Null: die trap is er niet.
+  final Future<List<Radioplek>> Function(String artiest, String titel)? verwantVan;
 
   /// Een sfeeroordeel vragen over wat een ronde voorstelt — `_Radiokeuring.vraagSfeer`, die zelf over het
   /// budget beslist. De keuring wacht er per plek op, zoals bij de start. Null: geen model.
@@ -226,13 +226,13 @@ class Radiobijvuller {
     final herkanst = radio.herkans(sessie, ronde: ronde);
     final r = await _buren(sessie, ronde);
     if (sessie != radio.sessie || ronde != radio.bijvulRonde) return 0;
-    // Elke ronde ook Last.fm, als er een sleutel is: vanaf een nummer dat net speelde.
+    // Elke ronde ook de verwanten van een artiest die net speelde.
     ({int nieuw, String wat})? l;
-    if (lastfmVan != null) {
-      l = await _lastfm(sessie, ronde);
+    if (verwantVan != null) {
+      l = await _verwant(sessie, ronde);
       if (sessie != radio.sessie || ronde != radio.bijvulRonde) return 0;
     }
-    // Niets nieuws uit de buurt en van Last.fm (op, aan het plafond, of zwijgend): het model, als het mag.
+    // Niets nieuws uit de buurt en van de verwanten (op, aan het plafond, of zwijgend): het model, als het mag.
     ({int nieuw, String wat})? m;
     if (r.nieuw + (l?.nieuw ?? 0) == 0 && model != null) {
       m = await _model(sessie, ronde);
@@ -249,7 +249,7 @@ class Radiobijvuller {
     final trap = (m?.nieuw ?? 0) > 0
         ? 'model'
         : (l?.nieuw ?? 0) > 0 && r.nieuw == 0
-            ? 'lastfm'
+            ? 'verwant'
             : r.op
                 ? 'herhaal'
                 : 'buren';
@@ -332,37 +332,37 @@ class Radiobijvuller {
     return (nieuw: n + eigen.length, wat: wat, op: op && n + eigen.length == 0);
   }
 
-  /// De nummers waarvan Last.fm al gevraagd is — elke ronde een ander.
-  final Set<String> _lastfmZaden = {};
+  /// De nummers waarvan de verwanten al gevraagd zijn — elke ronde een ander.
+  final Set<String> _verwantZaden = {};
 
-  /// Het nummer waarvan Last.fm deze ronde gevraagd wordt: het laatst gehoorde dat nog niet gevraagd is, of anders
+  /// Het nummer waarvan deze ronde de verwanten gevraagd worden: het laatst gehoorde dat nog niet gevraagd is, of anders
   /// het zaad (de eerste ronde, voor er iets gehoord is). Null: niets nieuws om van te vertrekken.
-  ({String artiest, String titel})? lastfmZaad() {
+  ({String artiest, String titel})? verwantZaad() {
     for (final p in radio.plan.reversed) {
       if (!p.gehoord) continue;
-      if (_lastfmZaden.contains(_sleutel(p.artiest, p.titel))) continue;
+      if (_verwantZaden.contains(_sleutel(p.artiest, p.titel))) continue;
       return (artiest: p.artiest, titel: p.titel);
     }
     for (final p in radio.plan) {
-      if (p.zaad && !_lastfmZaden.contains(_sleutel(p.artiest, p.titel))) return (artiest: p.artiest, titel: p.titel);
+      if (p.zaad && !_verwantZaden.contains(_sleutel(p.artiest, p.titel))) return (artiest: p.artiest, titel: p.titel);
     }
     return null;
   }
 
-  Future<({int nieuw, String wat})> _lastfm(int sessie, int ronde) async {
-    final z = lastfmZaad();
-    if (z == null) return (nieuw: 0, wat: 'Last.fm: niets nieuws gehoord om van te vertrekken');
-    _lastfmZaden.add(_sleutel(z.artiest, z.titel));
+  Future<({int nieuw, String wat})> _verwant(int sessie, int ronde) async {
+    final z = verwantZaad();
+    if (z == null) return (nieuw: 0, wat: 'verwant: niets nieuws gehoord om van te vertrekken');
+    _verwantZaden.add(_sleutel(z.artiest, z.titel));
     List<Radioplek> plekken;
     try {
-      plekken = await lastfmVan!(z.artiest, z.titel);
+      plekken = await verwantVan!(z.artiest, z.titel);
     } catch (e) {
-      return (nieuw: 0, wat: 'Last.fm gaf niets — $e');
+      return (nieuw: 0, wat: 'verwant gaf niets — $e');
     }
     if (sessie != radio.sessie || ronde != radio.bijvulRonde) return (nieuw: 0, wat: 'ingehaald');
     final inPlan = {for (final p in radio.plan) _sleutel(p.artiest, p.titel)};
     final nieuw = [for (final p in plekken) if (!inPlan.contains(_sleutel(p.artiest, p.titel))) p]
-        .take(kLastfmPerRonde)
+        .take(kVerwantPerRonde)
         .toList();
     final halen = [for (final p in nieuw) if (p.eigen == null) p];
     final eigen = nieuweNakomers(radio.plan, [for (final p in nieuw) if (p.eigen != null) p]);
@@ -372,26 +372,25 @@ class Radiobijvuller {
     if (eigen.isNotEmpty) unawaited(_keurEnVoegBij(sessie, eigen));
     return (
       nieuw: n + eigen.length,
-      wat: 'Last.fm vanaf "${z.artiest} — ${z.titel}": ${plekken.length} gevonden → $n te halen'
+      wat: 'verwant vanaf "${z.artiest} — ${z.titel}": ${plekken.length} gevonden → $n te halen'
           '${eigen.isEmpty ? '' : ' + ${eigen.length} van jou (keuring)'}'
     );
   }
 
-  /// "Past" op [artiest] — [titel]: meteen meer in die richting ([kGroenPerRonde]). Wat Last.fm luisteraars ná precies
-  /// dit nummer laat draaien, van andere artiesten, één per artiest, streng op sfeer zoals elke Last.fm-ronde, en
-  /// vooraan in plaats van achteraan. De afstand per artiest (50) bewaakt de rij zelf. Geeft hoeveel er bij kwamen.
+  /// "Past" op [artiest] — [titel]: meteen meer in die richting ([kGroenPerRonde]). Van artiesten die er verwant aan
+  /// zijn, één nummer per artiest, streng op sfeer zoals elke verwant-ronde, en vooraan in plaats van achteraan. De afstand per artiest (50) bewaakt de rij zelf. Geeft hoeveel er bij kwamen.
   ///
-  /// Zonder Last.fm-sleutel gebeurt er niets: dan zegt het scherm alleen "Onthouden" — zie [RadioBesturing.meerZoals].
+  /// Zonder [verwantVan] gebeurt er niets: dan zegt het scherm alleen "Onthouden" — zie [RadioBesturing.meerZoals].
   Future<int> groenRonde(int sessie, String artiest, String titel) async {
-    final van = lastfmVan;
+    final van = verwantVan;
     if (van == null) return 0;
-    // Dit nummer hoeft daarna niet nog eens als vertrekpunt van een gewone Last.fm-ronde.
-    _lastfmZaden.add(_sleutel(artiest, titel));
+    // Dit nummer hoeft daarna niet nog eens als vertrekpunt van een gewone verwant-ronde.
+    _verwantZaden.add(_sleutel(artiest, titel));
     List<Radioplek> plekken;
     try {
       plekken = await van(artiest, titel);
     } catch (e) {
-      spoor?.call('radio-past "$artiest — $titel": Last.fm gaf niets — $e');
+      spoor?.call('radio-past "$artiest — $titel": niets verwants — $e');
       return 0;
     }
     if (sessie != radio.sessie) return 0;
@@ -410,7 +409,7 @@ class Radiobijvuller {
     vraagSfeer?.call([...halen, ...eigen]);
     final n = radio.voegBij(sessie, halen);
     if (eigen.isNotEmpty) unawaited(_keurEnVoegBij(sessie, eigen, achteraan: false));
-    spoor?.call('radio-past "$artiest — $titel": Last.fm ${plekken.length} → $n te halen'
+    spoor?.call('radio-past "$artiest — $titel": ${plekken.length} verwant → $n te halen'
         '${eigen.isEmpty ? '' : ' + ${eigen.length} van jou (keuring)'}, vooraan');
     return n + eigen.length;
   }

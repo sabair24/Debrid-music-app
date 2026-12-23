@@ -154,6 +154,23 @@ Duration lastfmHoudbaar(String methode) => switch (methode) {
 /// Last.fm staat 100 MB toe (voorwaarden, art. 4.3.4); dit blijft daar ruim onder.
 const int kLastfmBufferMax = 3000;
 
+/// Last.fm weigert de sleutel: [code] en [tekst] zoals het ze gaf. Sinds 01-12-2026 is dat voor elke sleutel zonder betaald
+/// account fout 33 ("Pro Required"), op alles behalve scrobbelen.
+class LastfmWeigering {
+  const LastfmWeigering(this.code, this.tekst);
+  final int code;
+  final String tekst;
+
+  /// Er is een betaald account voor nodig.
+  bool get betaald => code == 33;
+}
+
+/// Zo lang vraagt [LastfmZoeker] niets meer na een weigering.
+const Duration kLastfmDicht = Duration(days: 1);
+
+/// Fouten die over de sleutel gaan en bij elke vraag terugkomen: ongeldig, geblokkeerd, betaald account nodig.
+const Set<int> _lastfmSleutelfouten = {10, 26, 33};
+
 /// De vragen aan Last.fm. Eén tegelijk en hoogstens ongeveer vier per seconde ([tussenpoos]), met een buffer op schijf
 /// ([buffer]) zodat dezelfde vraag niet elke radio opnieuw gaat. De sleutel gaat alleen in de vraag zelf mee — nooit in
 /// de buffer of in een logboek.
@@ -180,12 +197,37 @@ class LastfmZoeker {
   DateTime? _vorige;
   bool _gesnoeid = false;
 
+  /// De laatste weigering, of null als Last.fm antwoordt. Zolang ze geldt ([kLastfmDicht]) gaat er geen vraag meer uit en
+  /// komt het bewaarde antwoord terug, hoe oud ook.
+  LastfmWeigering? get weigering => _weigering;
+  LastfmWeigering? _weigering;
+  DateTime? _geweigerdOp;
+  String _geweigerdeSleutel = '';
+
+  /// Last.fm weigert (één keer per weigering): een bron die stopt, moet de app zeggen.
+  void Function(LastfmWeigering w)? bijWeigering;
+
+  bool _dicht(String sleutel) {
+    final op = _geweigerdOp;
+    return op != null && _geweigerdeSleutel == sleutel.trim() && _klok().difference(op) < kLastfmDicht;
+  }
+
+  /// De weigering in dit antwoord, of null: een storing of een onbekend nummer is er geen.
+  static LastfmWeigering? _weigeringUit(http.Response r) {
+    try {
+      final j = jsonDecode(utf8.decode(r.bodyBytes));
+      final code = j is Map ? int.tryParse('${j['error'] ?? ''}') : null;
+      if (code != null && _lastfmSleutelfouten.contains(code)) return LastfmWeigering(code, '${(j as Map)['message'] ?? ''}');
+    } catch (_) {/* geen JSON */}
+    return null;
+  }
+
   File? _bestand(String sleutel) {
     final m = buffer;
     return m == null ? null : File('$m${Platform.pathSeparator}${fnv1a('lf1|$sleutel')}.json');
   }
 
-  Map<String, dynamic>? _uitBuffer(String sleutel, String methode) {
+  Map<String, dynamic>? _uitBuffer(String sleutel, String methode, {bool hoeOudOok = false}) {
     final f = _bestand(sleutel);
     if (f == null) return null;
     try {
@@ -193,7 +235,7 @@ class LastfmZoeker {
       final j = jsonDecode(f.readAsStringSync());
       if (j is! Map || j['j'] is! Map<String, dynamic>) return null;
       final t = DateTime.fromMillisecondsSinceEpoch(((j['haald'] as num?) ?? 0).toInt());
-      return _klok().difference(t) < lastfmHoudbaar(methode) ? j['j'] as Map<String, dynamic> : null;
+      return hoeOudOok || _klok().difference(t) < lastfmHoudbaar(methode) ? j['j'] as Map<String, dynamic> : null;
     } catch (_) {
       return null; // kapot of half geschreven: opnieuw vragen
     }
@@ -246,6 +288,7 @@ class LastfmZoeker {
         .join('&');
     final al = _uitBuffer(bufferSleutel, methode);
     if (al != null) return al;
+    if (_dicht(sleutel)) return _uitBuffer(bufferSleutel, methode, hoeOudOok: true);
     final klaar = Completer<void>();
     final vorige = _beurt;
     _beurt = klaar.future;
@@ -260,12 +303,24 @@ class LastfmZoeker {
     } finally {
       klaar.complete();
     }
+    // Intussen geweigerd: wie in de rij stond, hoeft het niet ook te horen.
+    if (_dicht(sleutel)) return _uitBuffer(bufferSleutel, methode, hoeOudOok: true);
     try {
       final u = Uri.https('ws.audioscrobbler.com', '/2.0/', {...params, 'api_key': sleutel.trim(), 'format': 'json'});
       final r = await (_client ?? http.Client()).get(u).timeout(const Duration(seconds: 10));
+      if (_weigeringUit(r) case final w?) {
+        final nieuw = _weigering?.code != w.code || _geweigerdeSleutel != sleutel.trim();
+        _weigering = w;
+        _geweigerdOp = _klok();
+        _geweigerdeSleutel = sleutel.trim();
+        if (nieuw) bijWeigering?.call(w);
+        return _uitBuffer(bufferSleutel, methode, hoeOudOok: true);
+      }
       if (r.statusCode != 200) return null;
       final j = jsonDecode(utf8.decode(r.bodyBytes));
       if (j is! Map<String, dynamic> || j.containsKey('error')) return null;
+      _weigering = null;
+      _geweigerdOp = null;
       _bewaar(bufferSleutel, j);
       return j;
     } catch (_) {

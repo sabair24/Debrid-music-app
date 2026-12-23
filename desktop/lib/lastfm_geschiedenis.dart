@@ -99,16 +99,13 @@ List<({String artiest, String titel})> genreNummersErbij(List<LastfmTopper> tag,
   return uit;
 }
 
-/// 36681 → "36.681", zoals in het Nederlands — voor het aantal luisteraars op het scherm.
-String metPunten(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
-
-/// De hits van een album: welke nummers (hun plaats in [luisteraars], de Last.fm-luisteraars per nummer, null als
-/// Last.fm het niet kent) een sterretje krijgen. Hoogstens [max], elk minstens [deel] van het bekendste en minstens
-/// [minstens] luisteraars — anders krijgt een plaat van een kleine artiest drie willekeurige sterren.
-Set<int> hitsVanAlbum(List<int?> luisteraars, {int max = 3, double deel = 0.3, int minstens = 1000}) {
+/// De hits van een album: welke nummers (hun plaats in [bekendheid]: Deezers `rank` per nummer, hoogstens een miljoen; null
+/// als het niet bij de bekendste van de artiest staat) een sterretje krijgen. Hoogstens [max], elk minstens [deel] van het
+/// bekendste en minstens [minstens] — anders krijgt een plaat van een kleine artiest drie willekeurige sterren.
+Set<int> hitsVanAlbum(List<int?> bekendheid, {int max = 3, double deel = 0.6, int minstens = 100000}) {
   final bekend = [
-    for (var i = 0; i < luisteraars.length; i++)
-      if ((luisteraars[i] ?? 0) >= minstens) (i: i, n: luisteraars[i]!),
+    for (var i = 0; i < bekendheid.length; i++)
+      if ((bekendheid[i] ?? 0) >= minstens) (i: i, n: bekendheid[i]!),
   ]..sort((a, b) => b.n.compareTo(a.n));
   if (bekend.isEmpty) return const {};
   final top = bekend.first.n;

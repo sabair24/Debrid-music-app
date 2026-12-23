@@ -129,7 +129,7 @@ void main() {
     final m = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(m, contains("                  oortje('alb:\${widget.album.ref.keyPart}:\$i',"));
     expect("oortje('ontdek:\${t.artist}|\${t.title}',".allMatches(m).length, 2, reason: 'de rij (gsm) en de tegel (pc)');
-    expect(m, contains("                  oortje('artiest:\${n.artiest}|\${n.titel}',"));
+    expect(m, contains("                  oortje('artiest:\${n.artist}|\${n.title}',"));
     expect(m, contains("        : oortje('nieuw:\${n.sleutel}', artiest: n.artiest, titel: n.titel,"));
     expect(m, contains('      fragmentZoeker: () => deezerFragment(artiest, titel),'));
     expect(m, contains('  final uit = await _fragmentZoeker.trekNa([AiNummer(artiest, titel)], elders: _itunesVoorModel);'));

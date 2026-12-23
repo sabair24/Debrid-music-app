@@ -88,9 +88,13 @@ void main() {
       expect(main, contains('onTap: r?.voorstel != null ? null : () => p.springNaar(plek),'));
       expect(main, contains('p.springNaar(p.currentIndex + n),'));
       final speler = _lees('lib/player.dart');
-      final s = speler.substring(speler.indexOf('  Future<void> springNaar(int plek) async {'));
-      expect(s.substring(0, s.indexOf('\n  }\n')), isNot(contains('_rebuildOrder')));
-      expect(speler, contains('await springNaar(_index + 1);'), reason: 'nu spelen, rest laten staan');
+      // springNaar meldt wat je koos (smaak, 23-12-2026); het springen zelf staat in [_springNaar].
+      for (final kop in ['  Future<void> springNaar(int plek) async {', '  Future<void> _springNaar(int plek) async {']) {
+        final s = speler.substring(speler.indexOf(kop));
+        expect(s.substring(0, s.indexOf('\n  }\n')), isNot(contains('_rebuildOrder')), reason: kop);
+      }
+      expect(speler, contains('    return _springNaar(plek);\n'));
+      expect(speler, contains('await _springNaar(_index + 1);'), reason: 'nu spelen, rest laten staan');
       expect(speler, contains('_pas(voegInWachtrijVerplaatsend(_nu, nieuw, hierna: hierna));'));
       expect(speler, contains('_voegInRadio(nieuw, hierna: hierna);'), reason: 'ook in een radio');
     });

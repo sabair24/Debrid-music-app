@@ -78,7 +78,9 @@ import '../artwork.dart';
 import '../dataverbruik.dart' show Verkeerssoort, soortVanPad;
 import '../discogs.dart' show DiscogsArtwork, DiscogsService, ReleaseArt, kKleinScan, kunstNaarJson, persingUitHerkomst;
 import '../aanbevolen.dart';
+import '../luistergeschiedenis.dart' show Luistergeschiedenis;
 import '../ontdek.dart' show OntdekLijst, OntdekVoorJou;
+import '../smaak_overzicht.dart' show SmaakOverzicht, smaakZin;
 import '../twijfel.dart' show GenoegStand;
 import '../vertaler.dart';
 
@@ -138,6 +140,8 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/toestel/nogbezig',
     // Ontdek (ontdek.dart; Saber, 04-11-2026): de lijst (klein, zonder hoezen) en een weggetikt nummer.
     '/api/ontdek', '/api/ontdek/weg',
+    // "Jouw smaak" (smaak_overzicht.dart; Saber, 23-12-2026): namen en percentages. En wat je vóór deze app draaide, één keer.
+    '/api/smaak', '/api/luistergeschiedenis',
     // "Aanbevolen voor jou" (aanbevolen.dart): de lijst, zoals Ontdek. Stond er niet, en onderweg bleef de gsm daardoor
     // op de 14 nummers van vóór 21-11 staan (Saber, 26-11-2026: "Aanbevolen nog niet goed ?? Op gsm?").
     '/api/aanbevolen',
@@ -1209,6 +1213,10 @@ class LanServer {
   /// AI-afspeellijsten voor een toestel (ai_lijst_vraag.dart): gezet door de app als er een AI-sleutel is.
   AiLijstTaken? aiLijsten;
 
+  /// "Jouw smaak" voor een toestel (`smaak_overzicht.dart`), en wat je vóór deze app draaide.
+  SmaakOverzicht Function()? smaak;
+  Future<Luistergeschiedenis?> Function()? geschiedenis;
+
   Future<void> _aiLijst(HttpRequest req) async {
     final body = await _jsonBody(req);
     if (body == null) return;
@@ -1555,6 +1563,12 @@ class LanServer {
         return _ontdek(req);
       case '/api/ontdek/weg':
         return _ontdekWeg(req);
+      case '/api/smaak':
+        final s = smaak?.call();
+        return s == null ? _unavailable(req, 'Deze pc kent je smaak nog niet.') : _json(res, s.toJson());
+      case '/api/luistergeschiedenis':
+        final g = await geschiedenis?.call();
+        return g == null ? _unavailable(req, 'Er is geen geschiedenis.') : _json(res, g.toJson());
       case '/api/online/tracklist':
         return _onlineTracklist(req);
       case '/api/online/download':
@@ -4014,7 +4028,7 @@ class LanServer {
           _zinnenLog?.line('van een toestel “${zin.trim()}”: radio');
           final o = await AiService(() => config.anthropicKey,
                   werkruimteVan: () => config.anthropicWorkspace)
-              .maakRadioplan(zin);
+              .maakRadioplan(zin, smaak: smaakZin(smaak?.call()));
           return await _json(req.response, {
             'genre': o.genre,
             'aantal': o.aantal,

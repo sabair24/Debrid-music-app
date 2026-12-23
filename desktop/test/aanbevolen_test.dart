@@ -15,24 +15,22 @@ RecTrack t(String artiest, String titel, {int rank = 500000, int sec = 210}) =>
     RecTrack(artiest, titel, null, album: 'Plaat', albumId: 1, seconds: sec, rank: rank, artistId: 9);
 
 void main() {
-  final nu = DateTime(2026, 10, 16).millisecondsSinceEpoch;
-
   group('zaden', () {
-    test('wat je draait weegt het zwaarst, en groen telt erbij', () {
+    test('je smaak bepaalt het gewicht (smaak_test.dart)', () {
       final z = kiesZaden([
         const EigenArtiest(naam: 'Weinig', beurten: 1, nummers: 2),
         const EigenArtiest(naam: 'Veel', beurten: 80, nummers: 30),
-        const EigenArtiest(naam: 'Groen', beurten: 1, nummers: 2),
-      ], nuMs: nu, groen: {artistKey('Groen')}, aantal: 3);
+        const EigenArtiest(naam: 'Groen', beurten: 1, nummers: 2, geliefd: 1),
+      ], aantal: 3);
       final g = {for (final x in z) x.naam: x.gewicht};
       expect(g['Veel'], greaterThan(g['Groen']!));
-      expect(g['Groen']! - g['Weinig']!, closeTo(kGroenBonus, 1e-9));
+      expect(g['Groen'], greaterThan(g['Weinig']!));
     });
 
     test('een gewogen trekking uit de bovenste twaalf: niet altijd dezelfde zes', () {
       final alle = [for (var i = 0; i < 20; i++) EigenArtiest(naam: 'A$i', beurten: 40 - i, nummers: 10)];
-      final a = kiesZaden(alle, nuMs: nu, toeval: math.Random(1)).map((z) => z.naam).toSet();
-      final b = kiesZaden(alle, nuMs: nu, toeval: math.Random(2)).map((z) => z.naam).toSet();
+      final a = kiesZaden(alle, toeval: math.Random(1)).map((z) => z.naam).toSet();
+      final b = kiesZaden(alle, toeval: math.Random(2)).map((z) => z.naam).toSet();
       expect(a, hasLength(6));
       expect(a, isNot(b), reason: 'verversen hoort iets anders te geven');
       final boven = {for (var i = 0; i < 12; i++) 'A$i'};
@@ -125,7 +123,6 @@ void main() {
           return antwoord;
         },
         artiesten: () => [const EigenArtiest(naam: 'Adele', beurten: 10, nummers: 5)],
-        groen: () => {},
         bezit: () => {artistKey('Adele')},
         bestand: File('${map.path}${Platform.pathSeparator}aanbevolen.json'),
       );
@@ -136,7 +133,6 @@ void main() {
       final opnieuw = AanbevolenVoorJou(
           zoeker: (_, __) async => const [],
           artiesten: () => const [],
-          groen: () => {},
           bezit: () => {},
           bestand: File('${map.path}${Platform.pathSeparator}aanbevolen.json'));
       await opnieuw.laad();

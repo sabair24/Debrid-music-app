@@ -116,6 +116,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
     this.stuurLid,
     this.haalRij,
     this.meet,
+    this.bijZelfGekozen,
     int Function()? klok,
   }) : _klok = klok {
     lijst.addListener(_lijstVeranderd);
@@ -130,6 +131,9 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   /// "volgende" hoe lang dat duurde. Saber, 26-10-2026: *"op de shield klonk het volgende liedje, maar op de gsm duurde
   /// het echt paar seconden eer ik het zag"* — en niets in de logboeken zei waar die seconden zaten.
   final void Function(String regel)? meet;
+
+  /// Je koos hier zelf iets voor deze zone (zie `PlayerStore.bijZelfGekozen`).
+  final void Function(List<Track> rij, int plek)? bijZelfGekozen;
 
   final ZoneLijst lijst;
   final String zoneId;
@@ -708,6 +712,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   /// het zelf op.
   @override
   Future<void> springNaar(int plek) {
+    if (plek >= 0 && plek < _rij.length) bijZelfGekozen?.call([_rij[plek]], 0);
     lijst.telKeuze(zoneId);
     return _stuur('jump', {
       'plek': plek + _rijVan,
@@ -747,6 +752,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   Future<void> playQueue(List<Track> queue, int index, {Uint8List? cover}) {
     final r = idsVoor(queue, index, idVan);
     if (r.ids.isEmpty) return _meld('Dit nummer kan niet mee: het staat niet in je bibliotheek op de pc.');
+    bijZelfGekozen?.call(queue, index);
     lijst.telKeuze(zoneId);
     return _stuur('speel', {'ids': r.ids, 'plek': r.plek});
   }
@@ -755,6 +761,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   Future<void> shuffleAll(List<Track> tracks) {
     final r = idsVoor(tracks, 0, idVan);
     if (r.ids.isEmpty) return _meld('Deze nummers kunnen niet mee: ze staan niet in je bibliotheek op de pc.');
+    bijZelfGekozen?.call(tracks, -1);
     lijst.telKeuze(zoneId);
     return _stuur('speel', {'ids': r.ids, 'plek': 0, 'shuffle': true});
   }
@@ -771,6 +778,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
     if (id == null) return _meld('Dit nummer kan niet mee: het staat niet in je bibliotheek op de pc.');
     // Niet 'id': dat is het opdracht-id waarmee stuurNaarZone een dubbel herkent, en dat schreef over het nummer heen
     // (controle 06-12-2026: "Speel nu" in een zone speelde niets).
+    bijZelfGekozen?.call([t], 0);
     lijst.telKeuze(zoneId);
     return _stuur('nu', {'trackId': id});
   }
@@ -806,6 +814,7 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
   Future<void> _rijOpdracht(String cmd, List<Track> nummers) {
     final ids = [for (final t in nummers) if (idVan(t) case final id?) id];
     if (ids.isEmpty) return _meld('Dit kan niet mee: het staat niet in je bibliotheek op de pc.');
+    bijZelfGekozen?.call(nummers, 0);
     return _stuur(cmd, {'ids': ids});
   }
 

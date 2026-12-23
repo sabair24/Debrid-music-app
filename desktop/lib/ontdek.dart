@@ -25,13 +25,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'aanbevolen.dart' show goedOmTeOntdekken, kGroenBonus, recTrackNaarJson, recTrackUitJson;
-import 'artiest_tags.dart' show groepenVan;
+import 'aanbevolen.dart' show goedOmTeOntdekken, recTrackNaarJson, recTrackUitJson;
 import 'nieuwe_releases.dart' show EigenArtiest, EigenNummer, eigenArtiesten, hoofdartiest, relevantie;
 import 'ontdekvraag.dart' show OntdekProfiel;
 import 'organize.dart' show artistKey;
-import 'radiostijl.dart' show familieVan;
 import 'recommend.dart' show RecTrack, recNorm;
+import 'smaak.dart' show SmaakGegevens, hoekNaam;
+
+export 'smaak.dart' show hoekVan;
 
 /// Zoveel nummers staan er op het scherm; de rest van de lijst is reserve voor wat je ophaalt of wegtikt. 200 sinds
 /// 26-11-2026 (Saber: *"daar moeten ook zeker 200 liedjes"*; was 50).
@@ -62,12 +63,10 @@ const int kOntdekZaden = 30;
 /// Een hoek met minder dan dit deel van de bibliotheek krijgt geen eigen zaad (tenzij er plaats over is).
 const double kHoekDrempel = 0.03;
 
-/// Wat een hartje bij een artiest optelt (op een nummer of een album van hem).
-const double kFavorietBonus = 2;
-
-/// Wat "de laatste weken gedraaid" erbij doet, bovenop de dertig dagen die [relevantie] al telt.
-const double kKortGeledenBonus = 2;
-const Duration kKortGeleden = Duration(days: 14);
+/// Muziek van vóór dit jaar is "van vroeger", en een artiest van vroeger wordt [kVroegerFactor] keer zo vaak getrokken als zaad.
+/// Saber, 23-12-2026: *"ik ben ook wel iemand die nieuwe muziek ondekt zowel van nu als vroeger, zeker van vroeger"*.
+const int kVroegerTot = 2000;
+const double kVroegerFactor = 1.5;
 
 /// Hoe lang een nummer dat al in een lijst stond (zonder dat er iets mee gebeurde) achteraan gaat.
 const Duration kAlGetoond = Duration(days: 14);
@@ -173,9 +172,20 @@ class OntdekArtiest {
     required this.hoek,
     this.nummers = 0,
     this.zaadNummers = const [],
+    this.jaar,
+    this.hoekFactor = 1,
   });
 
   final String naam;
+
+  /// Het middelste jaar van wat je van hem hebt, of null.
+  final int? jaar;
+
+  /// Wat je op "Jouw smaak" over zijn hoek zei (`Sturing.factor`): die hoek krijgt meer of minder zaden.
+  final double hoekFactor;
+
+  /// Hoe zwaar hij meetelt bij het trekken van de zaden: van vroeger wat vaker ([kVroegerFactor]).
+  double get trekGewicht => gewicht * ((jaar ?? kVroegerTot) < kVroegerTot ? kVroegerFactor : 1);
 
   /// Hoe zwaar hij meetelt ([ontdekGewicht]).
   final double gewicht;
@@ -190,34 +200,8 @@ class OntdekArtiest {
   final List<String> zaadNummers;
 }
 
-/// Hoe zwaar een artiest weegt in Ontdek: [relevantie] (beurten, bezit, de laatste dertig dagen), plus groen, een
-/// hartje en de laatste twee weken, min wat er uit zijn hoek werd weggetikt (hoogstens drie).
-double ontdekGewicht(EigenArtiest a, {required int nuMs, bool groen = false, bool favoriet = false, int wegVia = 0}) {
-  final kort = a.laatstMs > 0 && nuMs - a.laatstMs < kKortGeleden.inMilliseconds;
-  final g =
-      relevantie(a, nuMs: nuMs) +
-      (groen ? kGroenBonus : 0) +
-      (favoriet ? kFavorietBonus : 0) +
-      (kort ? kKortGeledenBonus : 0) -
-      math.min(3, wegVia);
-  return math.max(0, g);
-}
-
-/// De hoek van een artiest: zijn eerste groep uit de Last.fm-tags (een taal gaat voor, zie [groepenVan]), anders de
-/// familie die zijn eigen genres het vaakst noemen, anders "overig". Zo krijgt de Nederlandstalige en de Franse hoek
-/// zijn eigen zaden, ook al staat daar in de bestanden alleen "Pop".
-String hoekVan(List<String> tags, Iterable<String?> genres) {
-  final g = groepenVan(tags, genres);
-  if (g.isNotEmpty) return g.first;
-  final tel = <String, int>{};
-  for (final x in genres) {
-    final f = familieVan(x);
-    if (f != null) tel[f.name] = (tel[f.name] ?? 0) + 1;
-  }
-  if (tel.isEmpty) return 'overig';
-  final l = tel.entries.toList()..sort((a, b) => b.value != a.value ? b.value - a.value : a.key.compareTo(b.key));
-  return l.first.key;
-}
+/// Hoe zwaar een artiest weegt in Ontdek: [relevantie], min wat er via hem met "niet voor mij" weggetikt werd (hoogstens drie).
+double ontdekGewicht(EigenArtiest a, {int wegVia = 0}) => math.max(0, relevantie(a) - math.min(3, wegVia));
 
 /// Hoeveel zaden elke hoek krijgt: naar zijn aandeel in de bibliotheek (in nummers), met de grootste-rest-methode.
 /// Een hoek onder [kHoekDrempel] krijgt alleen iets als er na de rest nog plaats is; elke hoek erboven minstens één,
@@ -276,11 +260,14 @@ Map<String, int> verdeelZaden(Map<String, int> nummersPerHoek, int aantal, {doub
 List<OntdekArtiest> kiesOntdekZaden(List<OntdekArtiest> alle, {int aantal = kOntdekZaden, math.Random? toeval}) {
   final r = toeval ?? math.Random();
   final perHoek = <String, List<OntdekArtiest>>{};
-  final nummers = <String, int>{};
+  final aandeel = <String, double>{};
   for (final a in alle) {
     (perHoek[a.hoek] ??= []).add(a);
-    nummers[a.hoek] = (nummers[a.hoek] ?? 0) + math.max(1, a.nummers);
+    aandeel[a.hoek] = (aandeel[a.hoek] ?? 0) + math.max(1, a.nummers) * a.hoekFactor;
   }
+  final nummers = {for (final e in aandeel.entries) e.key: e.value.round()};
+  // Wie er mag meedoen gaat op het gewicht alleen: met [OntdekArtiest.trekGewicht] vulde vroeger alle plaatsen en viel de
+  // muziek van nu helemaal weg.
   int zwaar(OntdekArtiest a, OntdekArtiest b) {
     final v = b.gewicht.compareTo(a.gewicht);
     return v != 0 ? v : a.naam.compareTo(b.naam);
@@ -312,11 +299,11 @@ List<OntdekArtiest> _trek(List<OntdekArtiest> uit, int hoeveel, math.Random r) {
   final rest = [...uit];
   final getrokken = <OntdekArtiest>[];
   while (getrokken.length < hoeveel && rest.isNotEmpty) {
-    final totaal = rest.fold<double>(0, (s, a) => s + a.gewicht);
+    final totaal = rest.fold<double>(0, (s, a) => s + a.trekGewicht);
     var trek = r.nextDouble() * totaal;
     var i = 0;
     for (; i < rest.length - 1; i++) {
-      trek -= rest[i].gewicht;
+      trek -= rest[i].trekGewicht;
       if (trek <= 0) break;
     }
     getrokken.add(rest.removeAt(i));
@@ -353,18 +340,25 @@ Iterable<String> bezitSleutelsVan(String artiest, String titel) sync* {
 }
 
 /// Je artiesten zoals Ontdek ze weegt ([ontdekGewicht]), met hun hoek ([hoekVan]) en hun beste nummers om bij
-/// Last.fm mee te vragen (groen of hartje eerst, dan het meest en het laatst gedraaid).
+/// Last.fm mee te vragen (groen of hartje eerst, dan het meest gedraaid).
 List<OntdekArtiest> ontdekArtiesten(
   List<OntdekEigen> nummers, {
-  required List<String> Function(String artiest) tags,
-  required int nuMs,
+  required SmaakGegevens smaak,
   OntdekWeg? weg,
   bool Function(String artiest)? overslaan,
 }) {
   final eigen = eigenArtiesten([
     for (final n in nummers)
-      EigenNummer(artiest: n.artiest, album: n.album, titel: n.titel, beurten: n.beurten, laatstMs: n.laatstMs),
-  ], overslaan: overslaan);
+      EigenNummer(
+        artiest: n.artiest,
+        album: n.album,
+        titel: n.titel,
+        beurten: n.beurten,
+        laatstMs: n.laatstMs,
+        genre: n.genre,
+        geliefd: n.groen || n.favoriet,
+      ),
+  ], overslaan: overslaan, smaak: smaak);
   final per = <String, List<OntdekEigen>>{};
   for (final n in nummers) {
     (per[ontdekArtiest(n.artiest)] ??= []).add(n);
@@ -381,14 +375,10 @@ List<OntdekArtiest> ontdekArtiesten(
       if (per[artistKey(a.naam)] case final ns?)
         OntdekArtiest(
           naam: a.naam,
-          gewicht: ontdekGewicht(
-            a,
-            nuMs: nuMs,
-            groen: ns.any((n) => n.groen),
-            favoriet: ns.any((n) => n.favoriet),
-            wegVia: weg?.via(a.naam) ?? 0,
-          ),
-          hoek: hoekVan(tags(a.naam), [for (final n in ns) n.genre]),
+          gewicht: ontdekGewicht(a, wegVia: weg?.via(a.naam) ?? 0),
+          hoek: a.hoek,
+          hoekFactor: smaak.hoekFactor(a.hoek),
+          jaar: _middelsteJaar(ns),
           nummers: ns.length,
           zaadNummers: [
             for (final n in ([...ns]..sort(beste)).take(3)) n.titel,
@@ -401,15 +391,13 @@ List<OntdekArtiest> ontdekArtiesten(
 OntdekProfiel ontdekProfiel(
   List<OntdekEigen> nummers,
   List<OntdekArtiest> artiesten, {
-  required int nuMs,
+  Map<String, int> zelf = const {},
   List<String> weggetikt = const [],
   List<String> alGetoond = const [],
 }) {
-  final zwaar = [...artiesten]..sort((a, b) => b.gewicht.compareTo(a.gewicht));
-  final recent = [
-    for (final n in nummers)
-      if (n.laatstMs > 0 && nuMs - n.laatstMs < kKortGeleden.inMilliseconds) n,
-  ]..sort((a, b) => b.laatstMs.compareTo(a.laatstMs));
+  final zwaar = [for (final a in artiesten) if (a.gewicht > 0) a]..sort((a, b) => b.gewicht.compareTo(a.gewicht));
+  final koos = [for (final a in zwaar) if ((zelf[artistKey(a.naam)] ?? 0) > 0) a]
+    ..sort((a, b) => zelf[artistKey(b.naam)]!.compareTo(zelf[artistKey(a.naam)]!));
   final groen = [
     for (final n in nummers)
       if (n.groen || n.favoriet) n,
@@ -421,7 +409,8 @@ OntdekProfiel ontdekProfiel(
 
   final hoeken = <String, int>{};
   for (final a in artiesten) {
-    hoeken[a.hoek] = (hoeken[a.hoek] ?? 0) + math.max(1, a.nummers);
+    final n = (math.max(1, a.nummers) * a.hoekFactor).round();
+    if (a.gewicht > 0 && n > 0) hoeken[hoekNaam(a.hoek)] = (hoeken[hoekNaam(a.hoek)] ?? 0) + n;
   }
   final decennia = <int, int>{};
   for (final n in nummers) {
@@ -429,13 +418,9 @@ OntdekProfiel ontdekProfiel(
     if (j != null && j > 1900) decennia[j ~/ 10 * 10] = (decennia[j ~/ 10 * 10] ?? 0) + 1;
   }
   String regel(OntdekEigen n) => '${n.artiest} — ${n.titel}';
-  final gezien = <String>{};
   return OntdekProfiel(
     zwaarst: [for (final a in zwaar.take(30)) a.naam],
-    recent: [
-      for (final n in recent)
-        if (gezien.add(regel(n))) regel(n),
-    ].take(15).toList(),
+    zelf: [for (final a in koos.take(15)) a.naam],
     groen: [for (final n in groen) regel(n)].take(15).toList(),
     hoeken: procent(hoeken),
     decennia: procent(decennia),
@@ -658,6 +643,11 @@ class OntdekWeg {
 
 // ── De dienst op de pc ─────────────────────────────────────────────────────
 
+int? _middelsteJaar(List<OntdekEigen> ns) {
+  final j = [for (final n in ns) if ((n.jaar ?? 0) > 1900) n.jaar!]..sort();
+  return j.isEmpty ? null : j[j.length ~/ 2];
+}
+
 /// Eén bron: geeft voor deze zaden zijn nummers, met waar ze vandaan komen.
 typedef OntdekBronFn = Future<List<OntdekNummer>> Function(List<OntdekArtiest> zaden);
 
@@ -670,6 +660,7 @@ class OntdekVoorJou {
     required this.bestand,
     required this.wegBestand,
     required this.deezer,
+    this.niet,
     this.lastfm,
     this.claude,
     this.log,
@@ -688,6 +679,12 @@ class OntdekVoorJou {
   final File wegBestand;
   final OntdekBronFn deezer;
   final OntdekBronFn? lastfm;
+
+  /// Artiesten die je op "Jouw smaak" op "niet gebruiken" zette (`SmaakGegevens.niet`): ook weg uit wat er al ligt.
+  final Set<String> Function()? niet;
+
+  /// De artiesten die er nu niet in mogen: twee keer weggetikt, of [niet].
+  Set<String> _wegArtiesten(int nuMs) => {..._weg.artiesten(nuMs: nuMs), ...?niet?.call()};
 
   /// Claude: duur, dus hoogstens [kClaudePerDag] keer per dag; wat hij gaf blijft die dag liggen ([_pool]).
   final OntdekBronFn? claude;
@@ -714,7 +711,7 @@ class OntdekVoorJou {
   List<OntdekNummer> get zichtbaar {
     final l = _lijst;
     if (l == null) return const [];
-    final weg = _weg.nummers, artiesten = _weg.artiesten(nuMs: klok().millisecondsSinceEpoch);
+    final weg = _weg.nummers, artiesten = _wegArtiesten(klok().millisecondsSinceEpoch);
     return [
       for (final n in l.nummers)
         if (!weg.contains(n.sleutel) &&
@@ -747,13 +744,13 @@ class OntdekVoorJou {
   bool _bruikbaar(OntdekNummer n, int nuMs) =>
       !heb(n.nummer.artist, n.nummer.title) &&
       !_weg.nummers.contains(n.sleutel) &&
-      !_weg.artiesten(nuMs: nuMs).contains(ontdekArtiest(n.nummer.artist));
+      !_wegArtiesten(nuMs).contains(ontdekArtiest(n.nummer.artist));
 
   /// Hoeveel artiesten in de voorraad nog een nummer hebben dat je de laatste [kAlGetoond] niet zag: zoveel kan een
   /// volgende trekking nog nieuw geven.
   int get nogVers {
     final nuMs = klok().millisecondsSinceEpoch;
-    final weg = _weg.artiesten(nuMs: nuMs);
+    final weg = _wegArtiesten(nuMs);
     return {
       for (final n in _voorraad)
         if (!weg.contains(ontdekArtiest(n.nummer.artist)) &&
@@ -952,7 +949,7 @@ class OntdekVoorJou {
       perBron,
       heb: heb,
       weg: _weg.nummers,
-      wegArtiesten: _weg.artiesten(nuMs: nuMs),
+      wegArtiesten: _wegArtiesten(nuMs),
       getoondOp: _getoond,
       nuMs: nuMs,
       perArtiest: kOntdekPerArtiestVoorraad,
