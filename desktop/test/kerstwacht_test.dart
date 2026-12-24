@@ -75,8 +75,12 @@ void main() {
           {List<String> namen = const ['Vocal jazz', 'Kerstmuziek'],
           bool Function(Track t)? nogNiet,
           DateTime Function()? klok,
+          Map<String, List<Track>> Function()? uitLijsten,
+          bool Function(Track t)? inGebruik,
           void Function(String)? log}) =>
       Kerstwacht(
+          uitLijsten: uitLijsten,
+          inGebruik: inGebruik,
           nummers: () => bib.nummers,
           idVan: _id,
           verzamelingen: () => namen,
@@ -85,6 +89,69 @@ void main() {
           bestand: bestand,
           log: log,
           klok: klok ?? () => _nu);
+
+  // Saber, 24-12-2026: "vermeng de kerstliedjes niet in men bibliotheek".
+  group('wat voor een AI-lijst binnenkwam', () {
+    Map<String, List<Track>> Function() uit(_Bib bib, Set<String> titels) => () => {
+          'Kerstavond & Feest': [for (final t in bib.nummers) if (titels.contains(t.title)) t]
+        };
+
+    test('gaat naar de verzameling van die lijst, ook op proef bij een radio en ook geen kerst', () async {
+      final bib = _Bib([
+        _t('Andy Williams', 'Its the Most Wonderful Time of the Year', oud: const Duration(minutes: 3)),
+        _t('Kool & The Gang', 'Celebration', oud: const Duration(minutes: 3)),
+        _t('Queen', 'Innuendo'),
+      ]);
+      final regels = <String>[];
+      final w = wacht(bib,
+          nogNiet: (_) => true, // staat in de notitie van een radio
+          uitLijsten: uit(bib, {'Its the Most Wonderful Time of the Year', 'Celebration'}),
+          log: regels.add);
+      expect(await w.kijk(), 2);
+      expect(bib.waar('Its the Most Wonderful Time of the Year'), 'Kerstavond & Feest');
+      expect(bib.waar('Celebration'), 'Kerstavond & Feest');
+      expect(bib.waar('Innuendo'), isNull);
+      expect(regels.single, contains('2 naar "Kerstavond & Feest"'));
+      expect(await w.kijk(), 0);
+    });
+
+    test('niet terwijl het speelt of net landde; daarna wel', () async {
+      final bib = _Bib([
+        _t('Kool & The Gang', 'Celebration', oud: const Duration(minutes: 3)),
+        _t('Earth, Wind & Fire', 'September', oud: const Duration(seconds: 20)),
+      ]);
+      var speelt = true;
+      var nu = _nu;
+      final w = wacht(bib,
+          klok: () => nu,
+          inGebruik: (t) => speelt && t.title == 'Celebration',
+          uitLijsten: uit(bib, {'Celebration', 'September'}));
+      expect(await w.kijk(), 0);
+      speelt = false;
+      nu = _nu.add(const Duration(minutes: 5));
+      expect(await w.kijk(), 2);
+    });
+
+    test('zet je het zelf terug, dan blijft het daar — ook na een herstart', () async {
+      final bib = _Bib([_t('Kool & The Gang', 'Celebration', in_: 'Kerstavond & Feest')]);
+      expect(await wacht(bib, uitLijsten: uit(bib, {'Celebration'})).kijk(), 0);
+      bib.nummers = [_t('Kool & The Gang', 'Celebration')];
+      expect(await wacht(bib, uitLijsten: uit(bib, {'Celebration'})).kijk(), 0);
+      expect(bib.waar('Celebration'), isNull);
+    });
+
+    test('stond het bestand open, dan een halfuur later opnieuw', () async {
+      final bib = _Bib([_t('Kool & The Gang', 'Celebration')])..vast.add('Celebration');
+      var nu = _nu;
+      final w = wacht(bib, klok: () => nu, uitLijsten: uit(bib, {'Celebration'}));
+      expect(await w.kijk(), 0);
+      expect(await w.kijk(), 0);
+      expect(bib.gevraagd, hasLength(1));
+      bib.vast.clear();
+      nu = _nu.add(const Duration(minutes: 31));
+      expect(await w.kijk(), 1);
+    });
+  });
 
   test('DE KERN: kerst uit je bibliotheek en uit een andere verzameling gaat naar Kerstmuziek', () async {
     final bib = _Bib([

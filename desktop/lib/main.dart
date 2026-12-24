@@ -2843,12 +2843,27 @@ Future<void> main([List<String> args = const []]) async {
   // Wat dit toestel doet met een opdracht van een ander toestel dat het als zone bedient.
   // Een AI-lijst van een ander toestel hierheen: als lijst, met het nummer dat speelde eerst en zonder wat al klonk
   // (Saber, 24-12-2026: naar de tv ging alleen de rij mee die klaarstond, 7 van de 116).
+  //
+  // Zonder scherm: op de Shield draait de app vaak alleen op de achtergrond, en dan speelde er niets of alleen die korte
+  // rij (gemeten 24-12-2026, de tv op zijn beginscherm).
+  Future<String?> lijstHier(String id, {String? naar, String? door, Track? huidig, List<Track> gehoord = const []}) =>
+      aiLijstHier(id,
+          lijsten: lijsten,
+          lib: library,
+          radio: radio,
+          cast: sharing.server?.cast,
+          naar: naar,
+          door: door,
+          huidig: huidig,
+          gehoord: gehoord);
   verder.speelLijst = (a, plek) async {
-    final ctx = appNavigator.currentContext;
-    if (ctx == null || !ctx.mounted) return false;
-    final reden = await speelAiLijst(ctx, a.radioLijst!, hier: true, huidig: a.nummer, gehoord: a.rij.sublist(0, a.index));
+    final reden = await lijstHier(a.radioLijst!, huidig: a.nummer, gehoord: [
+      for (final id in a.radioGehoord) ?verder.bron.nummer(id),
+      ...a.rij.sublist(0, a.index),
+    ]);
     if (reden != null) {
-      if (ctx.mounted) _srcToast(ctx, reden);
+      final ctx = appNavigator.currentContext;
+      if (ctx != null && ctx.mounted) _srcToast(ctx, reden);
       return false;
     }
     await _naarPlekZodraHetSpeelt(player, a.nummer, plek);
@@ -2887,11 +2902,7 @@ Future<void> main([List<String> args = const []]) async {
       }
     },
     // Een AI-lijst, gestart op een ander toestel met deze zone gekozen (24-12-2026).
-    lijst: (id, {door}) async {
-      final ctx = appNavigator.currentContext;
-      if (ctx == null || !ctx.mounted) return 'De app staat daar niet open.';
-      return speelAiLijst(ctx, id, hier: true, door: door);
-    },
+    lijst: (id, {door}) => lijstHier(id, door: door),
     // Afsluiten vanaf een ander toestel: het overzicht komt daar (Saber, 23-10-2026).
     radioStop: ({door}) => radioAfsluiten(radio, player, naar: door),
     // "Houden" van een ander toestel voor het spelende radionummer (20-11-2026, de knop op Nu speelt).
@@ -2990,19 +3001,18 @@ Future<void> main([List<String> args = const []]) async {
       s.radioOpProef = () => [for (final g in radio.opProef) g.pad];
       // Een radio op een speaker: de pc draait hem, de speaker speelt (Saber, 22-10-2026).
       s.bijSpeakerRadio = (speaker, op) async {
-        final ctx = appNavigator.currentContext;
-        if (ctx == null || !ctx.mounted) return 'De app op de pc staat niet open.';
         final zaadId = '${op['zaad'] ?? ''}';
         final zaad = zaadId.isEmpty ? null : verder.bron.nummer(zaadId);
         final lijstId = '${op['lijst'] ?? ''}';
         if (lijstId.isNotEmpty) {
-          return speelAiLijst(ctx, lijstId,
-              hier: true,
+          return lijstHier(lijstId,
               naar: speaker,
               door: '${op['door'] ?? ''}'.isEmpty ? null : '${op['door']}',
               huidig: zaad,
               gehoord: [for (final x in (op['gehoord'] as List? ?? const [])) ?verder.bron.nummer('$x')]);
         }
+        final ctx = appNavigator.currentContext;
+        if (ctx == null || !ctx.mounted) return 'De app op de pc staat niet open.';
         final titel = '${op['titel'] ?? ''}';
         await startRadio(ctx, '${op['artiest'] ?? ''}',
             zaad: zaad,
@@ -3021,7 +3031,7 @@ Future<void> main([List<String> args = const []]) async {
       };
       s.radioLijstOpSpeaker = (speaker) {
         final sp = radio.speler;
-        return radio.loopt && sp is SpeakerRadio && sp.speaker == speaker ? radio.lijst : '';
+        return radio.loopt && sp is SpeakerRadio && sp.speaker == speaker && radio.lijst.isNotEmpty ? radio.melding : null;
       };
       s.bijSpeakerRadioOpdracht = (speaker, cmd, op) => bedienSpeakerRadio(
           radio: radio,
@@ -4187,6 +4197,11 @@ Future<void> main([List<String> args = const []]) async {
             radio.inNotitie(t.path) ||
             (library.inEenRij?.call(t.path, vooruit: kKerstVooruit) ?? false) ||
             (sharing.server?.state.radioOpProefIds.contains(library.gedeeldId(t.path)) ?? false),
+        uitLijsten: () => gelandVoorLijsten(lijsten.lijsten, nummer: verder.bron.nummer),
+        // Op een speaker staat de rij van de radio in geen enkele wachtrij hier: dan wacht het tot die radio klaar is.
+        inGebruik: (t) =>
+            (radio.loopt && radio.speler is SpeakerRadio && radio.inNotitie(t.path)) ||
+            (library.inEenRij?.call(t.path, vooruit: kKerstVooruit) ?? false),
         bestand: File('$appDir${Platform.pathSeparator}kerst.json'),
         log: downloads.logRegel,
       ).start();
@@ -26628,11 +26643,8 @@ Future<void> _naarPlekZodraHetSpeelt(PlayerStore player, Track t, Duration posit
 
 /// De radio van de pc op [speaker]. Eén uitgang per speaker, zodat een nieuwe radio op dezelfde speaker hem niet eerst laat
 /// pauzeren. Null: hier staat geen server die speakers stuurt.
-SpeakerRadio? _uitgangOpSpeaker(BuildContext context, String speaker) {
-  final cast = context.read<LanSharing>().server?.cast;
+SpeakerRadio? _uitgangOpSpeaker(CastManager? cast, LibraryStore lib, RadioBesturing radio, String speaker) {
   if (cast == null) return null;
-  final lib = context.read<LibraryStore>();
-  final radio = context.read<RadioBesturing>();
   final al = _speakerRadios[speaker];
   return al != null && identical(al.cast, cast)
       ? al
@@ -27748,7 +27760,8 @@ Future<void> startRadio(BuildContext context, String artist,
     spoor: log.line,
   );
   // Op een speaker (Saber, 22-10-2026: "pc draait, speaker speelt"): die speaker als uitgang.
-  final uitgang = naar == null ? null : _uitgangOpSpeaker(context, naar);
+  final uitgang =
+      naar == null ? null : _uitgangOpSpeaker(context.read<LanSharing>().server?.cast, lib, context.read<RadioBesturing>(), naar);
   if (naar != null && uitgang == null) {
     _srcToast(context, 'Een radio op een speaker kan alleen vanaf de pc.');
     return;
@@ -32051,22 +32064,34 @@ Future<void> openAiLijst(BuildContext context, {String? zin, String? lijstId}) {
 /// landt, wordt de regel (`regelGeland`), komt in de lijst (dus gehouden) en verhuist bij het afsluiten naar de
 /// verzameling van de lijst.
 ///
-/// In de gekozen zone, zoals elke andere lijst: die zone draait hem dan zelf. [hier] als het per se dit toestel moet zijn
-/// (een ander toestel vroeg het), [naar] als de pc hem op die speaker draait, voor [door]. Neemt deze zone over, dan
-/// speelt [huidig] eerst en komt [gehoord] niet terug (`aiLijstPlan`).
-Future<String?> speelAiLijst(BuildContext context, String lijstId,
-    {bool hier = false, String? naar, String? door, Track? huidig, List<Track> gehoord = const []}) async {
-  final afstand = hier ? null : _misschien<GekozenZone>(context)?.opAfstand;
+/// In de gekozen zone, zoals elke andere lijst: die zone draait hem dan zelf ([aiLijstHier]).
+Future<String?> speelAiLijst(BuildContext context, String lijstId) async {
+  final afstand = _misschien<GekozenZone>(context)?.opAfstand;
   if (afstand != null) {
     _srcToast(context, 'De lijst start op ${afstand.zone?.naam ?? 'de gekozen zone'}…');
     return afstand.startLijst(lijstId);
   }
-  final lijsten = context.read<Afspeellijsten>();
-  final lib = context.read<LibraryStore>();
-  final radio = context.read<RadioBesturing>();
-  // Een ander toestel vroeg het: ken ik de lijst al, zoals ze nu is?
-  if (hier) await lijsten.vers();
-  if (!context.mounted) return 'De app staat daar niet open.';
+  return aiLijstHier(lijstId,
+      lijsten: context.read<Afspeellijsten>(),
+      lib: context.read<LibraryStore>(),
+      radio: context.read<RadioBesturing>(),
+      vers: false);
+}
+
+/// Een AI-lijst op dit toestel, ook zonder scherm: een ander toestel kan het vragen terwijl de app op de achtergrond staat.
+/// [naar] als de pc hem op die speaker draait (over [cast]), voor [door]. Neemt deze zone over, dan speelt [huidig] eerst en
+/// komt [gehoord] niet terug (`aiLijstPlan`). [vers]: eerst de laatste stand van de lijst bij de pc halen.
+Future<String?> aiLijstHier(String lijstId,
+    {required Afspeellijsten lijsten,
+    required LibraryStore lib,
+    required RadioBesturing radio,
+    CastManager? cast,
+    String? naar,
+    String? door,
+    Track? huidig,
+    List<Track> gehoord = const [],
+    bool vers = true}) async {
+  if (vers) await lijsten.vers();
   final p = lijsten.byId(lijstId);
   final v = AiLijstVoorstel.fromJson(p?.ai);
   if (p == null || v == null) return 'Deze lijst is er niet meer.';
@@ -32081,7 +32106,7 @@ Future<String?> speelAiLijst(BuildContext context, String lijstId,
       huidig: huidig,
       gehoord: gehoord);
   if (plan.isEmpty) return 'Er staat niets meer in deze lijst.';
-  final uitgang = naar == null ? null : _uitgangOpSpeaker(context, naar);
+  final uitgang = naar == null ? null : _uitgangOpSpeaker(cast, lib, radio, naar);
   if (naar != null && uitgang == null) return 'Een lijst op een speaker kan alleen vanaf de pc.';
   final log = WarmLog('$appDir${Platform.pathSeparator}radio.log');
   log.line('ai-lijst "${v.naam}": ${plan.length} nummers, ${plan.where((x) => x.eigen != null).length} al van jou'
@@ -32092,6 +32117,7 @@ Future<String?> speelAiLijst(BuildContext context, String lijstId,
       door: door,
       naam: v.naam,
       lijst: lijstId,
+      alGehoord: [for (final t in gehoord) ?lib.gedeeldId(t.path)],
       aantal: plan.length,
       verzameling: v.verzameling,
       spoor: log.line,

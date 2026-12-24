@@ -604,8 +604,9 @@ class LanServer {
   /// Speelt de radio van de pc op [speaker]: rond welke artiest, anders leeg. Gezet door de app — zie [zoneOverdracht].
   String Function(String speaker)? radioArtiestOpSpeaker;
 
-  /// Speelt die radio een AI-lijst: haar id, anders leeg. Gezet door de app — zie [zoneOverdracht].
-  String Function(String speaker)? radioLijstOpSpeaker;
+  /// Speelt die radio een AI-lijst: wat hij erover meldt (`RadioBesturing.melding`), anders null. Gezet door de app — zie
+  /// [zoneOverdracht].
+  Map<String, dynamic>? Function(String speaker)? radioLijstOpSpeaker;
 
   /// De modelvragen van toestellen (`pc_model.dart`), met het budget van de pc. Gezet door main.
   Modelvragen? modelvragen;
@@ -963,12 +964,11 @@ class LanServer {
     if (van.startsWith('spk:')) {
       radioArtiest = radioArtiestOpSpeaker?.call(van.substring(4)) ?? '';
       if (radioArtiest.isNotEmpty) bron['radio'] = {'artiest': radioArtiest, 'naam': radioArtiest};
-      radioLijst = radioLijstOpSpeaker?.call(van.substring(4)) ?? '';
-      if (radioLijst.isNotEmpty) bron['radio'] = {'artiest': '', 'naam': '', 'lijst': radioLijst};
+      if (radioLijstOpSpeaker?.call(van.substring(4)) case final m?) bron['radio'] = m;
     } else {
       radioArtiest = '${(bron['radio'] as Map?)?['artiest'] ?? ''}'.trim();
-      radioLijst = '${(bron['radio'] as Map?)?['lijst'] ?? ''}';
     }
+    radioLijst = '${(bron['radio'] as Map?)?['lijst'] ?? ''}';
     _zoneLog.line('overdracht $van → $naar  (van $wie)${radioArtiest.isEmpty ? '' : '  — radio rond $radioArtiest'}'
         '${radioLijst.isEmpty ? '' : '  — AI-lijst $radioLijst'}');
 
@@ -988,8 +988,11 @@ class LanServer {
                   'artiest': '',
                   'lijst': radioLijst,
                   'zaad': trackId,
-                  // Wat al klonk, komt niet terug.
-                  'gehoord': ids.sublist(0, plek),
+                  // Wat al klonk, komt niet terug — ook niet wat vóór een eerdere verplaatsing klonk.
+                  'gehoord': [
+                    for (final x in ((bron['radio'] as Map?)?['gehoord'] as List? ?? const [])) '$x',
+                    ...ids.sublist(0, plek),
+                  ],
                 }));
           if (fout != null) {
             _zoneLog.line('overdracht $van → $naar: de radio startte niet — $fout');

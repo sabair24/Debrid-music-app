@@ -6,6 +6,10 @@
 /// iets neer te zetten. In plaats van elk van die wegen kijkt hier één ronde naar het resultaat. Een verzameling staat
 /// buiten je albums, je shuffle en je radio (verzameling.dart), dus daarmee is het ook uit de zomer.
 ///
+/// En wat voor een AI-lijst met een eigen verzameling binnenkwam ([uitLijsten]; Saber, 24-12-2026: "vermeng de
+/// kerstliedjes niet in men bibliotheek"), naar die verzameling. Dat wacht niet op het overzicht van de radio die het
+/// haalde: het staat in je lijst, dus het blijft.
+///
 /// **Eén keer per nummer.** Wat in de kerstverzameling staat of gestaan heeft, staat in [bestand]. Zet je het daarna
 /// zelf terug in je bibliotheek of in een andere verzameling, dan blijft het daar: de wachter begint er niet opnieuw
 /// over.
@@ -33,6 +37,9 @@ const Duration kKerstStart = Duration(minutes: 3);
 /// Zoveel nummers na het spelende blijven liggen: die opent een speler misschien net terwijl het bestand verhuist.
 const int kKerstVooruit = 10;
 
+/// Een nummer van een AI-lijst ligt korter stil: het hoeft niet eerst herkend te worden.
+const Duration kLijstRust = Duration(minutes: 2);
+
 /// Lukte het niet (het bestand stond open), dan pas na zoveel opnieuw.
 const Duration kKerstOpnieuw = Duration(minutes: 30);
 
@@ -43,6 +50,8 @@ class Kerstwacht {
     required this.verzamelingen,
     required this.verhuis,
     required this.nogNiet,
+    this.uitLijsten,
+    this.inGebruik,
     this.bezig,
     this.bestand,
     this.log,
@@ -63,6 +72,12 @@ class Kerstwacht {
 
   /// Moet dit nummer nog even blijven liggen?
   final bool Function(Track t) nogNiet;
+
+  /// Per verzameling wat er voor een AI-lijst binnenkwam (`gelandVoorLijsten`), ook wat er al staat.
+  final Map<String, List<Track>> Function()? uitLijsten;
+
+  /// Speelt dit nummer, of komt het zo? Voor [uitLijsten], waar op proef bij een radio niet telt.
+  final bool Function(Track t)? inGebruik;
 
   /// Leest de bibliotheek nu de schijf? Dan een ronde later.
   final bool Function()? bezig;
@@ -100,6 +115,7 @@ class Kerstwacht {
     _loopt = true;
     try {
       if (!await _laad()) return 0;
+      final uitLijst = await _naarLijsten();
       // De eerste keer alle titels, in brokken: 2422 stuks in één keer is een zichtbare hik.
       for (final (i, t) in [...nummers()].indexed) {
         _isKerst(t);
@@ -141,13 +157,53 @@ class Kerstwacht {
             '${weg.values.map((t) => '${t.artist} – ${t.title}').join('; ')}');
       }
       if (nieuw) await _bewaar();
-      return verhuisd;
+      return verhuisd + uitLijst;
     } catch (e) {
       log?.call('kerst: ronde mislukt: $e');
       return 0;
     } finally {
       _loopt = false;
     }
+  }
+
+  /// Wat voor een AI-lijst binnenkwam, naar de verzameling van die lijst.
+  Future<int> _naarLijsten() async {
+    final nu = _klok();
+    var verhuisd = 0;
+    var nieuw = false;
+    for (final e in (uitLijsten?.call() ?? const <String, List<Track>>{}).entries) {
+      final weg = <String, Track>{};
+      for (final t in e.value) {
+        final id = idVan(t);
+        if (id == null) continue;
+        if (t.verzameling != null) {
+          if (_gezien.add(id)) nieuw = true;
+          continue;
+        }
+        if (_gezien.contains(id)) continue; // zelf teruggezet
+        if (nu.difference(DateTime.fromMillisecondsSinceEpoch(t.addedMs)).abs() < kLijstRust) continue;
+        final eerder = _geprobeerd[id];
+        if (eerder != null && nu.difference(eerder) < kKerstOpnieuw) continue;
+        if (inGebruik?.call(t) ?? false) continue;
+        weg[id] = t;
+      }
+      if (weg.isEmpty) continue;
+      for (final id in weg.keys) {
+        _geprobeerd[id] = nu;
+      }
+      final r = await verhuis([for (final t in weg.values) t.path], e.key);
+      verhuisd += r.verhuisd;
+      for (final t in nummers()) {
+        final id = idVan(t);
+        if (id == null || !weg.containsKey(id) || t.verzameling == null) continue;
+        _geprobeerd.remove(id);
+        if (_gezien.add(id)) nieuw = true;
+      }
+      log?.call('ai-lijst: ${r.verhuisd} naar "${e.key}"${r.bezet == 0 ? '' : ', ${r.bezet} nog in gebruik'} — '
+          '${weg.values.map((t) => '${t.artist} – ${t.title}').join('; ')}');
+    }
+    if (nieuw) await _bewaar();
+    return verhuisd;
   }
 
   /// Wat er al stond. Een bestand dat er is maar niet te lezen valt, is geen leeg geheugen: dan deze ronde niets doen,

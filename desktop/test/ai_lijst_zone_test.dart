@@ -14,6 +14,8 @@ import 'package:debridmusic/afspeellijsten.dart';
 import 'package:debridmusic/ai_lijst.dart';
 import 'package:debridmusic/ai_lijst_spelen.dart';
 import 'package:debridmusic/lan/state_store.dart';
+import 'package:debridmusic/library.dart';
+import 'package:debridmusic/main.dart' show aiLijstHier;
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/paths.dart';
 import 'package:debridmusic/player.dart';
@@ -76,6 +78,18 @@ class _Bron implements Radiobron {
   Future<Track?> haal(Radioplek p) => Completer<Track?>().future;
   @override
   Future<bool> vergeet({required String pad, required String artiest, required String titel}) async => true;
+}
+
+/// De bibliotheek van dit toestel, voor zover een lijst haar nodig heeft.
+class _Winkel implements LibraryStore {
+  @override
+  List<Track> get tracks => _bib.values.toList();
+  @override
+  String? gedeeldId(String path) => path.replaceAll('.flac', '');
+  @override
+  Track? ownedTrack(String artist, String title) => null;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Speler implements PlayerStore {
@@ -227,6 +241,15 @@ void main() {
           naam: 'Sade', zaadArtiest: 'Sade');
       expect(radio.melding, {'artiest': 'Sade', 'naam': 'Sade', 'lijst': ''});
     });
+
+    test('en wat in een vorige zone al klonk, zodat het ook na een tweede keer verplaatsen niet terugkomt', () async {
+      final radio = RadioBesturing(speler: _Speler(), bron: _Bron());
+      addTearDown(radio.stop);
+      await radio.start(_plan(_kerst()), naam: 'Kerst', lijst: 'pl1', alGehoord: ['wham', 'mariah']);
+      expect(radio.melding, {'artiest': '', 'naam': 'Kerst', 'lijst': 'pl1', 'gehoord': ['wham', 'mariah']});
+      await radio.start(_plan(_kerst()), naam: 'Kerst', lijst: 'pl1');
+      expect(radio.melding.containsKey('gehoord'), isFalse, reason: 'opnieuw begonnen is opnieuw');
+    });
   });
 
   group('overnemen', () {
@@ -320,6 +343,53 @@ void main() {
     });
   });
 
+  test('een aanbod draagt wat eerder al klonk', () {
+    final p = _stand();
+    p['radio'] = {...(p['radio'] as Map), 'gehoord': ['a', 'b']};
+    VerderAanbod? uit(Map<String, dynamic> p) =>
+        aanbodUit(p, mijnId: 'tv', nuMs: 1005000, ikSpeel: false, nummer: _VerderBron().nummer);
+    expect(uit(p)!.radioGehoord, ['a', 'b']);
+    expect(uit(_stand())!.radioGehoord, isEmpty);
+  });
+
+  // Saber, 24-12-2026: "vermeng de kerstliedjes niet in men bibliotheek". Wat een zone tijdens het spelen liet halen,
+  // stond tot "Afsluiten" tussen je andere muziek.
+  group('wat voor een lijst binnenkwam', () {
+    final gemaakt = DateTime(2026, 12, 24, 10, 10);
+    final lijstId = 'pl${gemaakt.millisecondsSinceEpoch.toRadixString(36)}0ab1';
+    Track op(String id, {Duration na = const Duration(hours: 1)}) =>
+        Track(path: '$id.flac', title: id, artist: 'X', album: '', addedMs: gemaakt.add(na).millisecondsSinceEpoch);
+    LijstNummer regel(String id, LijstBron bron) => LijstNummer(artiest: 'X', titel: id, bron: bron, eigenId: id);
+    Playlist lijst({String? verzameling = 'Kerstavond & Feest', int? weg, String? id}) => Playlist(
+        id: id ?? lijstId, name: 'Kerst', trackIds: const [], updatedAt: 1, deletedAt: weg,
+        ai: AiLijstVoorstel(naam: 'Kerst', zin: 'kerst', hoeken: [], reserve: [], verzameling: verzameling, nummers: [
+          regel('geland', LijstBron.deezer),
+          regel('vanjou', LijstBron.eigen),
+          regel('ouder', LijstBron.deezer),
+          LijstNummer(artiest: 'X', titel: 'open', bron: LijstBron.deezer),
+        ]).toJson());
+    final bib = {
+      'geland': op('geland'),
+      'vanjou': op('vanjou'),
+      'ouder': op('ouder', na: const Duration(days: -30)),
+    };
+    Map<String, List<String>> uit(Playlist p) => {
+          for (final e in gelandVoorLijsten([p], nummer: (id) => bib[id]).entries) e.key: [for (final t in e.value) t.title]
+        };
+
+    test('hoort in de verzameling van die lijst, en wat je al had niet', () {
+      expect(uit(lijst()), {'Kerstavond & Feest': ['geland']});
+    });
+
+    test('niet zonder verzameling, van een gewiste lijst, of als niet te zeggen is wat je al had', () {
+      expect(uit(lijst(verzameling: null)), isEmpty);
+      expect(uit(lijst(weg: 5)), isEmpty);
+      expect(uit(lijst(id: 'pl1')), isEmpty);
+      expect(gelandVoorLijsten([Playlist(id: lijstId, name: 'Zomer', trackIds: const [], updatedAt: 1)],
+          nummer: (id) => bib[id]), isEmpty);
+    });
+  });
+
   group('een lijst die dit toestel nog niet kent', () {
     Map<String, dynamic> ruw() => {'id': 'pl1', 'name': 'Kerstavond & Feest', 'trackIds': const <String>[], 'updatedAt': 1};
 
@@ -352,16 +422,70 @@ void main() {
     });
   });
 
+  // Gemeten op de Shield, 24-12-2026: stond de tv op zijn beginscherm, dan deed "start de lijst" niets — de app draaide,
+  // maar had geen scherm, en daar hing het starten aan.
+  group('zonder scherm', () {
+    late Directory wortel;
+    setUp(() {
+      wortel = Directory.systemTemp.createTempSync('dm_ailijst_schermloos_');
+      setAppDirForTest(wortel.path);
+    });
+    tearDown(() {
+      try {
+        wortel.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    Afspeellijsten lijsten() => Afspeellijsten()
+      ..vanServer([
+        {'id': 'pl1', 'name': 'Kerst', 'trackIds': const <String>[], 'updatedAt': 1, 'ai': _kerst().toJson()}
+      ]);
+
+    test('DE KERN: de hele lijst start, vanaf het nummer dat speelde en zonder wat al klonk', () async {
+      final speler = _Speler();
+      final radio = RadioBesturing(speler: speler, bron: _Bron());
+      addTearDown(radio.stop);
+      final reden = await aiLijstHier('pl1',
+          lijsten: lijsten(), lib: _Winkel(), radio: radio, huidig: _bib['mariah'], gehoord: [_bib['wham']!]);
+      expect(reden, isNull);
+      expect(speler.rij.first.title, 'All I Want for Christmas Is You');
+      expect(radio.melding['lijst'], 'pl1');
+      expect(radio.melding['gehoord'], ['wham']);
+    });
+
+    test('kan het niet, dan zegt hij waarom', () async {
+      final radio = RadioBesturing(speler: _Speler(), bron: _Bron());
+      addTearDown(radio.stop);
+      Future<String?> start(String id, {String? naar}) =>
+          aiLijstHier(id, lijsten: lijsten(), lib: _Winkel(), radio: radio, naar: naar);
+      expect(await start('weg'), 'Deze lijst is er niet meer.');
+      expect(await start('pl1', naar: '192.168.0.9'), 'Een lijst op een speaker kan alleen vanaf de pc.');
+    });
+
+    test('geen van de drie wegen wacht op een scherm', () {
+      final m = _lees('lib/main.dart');
+      String stuk(String van, String tot) {
+        final i = m.indexOf(van);
+        return m.substring(i, m.indexOf(tot, i));
+      }
+
+      expect(m, contains('    lijst: (id, {door}) => lijstHier(id, door: door),\n'));
+      expect(stuk('  verder.speelLijst = (a, plek) async {', 'await lijstHier('), isNot(contains('currentContext')));
+      expect(stuk('      s.bijSpeakerRadio = (speaker, op) async {', 'return lijstHier('), isNot(contains('currentContext')));
+    });
+  });
+
   test('aangesloten in de app', () {
     final m = _lees('lib/main.dart');
     expect('radio: player.radioMode ? radio.melding : null,'.allMatches(m), hasLength(1), reason: 'de pc');
     expect("if (player.radioMode) 'radio': radio.melding,".allMatches(m), hasLength(1), reason: 'een toestel');
     expect(m, contains('  verder.speelLijst = (a, plek) async {'));
     expect(m, contains('      s.radioLijstOpSpeaker = (speaker) {'));
+    expect(m, contains('        uitLijsten: () => gelandVoorLijsten('));
+    expect(m, contains('      alGehoord: [for (final t in gehoord) ?lib.gedeeldId(t.path)],\n'));
     final s = m.substring(m.indexOf('Future<String?> speelAiLijst('), m.indexOf('Widget _downloadControl('));
-    expect(s, contains('  final afstand = hier ? null : _misschien<GekozenZone>(context)?.opAfstand;'));
+    expect(s, contains('  final afstand = _misschien<GekozenZone>(context)?.opAfstand;'));
     expect(s, contains('    return afstand.startLijst(lijstId);'));
-    expect(s, contains('  if (hier) await lijsten.vers();'), reason: 'vóór de lijst opgezocht wordt');
+    expect(s, contains('  if (vers) await lijsten.vers();'), reason: 'vóór de lijst opgezocht wordt');
     expect(s.indexOf('await lijsten.vers()'), lessThan(s.indexOf('lijsten.byId(lijstId)')));
     expect(m, contains('        ..haalVers = haalFavorieten;'));
     expect(s, contains('      lijst: lijstId,\n'));

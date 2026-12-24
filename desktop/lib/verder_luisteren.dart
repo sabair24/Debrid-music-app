@@ -54,6 +54,7 @@ class VerderAanbod {
     this.herhaal = RepeatMode.off,
     this.radioArtiest,
     this.radioLijst,
+    this.radioGehoord = const [],
   });
 
   /// Speelde er een radio: rond welke artiest. Dan start dit toestel dezelfde radio, met [nummer]
@@ -63,6 +64,9 @@ class VerderAanbod {
   /// Speelde er een AI-lijst (ai_lijst.dart): haar id. Dan gaat dit toestel met die lijst verder, en haalt het zelf wat
   /// nog ontbreekt; [rij] is alleen wat er al klaarstond (24-12-2026). Null: geen lijst.
   final String? radioLijst;
+
+  /// Wat van die lijst al klonk vóór [rij] begon (gedeelde id's), in een zone waar ze eerder speelde.
+  final List<String> radioGehoord;
 
   final String toestel;
   final String toestelNaam;
@@ -148,6 +152,7 @@ VerderAanbod? aanbodUit(
       final String l when l.isNotEmpty => l,
       _ => null,
     },
+    radioGehoord: [for (final x in ((p['radio'] as Map?)?['gehoord'] as List? ?? const [])) '$x'],
   );
   if (afgewezen.contains(a.sleutel)) return null;
   return a;

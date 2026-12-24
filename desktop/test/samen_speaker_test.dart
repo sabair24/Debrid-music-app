@@ -832,10 +832,11 @@ void main() {
 
     // 24-12-2026: van de iPad naar de tv gingen van een AI-lijst van 116 alleen de zeven nummers mee die klaarstonden.
     test('een AI-lijst gaat als lijst mee: naar een speaker met wat al klonk, naar een toestel in de stand', () async {
-      void speelt(String lijst) => server.state.applyOps([
+      void speelt(String lijst, {List<String> eerder = const []}) => server.state.applyOps([
             {
               'type': 'progress', 'trackId': 'id-8', 'positionMs': 1500, 'queue': ['id-6', 'id-7', 'id-8', 'id-9'],
-              'index': 2, 'playing': true, 'radio': {'artiest': '', 'naam': 'Kerst', 'lijst': lijst},
+              'index': 2, 'playing': true,
+              'radio': {'artiest': '', 'naam': 'Kerst', 'lijst': lijst, if (eerder.isNotEmpty) 'gehoord': eerder},
               'at': DateTime.now().millisecondsSinceEpoch,
             }
           ], deviceId: 'ipad-1', deviceName: 'iPad');
@@ -848,6 +849,11 @@ void main() {
       expect((await server.zoneOverdracht('dev:ipad-1', 'spk:192.168.0.188', wie: 'toets')).status, 200);
       expect(gekregen.single.$1, '192.168.0.188');
       expect(gekregen.single.$2, {'artiest': '', 'lijst': 'pl1', 'zaad': 'id-8', 'gehoord': ['id-6', 'id-7']});
+
+      // Al eens verplaatst: ook wat vóór die keer klonk, komt niet terug (gemeten 24-12-2026: Last Christmas kwam weer).
+      speelt('pl1', eerder: ['id-1', 'id-2']);
+      expect((await server.zoneOverdracht('dev:ipad-1', 'spk:192.168.0.188', wie: 'toets')).status, 200);
+      expect(gekregen.last.$2['gehoord'], ['id-1', 'id-2', 'id-6', 'id-7']);
 
       final events = <SseEvent>[];
       final sub = c.zoneStroom(toestel: 'gsm-1', naam: 'Galaxy').listen(events.add);

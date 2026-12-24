@@ -528,7 +528,16 @@ class RadioBesturing extends ChangeNotifier {
 
   /// Wat een zone over haar radio aan de pc meldt. De lijst erbij, zodat ze als lijst naar een andere zone kan: zonder
   /// artiest ging alleen de rij mee die klaarstond (Saber, 24-12-2026: 7 van de 116 nummers).
-  Map<String, dynamic> get melding => {'artiest': zaadArtiest ?? '', 'naam': naam, 'lijst': lijst};
+  Map<String, dynamic> get melding => {
+        'artiest': zaadArtiest ?? '',
+        'naam': naam,
+        'lijst': lijst,
+        if (alGehoord.isNotEmpty) 'gehoord': alGehoord,
+      };
+
+  /// Wat van [lijst] al klonk in de zones waar ze vandaan komt (gedeelde id's). De rij hier begint bij het nummer dat
+  /// overgenomen werd: zonder dit kwam het na een tweede keer verplaatsen terug.
+  List<String> alGehoord = const [];
 
   /// Het nummer waar de radio vanaf begon, als dat er was. Voor het afstemmen: dat liedje hoort er
   /// daarna evenmin nog een keer in.
@@ -1147,6 +1156,7 @@ class RadioBesturing extends ChangeNotifier {
       String? door,
       bool manueel = false,
       String lijst = '',
+      List<String> alGehoord = const [],
       String? verzameling}) async {
     if (nieuw.isEmpty) return 'Er viel niets te vinden om een radio van te maken.';
     bijLanding = null;
@@ -1201,6 +1211,7 @@ class RadioBesturing extends ChangeNotifier {
     this.zaad = zaad;
     this.manueel = manueel;
     this.lijst = lijst;
+    this.alGehoord = alGehoord;
     _verzamelvoorstel = null;
     // Het zaad koos je zelf: ook in een manuele radio wordt het gehaald, en het blijft.
     if (manueel) {

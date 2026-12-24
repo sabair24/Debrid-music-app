@@ -7,6 +7,7 @@
 library;
 
 import 'ai_lijst.dart';
+import 'lan/state_store.dart' show Playlist;
 import 'models.dart';
 import 'radio.dart' show Radioplek;
 
@@ -60,4 +61,35 @@ List<Radioplek> aiLijstPlan(
     over.remove(regelVan(t));
   }
   return uit..addAll([for (final n in over) plek(n)]);
+}
+
+/// Wanneer een lijst gemaakt is, uit haar id (`Afspeellijsten._nieuwId`: "pl", de tijd, vier tekens toeval). Null als het
+/// er niet in staat.
+DateTime? _gemaaktOp(String lijstId) {
+  if (!lijstId.startsWith('pl') || lijstId.length < 12) return null;
+  final ms = int.tryParse(lijstId.substring(2, lijstId.length - 4), radix: 36);
+  return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+}
+
+/// Wat er voor AI-lijsten met een eigen verzameling binnenkwam, per verzameling (Saber, 24-12-2026: "vermeng de
+/// kerstliedjes niet in men bibliotheek") — ook wat er al in staat. Een zone die zo'n lijst speelt laat halen wat
+/// ontbreekt, en dat stond tot "Afsluiten" tussen je andere muziek; na een verplaatsing vroeg niemand er nog naar.
+///
+/// Nooit wat je al had: een regel die toen al van jou was, of een bestand van vóór de lijst (het halen kan op je eigen
+/// nummer uitkomen). Is niet te zeggen wanneer de lijst gemaakt is, dan niets.
+Map<String, List<Track>> gelandVoorLijsten(Iterable<Playlist> lijsten, {required Track? Function(String id) nummer}) {
+  final uit = <String, List<Track>>{};
+  for (final p in lijsten) {
+    if (p.deleted || p.ai == null) continue;
+    final sinds = _gemaaktOp(p.id)?.millisecondsSinceEpoch;
+    final v = AiLijstVoorstel.fromJson(p.ai);
+    final naam = v?.verzameling;
+    if (sinds == null || v == null || naam == null || naam.trim().isEmpty) continue;
+    for (final n in v.nummers) {
+      if (n.bron == LijstBron.eigen || n.eigenId == null) continue;
+      final t = nummer(n.eigenId!);
+      if (t != null && t.addedMs >= sinds) (uit[naam] ??= []).add(t);
+    }
+  }
+  return uit;
 }
