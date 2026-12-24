@@ -180,7 +180,7 @@ void main() {
     test('aangesloten: achtergrond zoekt dan niet, en wat jij zoekt krijgt één ronde zonder terugval', () {
       final o = File('lib/online.dart').readAsStringSync().replaceAll('\r\n', '\n');
       expect(o, contains('    if (stil && (achtergrond || telling)) throw const SoulseekZwijgt();\n'));
-      expect(o, contains('    final rondes = terugval && !telling && !stil ? alle : alle.take(1).toList();\n'));
+      expect(o, contains('    final rondes = rondesDieUitgaan(query, terugval: terugval && !telling && !stil, achtergrond: achtergrond);\n'));
       expect(o, contains('        final waarom = soulseek.whyNotLogin ?? soulseek.waaromStil;\n'),
           reason: 'de radio: later opnieuw, intussen TIDAL — geen mislukte plek');
       final m = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');

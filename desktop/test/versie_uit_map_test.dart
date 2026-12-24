@@ -12,6 +12,8 @@
 /// Beide zijn zuivere rekenkunde, dus beide zijn hier na te meten zonder toestel en zonder netwerk.
 library;
 
+import 'dart:io';
+
 import 'package:debridmusic/organize.dart';
 import 'package:debridmusic/zoekladder.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -190,6 +192,51 @@ void main() {
           fileOffersTitle('Fields of Gold', 219, 'Sting',
               r'@@peer\Sting\Ten Summoners Tales\06 Fields of Gold.flac', 219),
           isTrue);
+    });
+  });
+
+  // Saber, 24-12-2026: "Loopt vast nu op shield ??". Vijf keer viel de wifi van de Shield weg, telkens 45 tot 63 seconden
+  // na een vraag van twee gewone woorden die duizenden computers tegelijk liet aankloppen.
+  group('de ruime noodvraag gaat op de achtergrond niet uit', () {
+    const vragen = {
+      'Village People Y.M.C.A.': 'Village People',
+      'Nat King Cole The Christmas Song': 'Nat King',
+      'The Beach Boys Little Saint Nick': 'The Beach',
+      'Bing Crosby Silver Bells': 'Bing Crosby',
+    };
+
+    test('DE KERN: de radio, de verlanglijst en de jacht vragen alleen naar het nummer zelf', () {
+      for (final MapEntry(key: vraag, value: ruim) in vragen.entries) {
+        final uit = rondesDieUitgaan(vraag, terugval: true, achtergrond: true).expand((r) => r);
+        expect(uit, [vraag], reason: vraag);
+        expect(uit, isNot(contains(ruim)));
+      }
+    });
+
+    test('zonder de haakjes blijft wel: dat is hetzelfde nummer', () {
+      expect(rondesDieUitgaan('Sting Fields of Gold (My Songs Version)', terugval: true, achtergrond: true), [
+        ['Sting Fields of Gold (My Songs Version)', 'Sting Fields of Gold'],
+      ]);
+    });
+
+    test('DE GRENS: wie zelf zoekt, houdt zijn noodvraag', () {
+      for (final MapEntry(key: vraag, value: ruim) in vragen.entries) {
+        expect(rondesDieUitgaan(vraag, terugval: true, achtergrond: false), [
+          [vraag],
+          [ruim],
+        ]);
+        expect(rondesDieUitgaan(vraag, terugval: false, achtergrond: false), [
+          [vraag],
+        ]);
+      }
+      expect(rondesDieUitgaan('  ', terugval: true, achtergrond: true), isEmpty);
+    });
+
+    test('aangesloten: de zoekdienst zegt erbij of het achtergrond is', () {
+      final bron = File('lib/online.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      expect(bron,
+          contains('rondesDieUitgaan(query, terugval: terugval && !telling && !stil, achtergrond: achtergrond);'));
+      expect(bron, isNot(contains('zoekRondes(query)')), reason: 'geen tweede weg langs de ruime vraag');
     });
   });
 }

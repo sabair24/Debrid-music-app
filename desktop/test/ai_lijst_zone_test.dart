@@ -445,9 +445,9 @@ void main() {
       final radio = RadioBesturing(speler: speler, bron: _Bron());
       addTearDown(radio.stop);
       final reden = await aiLijstHier('pl1',
-          lijsten: lijsten(), lib: _Winkel(), radio: radio, huidig: _bib['mariah'], gehoord: [_bib['wham']!]);
+          lijsten: lijsten(), lib: _Winkel(), radio: radio, huidig: _bib['slade'], gehoord: [_bib['wham']!]);
       expect(reden, isNull);
-      expect(speler.rij.first.title, 'All I Want for Christmas Is You');
+      expect(speler.rij.first.title, 'Merry Xmas Everybody', reason: 'dat speelde, ook al staat het verderop in de lijst');
       expect(radio.melding['lijst'], 'pl1');
       expect(radio.melding['gehoord'], ['wham']);
     });

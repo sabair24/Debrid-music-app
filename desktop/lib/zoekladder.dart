@@ -87,6 +87,18 @@ List<List<String>> zoekRondes(String vraag) {
   return uit;
 }
 
+/// De rondes die echt uitgaan. Op de [achtergrond] nooit de laatste, ruime ronde (de eerste twee woorden).
+///
+/// **Waarom (Saber, 24-12-2026: "Loopt vast nu op shield ??").** Die ronde is er voor wie naar een leeg scherm kijkt. De
+/// radio, de verlanglijst en de jacht kijken nergens naar en kunnen met "iets van deze artiest" niets. Ze maakte van "The
+/// Beach Boys Little Saint Nick" de vraag "The Beach", en van "Village People Y.M.C.A." de vraag "People": 5000 treffers,
+/// en duizenden computers die tegelijk op de deur van de pc klopten. Op 24-12 viel de wifi van de Shield vijf keer weg, en
+/// alle vijf de keren was er 45 tot 63 seconden eerder zo'n piek na zo'n vraag.
+List<List<String>> rondesDieUitgaan(String vraag, {required bool terugval, required bool achtergrond}) {
+  final alle = zoekRondes(vraag);
+  return terugval && !achtergrond ? alle : alle.take(1).toList();
+}
+
 /// Woorden die de jacht op betere kwaliteit als EXTRA vraag meestuurt, naast de gewone ([SoulseekService.search],
 /// `extra`). Saber, 24-10-2026, na een proef met twaalf en zes nummers: "24bit" (zonder streepje) vond hi-res die
 /// de gewone zoekopdracht niet had — Phil Collins +89, Lionel Richie +57, Daft Punk +41 — want een peer stuurt per

@@ -155,7 +155,7 @@ void main() {
   group('de telling zelf', () {
     test('één ronde en geen jokervariant: één zoekopdracht per nummer', () {
       final o = _bron('lib/online.dart');
-      expect(o, contains('    final rondes = terugval && !telling && !stil ? alle : alle.take(1).toList();'));
+      expect(o, contains('    final rondes = rondesDieUitgaan(query, terugval: terugval && !telling && !stil, achtergrond: achtergrond);'));
       expect(o, contains("      if (!telling && variants.isEmpty && jokerHelpt(q)) variants.add('*\${q.substring(1)}');"));
       expect(o, contains('        if (i == 0 && !stil && !telling) {'), reason: 'geen extra woorden');
       final s = _bron('lib/soulseek.dart');

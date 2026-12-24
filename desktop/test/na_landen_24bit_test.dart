@@ -90,7 +90,7 @@ void main() {
     expect(o, contains('    _naLandenHires(pad, plaatsing, gekozen);'), reason: 'na ▶');
     expect(o, contains('if ((van.bitDepth ?? 0) > 16 || (van.sampleRate ?? 0) > 48000) return;'),
         reason: 'wat al hi-res is, hoeft niet');
-    expect(o, contains('final rondes = terugval && !telling && !stil ? alle : alle.take(1).toList();'));
+    expect(o, contains('final rondes = rondesDieUitgaan(query, terugval: terugval && !telling && !stil, achtergrond: achtergrond);'));
     final m = _bron('lib/main.dart');
     expect(m, contains('..trackVoorPad = library.trackByPath'));
     expect(m, contains('..gezagVoor = library.tagsVoorVervanger;'));

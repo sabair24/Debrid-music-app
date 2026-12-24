@@ -1152,8 +1152,8 @@ class SoulseekService {
     if (stil && (achtergrond || telling)) throw const SoulseekZwijgt();
     // [terugval] onwaar: alleen de eerste ronde. Een smalle vraag ("… 24bit" na het landen) die niets vindt, hoort
     // niet door te vallen naar de eerste twee woorden — dat is een tweede zoekopdracht naar iets wat er niet is.
-    final alle = zoekRondes(query);
-    final rondes = terugval && !telling && !stil ? alle : alle.take(1).toList();
+    // En op de achtergrond evenmin: dat liet duizenden computers tegelijk aankloppen (zie [rondesDieUitgaan]).
+    final rondes = rondesDieUitgaan(query, terugval: terugval && !telling && !stil, achtergrond: achtergrond);
     // Nooit meer dan [kZoekPlafond] bestanden, de best passende eerst — zie zoekplafond.dart. "Live V"
     // gaf 60.143 bestanden: de pc stond 6 s stil om ze te versturen en de gsm crashte erop.
     final deel = onPartial == null ? null : (List<SoulseekFile> p) => onPartial(beperkZoekuitslag(query, p));
