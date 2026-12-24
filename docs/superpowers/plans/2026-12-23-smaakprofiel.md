@@ -31,4 +31,4 @@ lijst van `weigerVanBuiten`. Shuffle, zoeken en radiokeuze blijven gelijk. Elk s
   ⊘ in `zichtbaar`. Toets: `smaak_test.dart`.
 - [x] **7. De AI krijgt het profiel** — `smaakZin()` in `maakRadioplan`, `maakAiLijst`, `ontdekPrompt`.
 - [x] **8. Het scherm** — `/api/smaak`, `smaak_scherm.dart`, ingang in Ontdek en Instellingen. Toets: `smaak_scherm_test.dart`.
-- [ ] **9. Alles** — analyze (151), volledige reeks, mutaties, schermen natekenen, proef, uitgeven, pc bijwerken.
+- [x] **9. Alles** — analyze (151), volledige reeks, mutaties, schermen natekenen, proef, uitgeven, pc bijwerken.

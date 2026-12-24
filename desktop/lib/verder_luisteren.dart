@@ -53,11 +53,16 @@ class VerderAanbod {
     this.shuffle = false,
     this.herhaal = RepeatMode.off,
     this.radioArtiest,
+    this.radioLijst,
   });
 
   /// Speelde er een radio: rond welke artiest. Dan start dit toestel dezelfde radio, met [nummer]
   /// eerst. Null zonder radio.
   final String? radioArtiest;
+
+  /// Speelde er een AI-lijst (ai_lijst.dart): haar id. Dan gaat dit toestel met die lijst verder, en haalt het zelf wat
+  /// nog ontbreekt; [rij] is alleen wat er al klaarstond (24-12-2026). Null: geen lijst.
+  final String? radioLijst;
 
   final String toestel;
   final String toestelNaam;
@@ -137,6 +142,10 @@ VerderAanbod? aanbodUit(
     herhaal: herhaal,
     radioArtiest: switch ((p['radio'] as Map?)?['artiest']) {
       final String r when r.trim().isNotEmpty => r,
+      _ => null,
+    },
+    radioLijst: switch ((p['radio'] as Map?)?['lijst']) {
+      final String l when l.isNotEmpty => l,
       _ => null,
     },
   );
@@ -273,7 +282,7 @@ class VerderLuisteren extends ChangeNotifier {
     final x = _volgt;
     if (x == null || stand == null || (stand['deviceId'] ?? '') != x || bron.ikSpeel) return false;
     final a = aanbodUit(stand, mijnId: bron.mijnId, nuMs: nu, ikSpeel: false, nummer: bron.nummer);
-    if (a == null || a.radioArtiest != null) return false;
+    if (a == null || a.radioArtiest != null || a.radioLijst != null) return false;
     _laatsteGevolgd = a;
     final sleutel = _sleutelVan(stand);
     if (sleutel != _gevolgdSleutel) {
@@ -421,6 +430,10 @@ class VerderLuisteren extends ChangeNotifier {
   static bool _zelfde(VerderAanbod? a, VerderAanbod? b) =>
       a?.sleutel == b?.sleutel && a?.speelde == b?.speelde && a?.positie == b?.positie && a?.opMs == b?.opMs;
 
+  /// Verder met de AI-lijst van een ander toestel ([VerderAanbod.radioLijst]), met het nummer dat speelde op [plek]. Gezet
+  /// door main. False als dat hier niet kan: dan speelt wat er klaarstond.
+  Future<bool> Function(VerderAanbod a, Duration plek)? speelLijst;
+
   /// "Hier verder luisteren".
   Future<void> neemOver([VerderAanbod? welk]) async {
     final a = welk ?? _aanbod;
@@ -431,6 +444,7 @@ class VerderLuisteren extends ChangeNotifier {
     // [a.toestel] — dan stopte het verkeerde toestel en speelde het op twee plaatsen (03-12-2026).
     volg(null);
     _overnameVan = a.toestel;
+    if (a.radioLijst != null && await speelLijst?.call(a, startPositie(a, _nu)) == true) return;
     await bron.speel(a.rij, a.index, startPositie(a, _nu),
         spelen: true, shuffle: a.shuffle, herhaal: a.herhaal, radioArtiest: a.radioArtiest);
   }

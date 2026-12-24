@@ -523,6 +523,13 @@ class RadioBesturing extends ChangeNotifier {
   /// heeft geen artiest om opnieuw op te vragen, en is dus ook niet af te stemmen.
   String? zaadArtiest;
 
+  /// Het id van de AI-lijst die deze radio speelt (ai_lijst.dart), of leeg.
+  String lijst = '';
+
+  /// Wat een zone over haar radio aan de pc meldt. De lijst erbij, zodat ze als lijst naar een andere zone kan: zonder
+  /// artiest ging alleen de rij mee die klaarstond (Saber, 24-12-2026: 7 van de 116 nummers).
+  Map<String, dynamic> get melding => {'artiest': zaadArtiest ?? '', 'naam': naam, 'lijst': lijst};
+
   /// Het nummer waar de radio vanaf begon, als dat er was. Voor het afstemmen: dat liedje hoort er
   /// daarna evenmin nog een keer in.
   Track? zaad;
@@ -1139,6 +1146,7 @@ class RadioBesturing extends ChangeNotifier {
       int? aantal,
       String? door,
       bool manueel = false,
+      String lijst = '',
       String? verzameling}) async {
     if (nieuw.isEmpty) return 'Er viel niets te vinden om een radio van te maken.';
     bijLanding = null;
@@ -1192,6 +1200,7 @@ class RadioBesturing extends ChangeNotifier {
     this.zaadArtiest = zaadArtiest;
     this.zaad = zaad;
     this.manueel = manueel;
+    this.lijst = lijst;
     _verzamelvoorstel = null;
     // Het zaad koos je zelf: ook in een manuele radio wordt het gehaald, en het blijft.
     if (manueel) {

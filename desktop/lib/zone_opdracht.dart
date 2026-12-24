@@ -40,6 +40,7 @@ class ZoneUitvoerder {
     required this.nummer,
     this.idVan,
     this.radio,
+    this.lijst,
     this.radioStop,
     this.radioOordeel,
     this.kijkInBrievenbus,
@@ -108,6 +109,10 @@ class ZoneUitvoerder {
 
   /// Een radio starten rond [artiest], met [zaad] (of het nummer [titel]) eerst.
   final Future<void> Function(String artiest, {Track? zaad, String? titel, String? door})? radio;
+
+  /// Een AI-lijst starten (ai_lijst.dart), gevraagd door een ander toestel dat deze zone koos ([door]). Null als het
+  /// lukte, anders waarom niet.
+  final Future<String?> Function(String lijst, {String? door})? lijst;
 
   /// De radio van dit toestel afsluiten, op verzoek van [door] (een zone): daar komt het overzicht (Saber, 23-10-2026:
   /// "waar ik 'Radio afsluiten' tik"). Null: hier kan dat niet.
@@ -235,7 +240,11 @@ class ZoneUitvoerder {
         case 'radio':
           final artiest = '${op['artiest'] ?? ''}'.trim();
           final r = radio;
-          if (artiest.isEmpty || r == null) {
+          final lijstId = '${op['lijst'] ?? ''}';
+          if (lijstId.isNotEmpty && lijst != null) {
+            final door = '${op['door'] ?? ''}';
+            fout = await lijst!(lijstId, door: door.isEmpty ? null : door);
+          } else if (artiest.isEmpty || r == null) {
             fout = 'Hier kan geen radio starten';
           } else {
             final zaad = op['zaad'] == null ? null : nummer('${op['zaad']}');

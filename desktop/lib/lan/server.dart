@@ -604,6 +604,9 @@ class LanServer {
   /// Speelt de radio van de pc op [speaker]: rond welke artiest, anders leeg. Gezet door de app — zie [zoneOverdracht].
   String Function(String speaker)? radioArtiestOpSpeaker;
 
+  /// Speelt die radio een AI-lijst: haar id, anders leeg. Gezet door de app — zie [zoneOverdracht].
+  String Function(String speaker)? radioLijstOpSpeaker;
+
   /// De modelvragen van toestellen (`pc_model.dart`), met het budget van de pc. Gezet door main.
   Modelvragen? modelvragen;
 
@@ -952,14 +955,22 @@ class LanServer {
     // Een radio gaat als radio mee (Saber, 24-10-2026: "ook radio functie, doorgeven naar zones"). Tot nu toe ging
     // alleen de rij mee: bij een radio op een toestel is dat het spelende nummer, en daarna was het stil; bij een
     // radio op een speaker de paar nummers die al klaarstonden.
+    //
+    // En een AI-lijst als lijst (Saber, 24-12-2026: "stopt aan Billie Jean, ik had 116 liedjes"): ze speelt als radio
+    // zonder artiest, dus ging alleen de rij mee die klaarstond — de zeven nummers die hij al had.
     var radioArtiest = '';
+    var radioLijst = '';
     if (van.startsWith('spk:')) {
       radioArtiest = radioArtiestOpSpeaker?.call(van.substring(4)) ?? '';
       if (radioArtiest.isNotEmpty) bron['radio'] = {'artiest': radioArtiest, 'naam': radioArtiest};
+      radioLijst = radioLijstOpSpeaker?.call(van.substring(4)) ?? '';
+      if (radioLijst.isNotEmpty) bron['radio'] = {'artiest': '', 'naam': '', 'lijst': radioLijst};
     } else {
       radioArtiest = '${(bron['radio'] as Map?)?['artiest'] ?? ''}'.trim();
+      radioLijst = '${(bron['radio'] as Map?)?['lijst'] ?? ''}';
     }
-    _zoneLog.line('overdracht $van → $naar  (van $wie)${radioArtiest.isEmpty ? '' : '  — radio rond $radioArtiest'}');
+    _zoneLog.line('overdracht $van → $naar  (van $wie)${radioArtiest.isEmpty ? '' : '  — radio rond $radioArtiest'}'
+        '${radioLijst.isEmpty ? '' : '  — AI-lijst $radioLijst'}');
 
     if (naar.startsWith('spk:')) {
       final speaker = naar.substring(4);
@@ -969,9 +980,17 @@ class LanServer {
       final positie = (bron['positionMs'] as num?)?.toInt() ?? 0;
       final radioOpPc = bijSpeakerRadio;
       try {
-        if (radioArtiest.isNotEmpty && radioOpPc != null) {
+        if ((radioArtiest.isNotEmpty || radioLijst.isNotEmpty) && radioOpPc != null) {
           // De radio op de pc, met het spelende nummer als zaad: dat speelt eerst, en dan spoelen naar de plek.
-          final fout = await radioOpPc(speaker, {'artiest': radioArtiest, 'zaad': trackId});
+          final fout = await (radioLijst.isEmpty
+              ? radioOpPc(speaker, {'artiest': radioArtiest, 'zaad': trackId})
+              : radioOpPc(speaker, {
+                  'artiest': '',
+                  'lijst': radioLijst,
+                  'zaad': trackId,
+                  // Wat al klonk, komt niet terug.
+                  'gehoord': ids.sublist(0, plek),
+                }));
           if (fout != null) {
             _zoneLog.line('overdracht $van → $naar: de radio startte niet — $fout');
             return (status: 409, antwoord: {'error': fout});

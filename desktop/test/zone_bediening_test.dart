@@ -274,8 +274,30 @@ void main() {
       final weer = maak();
       await weer.shuffleAll([_t('a')]);
       expect(lijst.keuzesIn('dev:pc-THUIS'), 5, reason: 'de teller hoort bij de zone, niet bij de speler');
+      expect(await weer.startLijst('pl1'), isNull);
+      expect(lijst.keuzesIn('dev:pc-THUIS'), 6);
       expect(lijst.keuzesIn('spk:keuken'), 0);
       weer.dispose();
+    });
+
+    test('een AI-lijst starten in een zone: de lijst zelf, en de reden als het niet kan', () async {
+      final gestuurd = <Map<String, dynamic>>[];
+      String? antwoord;
+      final z = ZoneSpeler(
+          lijst: _lijst([_pc()]),
+          zoneId: 'dev:pc-THUIS',
+          nummer: _t,
+          idVan: (t) => t.title,
+          hoesVan: (_) => null,
+          stuur: (op) async {
+            gestuurd.add(op);
+            return antwoord;
+          });
+      expect(await z.startLijst('pl1'), isNull);
+      expect(gestuurd.single, {'cmd': 'radio', 'artiest': '', 'lijst': 'pl1', 'door': z.lijst.hier});
+      antwoord = 'Hier kan geen radio starten';
+      expect(await z.startLijst('pl1'), antwoord);
+      z.dispose();
     });
 
     test('een trage pc: nooit twee volumes tegelijk onderweg, en de laatste stand komt aan', () {
@@ -466,6 +488,10 @@ void main() {
         rij: s,
         nummer: (id) => id == 'onbekend' ? null : _t(id),
         radio: (artiest, {zaad, titel, door}) async => s.log.add('radio $artiest ${zaad?.title} $titel'),
+        lijst: (id, {door}) async {
+          s.log.add('lijst $id van $door');
+          return id == 'weg' ? 'Deze lijst is er niet meer.' : null;
+        },
         naUitvoeren: () => gemeld++,
       );
       for (final op in <Map<String, dynamic>>[
@@ -484,6 +510,7 @@ void main() {
         {'id': '12', 'cmd': 'achteraan', 'ids': ['a']},
         {'id': '13', 'cmd': 'nu', 'trackId': 'c'},
         {'id': '14', 'cmd': 'radio', 'artiest': 'La Bouche', 'zaad': 'a'},
+        {'id': '14b', 'cmd': 'radio', 'artiest': '', 'lijst': 'pl1', 'door': 'dev:ipad'},
       ]) {
         await u.voerUit(op);
       }
@@ -502,8 +529,10 @@ void main() {
         'achteraan Nummer a',
         'nu Nummer c',
         'radio La Bouche Nummer a null',
+        'lijst pl1 van dev:ipad',
       ]);
-      expect(gemeld, 14, reason: 'na elke uitgevoerde opdracht meteen melden, de dubbele niet');
+      expect(await u.voerUit({'id': '14c', 'cmd': 'radio', 'artiest': '', 'lijst': 'weg'}), 'Deze lijst is er niet meer.');
+      expect(gemeld, 16, reason: 'na elke uitgevoerde opdracht meteen melden, de dubbele niet');
       expect(await u.voerUit({'id': '15', 'cmd': 'speel', 'ids': ['onbekend']}), isNotNull);
       expect(await u.voerUit({'id': '16', 'cmd': 'iets'}), contains('Onbekende opdracht'));
     });

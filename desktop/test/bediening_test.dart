@@ -115,7 +115,7 @@ class _Huis {
       log.add('favorieten');
       return null;
     }, zetIn: (l) async => null),
-    EigenLijst('AI-mix', alleenHier: true, speel: ({required schud}) async {
+    EigenLijst('AI-mix', speel: ({required schud}) async {
       log.add('ai in $gekozen');
       return null;
     }, zetIn: (l) async => null),
@@ -548,10 +548,10 @@ void main() {
       expect(k.log, ['kies spk:hal', 'lijst Kerstmuziek in spk:hal', samen]);
     });
 
-    test('een AI-lijst speelt alleen hier: dan ook niets samen zetten', () async {
+    test('ook een AI-lijst, sinds ze als lijst naar een zone kan (24-12-2026)', () async {
       final h = _huis();
       await doe(h, speel(['hal', 'kantoor'], lijst: 'ai-mix'));
-      expect(h.log, ['ai in dev:gsm']);
+      expect(h.log, ['kies spk:hal', 'ai in spk:hal', 'stuur spk:hal {cmd: groepeer, leden: [spk:kantoor]}']);
     });
 
     test('ze spelen al samen: gewoon spelen', () async {
@@ -763,13 +763,13 @@ void main() {
       expect(h.log, ['lijst Feest schud in dev:gsm', 'lijst Kerstmuziek in dev:gsm']);
     });
 
-    test('je favorieten, ook in het Engels; een AI-lijst speelt altijd op dit toestel', () async {
+    test('je favorieten, ook in het Engels; een AI-lijst speelt waar je kijkt, zoals elke lijst (24-12-2026)', () async {
       final h = _huis(speelt: {'hal'});
       await doe(h, const Opdracht(OpdrachtActie.spelen, lijst: 'mijn favorieten'));
       await doe(h, const Opdracht(OpdrachtActie.spelen, lijst: 'liked songs'));
-      final a = await doe(h, const Opdracht(OpdrachtActie.spelen, lijst: 'ai-mix'));
-      expect(a.tekst, 'Speelt op dit toestel: AI-mix.');
-      expect(h.log.where((r) => !r.startsWith('kies')), ['favorieten', 'favorieten', 'ai in dev:gsm']);
+      final a = await doe(h, const Opdracht(OpdrachtActie.spelen, lijst: 'ai-mix', waar: ['kef']));
+      expect(a.tekst, 'Speelt op LS50 Wireless II-1729d: AI-mix.');
+      expect(h.log.where((r) => !r.startsWith('kies')), ['favorieten', 'favorieten', 'ai in spk:kef']);
     });
 
     test('dit nummer erin, ook als het elders speelt', () async {

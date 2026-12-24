@@ -27,6 +27,19 @@ class Afspeellijsten extends GedeeldeOps {
   /// Heeft de pc al een keer gezegd welke lijsten er zijn? Zie `Favorieten.gehoord`.
   bool gehoord = false;
 
+  /// Op een client: de staat opnieuw van de pc halen (main.dart). Eindigt in [vanServer].
+  Future<void> Function()? haalVers;
+
+  /// Eerst de laatste stand van de pc, voor een lijst waar een ander toestel mee aankomt (24-12-2026): hier staat ze soms
+  /// nog niet, want een toestel haalt de lijsten pas op bij verbinden, terugkomen of iets nieuws in de bibliotheek.
+  /// Antwoordt de pc niet binnen [geduld], dan met wat er is.
+  Future<void> vers({Duration geduld = const Duration(seconds: 4)}) async {
+    if (!isClient) return;
+    try {
+      await haalVers?.call().timeout(geduld);
+    } catch (_) {/* dan met wat er is */}
+  }
+
   void vanServer(Iterable<dynamic> ruw) {
     gehoord = true;
     _vanPc

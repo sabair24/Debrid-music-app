@@ -82,11 +82,8 @@ class Plek {
 
 /// Een afspeellijst of verzameling van jou.
 class EigenLijst {
-  const EigenLijst(this.naam, {required this.speel, required this.zetIn, this.ook = const [], this.alleenHier = false});
+  const EigenLijst(this.naam, {required this.speel, required this.zetIn, this.ook = const []});
   final String naam;
-
-  /// Een AI-lijst haalt wat nog ontbreekt, zoals een radio: dat kan alleen op dit toestel.
-  final bool alleenHier;
 
   /// Hoe je ze ook noemt: "favorites", "liked songs".
   final List<String> ook;
@@ -700,15 +697,14 @@ class Bediening {
 
     if (o.lijst.isNotEmpty && o.items.isEmpty) {
       return _metLijst(o.lijst, (l) async {
-        final z = l.alleenHier ? d.hier() : zone;
-        if (d.gekozen() != z) d.kies(z);
+        kies();
         final fout = await l.speel(schud: o.schud);
         if (fout != null) return Antwoord.nee(fout);
-        var s = (waar: _in(z), mis: const <String>[]);
-        if (samen.isNotEmpty && !l.alleenHier) {
+        var s = (waar: _in(zone), mis: const <String>[]);
+        if (samen.isNotEmpty) {
           // [EigenLijst.speel] wacht niet tot de zone de opdracht heeft.
           await Future<void>.delayed(d.wacht);
-          s = await _ookIn(z, samen);
+          s = await _ookIn(zone, samen);
         }
         return Antwoord(['Speelt ${s.waar}: ${l.naam}${o.schud ? ', door elkaar' : ''}.', ...s.mis].join('\n'));
       });

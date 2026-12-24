@@ -795,6 +795,14 @@ class ZoneSpeler extends ChangeNotifier implements Speelbron, Rijbediening {
     });
   }
 
+  /// Een AI-lijst starten in deze zone (ai_lijst.dart): die haalt zelf wat nog ontbreekt. Null als het lukte, anders
+  /// waarom niet (Saber, 24-12-2026: tot dan speelde ze altijd op het toestel in je hand, ook met de tv gekozen).
+  Future<String?> startLijst(String lijstId) async {
+    lijst.telKeuze(zoneId);
+    await _stuur('radio', {'artiest': '', 'lijst': lijstId, 'door': lijst.hier});
+    return _fout;
+  }
+
   /// Speelt hier de radio van de pc ([ZoneStaat.radio] bij een speaker)? Dan gaan [radioStop] en [radioOordeel] erover.
   bool get radioVanDePc => radioMode && zoneId.startsWith('spk:');
 

@@ -532,6 +532,20 @@ class LanStateStore {
         'progress': progress.toJson(),
       };
 
+  /// Een radio zonder artiest kan een AI-lijst zijn. Een toestel van vóór 24-12-2026 zegt niet welke, alleen hoe ze heet:
+  /// dan zoekt de pc haar op die naam, zodat ze toch als lijst naar een andere zone kan.
+  Map<String, dynamic>? _metLijst(Map<String, dynamic>? radio) {
+    if (radio == null || radio.containsKey('lijst') || '${radio['artiest'] ?? ''}'.trim().isNotEmpty) return radio;
+    final naam = '${radio['naam'] ?? ''}'.trim();
+    if (naam.isEmpty) return radio;
+    Playlist? lijst;
+    for (final p in playlists.values) {
+      if (p.deleted || p.ai == null || (p.name != naam && p.ai!['naam'] != naam)) continue;
+      if (lijst == null || p.updatedAt > lijst.updatedAt) lijst = p;
+    }
+    return lijst == null ? radio : {...radio, 'lijst': lijst.id};
+  }
+
   /// The whole state a client needs. Small by design — playlists and favourites are ids, and
   /// plays only exist for tracks actually played.
   Map<String, dynamic> snapshot() => {
@@ -914,7 +928,7 @@ class LanStateStore {
             shuffle: op['shuffle'] == true,
             repeat: (op['repeat'] ?? 'off') as String,
             overname: (op['overname'] ?? '') as String,
-            radio: (op['radio'] as Map?)?.cast<String, dynamic>(),
+            radio: _metLijst((op['radio'] as Map?)?.cast<String, dynamic>()),
             volume: (op['volume'] as num?)?.toInt() ?? -1,
             stroom: (op['stroom'] as Map?)?.cast<String, dynamic>(),
             volgend: '${op['volgend'] ?? ''}',
