@@ -303,4 +303,34 @@ void main() {
       expect(radioTagsSprekenTegen('RMB', 'Redemption', tags('', '')), isFalse);
     });
   });
+
+  // Saber, 24-12-2026: Y.M.C.A. op de kerstlijst, 5000 treffers en geen enkele telde.
+  group('een titel van losse letters', () {
+    bool klopt(String titel, String pad, {int s = 226, String artiest = 'Village People'}) =>
+        radioBestandKlopt(artiest: artiest, titel: titel, seconden: 226, pad: pad, padSeconden: s);
+
+    test('DE KERN: met puntjes, zonder puntjes, en met de punt van de extensie eraan vast', () {
+      for (final titel in ['Y.M.C.A.', 'Y.M.C.A', 'YMCA']) {
+        for (final naam in ['Y.M.C.A..flac', 'Y.M.C.A.flac', 'YMCA.flac', 'Y.M.C.A. (Single Version).flac']) {
+          expect(klopt(titel, 'Music\\Village People\\Cruisin (1978)\\01 - $naam'), isTrue,
+              reason: '$titel tegen $naam');
+        }
+      }
+      expect(klopt('Y.M.C.A.', 'Disco\\Village People - 08 - Y.M.C.A..mp3'), isTrue);
+    });
+
+    test('DE GRENS: een andere lengte, een ander nummer of een bewerking blijft weg', () {
+      expect(klopt('Y.M.C.A.', 'Village People\\01 - Y.M.C.A..flac', s: 405), isFalse, reason: 'de lange versie');
+      expect(klopt('Y.M.C.A.', 'Village People\\02 - In the Navy.flac'), isFalse);
+      expect(klopt('Y.M.C.A.', 'Village People\\01 - Y.M.C.A. (Club Remix).flac'), isFalse);
+      expect(klopt('Y.M.C.A.', 'Village People\\03 - S.O.S..flac'), isFalse, reason: 'andere letters');
+    });
+
+    test('een artiest met puntjes blijft herkend, hoe de map hem ook schrijft', () {
+      for (final map in ['R.E.M.', 'REM', 'R E M']) {
+        expect(klopt('Losing My Religion', '$map\\Out of Time\\02 - Losing My Religion.flac', artiest: 'R.E.M.'),
+            isTrue, reason: map);
+      }
+    });
+  });
 }
