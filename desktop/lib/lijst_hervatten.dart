@@ -10,6 +10,7 @@
 /// wordt er iets gehaald.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,6 +63,10 @@ class BewaardeLijst {
     );
   }
 
+  /// Dezelfde lijst, met het nummer op [plek].
+  BewaardeLijst op(Duration plek) => BewaardeLijst(
+      lijst: lijst, naam: naam, pad: pad, titel: titel, artiest: artiest, album: album, plek: plek, gehoord: gehoord);
+
   /// Wat dit toestel over de klaarstaande lijst meldt, in de vorm van `RadioBesturing.melding`: zo kan ze ook gepauzeerd
   /// als lijst naar een andere zone.
   Map<String, dynamic> get melding => {
@@ -70,6 +75,90 @@ class BewaardeLijst {
         'lijst': lijst,
         if (gehoord.isNotEmpty) 'gehoord': gehoord,
       };
+}
+
+/// Hoe het starten van een klaarstaande lijst afliep: ze speelt, de pc is er nu niet, of de lijst bestaat niet meer.
+enum LijstStart { speelt, later, weg }
+
+/// De lijst die na een herstart klaarstaat, en wat er gebeurt als je op afspelen of volgende drukt.
+///
+/// **De pc is er soms niet (25-12-2026).** De Shield verliest geregeld minutenlang zijn wifi, en juist dan herstart er weleens
+/// iets. Lukt het starten niet, dan speelt het klaarstaande nummer alvast alleen, en blijft de lijst klaarstaan: ze gaat
+/// verder na dat nummer, bij de volgende druk, of zodra de pc terug is en er niets klinkt ([pcTerug]).
+class LijstHervatter {
+  LijstHervatter({required this.start, required this.speelNummer, this.geduld = const Duration(seconds: 30), this.log});
+
+  /// Start [l]; `volgende`: niet bij het klaarstaande nummer maar erna. Vlak voor het echte starten vraagt hij `nogGewenst`:
+  /// een poging die te lang duurde of afgezegd is, mag niet alsnog over iets anders heen beginnen.
+  final Future<LijstStart> Function(BewaardeLijst l, {required bool volgende, required bool Function() nogGewenst}) start;
+
+  /// Het klaarstaande nummer alleen spelen.
+  final void Function() speelNummer;
+
+  /// Zo lang wacht een druk op de knop.
+  final Duration geduld;
+  final void Function(String)? log;
+
+  BewaardeLijst? _lijst;
+  bool _bezig = false;
+  int _poging = 0;
+
+  /// Wat er gevraagd is en nog niet lukte: dit nummer (false), het volgende (true), of niets (null).
+  bool? _wil;
+
+  BewaardeLijst? get lijst => _lijst;
+
+  void zet(BewaardeLijst? l) {
+    _lijst = l;
+    _zegAf();
+  }
+
+  /// Er is op pauze gedrukt: niets begint nog vanzelf. De lijst blijft klaarstaan.
+  void laatMaar() => _zegAf();
+
+  void _zegAf() {
+    _wil = null;
+    _bezig = false;
+    _poging++;
+  }
+
+  /// Verder met de lijst, met het nummer op [plek] (nul: nog niet open, dan de bewaarde plek). False: er staat geen lijst
+  /// klaar. Start ze al, dan doet een tweede druk er niets bij: een tv laadt eerst zijn bibliotheek.
+  bool hervat({bool volgende = false, Duration plek = Duration.zero}) {
+    if (_bezig) return true;
+    final l = _lijst;
+    if (l == null) return false;
+    _bezig = true;
+    _wil = volgende;
+    unawaited(_probeer(plek > Duration.zero ? l.op(plek) : l, volgende, ++_poging));
+    return true;
+  }
+
+  /// De pc is er weer. Er was gedrukt en er klinkt niets: dan nu. [klinkt] het nummer al, dan gaat de lijst erna verder.
+  bool pcTerug({required bool klinkt, required Duration plek}) {
+    final wil = _wil;
+    if (_bezig || klinkt || wil == null) return false;
+    return hervat(volgende: wil, plek: plek);
+  }
+
+  Future<void> _probeer(BewaardeLijst l, bool volgende, int poging) async {
+    var hoe = LijstStart.later;
+    try {
+      hoe = await start(l, volgende: volgende, nogGewenst: () => _poging == poging)
+          .timeout(geduld, onTimeout: () => LijstStart.later);
+    } catch (e) {
+      log?.call('LIJST HERVATTEN MISLUKT: $e');
+    }
+    if (_poging != poging) return;
+    log?.call('LIJST HERVATTEN: ${hoe.name}${volgende ? ' (volgende)' : ''} — "${l.naam}"');
+    _poging++;
+    _bezig = false;
+    if (hoe != LijstStart.later) {
+      _lijst = null;
+      _wil = null;
+    }
+    if (hoe == LijstStart.weg || (hoe == LijstStart.later && !volgende)) speelNummer();
+  }
 }
 
 /// Het bestand waarin de lijst staat. Eén handeling tegelijk: een bewaring die nog liep, mag het bestand niet terugzetten

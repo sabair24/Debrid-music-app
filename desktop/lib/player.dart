@@ -1933,44 +1933,37 @@ class PlayerStore extends ChangeNotifier
   /// staat)? Gezet door main. Null: geen lijst.
   ({String lijst, String naam, List<String> gehoord})? Function(List<Track> al)? lijstStand;
 
-  /// Verder met een lijst die na een herstart klaarstaat. Gezet door main. [volgende]: niet het nummer dat klaarstaat, maar
-  /// dat erna. False: het ging niet (dan speelt alleen het nummer zelf).
-  Future<bool> Function(BewaardeLijst l, {required bool volgende})? hervatLijst;
+  /// Verder met een lijst die na een herstart klaarstaat. Gezet door main. Zie [LijstHervatter.start].
+  Future<LijstStart> Function(BewaardeLijst l, {required bool volgende, required bool Function() nogGewenst})? hervatLijst;
 
-  /// Zo lang wacht een druk op afspelen op een klaarstaande lijst; daarna speelt alleen het nummer zelf.
-  static const kLijstStartGeduld = Duration(seconds: 30);
+  late final LijstHervatter _hervatter = LijstHervatter(
+      start: (l, {required volgende, required nogGewenst}) async =>
+          await hervatLijst?.call(l, volgende: volgende, nogGewenst: () => nogGewenst() && klaarLijst != null) ??
+          LijstStart.weg,
+      speelNummer: () {
+        if (_hervatter.lijst == null) unawaited(_lijsten.wis());
+        if (!playing && !radioMode) unawaited(_player.play());
+      },
+      log: (s) => _log?.line(s));
 
-  BewaardeLijst? _klaarLijst;
-  bool _lijstStart = false;
+  /// De rij van één nummer waarmee een lijst klaarstaat ([_zetLijstKlaar]).
+  List<Track>? _lijstRij;
 
-  /// De lijst die na een herstart klaarstaat, zolang er nog niets speelde. Anders null.
-  BewaardeLijst? get klaarLijst => resumedPaused && !radioMode ? _klaarLijst : null;
+  /// De lijst die na een herstart klaarstaat. Null zodra er een andere rij geladen is, of iemand er nummers bij zette.
+  BewaardeLijst? get klaarLijst =>
+      radioMode || !identical(_original, _lijstRij) || _order.length != 1 ? null : _hervatter.lijst;
 
   /// Staat er een lijst klaar, dan start die nu. False: er staat er geen.
-  bool _hervatDeLijst({bool volgende = false}) {
-    // Een tweede druk terwijl de lijst al start (de tv laadt dan eerst zijn bibliotheek): niets erbij doen.
-    if (_lijstStart) return true;
-    final l = klaarLijst;
-    final f = hervatLijst;
-    if (l == null || f == null) return false;
-    _lijstStart = true;
-    unawaited(() async {
-      var gelukt = false;
-      try {
-        // Met een grens: een pc die niet antwoordt mag de afspeelknop niet blijven bezetten.
-        gelukt = await f(l, volgende: volgende).timeout(kLijstStartGeduld, onTimeout: () => false);
-      } catch (e) {
-        _log?.line('LIJST HERVATTEN MISLUKT: $e');
-      }
-      _lijstStart = false;
-      _klaarLijst = null;
-      if (!gelukt && !playing && !radioMode) await _player.play();
-    }());
-    return true;
-  }
+  bool _hervatDeLijst({bool volgende = false}) =>
+      klaarLijst != null && _hervatter.hervat(volgende: volgende, plek: position);
 
   Future<void> _bewaarLijst(Track t, ({List<Track> rij, int index}) m) async {
-    if (!radioMode) return;
+    if (!radioMode) {
+      // Het klaarstaande nummer speelt alvast alleen, omdat de pc er niet was: de lijst blijft bewaard, op deze plek.
+      final klaar = klaarLijst;
+      if (klaar != null && position > Duration.zero) await _lijsten.bewaar(klaar.op(position));
+      return;
+    }
     final l = lijstStand?.call(m.rij.sublist(0, m.index));
     if (l == null) return _lijsten.wis();
     await _lijsten.bewaar(BewaardeLijst(
@@ -1992,11 +1985,11 @@ class PlayerStore extends ChangeNotifier
     final bekend = resolveTrack(l.pad);
     final t = bekend ?? Track(path: l.pad, title: l.titel, artist: l.artiest, album: l.album);
     _log?.line('LIJST KLAAR na een herstart — "${l.naam}" bij ${t.title}, ${l.gehoord.length} al gehoord');
-    _original = [t];
+    _original = _lijstRij = [t];
     _order = [t];
     _index = 0;
     _resumable = false;
-    _klaarLijst = l;
+    _hervatter.zet(l);
     currentCover = coverResolver?.call(t);
     if (bekend != null) {
       await _openGepauzeerd(t, l.plek.inMilliseconds);
@@ -2439,6 +2432,9 @@ class PlayerStore extends ChangeNotifier
     if (t == null) return;
     // De stroomstand hangt ook aan de weg naar de pc, en die is pas nu bekend — zie `heropenVoorStand`.
     if (kijkNaarStand()) return;
+    // Er was op afspelen gedrukt bij een klaarstaande lijst, en de pc was er toen niet ([LijstHervatter.pcTerug]).
+    final klinkt = playing && _nietGeopend != t.path && _pcWachtVoor != t.path && duration > Duration.zero;
+    if (klaarLijst != null && _hervatter.pcTerug(klinkt: klinkt, plek: position)) return;
     if (heropenNaVerbinding(radio: radioMode, nietGeopend: _nietGeopend == t.path, speelt: playing)) {
       unawaited(_heropenGepauzeerd());
       return;
@@ -4209,6 +4205,7 @@ class PlayerStore extends ChangeNotifier
       return;
     }
     if (!playing && _hervatDeLijst()) return;
+    _hervatter.laatMaar();
     _player.playOrPause();
   }
 
@@ -4266,6 +4263,7 @@ class PlayerStore extends ChangeNotifier
     // Wie zelf op pauze drukt terwijl we op de pc wachten, wil niet dat het nummer daarna alsnog
     // begint zodra de verbinding terug is. En niet zodra er een radionummer landt.
     _stopPcWacht();
+    _hervatter.laatMaar();
     _wilVerder = false;
     // En niet als er net een radionummer opent: dan is [playing] nog onwaar en deed de pauze niets ([_pauzeGen]).
     _pauzeGen++;
