@@ -153,7 +153,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('verplaatst: vijf seconden "Verplaatst naar …", dan "Speelt niets"; lang gepauzeerd telt als niets',
+  testWidgets('verplaatst: vijf seconden "Verplaatst naar …", dan wat er klaarstaat; lang gepauzeerd telt als niets',
       (t) async {
     // Saber, 23-10-2026: "als ik ze verplaats blijft op de andere ook, om den duur weet ik niet meer welke speelt".
     final v = VerderLuisteren(_Bron(), klok: () => _nu);
@@ -204,7 +204,20 @@ void main() {
     klok += 5000;
     await t.pump(const Duration(seconds: 1));
     expect(find.text('Verplaatst naar Galaxy'), findsNothing);
-    expect(find.text('Speelt niets'), findsNWidgets(3));
+    // Op de pc staat het nummer nog op pauze, en het klinkt nergens anders (Saber, 25-12-2026: "Hij zegt niets op tv
+    // maar er is wel degelijk iets op tv").
+    expect(find.text('Staat klaar: Nummer b — X'), findsOneWidget);
+    expect(find.text('Speelt niets'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('zone-verder-dev:pc-THUIS')), findsNothing);
+
+    // Speelt Galaxy datzelfde nummer, dan staat het daar al: niet twee keer.
+    final zones = [for (final z in lijstOp['zones'] as List) Map<String, dynamic>.from(z as Map)];
+    zones[0].addAll({'playing': true, 'trackId': 'b', 'titel': 'Nummer b', 'artiest': 'X', 'opMs': klok});
+    lijst.zet({'nu': klok, 'zones': zones});
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Staat klaar'), findsNothing);
+    expect(find.text('Nummer b — X'), findsOneWidget);
+    expect(find.text('Speelt niets'), findsNWidgets(2), reason: 'de pc, en de iPad na elf minuten pauze');
     await t.pump(const Duration(seconds: 1));
   });
 

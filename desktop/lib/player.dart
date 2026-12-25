@@ -2302,8 +2302,8 @@ class PlayerStore extends ChangeNotifier
     _log?.line('nog één poging over vier tellen'
         '${_omzetten ? " (pc was aan het omzetten)" : ""} — ${t.title}');
     Timer(kHerkansingNa, () {
-      // Intussen doorgeklikt of gestopt? Dan hoort deze poging nergens meer bij.
-      if (current?.path != t.path || position > Duration.zero) return;
+      // Intussen doorgeklikt, gestopt of gepauzeerd? Dan hoort deze poging nergens meer bij.
+      if (current?.path != t.path || position > Duration.zero || !playing) return;
       _herkansingGedaanVoor = t.path;
       _meldStilstand('Nog een poging…');
       unawaited(radioMode ? _openRadioCurrent() : _hervatOpDezelfdePlek());
@@ -2321,6 +2321,7 @@ class PlayerStore extends ChangeNotifier
   /// volgende nummer, dat dan al op de telefoon staat.
   void _naOpenfout(String fout) {
     if (position > Duration.zero) return;
+    if (!playing) return _stilNaOpenfout(fout);
     // In een radio die op de pc wacht is "Failed to open http://…" de tweede regel van dezelfde
     // netwerkfout (eerst `tcp: … timed out`, dan deze). Die gaf eerst een herkansing en daarna een
     // overgeslagen nummer, om de 3,5 minuut één, terwijl de pc gewoon even weg was (beoordeling van
@@ -2363,7 +2364,7 @@ class PlayerStore extends ChangeNotifier
         _meldStilstand('Wacht op de pc…');
         _pcKlok = Timer(const Duration(seconds: 60), () {
           _pcKlok = null;
-          if (current?.path != t.path || position > Duration.zero) return;
+          if (current?.path != t.path || position > Duration.zero || !playing) return;
           if (_volgendeStaatHier()) {
             _log?.line('NAAR HET VOLGENDE — dat staat al op de telefoon — ${t.title} sla ik over');
             verderOmdat(kVerderGeenPc);
@@ -2381,8 +2382,8 @@ class PlayerStore extends ChangeNotifier
         _meldStilstand('Geen verbinding met je pc — ik blijf het proberen');
         _pcKlok = Timer(kNetTussenpoos, () {
           _pcKlok = null;
-          // Intussen doorgeklikt, of speelt hij al? Dan hoort deze poging nergens meer bij.
-          if (current?.path != t.path || position > Duration.zero) return;
+          // Intussen doorgeklikt of gepauzeerd, of speelt hij al? Dan hoort deze poging nergens meer bij.
+          if (current?.path != t.path || position > Duration.zero || !playing) return;
           // Kwam het volgende nummer intussen binnen, dan daarheen in plaats van weer te kloppen.
           if (_volgendeStaatHier()) {
             _log?.line('NAAR HET VOLGENDE — dat staat al op de telefoon — ${t.title} sla ik over');
@@ -2394,6 +2395,49 @@ class PlayerStore extends ChangeNotifier
           unawaited(_hervatOpDezelfdePlek());
         });
     }
+  }
+
+  /// Een fout bij een nummer dat hier alleen KLAARSTAAT, gepauzeerd: dat blijft stil. Alles wat [_naOpenfout] verder
+  /// doet (doorschuiven, opnieuw openen), begint te spelen.
+  ///
+  /// **Waarom (Saber, 25-12-2026).** *"Hij zegt niets op tv maar er is wel degelijk iets op tv."* De tv speelde The
+  /// Weeknd — Sacrifice; de gsm volgde de tv en had dat nummer gepauzeerd klaarstaan (`VerderLuisteren.volgt`), met de
+  /// app dicht. Na een halve minuut viel zijn lijn even weg, en omdat het volgende nummer al op de gsm stond, speelde
+  /// hij dat. Een spelende melding van wie volgt is een overname, dus stopte de pc de tv (zones.log 13:04:52).
+  /// Nagespeeld met de echte speler: [playing] is dan onwaar. Bij een nummer dat hoort te spelen blijft het waar, ook
+  /// als het niet opengaat.
+  void _stilNaOpenfout(String fout) {
+    final t = current;
+    if (t == null || t.path.isEmpty) return;
+    _stopPcWacht();
+    // De lijn viel weg: ffmpeg vraagt de rest zelf opnieuw op ([kStroomHerstelOpties]), en is de pc terug, dan doet
+    // [pcWeerBereikbaar] het. Er hoort niets te klinken, dus er is ook niets te melden.
+    if (duration > Duration.zero || isNetwerkfout(fout)) {
+      _log?.line('STIL KLAAR, de lijn viel weg — blijft stil — ${t.title}');
+      _meldStilstand(null);
+      return;
+    }
+    if (_tweedePogingVoor == t.path) return;
+    _tweedePogingVoor = t.path;
+    _log?.line('STIL KLAAR, ging niet open — over vier tellen nog eens, gepauzeerd — ${t.title}');
+    Timer(kHerkansingNa, () {
+      if (current?.path != t.path || position > Duration.zero || playing || duration > Duration.zero) return;
+      unawaited(_heropenGepauzeerd());
+    });
+  }
+
+  /// Op afspelen gedrukt bij een nummer dat hier nog nooit openging ([_nietGeopend])? Dan opnieuw openen, op dezelfde
+  /// plek.
+  ///
+  /// Alleen "speel" zeggen doet dan niets: libmpv heeft geen bestand meer. Gemeten op 25-12-2026: hij meldt "speelt" en
+  /// blijft op 0:00 staan, ook met de pc allang terug.
+  bool _heropenBijAfspelen() {
+    final t = current;
+    if (t == null || _nietGeopend != t.path || duration > Duration.zero) return false;
+    _tweedePogingVoor = null;
+    _log?.line('AFSPELEN — ging hier nog niet open, dus opnieuw — ${t.title}');
+    unawaited(radioMode ? _openRadioCurrent() : _hervatOpDezelfdePlek());
+    return true;
   }
 
   /// Wanneer het volgende nummer voor het laatst gevraagd is. Zie [kVooruitNa] en [kVooruitHerhaal].
@@ -4166,6 +4210,7 @@ class PlayerStore extends ChangeNotifier
     if (spelen && wacht > Duration.zero) {
       _log?.line('WISSEL IN DE GROEP — ${t.title}: ${wacht.inMilliseconds} ms wachten op de leider');
       Timer(wacht, () {
+        if (gen == _wisselGen && !playing && _heropenBijAfspelen()) return;
         if (gen == _wisselGen && current?.path == t.path && !playing) unawaited(_player.play());
       });
     }
@@ -4206,6 +4251,7 @@ class PlayerStore extends ChangeNotifier
     }
     if (!playing && _hervatDeLijst()) return;
     _hervatter.laatMaar();
+    if (!playing && _heropenBijAfspelen()) return;
     _player.playOrPause();
   }
 
@@ -4254,6 +4300,7 @@ class PlayerStore extends ChangeNotifier
       unawaited(_openCurrent());
       return;
     }
+    if (!playing && _heropenBijAfspelen()) return;
     // [play], geen omschakelaar: zie [pauzeer].
     if (!playing) unawaited(_player.play());
   }

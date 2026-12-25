@@ -154,7 +154,15 @@ class ZoneStaat {
     this.bronNaam = '',
     this.kwaliteit = '',
     this.omgezet = '',
+    this.klaarId = '',
+    this.klaarTitel = '',
+    this.klaarArtiest = '',
+    this.klaarVan = '',
   });
+
+  /// Een toestel dat een andere zone volgt ([klaarVan], het id van die zone) speelt zelf niets ([trackId] is leeg),
+  /// maar heeft wel een nummer op pauze staan: dit. Leeg als het niemand volgt. Zie [klaarOp].
+  final String klaarId, klaarTitel, klaarArtiest, klaarVan;
 
   /// Wat er na het spelende nummer komt: "Titel — Artiest", leeg als er niets komt (zones, stap 3; Saber, 23-10-2026:
   /// "Hierna: …").
@@ -300,6 +308,12 @@ class ZoneStaat {
         if (bronSoort.isNotEmpty) ...{'bronSoort': bronSoort, 'bronNaam': bronNaam},
         if (kwaliteit.isNotEmpty) 'kwaliteit': kwaliteit,
         if (omgezet.isNotEmpty) 'omgezet': omgezet,
+        if (klaarId.isNotEmpty) ...{
+          'klaarId': klaarId,
+          'klaarTitel': klaarTitel,
+          'klaarArtiest': klaarArtiest,
+          'klaarVan': klaarVan,
+        },
       };
 
   static ZoneStaat fromJson(Map<String, dynamic> m) => ZoneStaat(
@@ -343,6 +357,10 @@ class ZoneStaat {
         bronNaam: '${m['bronNaam'] ?? ''}',
         kwaliteit: '${m['kwaliteit'] ?? ''}',
         omgezet: '${m['omgezet'] ?? ''}',
+        klaarId: '${m['klaarId'] ?? ''}',
+        klaarTitel: '${m['klaarTitel'] ?? ''}',
+        klaarArtiest: '${m['klaarArtiest'] ?? ''}',
+        klaarVan: '${m['klaarVan'] ?? ''}',
       );
 
   @override
@@ -383,7 +401,11 @@ class ZoneStaat {
       other.bronSoort == bronSoort &&
       other.bronNaam == bronNaam &&
       other.kwaliteit == kwaliteit &&
-      other.omgezet == omgezet;
+      other.omgezet == omgezet &&
+      other.klaarId == klaarId &&
+      other.klaarTitel == klaarTitel &&
+      other.klaarArtiest == klaarArtiest &&
+      other.klaarVan == klaarVan;
 
   @override
   int get hashCode => Object.hash(id, online, playing, trackId, positionMs, opMs, index, lengte);
@@ -507,6 +529,33 @@ bool speeltNu(ZoneStaat z, {required int nuMs}) {
   if (!z.speeltIets || z.verplaatstOp > 0) return false;
   if (z.playing) return true;
   return z.opMs > 0 && nuMs - z.opMs < kGepauzeerdTeltAlsSpelend.inMilliseconds;
+}
+
+/// Hoe lang na het begin van een nummer een volger de tijd krijgt om het ook klaar te zetten. Zie [klaarOp].
+const kKlaarNaWissel = Duration(seconds: 15);
+
+/// Wat er op [z] op pauze klaarstaat terwijl ze als "Speelt niets" telt, of null als daar niets over te zeggen valt.
+///
+/// **Waarom (Saber, 25-12-2026).** *"Hij zegt niets op tv maar er is wel degelijk iets op tv"*: de tv toonde Sacrifice
+/// op 0:33, op pauze, nadat de gsm de muziek had overgenomen; de kaart zei "Speelt niets". De keuze: "Staat klaar: …".
+///
+/// Niet als dat nummer al op de kaart van een andere zone staat: wie volgt, zet telkens hetzelfde klaar, en dan stond
+/// het er drie keer (Saber, 12-12-2026: "ik zie ze nog 3 maal"). En niet vlak nadat er bij wie gevolgd wordt een nieuw
+/// nummer begon ([kKlaarNaWissel]): dan staat hier nog even het vorige.
+({String id, String titel, String artiest})? klaarOp(ZoneStaat z, Iterable<ZoneStaat> alle, {required int nuMs}) {
+  if (z.toestel == null || !z.online || z.slaapt || speeltNu(z, nuMs: nuMs)) return null;
+  final klaar = z.klaarId.isNotEmpty
+      ? (id: z.klaarId, titel: z.klaarTitel, artiest: z.klaarArtiest)
+      : z.speeltIets && z.verplaatstNaar.isNotEmpty
+          ? (id: z.trackId, titel: z.titel, artiest: z.artiest)
+          : null;
+  if (klaar == null) return null;
+  for (final o in alle) {
+    if (o.id == z.id || !speeltNu(o, nuMs: nuMs)) continue;
+    if (o.trackId == klaar.id) return null;
+    if (o.id == z.klaarVan && o.playing && positieNu(o, nuMs: nuMs) < kKlaarNaWissel) return null;
+  }
+  return klaar;
 }
 
 /// Waar het nummer van [z] nu is: de gemelde plek, plus de tijd sindsdien als het speelde, nooit
@@ -1096,12 +1145,22 @@ class ZoneRegister {
     required bool online,
     required PlaybackProgress? p,
   }) {
-    // Een toestel dat een ander volgt ([PlaybackProgress.volgt]) speelt zelf niets: geen tweede kaart met hetzelfde nummer.
+    // Een toestel dat een ander volgt ([PlaybackProgress.volgt]) speelt zelf niets: geen tweede kaart met hetzelfde
+    // nummer. Wat er op pauze staat, gaat apart mee ([klaarOp]).
     // Speelt het toch (nog) hoorbaar, dan wel: wat klinkt, mag niet onzichtbaar zijn (12-12-2026, de tv).
-    if (p == null || p.trackId.isEmpty || (p.volgt.isNotEmpty && !p.playing)) {
-      return ZoneStaat(id: id, soort: soort, naam: naam, online: online);
-    }
+    if (p == null || p.trackId.isEmpty) return ZoneStaat(id: id, soort: soort, naam: naam, online: online);
     final n = nummer?.call(p.trackId);
+    if (p.volgt.isNotEmpty && !p.playing) {
+      return ZoneStaat(
+          id: id,
+          soort: soort,
+          naam: naam,
+          online: online,
+          klaarId: p.trackId,
+          klaarTitel: n?.titel ?? '',
+          klaarArtiest: n?.artiest ?? '',
+          klaarVan: 'dev:${p.volgt}');
+    }
     final radio = '${p.radio?['naam'] ?? ''}';
     final bron = _bronVoor(id, p.queue, radio);
     // De kwaliteit van wat klinkt: een versie (versies.dart) heeft haar eigen.

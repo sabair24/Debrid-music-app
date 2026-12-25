@@ -78,6 +78,74 @@ void main() {
     expect(zone('dev:tv-1').playing, isTrue, reason: 'wat klinkt, mag niet onzichtbaar zijn');
   });
 
+  // Saber, 25-12-2026, met een foto van de tv (Sacrifice, op pauze) naast de zones op de gsm ("Speelt niets"): "Hij
+  // zegt niets op tv maar er is wel degelijk iets op tv". De keuze: "Staat klaar: …". Maar niet drie keer hetzelfde
+  // nummer (12-12-2026, hierboven): staat het al op de kaart van wie speelt, dan blijft het bij "Speelt niets".
+  group('staat klaar', () {
+    int nu() => DateTime.now().millisecondsSinceEpoch;
+    ({String id, String titel, String artiest})? klaar(String id) => klaarOp(zone(id), reg.lijst(), nuMs: nu());
+
+    void tvVolgtGsm(String opDeTv, {required String opDeGsm, bool speelt = true, int plek = 60000}) {
+      reg.stroomOpen('tv-1', naam: 'Tv in woonkamer', soort: ZoneSoort.tv);
+      reg.stroomOpen('gsm-1', naam: 'Saber ultra 26', soort: ZoneSoort.gsm);
+      final gsm = {...melding(opDeGsm, playing: speelt), 'positionMs': plek};
+      staat.applyOps([gsm], deviceId: 'gsm-1', deviceName: 'Gsm');
+      staat.applyOps([melding(opDeTv, volgt: 'gsm-1', alleenZone: true)], deviceId: 'tv-1', deviceName: 'Tv');
+    }
+
+    test('DE KERN: de tv heeft een ander nummer op pauze dan er elders speelt — dat zegt haar kaart', () {
+      tvVolgtGsm('sacrifice', opDeGsm: 'elle');
+      expect(zone('dev:tv-1').speeltIets, isFalse, reason: 'ze speelt nog altijd niets: geen hoes, geen knoppen');
+      expect(klaar('dev:tv-1'), (id: 'sacrifice', titel: 'Titel sacrifice', artiest: 'Artiest'));
+      expect(klaar('dev:gsm-1'), isNull, reason: 'wie speelt, staat niet klaar');
+    });
+
+    test('hetzelfde nummer als er elders speelt: niet nog eens', () {
+      tvVolgtGsm('whole', opDeGsm: 'whole');
+      expect(klaar('dev:tv-1'), isNull);
+    });
+
+    test('elders begint net een nieuw nummer: de volger krijgt even om bij te komen', () {
+      tvVolgtGsm('vorige', opDeGsm: 'nieuw', plek: 2000);
+      expect(klaar('dev:tv-1'), isNull, reason: 'anders flitst bij elk nummer het vorige voorbij');
+    });
+
+    test('na "Stop" op de gsm staat het nummer op de tv nog klaar, ook als het hetzelfde is', () {
+      tvVolgtGsm('whole', opDeGsm: 'whole', speelt: false);
+      reg.gestopt('dev:gsm-1');
+      expect(klaar('dev:tv-1')?.id, 'whole');
+    });
+
+    test('verplaatst naar een speaker (de tv volgt dan niemand): wat er op de tv bleef staan', () {
+      reg.stroomOpen('tv-1', naam: 'Tv in woonkamer', soort: ZoneSoort.tv);
+      staat.applyOps([melding('sacrifice')], deviceId: 'tv-1', deviceName: 'Tv');
+      expect(klaar('dev:tv-1'), isNull, reason: 'net gepauzeerd: haar kaart toont het nummer zelf al');
+      reg.verplaatst('dev:tv-1', 'Kantoor');
+      expect(klaar('dev:tv-1')?.id, 'sacrifice');
+    });
+
+    test('niet bij een toestel dat weg is, dat slaapt, of bij een speaker', () {
+      ZoneStaat z({String id = 'dev:x', bool online = true, bool slaapt = false}) => ZoneStaat(
+          id: id, soort: ZoneSoort.tv, naam: 'X', online: online, slaapt: slaapt, klaarId: 'a', klaarTitel: 'A');
+      expect(klaarOp(z(), const [], nuMs: 1)?.titel, 'A');
+      expect(klaarOp(z(online: false), const [], nuMs: 1), isNull);
+      expect(klaarOp(z(slaapt: true), const [], nuMs: 1), isNull);
+      expect(klaarOp(z(id: 'spk:x'), const [], nuMs: 1), isNull);
+    });
+
+    test('het reist mee naar de andere toestellen, en verandert het, dan verandert de zone', () {
+      tvVolgtGsm('sacrifice', opDeGsm: 'elle');
+      final z = zone('dev:tv-1');
+      final daar = ZoneStaat.fromJson(z.toJson());
+      expect((daar.klaarId, daar.klaarTitel, daar.klaarArtiest, daar.klaarVan),
+          ('sacrifice', 'Titel sacrifice', 'Artiest', 'dev:gsm-1'));
+      expect(daar, z);
+      expect(ZoneStaat.fromJson({...z.toJson(), 'klaarId': 'ander'}) == z, isFalse,
+          reason: 'anders blijft de kaart oud');
+      expect(zone('dev:gsm-1').toJson().containsKey('klaarId'), isFalse);
+    });
+  });
+
   test('"volgt" gaat mee in de stand, ook over een herstart van de pc', () {
     final p = PlaybackProgress(trackId: 'a', volgt: 'tv-1');
     expect(PlaybackProgress.fromJson(p.toJson()).volgt, 'tv-1');
