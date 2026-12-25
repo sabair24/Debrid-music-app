@@ -87,6 +87,14 @@ void main() {
     expect(await ronde(), isNot(contains('Hal')));
   });
 
+  test('elke halve minuut gevraagd: de tijd telt vanaf de eerste gemiste ronde, dus ook dan gaat hij weg', () async {
+    await ronde();
+    casts = [];
+    expect(await ronde(), contains('Hal'));
+    expect(await ronde(na: const Duration(seconds: 40)), contains('Hal'));
+    expect(await ronde(na: const Duration(seconds: 40)), isNot(contains('Hal')));
+  });
+
   test('wie een nieuw adres kreeg, staat er met zijn nieuwe adres', () async {
     await ronde();
     casts = [_nest('Hal', '192.168.0.199')];

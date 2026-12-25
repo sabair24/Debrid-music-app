@@ -109,7 +109,17 @@ import 'volgbron.dart' show Volgbron;
 import 'samen.dart' show KlokIjk, SamenAnker, SamenVolger;
 import 'speaker_radio.dart';
 import 'lan/zones.dart'
-    show RadioOpSpeaker, ZoneSoort, ZoneStaat, ordenVoorHier, positieNu, speeltNu, verplaatstMelding, zoneBronRegel, zoneSoortVoor;
+    show
+        RadioOpSpeaker,
+        ZoneSoort,
+        ZoneStaat,
+        klaarOp,
+        ordenVoorHier,
+        positieNu,
+        speeltNu,
+        verplaatstMelding,
+        zoneBronRegel,
+        zoneSoortVoor;
 import 'lan/server.dart' show LanServer;
 import 'ui/knopbewegingen.dart';
 import 'ui/menu_iconen.dart';
@@ -14922,12 +14932,19 @@ class _ZoneRij extends StatelessWidget {
       regel = verplaatst;
       tijd = null;
     } else if (!speelt) {
+      // Staat er een nummer op pauze, dan zegt de kaart welk ([klaarOp]; Saber, 25-12-2026).
+      final klaar = klaarOp(zone, lijst.zones, nuMs: nuPc);
+      final klaarNummer = klaar == null ? null : verder.bron.nummer(klaar.id);
+      final klaarTitel = klaarNummer?.title ?? klaar?.titel ?? '';
+      final klaarArtiest = klaarNummer?.artist ?? klaar?.artiest ?? '';
       // Een Shield die slaapt maar bereikbaar is (Saber, 31-10-2026): zeggen dat hij gewekt wordt, niet alleen "niets".
       regel = !zone.online
           ? 'Niet bereikbaar'
           : zone.slaapt
               ? 'Slaapt · wordt gewekt als je hier speelt'
-              : 'Speelt niets';
+              : klaarTitel.isEmpty
+                  ? 'Speelt niets'
+                  : 'Staat klaar: ${klaarArtiest.isEmpty ? klaarTitel : '$klaarTitel — $klaarArtiest'}';
       // Lang gepauzeerd of gestopt telt als niets, maar verder spelen kan nog: zeg waar.
       final wat = artiest.isEmpty ? titel : '$titel — $artiest';
       final geleden = Duration(milliseconds: (nuPc - zone.opMs).clamp(0, 1 << 40));

@@ -113,6 +113,51 @@ void main() {
           'de radio staat onderweg net zo vaak aan als de wachtrij');
     });
 
+    // Saber, 25-12-2026: de tv speelde "Sacrifice", de gsm zei "Speelt niets". De gsm volgde de tv en had het nummer
+    // gepauzeerd klaarstaan; zijn lijn viel even weg, en deze regel sprong naar het volgende nummer op de gsm en
+    // speelde dat. Dat telde als overname, dus de pc stopte de tv (zones.log 13:04:52). Nagespeeld met de echte speler.
+    test('DE KERN: een nummer dat alleen klaarstaat, begint niet vanzelf na een netwerkfout', () {
+      final speler = bron('lib/player.dart');
+      staatErin(speler,
+          'void _naOpenfout(String fout) {\n    if (position > Duration.zero) return;\n'
+          '    if (!playing) return _stilNaOpenfout(fout);\n',
+          'vóór elke weg die doorschuift of opnieuw speelt');
+      final begin = speler.indexOf('void _stilNaOpenfout(String fout) {');
+      expect(begin, greaterThan(0));
+      final lijf = speler.substring(begin, speler.indexOf('\n  }\n', begin));
+      expect(lijf.contains('_heropenGepauzeerd()'), isTrue, reason: 'nog één keer, maar gepauzeerd');
+      for (final speelt in ['next()', '_hervatOpDezelfdePlek()', '_openRadioCurrent()', '_openCurrent(', '.play()']) {
+        expect(lijf.contains(speelt), isFalse, reason: '$speelt begint te spelen');
+      }
+    });
+
+    test('DE KERN: en wie pauzeert terwijl er op de pc gewacht wordt, hoort het niet alsnog beginnen', () {
+      final speler = bron('lib/player.dart');
+      final begin = speler.indexOf('void _probeerNogEens() {');
+      final stuk = speler.substring(begin, speler.indexOf('void _meldVooruit() {', begin));
+      expect('Timer('.allMatches(stuk).length, 4, reason: 'komt er een klok bij, dan hoort die er ook bij');
+      expect('position > Duration.zero || !playing) return;'.allMatches(stuk).length, 3,
+          reason: 'de drie klokken die daarna spelen');
+      expect(stuk.contains('position > Duration.zero || playing || duration > Duration.zero) return;'), isTrue,
+          reason: 'en de stille: niet als er intussen op afspelen gedrukt is');
+    });
+
+    test('DE VAL: afspelen na een mislukte stille opening opent opnieuw', () {
+      // Gemeten met de echte speler: alleen "speel" zeggen deed niets — "speelt", en 0:00.
+      final speler = bron('lib/player.dart');
+      for (final kop in ['void speelAf() {', 'void playPause() {']) {
+        // De laatste met deze naam: hogerop staan de afspraken (interfaces) met dezelfde naam.
+        final begin = speler.lastIndexOf('  $kop\n');
+        expect(begin, greaterThan(0), reason: kop);
+        final lijf = speler.substring(begin, speler.indexOf('\n  }\n', begin));
+        final open = lijf.indexOf('if (!playing && _heropenBijAfspelen()) return;');
+        expect(open, greaterThan(0), reason: kop);
+        expect(open, lessThan(lijf.lastIndexOf('_player.play')), reason: '$kop: eerst kijken of er iets open is');
+      }
+      staatErin(speler, 'if (t == null || _nietGeopend != t.path || duration > Duration.zero) return false;',
+          'alleen als het nummer hier nooit openging');
+    });
+
     test('DE VAL: main.dart speelt een vooruitgehaald nummer van de telefoon', () {
       final main = bron('lib/main.dart');
       staatErin(main, 'kopieVoor(path) ?? vooruit.localFor(path)',

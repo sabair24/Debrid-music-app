@@ -34,7 +34,7 @@ import 'uitvoerbaar.dart';
 import 'enrichment.dart' show zonderGastTitel;
 import 'ffmpeg.dart';
 import 'tidal.dart' show TidalAlbum, TidalArtiest, TidalKwaliteit, TidalTrack, TidalZoekResultaat, tidalKwaliteitUit;
-import 'organize.dart' show artistKey, normKey;
+import 'organize.dart' show artistKey, losseLettersAaneen, normKey;
 
 /// Waar tidaler kan staan, in volgorde van waarschijnlijkheid.
 ///
@@ -575,13 +575,15 @@ List<String> kiesTidalTreffers(
   required String titel,
   Iterable<String> nee = const [],
 }) {
-  final t = normKey(titel), tKaal = normKey(zonderGastTitel(titel));
+  // "Y.M.C.A." heet op TIDAL "YMCA": 10 treffers en geen enkele telde (25-12-2026, de kerstlijst).
+  String kaal(String s) => normKey(losseLettersAaneen(s));
+  final t = kaal(titel), tKaal = kaal(zonderGastTitel(titel));
   final weg = nee.toSet();
   return [
     for (final x in treffers)
       if (!weg.contains(x.id) &&
           tidalArtiestPast(artiest, x.artiest) &&
-          (normKey(x.titel) == t || normKey(zonderGastTitel(x.titel)) == tKaal))
+          (kaal(x.titel) == t || kaal(zonderGastTitel(x.titel)) == tKaal))
         x.id,
   ];
 }
@@ -589,7 +591,7 @@ List<String> kiesTidalTreffers(
 /// Is [tidal] (de artiest zoals TIDAL hem noemt: alleen de eerste) dezelfde als [artiest]? De ene naam moet woord voor
 /// woord het begin van de andere zijn: "DJ Massiv" past op "DJ Massiv vs the Rebel", "Sam" niet op "Samantha Fox".
 bool tidalArtiestPast(String artiest, String tidal) {
-  List<String> woorden(String s) => artistKey(s).split(' ').where((w) => w.isNotEmpty).toList();
+  List<String> woorden(String s) => artistKey(losseLettersAaneen(s)).split(' ').where((w) => w.isNotEmpty).toList();
   final a = woorden(artiest), b = woorden(tidal);
   final kort = a.length <= b.length ? a : b, lang = identical(kort, a) ? b : a;
   if (kort.isEmpty || kort.join(' ').length < 3) return false;
