@@ -104,4 +104,11 @@ void main() {
     kefs = [];
     expect(await ronde(), {'Sonos Move', 'Sonos Amp', 'Hal', 'KEF LS50'});
   });
+
+  test('een groep uit Google Home woont op een van zijn leden, op een eigen poort: die staat er wel bij', () async {
+    final kef = Renderer(id: 'kef-1', name: 'KEF LS50', host: '192.168.0.100', avTransportUrl: 'kef://192.168.0.100');
+    kefs = [kef];
+    casts = [hal, _nest('Beneden', '192.168.0.100', poort: 32187)];
+    expect(await ronde(), {'Sonos Move', 'Sonos Amp', 'Hal', 'KEF LS50', 'Beneden'});
+  });
 }
