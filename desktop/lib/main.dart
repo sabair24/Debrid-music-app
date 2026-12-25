@@ -2869,6 +2869,30 @@ Future<void> main([List<String> args = const []]) async {
     await _naarPlekZodraHetSpeelt(player, a.nummer, plek);
     return true;
   };
+  // Een lijst die hier speelt, overleeft een herstart van de app (lijst_hervatten.dart): Android sloot haar op kerstavond af
+  // toen er op de Shield een video startte, en daarna stond er een oude wachtrij (24-12-2026).
+  player.lijstStand = (al) => !radio.loopt || radio.lijst.isEmpty || radio.opAndereUitgang
+      ? null
+      : (
+          lijst: radio.lijst,
+          naam: radio.naam,
+          gehoord: [...radio.alGehoord, for (final t in al) ?library.gedeeldId(t.path)],
+        );
+  player.hervatLijst = (l, {required volgende}) async {
+    if (verder.vooraf case final f?) await f();
+    final t = library.trackByPath(l.pad) ?? library.ownedTrack(l.artiest, l.titel);
+    final reden = await lijstHier(l.lijst, huidig: volgende ? null : t, gehoord: [
+      for (final id in l.gehoord) ?verder.bron.nummer(id),
+      if (volgende) ?t,
+    ]);
+    if (reden != null) {
+      final ctx = appNavigator.currentContext;
+      if (ctx != null && ctx.mounted) _srcToast(ctx, reden);
+      return false;
+    }
+    if (!volgende && t != null) await _naarPlekZodraHetSpeelt(player, t, l.plek);
+    return true;
+  };
   final zoneUitvoerder = ZoneUitvoerder(
     speler: player,
     rij: player,
@@ -3512,6 +3536,8 @@ Future<void> main([List<String> args = const []]) async {
               if (player.speelPad case final v? when v != track.path) 'versie': library.gedeeldId(v) ?? '',
               if (m.overname != null) 'overname': m.overname,
               if (player.radioMode) 'radio': radio.melding,
+              // Na een herstart staat een lijst klaar, nog niet als radio: wel als lijst te verplaatsen.
+              if (player.klaarLijst case final l?) 'radio': l.melding,
               // Na een overname alleen voor de zonelijst (zie [VerderLuisteren.meldNu]).
               if (m.alleenZone || id == null) 'alleenZone': true,
               // Volgt dit toestel een ander, dan speelt het zelf niets ([PlaybackProgress.volgt]): geen eigen kaart.

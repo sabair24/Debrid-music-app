@@ -50,6 +50,7 @@ class Radioplek {
     this.deezerArtiest = 0,
     this.reserve = false,
     this.herhaling = false,
+    this.eerder = false,
     this.album,
     this.hoes,
   }) : teHalen = eigen == null {
@@ -82,6 +83,9 @@ class Radioplek {
 
   /// Een nummer dat deze radio al speelde en nu herhaalt — zie [RadioBesturing.voegHerhalingBij].
   final bool herhaling;
+
+  /// Klonk al in de zone waar deze lijst vandaan komt: pas aan de beurt als de rest geweest is — zie [eerderAchteraan].
+  final bool eerder;
 
   /// Waarom de plek [Haalstand.mislukt] werd, als dat zo is.
   Weerreden? weer;
@@ -536,7 +540,7 @@ class RadioBesturing extends ChangeNotifier {
       };
 
   /// Wat van [lijst] al klonk in de zones waar ze vandaan komt (gedeelde id's). De rij hier begint bij het nummer dat
-  /// overgenomen werd: zonder dit kwam het na een tweede keer verplaatsen terug.
+  /// overgenomen werd: zonder dit gold het na een tweede keer verplaatsen als nog niet gehoord.
   List<String> alGehoord = const [];
 
   /// Het nummer waar de radio vanaf begon, als dat er was. Voor het afstemmen: dat liedje hoort er
@@ -1255,7 +1259,8 @@ class RadioBesturing extends ChangeNotifier {
     // radio loopt.
     // Met de tijd erbij: er klinkt nog niets, en wat er in gaat telt op — zie `kRuimeRest`. Zonder
     // dat kwam er bij de start meteen een tweede nummer van de zaadartiest achter het zaad.
-    final standen = [for (final p in plan) p.stand];
+    final standen = eerderAchteraan([for (final p in plan) p.stand],
+        eerder: [for (final p in plan) p.eerder], vooruit: 0, restSeconden: 0);
     final besluit = voorraadPlan(
         manueel
             ? manueelBegrensd(standen,
@@ -1987,7 +1992,8 @@ class RadioBesturing extends ChangeNotifier {
     // Wat werkelijk klinkt: de voorstellen van een manuele radio tellen niet mee.
     final vooruit = _speelbaarVooruit();
     final rij = speler.radioQueue;
-    final standen = [for (final p in _plan) p.stand];
+    final standen = eerderAchteraan([for (final p in _plan) p.stand],
+        eerder: [for (final p in _plan) p.eerder], vooruit: vooruit, restSeconden: _restSeconden());
     final besluit = voorraadPlan(
       manueel
           ? manueelBegrensd(standen,

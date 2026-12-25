@@ -213,6 +213,48 @@ const kEindInZicht = Duration(milliseconds: 2500);
 /// Hoe vaak de pc een KEF vlak voor het einde vraagt of hij klaar is ([kEindInZicht]). Drie vragen van ~10 ms.
 const kEindTik = Duration(milliseconds: 100);
 
+/// Zo lang na een gemiste zoekronde telt een volgende niet als een tweede: wie de speakerlijst een paar keer kort na elkaar
+/// opent, zoekt telkens opnieuw, en een speaker die even niet antwoordt was dan alsnog weg.
+const kZelfdeRonde = Duration(minutes: 1);
+
+/// Welke speakers er zijn na een zoekronde: wie antwoordde, en wie er één ronde niet was. Pas wie twee rondes na elkaar niet
+/// antwoordt, gaat uit de lijst.
+///
+/// **Waarom (24-12-2026).** De lijst werd elke tien minuten vervangen door wie die ene ronde antwoordde. Hal, Kantoor en de
+/// Sonos Move waren zo elk vijf tot tien minuten weg uit de zones, terwijl ze aan stonden.
+///
+/// [eigenWeg]: gevonden via UPnP of de KEF-API; [casts]: via Google Cast. Een KEF of Sonos die ook Cast spreekt, staat er al
+/// via zijn eigen weg (ook als die hem deze ronde miste): niet nog eens als Cast-speaker. [gemist]: wie de vorige ronde niet
+/// antwoordde, en wanneer.
+({Map<String, Renderer> speakers, Map<String, int> gemist}) speakersNaRonde(
+    Map<String, Renderer> vorige, Map<String, int> gemist,
+    {required List<Renderer> eigenWeg, required List<Renderer> casts, required int nuUs}) {
+  final gevonden = {for (final r in [...eigenWeg, ...casts]) r.id};
+  final stil = <String, int>{};
+  final blijft = <Renderer>[];
+  for (final r in vorige.values) {
+    if (gevonden.contains(r.id)) continue;
+    final sinds = gemist[r.id];
+    if (sinds != null && nuUs - sinds >= kZelfdeRonde.inMicroseconds) continue;
+    stil[r.id] = sinds ?? nuUs;
+    blijft.add(r);
+  }
+  final hosts = {
+    for (final r in eigenWeg) r.host,
+    for (final r in blijft)
+      if (!isCast(r)) r.host,
+  };
+  return (
+    speakers: {
+      for (final r in blijft) r.id: r,
+      for (final r in eigenWeg) r.id: r,
+      for (final c in casts)
+        if (!hosts.contains(c.host) || castAdres(c).poort != 8009) c.id: c,
+    },
+    gemist: stil,
+  );
+}
+
 class CastManager {
   CastManager({
     required this.catalog,
@@ -232,12 +274,14 @@ class CastManager {
     @visibleForTesting Future<List<Renderer>> Function()? zoekKef,
     @visibleForTesting CastBediening? cast,
     @visibleForTesting Future<List<Renderer>> Function()? zoekCast,
+    @visibleForTesting Future<List<ShieldTarget>> Function()? zoekShields,
     this.sessiePad,
   })  : _upnp = upnp ?? UpnpControlPoint(),
         _kef = kef ?? KefBediening(),
         _zoekKef = zoekKef ?? zoekKefs,
         _cast = cast ?? CastBediening(),
         _zoekCast = zoekCast ?? zoekCasts,
+        _zoekShields = zoekShields,
         _transcoder = transcoder ?? Transcoder(),
         _klokUs = klokUs ?? (() => DateTime.now().microsecondsSinceEpoch),
         _adresVoor = adresVoor ?? lanAddressFor,
@@ -272,6 +316,9 @@ class CastManager {
   final CastBediening _cast;
   final Future<List<Renderer>> Function() _zoekCast;
 
+  /// Voor een toets: de Shields zonder het netwerk af te lopen. Anders [_findShields].
+  final Future<List<ShieldTarget>> Function()? _zoekShields;
+
   /// Wie [r] bedient: Google Cast, de KEF-API of UPnP.
   UpnpControlPoint _voor(Renderer r) => isCast(r) ? _cast : (isKef(r) ? _kef : _upnp);
 
@@ -302,6 +349,9 @@ class CastManager {
   final WarmLog? _log;
 
   Map<String, Renderer> _renderers = {};
+
+  /// Wie de laatste zoekronde niet antwoordde, en wanneer dat was (µs, [_klokUs]) — zie [speakersNaRonde].
+  Map<String, int> _gemist = {};
   List<ShieldTarget> _shields = [];
 
   /// De sessies, per speaker (zones, 21-10-2026: elke speaker is een eigen zone, en twee speakers kunnen
@@ -1121,18 +1171,19 @@ class CastManager {
       final found = await _upnp.discover();
       final kefs = await kefsKomen;
       final casts = await castsKomen;
-      // Een KEF of Sonos die ook Cast spreekt, staat er al via zijn eigen weg: niet nog eens als Cast-speaker.
-      final alBekend = {for (final r in [...found, ...kefs]) r.host};
-      _renderers = {
-        for (final r in found) r.id: r,
-        for (final k in kefs) k.id: k,
-        for (final c in casts)
-          if (!alBekend.contains(c.host) || castAdres(c).poort != 8009) c.id: c,
-      };
+      final na = speakersNaRonde(_renderers, _gemist, eigenWeg: [...found, ...kefs], casts: casts, nuUs: _klokUs());
+      for (final id in na.gemist.keys) {
+        if (!_gemist.containsKey(id)) _log?.line('speakers: ${na.speakers[id]?.name} antwoordde niet, blijft nog een ronde staan');
+      }
+      for (final r in _renderers.values) {
+        if (!na.speakers.containsKey(r.id)) _log?.line('speakers: ${r.name} antwoordde twee rondes niet, uit de lijst');
+      }
+      _renderers = na.speakers;
+      _gemist = na.gemist;
       for (final r in _renderers.values) {
         _namen[r.id] = r.name;
       }
-      _shields = await _findShields();
+      _shields = await (_zoekShields ?? _findShields)();
       bijStand?.call();
       unawaited(leesGroepen());
     }

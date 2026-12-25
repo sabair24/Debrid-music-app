@@ -184,6 +184,8 @@ void main() {
         'Billie Jean',
         'Driving Home for Christmas',
         'Pump Up the Jam',
+        // Wat al klonk is niet weg, het komt als laatste (25-12-2026, zie lijst_na_verplaatsen_test).
+        'Last Christmas',
       ]);
       expect(p.first.eigen, same(_bib['mariah']), reason: 'het speelt al: meteen verder');
     });
@@ -196,6 +198,9 @@ void main() {
         "Do They Know It's Christmas?",
         'Driving Home for Christmas',
         'Pump Up the Jam',
+        'Last Christmas',
+        'All I Want for Christmas Is You',
+        'Merry Xmas Everybody',
       ]);
     });
 
@@ -204,7 +209,7 @@ void main() {
       final p = _plan(_kerst(), huidig: geland, gehoord: [_bib['wham']!]);
       expect(p.first.eigen, same(geland));
       expect(p.where((x) => x.titel.startsWith('Merry Christmas Everyone')), hasLength(1));
-      expect(p, hasLength(7));
+      expect(p, hasLength(8));
     });
 
     test('staat het spelende nummer niet (meer) in de lijst, dan speelt het toch uit, en dan de lijst', () {
@@ -242,7 +247,7 @@ void main() {
       expect(radio.melding, {'artiest': 'Sade', 'naam': 'Sade', 'lijst': ''});
     });
 
-    test('en wat in een vorige zone al klonk, zodat het ook na een tweede keer verplaatsen niet terugkomt', () async {
+    test('en wat in een vorige zone al klonk, zodat het ook na een tweede keer verplaatsen achteraan blijft', () async {
       final radio = RadioBesturing(speler: _Speler(), bron: _Bron());
       addTearDown(radio.stop);
       await radio.start(_plan(_kerst()), naam: 'Kerst', lijst: 'pl1', alGehoord: ['wham', 'mariah']);
@@ -440,7 +445,7 @@ void main() {
         {'id': 'pl1', 'name': 'Kerst', 'trackIds': const <String>[], 'updatedAt': 1, 'ai': _kerst().toJson()}
       ]);
 
-    test('DE KERN: de hele lijst start, vanaf het nummer dat speelde en zonder wat al klonk', () async {
+    test('DE KERN: de hele lijst start, vanaf het nummer dat speelde en met wat al klonk achteraan', () async {
       final speler = _Speler();
       final radio = RadioBesturing(speler: speler, bron: _Bron());
       addTearDown(radio.stop);
