@@ -183,6 +183,7 @@ import 'lan/remote_services.dart';
 import 'lan/stroom_hierheen.dart';
 import 'lan/stroomstand.dart';
 import 'now_playing.dart';
+import 'lijst_hervatten.dart' show LijstStart;
 import 'login_screen.dart';
 import 'lossless_want.dart' show performerFromFilename, zoekvraagVoorAlbum, zoekvraagVoorNummer;
 import 'lan/cast_manager.dart' show CastManager;
@@ -2846,7 +2847,8 @@ Future<void> main([List<String> args = const []]) async {
   //
   // Zonder scherm: op de Shield draait de app vaak alleen op de achtergrond, en dan speelde er niets of alleen die korte
   // rij (gemeten 24-12-2026, de tv op zijn beginscherm).
-  Future<String?> lijstHier(String id, {String? naar, String? door, Track? huidig, List<Track> gehoord = const []}) =>
+  Future<String?> lijstHier(String id,
+          {String? naar, String? door, Track? huidig, List<Track> gehoord = const [], bool vers = true}) =>
       aiLijstHier(id,
           lijsten: lijsten,
           lib: library,
@@ -2855,7 +2857,8 @@ Future<void> main([List<String> args = const []]) async {
           naar: naar,
           door: door,
           huidig: huidig,
-          gehoord: gehoord);
+          gehoord: gehoord,
+          vers: vers);
   verder.speelLijst = (a, plek) async {
     final reden = await lijstHier(a.radioLijst!, huidig: a.nummer, gehoord: [
       for (final id in a.radioGehoord) ?verder.bron.nummer(id),
@@ -2868,6 +2871,41 @@ Future<void> main([List<String> args = const []]) async {
     }
     await _naarPlekZodraHetSpeelt(player, a.nummer, plek);
     return true;
+  };
+  // Een lijst die hier speelt, overleeft een herstart van de app (lijst_hervatten.dart): Android sloot haar op kerstavond af
+  // toen er op de Shield een video startte, en daarna stond er een oude wachtrij (24-12-2026).
+  player.lijstStand = (al) => !radio.loopt || radio.lijst.isEmpty || radio.opAndereUitgang
+      ? null
+      : (
+          lijst: radio.lijst,
+          naam: radio.naam,
+          gehoord: [...radio.alGehoord, for (final t in al) ?library.gedeeldId(t.path)],
+        );
+  player.hervatLijst = (l, {required volgende, required nogGewenst}) async {
+    if (verder.vooraf case final f?) await f();
+    await lijsten.vers();
+    void meld(String s) {
+      final ctx = appNavigator.currentContext;
+      if (ctx != null && ctx.mounted) _srcToast(ctx, s);
+    }
+
+    // De pc zei sinds de start van de app nog niets: dan is de lijst niet weg, maar de pc (25-12-2026).
+    if (lijsten.isClient && !lijsten.gehoord) {
+      meld('Je pc is nu niet bereikbaar. "${l.naam}" gaat verder zodra hij er weer is.');
+      return LijstStart.later;
+    }
+    if (!nogGewenst()) return LijstStart.later;
+    final t = library.trackByPath(l.pad) ?? library.ownedTrack(l.artiest, l.titel);
+    final reden = await lijstHier(l.lijst, huidig: volgende ? null : t, gehoord: [
+      for (final id in l.gehoord) ?verder.bron.nummer(id),
+      if (volgende) ?t,
+    ], vers: false);
+    if (reden != null) {
+      meld(reden);
+      return lijsten.byId(l.lijst) == null ? LijstStart.weg : LijstStart.later;
+    }
+    if (!volgende && t != null) await _naarPlekZodraHetSpeelt(player, t, l.plek);
+    return LijstStart.speelt;
   };
   final zoneUitvoerder = ZoneUitvoerder(
     speler: player,
@@ -3512,6 +3550,8 @@ Future<void> main([List<String> args = const []]) async {
               if (player.speelPad case final v? when v != track.path) 'versie': library.gedeeldId(v) ?? '',
               if (m.overname != null) 'overname': m.overname,
               if (player.radioMode) 'radio': radio.melding,
+              // Na een herstart staat een lijst klaar, nog niet als radio: wel als lijst te verplaatsen.
+              if (player.klaarLijst case final l?) 'radio': l.melding,
               // Na een overname alleen voor de zonelijst (zie [VerderLuisteren.meldNu]).
               if (m.alleenZone || id == null) 'alleenZone': true,
               // Volgt dit toestel een ander, dan speelt het zelf niets ([PlaybackProgress.volgt]): geen eigen kaart.

@@ -310,6 +310,36 @@ Voorraadbesluit voorraadPlan(
   return (starten: starten, inRij: inRij, vooruit: vooruit);
 }
 
+/// Een lijst die van een andere zone overgenomen werd: wat daar al klonk ([eerder], per plek) komt pas aan de beurt als de
+/// rest geweest is (Saber, 25-12-2026: op kerstavond kwam Last Christmas niet meer langs, want het klonk al vóór het feest).
+///
+/// Is de rest nog niet binnen, dan mag er toch iets mee vóór het stil valt: tot er [kReserveVooruit] vooruit staan, en pas
+/// als er minder dan [kRuimeRest] klinkt (of als dat niet bekend is). Geeft [standen] terug met wat nog moet wachten als
+/// [Haalstand.mislukt], zodat [voorraadPlan] er niets mee begint; de echte stand blijft.
+List<Haalstand> eerderAchteraan(List<Haalstand> standen,
+    {required List<bool> eerder, required int vooruit, required int? restSeconden}) {
+  bool isEerder(int i) => i < eerder.length && eerder[i];
+  var staatKlaar = false, komtNog = false;
+  for (var i = 0; i < standen.length; i++) {
+    if (isEerder(i)) continue;
+    if (standen[i] == Haalstand.klaar || standen[i] == Haalstand.geland) staatKlaar = true;
+    if (standen[i] == Haalstand.wacht || standen[i] == Haalstand.onderweg) komtNog = true;
+  }
+  if (!staatKlaar && !komtNog) return standen;
+  final krap = !staatKlaar && (restSeconden == null || restSeconden < kRuimeRest);
+  var mag = krap ? kReserveVooruit - vooruit : 0;
+  final uit = List.of(standen);
+  for (var i = 0; i < uit.length; i++) {
+    if (!isEerder(i)) continue;
+    if (uit[i] == Haalstand.klaar && mag > 0) {
+      mag--;
+    } else if (uit[i] == Haalstand.klaar || uit[i] == Haalstand.wacht) {
+      uit[i] = Haalstand.mislukt;
+    }
+  }
+  return uit;
+}
+
 /// Hoeveel voorstellen een manuele radio minstens vóór je laat zien — zie [manueelBegrensd].
 const int kManueelVoorstellen = 4;
 

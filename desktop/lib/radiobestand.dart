@@ -29,7 +29,7 @@
 /// regel "wat de bestandsnaam méér zegt, moet van de artiest of de mappen zijn" ook.
 library;
 
-import 'organize.dart' show TrackTags, baseName, fileWords;
+import 'organize.dart' show TrackTags, baseName, fileWords, losseLettersAaneen;
 import 'radiokeuze.dart'
     show Uitvoering, artiestDelenTekst, nooitOpRadio, uitvoeringVan, vouw, zelfdeArtiest;
 
@@ -196,17 +196,12 @@ bool _artiestInPad(String artiest, String pad) {
   if (tokens.isEmpty) return true;
   final padTokens = _tokens(pad.replaceAll(_scheiding, ' '));
   if (tokens.any((t) => RegExp(r'^[a-z]$').hasMatch(t))) {
-    for (var i = 0; i + tokens.length <= padTokens.length; i++) {
-      var ja = true;
-      for (var k = 0; k < tokens.length; k++) {
-        if (padTokens[i + k] != tokens[k]) {
-          ja = false;
-          break;
-        }
-      }
-      if (ja) return true;
-    }
-    return false;
+    if (_reeksIn(tokens, padTokens)) return true;
+    // "R.E.M." staat ook als "REM" op een map (24-12-2026).
+    final aaneen = losseLettersAaneen(hoofd);
+    return aaneen != hoofd &&
+        _reeksIn([for (final t in _tokens(aaneen)) if (!_loos.contains(t)) t],
+            _tokens(losseLettersAaneen(pad.replaceAll(_scheiding, ' '))));
   }
   final woorden = _artiestWoorden(artiest);
   if (woorden.isNotEmpty && woorden.every(_woorden(pad.replaceAll(_scheiding, ' ')).contains)) {
@@ -221,6 +216,22 @@ bool _artiestInPad(String artiest, String pad) {
     for (final stuk in map.replaceAll(_extensie, '').split(' - ')) {
       if (stuk.trim().isNotEmpty && zelfdeArtiest(stuk, artiest)) return true;
     }
+  }
+  return false;
+}
+
+/// Staat [reeks] woord na woord in [woorden]?
+bool _reeksIn(List<String> reeks, List<String> woorden) {
+  if (reeks.isEmpty) return false;
+  for (var i = 0; i + reeks.length <= woorden.length; i++) {
+    var ja = true;
+    for (var k = 0; k < reeks.length; k++) {
+      if (woorden[i + k] != reeks[k]) {
+        ja = false;
+        break;
+      }
+    }
+    if (ja) return true;
   }
   return false;
 }

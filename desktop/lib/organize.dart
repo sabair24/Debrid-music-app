@@ -2708,6 +2708,14 @@ int trackNoFromPosition(String position, int disc, List<ChoiceTrack> all) {
   return plain ?? 0;
 }
 
+/// Losse letters met puntjes ertussen, aan elkaar: "Y.M.C.A." wordt "YMCA", "R.E.M." wordt "REM".
+///
+/// **Waarom (Saber, 24-12-2026, de kerstlijst).** [fileWords] laat woorden van één letter weg, en dan bleef van "Y.M.C.A."
+/// niets over: 5000 treffers op Soulseek, en geen enkele telde, ook niet het bestand dat precies zo heette.
+String losseLettersAaneen(String s) =>
+    s.contains('.') ? s.replaceAllMapped(_losseLetters, (m) => m[0]!.replaceAll('.', '')) : s;
+final _losseLetters = RegExp(r'(?<![\p{L}\p{N}])(?:\p{L}\.){2,}(?:\p{L}(?![\p{L}\p{N}]))?', unicode: true);
+
 Set<String> fileWords(String displayName) {
   // Accenten gevouwen, zoals in [normKey] (Saber, 24-10-2026, Céline Dion *D'eux*): "où" viel hier weg als leesteken,
   // "ou" in een bestandsnaam zonder accent bleef staan, en dan was dat een vreemd woord — "J'irai où tu iras" en
@@ -2715,7 +2723,7 @@ Set<String> fileWords(String displayName) {
   // dit draait per bestand per zoekopdracht.
   var klein = displayName.toLowerCase();
   if (_buitenAscii(klein)) klein = _fold(klein);
-  final noExt = klein.replaceAll(_bestandsExtensie, '');
+  final noExt = losseLettersAaneen(klein.replaceAll(_bestandsExtensie, ''));
   final words = noExt.split(_nietAlfanumeriek).where((w) => w.length > 1).toSet();
   words.removeWhere(_kaalTracknummer.hasMatch); // drop bare track numbers
   return words;

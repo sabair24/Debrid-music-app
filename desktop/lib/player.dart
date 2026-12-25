@@ -12,6 +12,7 @@ import 'kapot_bestand.dart' show waaromNietTeOpenen;
 import 'netsoort.dart' show heropenVoorStand;
 import 'lan/stroomstand.dart' show grensUitUrl;
 import 'luidheid.dart' show Bijstelbron, Bijstelling, Luidheidsmeting, abVersterking, adresSleutel;
+import 'lijst_hervatten.dart';
 import 'models.dart';
 import 'naklok.dart';
 import 'paths.dart';
@@ -1924,6 +1925,83 @@ class PlayerStore extends ChangeNotifier
   File get _queueFile => File('$_appDir${Platform.pathSeparator}resume_queue.json');
   File get _posFile => File('$_appDir${Platform.pathSeparator}resume_pos.json');
 
+  /// De AI-lijst die hier als radio speelt, voor na een herstart (lijst_hervatten.dart).
+  late final LijstBewaarder _lijsten =
+      LijstBewaarder(() => File('$_appDir${Platform.pathSeparator}resume_lijst.json'));
+
+  /// Welke AI-lijst speelt hier nu als radio, en wat klonk er al van ([al]: wat hier vóór het spelende nummer in de rij
+  /// staat)? Gezet door main. Null: geen lijst.
+  ({String lijst, String naam, List<String> gehoord})? Function(List<Track> al)? lijstStand;
+
+  /// Verder met een lijst die na een herstart klaarstaat. Gezet door main. Zie [LijstHervatter.start].
+  Future<LijstStart> Function(BewaardeLijst l, {required bool volgende, required bool Function() nogGewenst})? hervatLijst;
+
+  late final LijstHervatter _hervatter = LijstHervatter(
+      start: (l, {required volgende, required nogGewenst}) async =>
+          await hervatLijst?.call(l, volgende: volgende, nogGewenst: () => nogGewenst() && klaarLijst != null) ??
+          LijstStart.weg,
+      speelNummer: () {
+        if (_hervatter.lijst == null) unawaited(_lijsten.wis());
+        if (!playing && !radioMode) unawaited(_player.play());
+      },
+      log: (s) => _log?.line(s));
+
+  /// De rij van één nummer waarmee een lijst klaarstaat ([_zetLijstKlaar]).
+  List<Track>? _lijstRij;
+
+  /// De lijst die na een herstart klaarstaat. Null zodra er een andere rij geladen is, of iemand er nummers bij zette.
+  BewaardeLijst? get klaarLijst =>
+      radioMode || !identical(_original, _lijstRij) || _order.length != 1 ? null : _hervatter.lijst;
+
+  /// Staat er een lijst klaar, dan start die nu. False: er staat er geen.
+  bool _hervatDeLijst({bool volgende = false}) =>
+      klaarLijst != null && _hervatter.hervat(volgende: volgende, plek: position);
+
+  Future<void> _bewaarLijst(Track t, ({List<Track> rij, int index}) m) async {
+    if (!radioMode) {
+      // Het klaarstaande nummer speelt alvast alleen, omdat de pc er niet was: de lijst blijft bewaard, op deze plek.
+      final klaar = klaarLijst;
+      if (klaar != null && position > Duration.zero) await _lijsten.bewaar(klaar.op(position));
+      return;
+    }
+    final l = lijstStand?.call(m.rij.sublist(0, m.index));
+    if (l == null) return _lijsten.wis();
+    await _lijsten.bewaar(BewaardeLijst(
+        lijst: l.lijst,
+        naam: l.naam,
+        pad: t.path,
+        titel: t.title,
+        artiest: t.artist,
+        album: t.album,
+        plek: position,
+        gehoord: l.gehoord));
+  }
+
+  /// Speelde hier een lijst toen de app dichtging: het nummer dat speelde staat klaar, gepauzeerd, en de lijst start als je
+  /// op afspelen drukt ([_hervatDeLijst]). False: er was geen lijst.
+  Future<bool> _zetLijstKlaar(Track? Function(String path) resolveTrack) async {
+    final l = await _lijsten.lees();
+    if (l == null) return false;
+    final bekend = resolveTrack(l.pad);
+    final t = bekend ?? Track(path: l.pad, title: l.titel, artist: l.artiest, album: l.album);
+    _log?.line('LIJST KLAAR na een herstart — "${l.naam}" bij ${t.title}, ${l.gehoord.length} al gehoord');
+    _original = _lijstRij = [t];
+    _order = [t];
+    _index = 0;
+    _resumable = false;
+    _hervatter.zet(l);
+    currentCover = coverResolver?.call(t);
+    if (bekend != null) {
+      await _openGepauzeerd(t, l.plek.inMilliseconds);
+    } else {
+      // Dit nummer kent de bibliotheek hier (nog) niet: niets te openen, de lijst zoekt het zelf op.
+      position = l.plek;
+      resumedPaused = true;
+      notifyListeners();
+    }
+    return true;
+  }
+
   @override
   Track? get current {
     if (radioMode) {
@@ -1953,7 +2031,7 @@ class PlayerStore extends ChangeNotifier
   @override
   bool get hasNext => radioMode
       ? _radioIndex < _radio.length - 1
-      : (_index < _order.length - 1 || (repeat == RepeatMode.all && _order.isNotEmpty));
+      : (klaarLijst != null || _index < _order.length - 1 || (repeat == RepeatMode.all && _order.isNotEmpty));
   @override
   bool get hasPrev => radioMode ? _radioIndex > 0 : _index > 0;
 
@@ -2354,6 +2432,9 @@ class PlayerStore extends ChangeNotifier
     if (t == null) return;
     // De stroomstand hangt ook aan de weg naar de pc, en die is pas nu bekend — zie `heropenVoorStand`.
     if (kijkNaarStand()) return;
+    // Er was op afspelen gedrukt bij een klaarstaande lijst, en de pc was er toen niet ([LijstHervatter.pcTerug]).
+    final klinkt = playing && _nietGeopend != t.path && _pcWachtVoor != t.path && duration > Duration.zero;
+    if (klaarLijst != null && _hervatter.pcTerug(klinkt: klinkt, plek: position)) return;
     if (heropenNaVerbinding(radio: radioMode, nietGeopend: _nietGeopend == t.path, speelt: playing)) {
       unawaited(_heropenGepauzeerd());
       return;
@@ -3689,6 +3770,7 @@ class PlayerStore extends ChangeNotifier
     radioStatus = '';
     _radioSession++;
     _extending = false;
+    unawaited(_lijsten.wis());
     bijRadioEinde?.call(List.of(_radio));
   }
 
@@ -4122,6 +4204,8 @@ class PlayerStore extends ChangeNotifier
       unawaited(_proef!.playOrPause());
       return;
     }
+    if (!playing && _hervatDeLijst()) return;
+    _hervatter.laatMaar();
     _player.playOrPause();
   }
 
@@ -4159,6 +4243,7 @@ class PlayerStore extends ChangeNotifier
       if (!s.isPlaying) unawaited(s.playPause());
       return;
     }
+    if (!playing && _hervatDeLijst()) return;
     // Het klaarstaande nummer klonk intussen elders (of werd er overgeslagen): dan het volgende ([klaarstaandWeg]).
     if (!playing && _klaarstaandElders()) {
       unawaited(_openCurrent());
@@ -4178,6 +4263,7 @@ class PlayerStore extends ChangeNotifier
     // Wie zelf op pauze drukt terwijl we op de pc wachten, wil niet dat het nummer daarna alsnog
     // begint zodra de verbinding terug is. En niet zodra er een radionummer landt.
     _stopPcWacht();
+    _hervatter.laatMaar();
     _wilVerder = false;
     // En niet als er net een radionummer opent: dan is [playing] nog onwaar en deed de pauze niets ([_pauzeGen]).
     _pauzeGen++;
@@ -4201,6 +4287,7 @@ class PlayerStore extends ChangeNotifier
   Future<void> next() async {
     final s = _bijSpeaker;
     if (s != null) return s.next();
+    if (_hervatDeLijst(volgende: true)) return;
     if (radioMode) {
       if (_radioIndex < _radio.length - 1) {
         _wilVerder = false;
@@ -4602,7 +4689,7 @@ class PlayerStore extends ChangeNotifier
   Future<void> _saveProgress({bool force = false}) async {
     if (_restoring) return;
     if (!_resumable) {
-      // Een radio wordt niet bewaard (hij is niet te herstellen), maar wel gemeld: "Hier verder
+      // Een radio wordt niet bewaard (hij is niet te herstellen; een AI-lijst wel, [_bewaarLijst]), maar wel gemeld: "Hier verder
       // luisteren" neemt ook een radio over (Saber, 17-10-2026) — rond het nummer dat nu speelt. En de rij van
       // de radio, voor wie deze zone op een ander toestel bekijkt (20-11-2026, zie [radioMelding]).
       // Buiten de radio ook, na een radio die elders verder ging of een los adres ([meldingZonderBewaren], 12-12-2026).
@@ -4614,6 +4701,7 @@ class PlayerStore extends ChangeNotifier
         final m = meldingZonderBewaren(t,
             radio: radioMode, radioRij: _radio, radioIndex: _radioIndex, rij: _order, index: _index);
         onProgress?.call(t, positieNauwkeurig, playing, m.rij, m.index);
+        await _bewaarLijst(t, m);
       }
       return;
     }
@@ -4623,6 +4711,7 @@ class PlayerStore extends ChangeNotifier
     final t = current;
     if (t == null) return;
     onProgress?.call(t, positieNauwkeurig, playing, _order, _index);
+    unawaited(_lijsten.wis());
     try {
       await Directory(_appDir).create(recursive: true);
       await _posFile.writeAsString(jsonEncode({
@@ -4639,6 +4728,7 @@ class PlayerStore extends ChangeNotifier
   Future<void> restore(Track? Function(String path) resolveTrack) async {
     _restoring = true;
     try {
+      if (await _zetLijstKlaar(resolveTrack)) return;
       if (!await _queueFile.exists()) return;
       final q = jsonDecode(await _queueFile.readAsString()) as Map<String, dynamic>;
       final paths = ((q['order'] as List?) ?? const []).cast<String>();
@@ -4688,24 +4778,29 @@ class PlayerStore extends ChangeNotifier
       currentCover = coverResolver?.call(t);
       if (shuffle) bijHervatten?.call(_order, hoe: 'na een herstart', vanaf: _index, generatie: ++_schudGeneratie);
       _nieuwVoorDeTelling(t);
-      final bron = _bron(t.path);
-      _zetLuidheid(t, adres: bron, rij: _order, plek: _index, opVolgorde: !shuffle);
-      await _player.open(Media(bron), play: false); // reopen PAUSED
-      if (posMs > 0) {
-        // The seek only sticks once libmpv has loaded the file (duration known);
-        // seeking too early is silently dropped → playback would restart at 0.
-        for (var i = 0; i < 40 && duration <= Duration.zero; i++) {
-          await Future.delayed(const Duration(milliseconds: 75));
-        }
-        await _player.seek(Duration(milliseconds: posMs));
-        position = Duration(milliseconds: posMs);
-      }
-      resumedPaused = true;
-      notifyListeners();
+      await _openGepauzeerd(t, posMs);
     } catch (_) {
     } finally {
       _restoring = false;
     }
+  }
+
+  /// [t] openen zonder te spelen, op [posMs]: wat er na een herstart klaarstaat.
+  Future<void> _openGepauzeerd(Track t, int posMs) async {
+    final bron = _bron(t.path);
+    _zetLuidheid(t, adres: bron, rij: _order, plek: _index, opVolgorde: !shuffle);
+    await _player.open(Media(bron), play: false); // reopen PAUSED
+    if (posMs > 0) {
+      // The seek only sticks once libmpv has loaded the file (duration known);
+      // seeking too early is silently dropped → playback would restart at 0.
+      for (var i = 0; i < 40 && duration <= Duration.zero; i++) {
+        await Future.delayed(const Duration(milliseconds: 75));
+      }
+      await _player.seek(Duration(milliseconds: posMs));
+      position = Duration(milliseconds: posMs);
+    }
+    resumedPaused = true;
+    notifyListeners();
   }
 
   @override
@@ -4735,6 +4830,8 @@ Future<Set<String>> bewaardeWachtrijPaden([String? map]) async {
     uit.addAll(((rij?['order'] as List?) ?? const []).whereType<String>());
     final plek = await lees('resume_pos.json');
     if (plek?['path'] case final String p when p.isNotEmpty) uit.add(p);
+    // En het nummer van een AI-lijst die speelde (lijst_hervatten.dart).
+    if (BewaardeLijst.uitJson(await lees('resume_lijst.json')) case final l? when l.pad.isNotEmpty) uit.add(l.pad);
   } catch (_) {/* een half geschreven bestand: dan wat er gelezen is, zoals restore zelf */}
   return uit;
 }

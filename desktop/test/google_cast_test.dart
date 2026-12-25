@@ -465,7 +465,7 @@ void main() {
     final s = File('lib/lan/cast_manager.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(s, contains('  UpnpControlPoint _voor(Renderer r) => isCast(r) ? _cast : (isKef(r) ? _kef : _upnp);\n'));
     expect(s, contains('  bool _snelVragen(Renderer r) => isKef(r) || isCast(r);\n'));
-    expect(s, contains('          if (!alBekend.contains(c.host) || castAdres(c).poort != 8009) c.id: c,\n'));
+    expect(s, contains('        if (!hosts.contains(c.host) || castAdres(c).poort != 8009) c.id: c,\n'));
     expect(s, contains('    _cast.sluit();\n'));
   });
 }
