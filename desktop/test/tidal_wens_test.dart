@@ -66,6 +66,21 @@ void main() {
       expect(kiesTidalTreffers(t, artiest: 'Doors', titel: 'touch me'), ['3'], reason: '"The" telt niet mee');
       expect(kiesTidalTreffers(t, artiest: 'Samantha Fox feat. Y', titel: 'Touch Me (feat. Y)'), ['2', '4']);
     });
+
+    // Gemeten op 25-12-2026: de lijst zegt "Y.M.C.A.", TIDAL zegt "YMCA" — 10 treffers, 0 met deze titel en artiest.
+    test('losse letters met puntjes zijn hetzelfde woord: Y.M.C.A. is YMCA, en R.E.M. is REM', () {
+      const t = <TidalTreffer>[
+        (id: '1', artiest: 'Village People', titel: 'YMCA'),
+        (id: '2', artiest: 'Village People', titel: 'YMCA (Live)'),
+        (id: '3', artiest: 'Village People', titel: 'Macho Man'),
+        (id: '4', artiest: 'Hit Tunes Karaoke', titel: 'Y.M.C.A.'),
+        (id: '5', artiest: 'R.E.M.', titel: 'Losing My Religion'),
+      ];
+      expect(kiesTidalTreffers(t, artiest: 'Village People', titel: 'Y.M.C.A.'), ['1']);
+      expect(kiesTidalTreffers(t, artiest: 'REM', titel: 'Losing My Religion'), ['5']);
+      const om = <TidalTreffer>[(id: '6', artiest: 'Village People', titel: 'Y.M.C.A. (feat. X)')];
+      expect(kiesTidalTreffers(om, artiest: 'Village People', titel: 'YMCA'), ['6'], reason: 'ook andersom');
+    });
   });
 
   group('wanneer TIDAL meedoet', () {
