@@ -214,11 +214,17 @@ class VersieTerugzetter {
         // Wat een oudere versie noteerde (enkel het pad), geldt voor het bestand dat er nu staat.
         if (!droog && gedaan.remove(f.path)) gedaan.add(sleutel);
         final herkans = gedaan.contains(sleutel) || gedaan.contains(f.path);
-        // Een cd krijgt zijn tweede kans bij elke start ([cdNodig]), een plaat of studio één keer.
-        final tweede = '$sleutel|2';
-        if (herkans && (kop.cd ? cdNodig == null : gedaan.contains(tweede))) continue;
-        if (herkans && !kop.cd && !droog) gedaan.add(tweede);
-        final uit = await _kijk(f, kop, herkans: herkans);
+        // Een cd krijgt zijn tweede kans bij elke start ([cdNodig]), een bewezen plaat of studio één keer — en van wat
+        // niet bewezen is, wordt het nummer niet eens gezocht.
+        Kopiesoort? bewezen;
+        if (herkans && kop.cd && cdNodig == null) continue;
+        if (herkans && !kop.cd) {
+          if (gedaan.contains('$sleutel|2')) continue;
+          if (!droog) gedaan.add('$sleutel|2');
+          bewezen = _bewezenSoort(f.path);
+          if (bewezen == null) continue;
+        }
+        final uit = await _kijk(f, kop, herkans: herkans, bewezen: bewezen);
         if (uit == 'al nagekeken') continue;
         bekeken++;
         bijBesluit?.call(f.path, uit);
@@ -254,17 +260,18 @@ class VersieTerugzetter {
     }
   }
 
-  /// Is [pad] bewezen een plaat of echte hi-res, en heeft het nummer [anker] die soort niet (meer)?
-  bool _mistSoort(String anker, String pad) {
-    final soort = bekendeDraai?.call(pad)?.soort == Draaisoort.plaat
-        ? Kopiesoort.vinyl
-        : soortbewijsVoor(pad, Kopiesoort.studio).stand == Bewijsstand.bewezen
-            ? Kopiesoort.studio
-            : null;
-    return soort != null &&
-        (soortVoor(anker)?.soort ?? versies.groep(anker)?.soort) != soort &&
-        !versies.versiesVan(anker).any((v) => v.soort == soort);
-  }
+  /// Vinyl als [pad] gemeten van een plaat komt, studio als hij gemeten echte hi-res is, anders null.
+  Kopiesoort? _bewezenSoort(String pad) => bekendeDraai?.call(pad)?.soort == Draaisoort.plaat
+      ? Kopiesoort.vinyl
+      : soortbewijsVoor(pad, Kopiesoort.studio).stand == Bewijsstand.bewezen
+          ? Kopiesoort.studio
+          : null;
+
+  /// Heeft het nummer [anker] geen kopie (meer) van [soort]?
+  bool _mistSoort(String anker, Kopiesoort? soort) =>
+      soort != null &&
+      (soortVoor(anker)?.soort ?? versies.groep(anker)?.soort) != soort &&
+      !versies.versiesVan(anker).any((v) => v.soort == soort);
 
   /// Een plaat en een studiokopie lopen niet even snel, en dan haalt dezelfde opname de 0,90 niet: Hotel California
   /// 0,85, In The Closet 0,88 (26-12-2026). De draaitafelproef legt de kopie minutenlang op je cd; lukt dat, dan is het
@@ -276,8 +283,8 @@ class VersieTerugzetter {
 
   /// Wat er met [f] gebeurde: 'versie', 'nummer', of waarom hij bleef. [kop]: zijn kop en tags, vooraf gelezen
   /// ([leesDubbelKoppen]). [herkans]: al eens nagekeken; alleen opnieuw als het nummer nog een cd nodig heeft
-  /// ([cdNodig]) of de bewezen soort van deze kopie mist ([_mistSoort]), anders 'al nagekeken'.
-  Future<String> _kijk(File f, DubbelKop kop, {bool herkans = false}) async {
+  /// ([cdNodig]) of de [bewezen] soort van deze kopie mist ([_mistSoort]), anders 'al nagekeken'.
+  Future<String> _kijk(File f, DubbelKop kop, {bool herkans = false, Kopiesoort? bewezen}) async {
     try {
       // Nep (opgeschaald, uit een mp3) komt niet terug.
       if (gemeten(f.path)?.isNep ?? false) return herkans ? 'al nagekeken' : 'nep';
@@ -290,7 +297,7 @@ class VersieTerugzetter {
       final anker = nummerVan(tags.artist, tags.title, seconden: tags.seconds) ??
           nummerVan(tags.artist, tags.title);
       if (anker == null || !File(anker).existsSync()) return herkans ? 'al nagekeken' : 'geen nummer';
-      if (herkans && !(kop.cd ? cdNodig?.call(anker) ?? false : _mistSoort(anker, f.path))) return 'al nagekeken';
+      if (herkans && !(kop.cd ? cdNodig?.call(anker) ?? false : _mistSoort(anker, bewezen))) return 'al nagekeken';
       final a = await _fp.of(anker), b = await _fp.of(f.path);
       if (a == null || b == null || a.raw.isEmpty || b.raw.isEmpty) return 'geen vingerafdruk';
       final score = similarity(a.raw, b.raw, maxOffset: 120);

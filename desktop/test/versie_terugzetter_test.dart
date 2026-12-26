@@ -10,7 +10,6 @@ import 'package:debridmusic/echtheid_oordelen.dart';
 import 'package:debridmusic/fingerprint.dart';
 import 'package:debridmusic/kopiesoort.dart';
 import 'package:debridmusic/organize.dart' show readTags;
-import 'package:debridmusic/versie_opbergen.dart';
 import 'package:debridmusic/versie_terugzetter.dart';
 import 'package:debridmusic/versies.dart';
 import 'package:debridmusic/vinylspoor.dart' show stilteVan;
