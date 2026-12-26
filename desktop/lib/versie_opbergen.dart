@@ -21,6 +21,8 @@ import 'dart:io';
 
 import 'adem.dart';
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
+import 'draaitafel.dart';
+import 'draaitafel_meter.dart';
 import 'echtheid.dart' show Bandbreedte, Echtheidsoordeel, waarom;
 import 'echtheid_meter.dart' show leesStreaminfo;
 import 'echtheid_oordelen.dart' show bewezenNep, gemeten, onthoudOordeel;
@@ -290,7 +292,8 @@ Soortbewijs soortbewijsVoor(String pad, Kopiesoort soort,
       nultoetsBron: nulBron,
       nultoetsOngemeten: nulOngemeten,
       stilste: (stilte ?? bekendeStilte?.call(pad))?.stilste,
-      opVinyl: opVinyl);
+      opVinyl: opVinyl,
+      draai: soort == Kopiesoort.vinyl ? bekendeDraai?.call(pad) : null);
 }
 
 /// Bestaat het nummer [titel] van [artiest] op vinyl, volgens wat Discogs al zei (vinyl_bestaan.dart)? Zonder te vragen:
@@ -399,14 +402,50 @@ List<({String pad, Kopiesoort soort})> digitaleReferenties(String anker) {
   ];
 }
 
+/// De draaitafelproef op [kandidaat] ([soort], volgens pad en tags) naast de cd van [anker]: een "vinyl" zonder golf heet
+/// voortaan wat hij digitaal is, een "studio" met golf heet vinyl. Waar als de soort zo veranderde, onwaar als de proef
+/// hem bevestigde, null als ze niets te zeggen heeft. Niet tegen je studio: die kan zelf van een plaat komen. En een
+/// studio van een officiële winkel wordt niet gemeten: die komt van geen plaat.
+Future<bool?> _merkDraai(
+    String kandidaat, String anker, String bronpad, Kopiesoort? soort, void Function(String regel)? log) async {
+  final proef = draaiVan;
+  if (proef == null || (soort != Kopiesoort.vinyl && soort != Kopiesoort.studio)) return null;
+  final cd = digitaleReferentie(anker);
+  if (cd == null || cd.toLowerCase() == kandidaat.toLowerCase()) return null;
+  if (soort == Kopiesoort.studio &&
+      (bronpad.startsWith('TIDAL ') || officieleBronUitTags(readFlacRawFields(File(kandidaat))))) {
+    return null;
+  }
+  final d = await proef(cd, kandidaat);
+  if (d == null) return null;
+  if (soort == Kopiesoort.vinyl) {
+    if (d.soort == Draaisoort.plaat) {
+      log?.call('   vinyl bewezen: ${draaiZin(d)}');
+      return false;
+    }
+    final s = digitaleSoort(kandidaat);
+    zetSoort(kandidaat, s);
+    log?.call('   noemt zich vinyl, maar is van geen plaat — ${draaiZin(d)}: telt als ${s.naam}');
+    return true;
+  }
+  if (d.soort != Draaisoort.plaat) return null;
+  zetSoort(kandidaat, Kopiesoort.vinyl);
+  log?.call('   noemt zich studio, maar komt ${draaiZin(d)} — telt als vinyl');
+  return true;
+}
+
 /// Het vinylspoor bij binnenkomst ([klinktAlsVinyl]): is [kandidaat] studio volgens pad ([bronpad]) en tags, maar houdt
 /// hij groefruis waar je cd van [anker] stil wordt, dan wordt hij als vinyl genoteerd — [versieplanVoor] neemt dat over.
 /// En andersom ([isDigitaleVinyl]): noemt hij zich vinyl maar is hij digitaal, dan wordt hij als cd genoteerd. Waar als
 /// de soort zo veranderde. Zonder meter ([stilteVan], voor vinyl ook [uitlijningVan]) of zonder cd: niets.
+///
+/// Eerst de draaitafelproef naast je cd ([draaiVan]; Saber, 26-12-2026): alleen de golf van een draaitafel maakt vinyl.
+/// Is ze niet te doen (geen cd, een andere mix), dan het vinylspoor zoals voordien.
 Future<bool> merkVinylspoor(String kandidaat, String anker, String bronpad, {void Function(String regel)? log}) async {
   final meet = stilteVan;
   if (meet == null) return false;
   final soort = soortVoor(kandidaat)?.soort ?? soortVanBestand(kandidaat, bronpad, metMeter: false);
+  if (await _merkDraai(kandidaat, anker, bronpad, soort, log) case final veranderd?) return veranderd;
   final lijn = uitlijningVan;
   if (soort != Kopiesoort.studio && (soort != Kopiesoort.vinyl || lijn == null)) return false;
   if (soort == Kopiesoort.vinyl) {
@@ -941,6 +980,21 @@ Future<Soortopruiming> eenPerSoort(
         soortVan[a.pad] = s;
         soortVan[b.pad] = s;
       }
+    }
+    // Een studio die bij het nakijken van een plaat bleek te komen ([bekendeDraai], draaitafel.dart). Hier wordt niets
+    // gemeten: alleen wat al bekend is.
+    for (final p in [anker, for (final v in lijst) v.pad]) {
+      if ((p == anker ? ankerSoort : soortVan[p]) != Kopiesoort.studio) continue;
+      if (vast.contains(p) || soortVoor(p)?.gekozen == true) continue;
+      final d = bekendeDraai?.call(p);
+      if (d == null || d.soort != Draaisoort.plaat) continue;
+      if (p == anker) {
+        ankerSoort = Kopiesoort.vinyl;
+      } else {
+        soortVan[p] = Kopiesoort.vinyl;
+      }
+      vinylspoor++;
+      log?.call('"$naam": ${wie(p)} komt ${draaiZin(d)} — nu vinyl');
     }
     // Het vinylspoor: een studio met groefruis waar je cd stil wordt, is vinyl ([klinktAlsVinyl]).
     final cd = ankerSoort == Kopiesoort.cd

@@ -299,6 +299,7 @@ import 'nultoets_meter.dart' show Nultoetser, laadNultoetsen, meetNultoets;
 import 'versie_opbergen.dart'
     show eenPerSoort, heeftSchoneCd, herkeurLosseSoorten, vinylVolgensDiscogs, zetScheveAnkersRecht;
 import 'soort_rechtzetting.dart' show leesRechtzettingen, wisRechtzettingen;
+import 'draaitafel_meter.dart' show Draaimeter, bekendeDraai, draaiVan;
 import 'vinylspoor.dart' show Stiltemeter, bekendeStilte, stilteVan, uitlijningVan;
 import 'versie_terugzetter.dart';
 import 'soortjacht.dart' show CdjachtStand, Soortvragen, gezochtVoor, soortvraagUitgave;
@@ -3974,6 +3975,11 @@ Future<void> main([List<String> args = const []]) async {
       // Wat al gemeten is, zonder te wachten: het plaatspoor als bewijs voor vinyl bij binnenkomst (`soortBewijs`).
       bekendeStilte = stiltemeter.bekend;
       unawaited(stiltemeter.laad());
+      // De draaitafelproef (draaitafel.dart; Saber, 26-12-2026): bij elke binnenkomer, en wat je laat nakijken.
+      final draaimeter = Draaimeter(bestand: '$appDir${Platform.pathSeparator}draaitafel.json');
+      await draaimeter.laad();
+      draaiVan = draaimeter.meet;
+      bekendeDraai = draaimeter.bekend;
       // En andersom: een "vinyl" die precies even snel draait als je cd, is digitaal (Trip on This, 01-11-2026).
       uitlijningVan = (digitaal, kandidaat) async {
         final u = await meetUitlijning(digitaal, kandidaat);

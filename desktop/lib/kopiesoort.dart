@@ -23,6 +23,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'draaitafel.dart';
 import 'echtheid.dart' show Bandbreedte, Echtheidsoordeel, echteHiresUltra, volOpgeschaaldWand, waarom;
 import 'paths.dart';
 import 'vinyl.dart' show isVinylRip;
@@ -146,6 +147,9 @@ typedef Soortbewijs = ({Bewijsstand stand, String waarom});
 ///   met digitale stilte erboven ([vinylTegengesproken]). Een MusicBrainz-tag "MEDIA=Vinyl" alleen is geen bewijs. En
 ///   nooit als Discogs zeker weet dat het nummer niet op vinyl verscheen ([opVinyl] onwaar): dan bewijst ook groefruis
 ///   niets. Weet Discogs het niet ([opVinyl] null), dan beslist het plaatspoor.
+///   Is de draaitafelproef gedaan ([draai], draaitafel.dart), dan beslist die in plaats van het plaatspoor: alleen de golf
+///   van een draaitafel bewijst een plaat. "Nergens stil" is geen bewijs — sommige nummers worden ook op cd nergens stil,
+///   en zo kwamen Shania Twain, Eminem en Dua Lipa als "vinyl" binnen (Saber, 26-12-2026: *"wees streng"*).
 /// * Nep, kapot of een vermoedelijke muur: nooit bewezen.
 ///
 /// [Bewijsstand.ongemeten]: geen oordeel, een oordeel van vóór de strenge meting, geen stilte gemeten, of de nultoets tegen
@@ -165,7 +169,8 @@ Soortbewijs soortBewijs(Kopiesoort soort, Echtheidsoordeel? o,
     bool nultoetsBron = false,
     bool nultoetsOngemeten = false,
     double? stilste,
-    bool? opVinyl}) {
+    bool? opVinyl,
+    Draai? draai}) {
   if (soort == Kopiesoort.cd) return (stand: Bewijsstand.bewezen, waarom: 'cd');
   if (soort == Kopiesoort.vinyl && opVinyl == false) {
     return (stand: Bewijsstand.onbewezen, waarom: 'bestaat niet op vinyl volgens Discogs');
@@ -176,6 +181,12 @@ Soortbewijs soortBewijs(Kopiesoort soort, Echtheidsoordeel? o,
   if (o.isVermoedelijk) return (stand: Bewijsstand.onbewezen, waarom: waarom(o));
   if (soort == Kopiesoort.vinyl) {
     if (vinylTegengesproken(o)) return (stand: Bewijsstand.onbewezen, waarom: vinylKlifZin(o));
+    if (draai != null) {
+      return (
+        stand: draai.soort == Draaisoort.plaat ? Bewijsstand.bewezen : Bewijsstand.onbewezen,
+        waarom: draaiZin(draai),
+      );
+    }
     final s = stilste;
     if (s == null) return (stand: Bewijsstand.ongemeten, waarom: 'de stilte is nog niet gemeten');
     final db = s.toStringAsFixed(0);

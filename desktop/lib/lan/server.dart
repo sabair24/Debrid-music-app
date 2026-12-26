@@ -2783,6 +2783,7 @@ class LanServer {
           _ => null,
         }),
       'weg' => await gooiVersieWeg(library, anker, v.path),
+      'keur' => await keurVersie(anker.path, v.path, opruimen: downloads?.naVinylNee),
       _ => null,
     };
     if (zin == null) return _json(req.response, {'error': 'Onbekende keuze.'}, status: HttpStatus.badRequest);
