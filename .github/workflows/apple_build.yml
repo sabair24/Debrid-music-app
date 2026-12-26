@@ -150,6 +150,19 @@ jobs:
             --build-name=${{ steps.version.outputs.VERSION }} \
             --build-number=${{ steps.version.outputs.BUILD }}
 
+      # Flutter-fout 198113: de tekendraad geeft een object vrij dat een werkdraad bij het inlezen van een hoes nog leest,
+      # en dan is de app weg (Sabers Mac, 26-12-2026). Faalt met opzet bij een andere Flutter-versie: zie "Bij een
+      # Flutter-overstap" in het bestand. Vóór fpcalc, want die stap ondertekent de hele bundel.
+      - name: Lap de tekenmotor
+        run: |
+          set -euo pipefail
+          app="build/macos/Build/Products/Release/DebridMusic.app"
+          fw="$app/Contents/Frameworks/FlutterMacOS.framework"
+          dart run tool/motorlap_mac.dart "$fw/Versions/A/FlutterMacOS"
+          # Veranderde code met een oude handtekening weigert Apple Silicon te draaien.
+          codesign --force --sign - "$fw"
+          codesign --verify --strict "$fw"
+
       # Chromaprint's fpcalc, zodat "Herkennen op geluid" ook op de Mac werkt.
       #
       # Het zat alleen in de Windows-bouw, en daarom zei de Mac altijd "fpcalc ontbreekt". Dezelfde
@@ -196,7 +209,8 @@ jobs:
 
           # En dan nakijken in plaats van aannemen. Klopt het zegel niet, dan zakt de bouw hier --
           # veel beter dan een Mac die straks "beschadigd" meldt en helemaal niet meer start.
-          codesign --verify --strict "$app"
+          # `--deep`: ook de gelapte tekenmotor moet kloppen.
+          codesign --verify --deep --strict "$app"
 
           # Opruimen: het uitgepakte mapje ligt in `desktop/`, waar de iOS-stap straks nog doorheen
           # loopt. Niets kritieks, wel netjes.
