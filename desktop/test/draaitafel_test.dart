@@ -483,6 +483,26 @@ void main() {
         expect(nogEens.naarDubbel + nogEens.vinylspoor, 0);
       });
 
+      test('DE KERN: een bewezen plaat blijft vinyl, ook als hij even snel loopt als je "studio" (Happy Xmas, 26-12-2026)',
+          () async {
+        // Zijn "studio" was dezelfde vinylrip. De oude regel (even snel, en ergens stil) zette de echte vinyl opzij.
+        for (final (draai, blijft) in [(_plaat, true), (null, false)]) {
+          versies.wis();
+          ernaast(Kopiesoort.vinyl, hz: 96000, bits: 24, oordeel: _hires);
+          final vinyl = naast;
+          ernaast(Kopiesoort.studio, hz: 96000, bits: 24, oordeel: _hires);
+          // Een ander bestand, geen tweeling.
+          schrijf('Up! (studio)${sep}02.flac', _flac(hz: 96000, bits: 24, sec: 202, md5: 90));
+          bekendeDraai = (p) => p == vinyl ? draai : null;
+          final r = await eenPerSoort(
+              dubbel: dubbel(),
+              stilte: (p) async => (stilste: -200.0, seconden: 200.0),
+              uitlijning: (ref, p) async => (snelheid: ref == anker ? 1.004 : 1.0, hoe: 'twee metingen'));
+          expect((r.nepVinyl, inDubbel().length), blijft ? (0, 0) : (1, 1));
+          expect({for (final v in versies.versiesVan(anker)) v.soort}.contains(Kopiesoort.vinyl), blijft);
+        }
+      });
+
       test('nakijken op verzoek: meten, de zin terug, en dan pas de opruiming', () async {
         ernaast(Kopiesoort.vinyl);
         Draai? bekend;
