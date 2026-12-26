@@ -150,6 +150,8 @@ typedef Soortbewijs = ({Bewijsstand stand, String waarom});
 ///   Is de draaitafelproef gedaan ([draai], draaitafel.dart), dan beslist die in plaats van het plaatspoor: alleen de golf
 ///   van een draaitafel bewijst een plaat. "Nergens stil" is geen bewijs — sommige nummers worden ook op cd nergens stil,
 ///   en zo kwamen Shania Twain, Eminem en Dua Lipa als "vinyl" binnen (Saber, 26-12-2026: *"wees streng"*).
+///   Die golf wint ook van Discogs: het geluid komt van een plaat, dus die plaat bestaat. Fever en Moves like Jagger
+///   heetten elke ronde eerst vinyl en twee milliseconden later weer studio (26-12-2026).
 /// * Nep, kapot of een vermoedelijke muur: nooit bewezen.
 ///
 /// [Bewijsstand.ongemeten]: geen oordeel, een oordeel van vóór de strenge meting, geen stilte gemeten, of de nultoets tegen
@@ -172,7 +174,7 @@ Soortbewijs soortBewijs(Kopiesoort soort, Echtheidsoordeel? o,
     bool? opVinyl,
     Draai? draai}) {
   if (soort == Kopiesoort.cd) return (stand: Bewijsstand.bewezen, waarom: 'cd');
-  if (soort == Kopiesoort.vinyl && opVinyl == false) {
+  if (soort == Kopiesoort.vinyl && opVinyl == false && draai?.soort != Draaisoort.plaat) {
     return (stand: Bewijsstand.onbewezen, waarom: 'bestaat niet op vinyl volgens Discogs');
   }
   if (o == null || o.isOnbekend) return (stand: Bewijsstand.ongemeten, waarom: 'nog niet gemeten');
