@@ -17,7 +17,9 @@ import 'package:image/image.dart' as img;
 
 import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/beeldvorm.dart';
+import 'package:debridmusic/kopiesoort.dart' show Kopiesoort;
 import 'package:debridmusic/lan/certificaat.dart';
+import 'package:debridmusic/lan/ids.dart' show trackIdFor;
 import 'package:debridmusic/lan/pairing.dart';
 import 'package:debridmusic/lan/quota.dart';
 import 'package:debridmusic/lan/server.dart';
@@ -27,6 +29,7 @@ import 'package:debridmusic/library.dart';
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/paths.dart';
 import 'package:debridmusic/settings.dart';
+import 'package:debridmusic/versies.dart' show versieMap;
 
 final _cert = PcCertificaat.maak();
 
@@ -152,7 +155,9 @@ void main() {
       pcRoot = Directory.systemTemp.createTempSync('dm_quota_pc_');
       final map = Directory('${pcRoot.path}/Portishead/Dummy')..createSync(recursive: true);
       bestand = File('${map.path}/01.flac')..writeAsBytesSync(List<int>.filled(4096, 7));
-      lib = _Vanger()..tracks.add(Track(path: bestand.path, title: 'Mysterons', artist: 'Portishead', album: 'Dummy'));
+      lib = _Vanger()
+        ..rootPath = pcRoot.path
+        ..tracks.add(Track(path: bestand.path, title: 'Mysterons', artist: 'Portishead', album: 'Dummy'));
       lib.albums = [Album('Dummy', 'Portishead', lib.tracks.toList())];
       lib.albums.first.embeddedCover = Uint8List.fromList(img.encodeJpg(img.Image(width: 600, height: 600)));
       grants = GrantStore(file: File('${scratch.path}/grants.json'));
@@ -235,6 +240,20 @@ void main() {
       await _vraag(buiten, '/api/corrections', sleutel: tls, methode: 'POST',
           json: {'op': 'removeTracks', 'trackIds': [nummer], 'fromDisk': false});
       expect(server.quota.inLaatsteUur(tls, kQuotumPrullenbak), 1);
+    });
+
+    test('DE KERN: een oud adres speelt nog, maar gooit nooit iets weg', () async {
+      // De "vinyl" van dit nummer ging naar `_dubbel`, en een toestel dat haar adres nog kent, tikt op Verwijderen: dan
+      // is niet het nummer zelf bedoeld (26-12-2026).
+      final f = File(lib.tracks.single.path);
+      final oud = trackIdFor(
+          '${versieMap(f.parent.path, Kopiesoort.vinyl)}${f.path.substring(f.parent.path.length)}', lib.rootPath);
+      expect(oud, isNot(nummer));
+      expect(server.catalog.track(oud)?.path, f.path, reason: 'een rij die nog loopt, speelt door');
+      final t = await _vraag(thuis, '/api/corrections', sleutel: tls, methode: 'POST',
+          json: {'op': 'removeTracks', 'trackIds': [oud], 'fromDisk': true});
+      expect(jsonDecode(t.lijf), {'ok': false, 'reason': 'niets gevonden'});
+      expect(lib.weg, isEmpty);
     });
 
     test('zonder prullenbak kan wissen van schijf alleen thuis', () async {

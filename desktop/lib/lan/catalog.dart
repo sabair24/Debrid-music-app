@@ -178,7 +178,11 @@ class LanCatalog {
   /// (tussendoor beluisteren op een speaker, `CastManager.tussendoor`). Gezet door de server.
   Track? Function(String id)? extraTrack;
 
-  Track? track(String id) => snapshot().trackById[id] ?? extraTrack?.call(id) ?? _vanVersiemap(id);
+  Track? track(String id) => trackNu(id) ?? _vanVersiemap(id);
+
+  /// [track] zonder de oude adressen ([_vanVersiemap]): voor wie iets weggooit. Een toestel dat een versie noemt die al
+  /// weg is, bedoelt niet het nummer zelf.
+  Track? trackNu(String id) => snapshot().trackById[id] ?? extraTrack?.call(id);
 
   /// Een id van toen het nummer nog in een versiemap stond ("Spirit (cd)"; `zetScheveAnkersRecht`): een toestel dat de rij
   /// al had, vraagt het zo. Alleen gerekend als niets anders het id kent, en één keer per catalogus.

@@ -4378,7 +4378,7 @@ class LanServer {
         case 'removeTracks':
           final paths = <String>[];
           for (final id in (body['trackIds'] as List? ?? const [])) {
-            final t = id is String ? catalog.track(id) : null;
+            final t = id is String ? catalog.trackNu(id) : null;
             if (t != null) paths.add(t.path);
           }
           if (paths.isEmpty) return await _json(req.response, {'ok': false, 'reason': 'niets gevonden'});
