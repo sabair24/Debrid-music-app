@@ -241,6 +241,15 @@ void main() {
       expect(vinyl(_geen).waarom, 'geen golf van een draaitafel gevonden naast je cd');
     });
 
+    test('DE KERN: de meting wint van "bestaat niet op vinyl" (Discogs) — Fever, Moves like Jagger, 26-12-2026', () {
+      Soortbewijs nee(Draai? d) =>
+          soortBewijs(Kopiesoort.vinyl, _cdOordeel, kopHz: 48000, kopBits: 16, stilste: -58, opVinyl: false, draai: d);
+      expect(nee(_plaat).stand, Bewijsstand.bewezen);
+      for (final d in [null, _digitaal, _geen]) {
+        expect(nee(d).stand, Bewijsstand.onbewezen, reason: '$d');
+      }
+    });
+
     test('nep blijft nep: een plaat die uit een mp3 komt, bewijst niets', () {
       const mp3 = Echtheidsoordeel(
           bits: Bitdiepte.onbekend,
@@ -501,6 +510,47 @@ void main() {
           expect((r.nepVinyl, inDubbel().length), blijft ? (0, 0) : (1, 1));
           expect({for (final v in versies.versiesVan(anker)) v.soort}.contains(Kopiesoort.vinyl), blijft);
         }
+      });
+
+      test('gemeten zonder draaitafel: dan maakt groefruis er geen vinyl meer van (Upgrade U, 26-12-2026)', () async {
+        for (final (draai, vinyl) in [(null, true), (_plaat, true), (_digitaal, false), (_geen, false)]) {
+          versies.wis();
+          ernaast(Kopiesoort.studio, hz: 96000, bits: 24, oordeel: _hires);
+          bekendeDraai = (p) => p == naast ? draai : null;
+          final regels = <String>[];
+          await eenPerSoort(
+              dubbel: dubbel(),
+              log: regels.add,
+              stilte: (p) async => (stilste: p == anker ? -89.0 : -61.0, seconden: 200.0));
+          expect(regels.join('\n').contains('nu vinyl'), vinyl, reason: '$draai');
+          expect(versies.versiesVan(anker).single.soort, vinyl ? Kopiesoort.vinyl : Kopiesoort.studio);
+        }
+      });
+
+      test('DE KERN: twee vinyls naast elkaar — allebei gemeten voor er één weggaat (Hotel California, 26-12-2026)',
+          () async {
+        // Zijn etiketten stonden omgekeerd: de "studio" was de plaat, de "vinyl" (hogere resolutie) digitaal.
+        ernaast(Kopiesoort.vinyl, hz: 176400, bits: 24, oordeel: _hires);
+        final digitaal = naast;
+        ernaast(Kopiesoort.studio, hz: 96000, bits: 24, oordeel: _hires);
+        final plaat = naast;
+        schrijf('Up! (studio)${sep}02.flac', _flac(hz: 96000, bits: 24, sec: 202, md5: 90));
+        final bekend = <String, Draai>{};
+        bekendeDraai = (p) => bekend[p];
+        draaiVan = (cd, p) async => bekend[p] = p == plaat ? _plaat : _digitaal;
+        expect(await keurVersie(anker, plaat, opruimen: () => eenPerSoort(dubbel: dubbel())),
+            startsWith('Nagekeken: van een plaat'));
+        await pumpEventQueue(times: 400);
+        expect(bekend.keys.toSet(), {plaat, digitaal});
+        expect(inDubbel(), isEmpty, reason: 'een studio en een vinyl: twee soorten, allebei blijven');
+        expect({for (final v in versies.versiesVan(anker)) leesHz(v.pad): v.soort},
+            {176400: Kopiesoort.studio, 96000: Kopiesoort.vinyl});
+        // Zegt de proef "geen plaat", dan verdringt hij geen vinyl, en hoeft de andere niet gemeten.
+        bekend.clear();
+        draaiVan = (cd, p) async => bekend[p] = _digitaal;
+        final studio = versies.versiesVan(anker).firstWhere((v) => v.soort == Kopiesoort.studio).pad;
+        await keurVersie(anker, studio);
+        expect(bekend.keys, [studio]);
       });
 
       test('nakijken op verzoek: meten, de zin terug, en dan pas de opruiming', () async {

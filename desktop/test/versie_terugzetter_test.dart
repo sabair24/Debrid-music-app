@@ -127,6 +127,26 @@ void main() {
     expect((await z.ronde()).bekeken, 0, reason: 'al nagekeken');
   });
 
+  test('DE KERN: een ander bestand met een naam die er al eens stond, wordt wél bekeken (Hotel California)', () async {
+    schrijf(anker, hz: 44100, bits: 16, vulling: 30000);
+    schrijf(dubbelCd, hz: 44100, bits: 16, vulling: 20000);
+    final z = zetter();
+    expect((await z.ronde()).bekeken, 1);
+    schrijf(dubbelCd, hz: 44100, bits: 16, vulling: 21000);
+    expect((await z.ronde()).bekeken, 1, reason: 'zelfde naam, ander bestand');
+    expect((await z.ronde()).bekeken, 0);
+  });
+
+  test('wat een oudere versie al nakeek (enkel het pad), geldt nog — tot er een ander bestand staat', () async {
+    schrijf(anker, hz: 44100, bits: 16, vulling: 30000);
+    schrijf(dubbelCd, hz: 44100, bits: 16, vulling: 20000);
+    File('${config.path}${sep}versies_dubbel.json').writeAsStringSync(jsonEncode([dubbelCd]));
+    final z = zetter();
+    expect((await z.ronde()).bekeken, 0);
+    schrijf(dubbelCd, hz: 44100, bits: 16, vulling: 21000);
+    expect((await z.ronde()).bekeken, 1);
+  });
+
   test('een cd die een studiokopie verving: de cd komt terug als versie', () async {
     schrijf(anker, hz: 96000, bits: 24, vulling: 40000);
     schrijf(dubbelCd, hz: 44100, bits: 16, vulling: 20000);

@@ -6,8 +6,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import 'draaitafel.dart' show draaiZin;
-import 'draaitafel_meter.dart' show draaiVan;
+import 'draaitafel.dart' show Draaisoort, draaiZin;
+import 'draaitafel_meter.dart' show bekendeDraai, draaiVan;
+import 'kopiesoort.dart' show Kopiesoort, soortVoor;
 import 'library.dart';
 import 'models.dart';
 import 'prullenbak.dart';
@@ -26,6 +27,18 @@ Future<String> keurVersie(String anker, String pad, {Future<void> Function()? op
   if (cd == null || cd == pad) return 'Er staat geen cd naast om mee te vergelijken';
   final d = await proef(cd, pad);
   if (d == null) return 'Niet te meten naast je cd — er verandert niets';
+  // Een bewezen plaat komt naast de vinyl die er al is, en dan blijft er één: de beste. Is die andere nog niet
+  // gemeten, dan kon een digitale "vinyl" op zijn hogere resolutie winnen en ging de echte plaat naar _dubbel (Hotel
+  // California, 26-12-2026: zijn "studio" was de plaat, zijn "vinyl" de studio).
+  if (d.soort == Draaisoort.plaat) {
+    for (final p in [
+      if (soortVoor(anker)?.soort == Kopiesoort.vinyl) anker,
+      for (final v in versies.versiesVan(anker))
+        if (v.soort == Kopiesoort.vinyl) v.pad,
+    ]) {
+      if (p != pad && bekendeDraai?.call(p) == null) await proef(cd, p);
+    }
+  }
   if (opruimen != null) unawaited(opruimen());
   return 'Nagekeken: ${draaiZin(d)}';
 }

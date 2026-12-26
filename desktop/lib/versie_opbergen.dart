@@ -1068,6 +1068,8 @@ Future<Soortopruiming> eenPerSoort(
       ];
       for (final p in studio) {
         if (vast.contains(p)) continue;
+        // De draaitafelproef besliste hierboven al: zonder golf is de ruis geen groef (Upgrade U, 26-12-2026).
+        if (bekendeDraai?.call(p) != null) continue;
         final k = await meet(p);
         if (k == null || !klinktAlsVinyl(k, ref)) continue;
         if (p == anker) {

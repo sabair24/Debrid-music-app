@@ -143,7 +143,7 @@ class VersieTerugzetter {
   /// Na een ronde met iets teruggezet: de bibliotheek opnieuw inlezen.
   final Future<void> Function() klaar;
 
-  /// Waar onthouden wordt wat er al nagekeken is.
+  /// Waar onthouden wordt wat er al nagekeken is: pad|grootte.
   final String bestand;
   final WarmLog? log;
   final Fingerprinter _fp;
@@ -158,6 +158,16 @@ class VersieTerugzetter {
       return j is List ? {for (final x in j) '$x'} : {};
     } catch (_) {
       return {};
+    }
+  }
+
+  /// Op naam én grootte: "01 - Hotel California.flac" stond al vijf keer in `_dubbel`, telkens een ander bestand, en op
+  /// naam alleen werd zo'n nieuw nooit bekeken (26-12-2026).
+  Future<String> _sleutel(File f) async {
+    try {
+      return '${f.path}|${await f.length()}';
+    } catch (_) {
+      return f.path; // net verdwenen: [_kijk] zegt wel wat er is
     }
   }
 
@@ -198,7 +208,10 @@ class VersieTerugzetter {
       for (final f in bestanden) {
         await adem.adem();
         final kop = koppen[f.path] ?? (cd: false, tags: null, fout: 'niet gelezen');
-        final herkans = gedaan.contains(f.path);
+        final sleutel = await _sleutel(f);
+        // Wat een oudere versie noteerde (enkel het pad), geldt voor het bestand dat er nu staat.
+        if (!droog && gedaan.remove(f.path)) gedaan.add(sleutel);
+        final herkans = gedaan.contains(sleutel) || gedaan.contains(f.path);
         if (herkans && (cdNodig == null || !kop.cd)) continue;
         final uit = await _kijk(f, kop, herkans: herkans);
         if (uit == 'al nagekeken') continue;
@@ -214,7 +227,7 @@ class VersieTerugzetter {
           }
           continue;
         }
-        gedaan.add(f.path);
+        gedaan.add(sleutel);
         switch (uit) {
           case 'versie':
             alsVersie++;
