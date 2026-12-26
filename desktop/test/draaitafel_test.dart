@@ -71,7 +71,14 @@ Float32List _kopie(Float32List bron,
 }
 
 /// Een kleine FLAC: alleen de kop ([hz], [bits], [sec] en de MD5) en de tags.
-Uint8List _flac({required int hz, required int bits, int sec = 200, Map<String, String> tags = const {}, required int md5}) {
+/// Zonder [md5] zoals veel programma's hem schrijven: zestien nullen. [klank]: de bytes van het geluid.
+Uint8List _flac(
+    {required int hz,
+    required int bits,
+    int sec = 200,
+    Map<String, String> tags = const {},
+    required int? md5,
+    List<int>? klank}) {
   final uit = BytesBuilder()..add(ascii.encode('fLaC'));
   void blok(int type, List<int> b, bool laatste) => uit
     ..add([(laatste ? 0x80 : 0) | type, (b.length >> 16) & 0xFF, (b.length >> 8) & 0xFF, b.length & 0xFF])
@@ -82,13 +89,13 @@ Uint8List _flac({required int hz, required int bits, int sec = 200, Map<String, 
       (hz >> 12) & 0xFF, (hz >> 4) & 0xFF, ((hz & 0xF) << 4) | 2 | (((bits - 1) >> 4) & 1), //
       (((bits - 1) & 0xF) << 4) | ((n >> 32) & 0xF), (n >> 24) & 0xFF, (n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF,
     ])
-    ..setRange(18, 34, [for (var i = 0; i < 16; i++) (md5 + i) & 0xFF]);
+    ..setRange(18, 34, [for (var i = 0; i < 16; i++) md5 == null ? 0 : (md5 + i) & 0xFF]);
   blok(0, si, false);
   List<int> u32(int v) => [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF];
   final regels = [for (final e in tags.entries) utf8.encode('${e.key}=${e.value}')];
   blok(4, [...u32(4), ...ascii.encode('test'), ...u32(regels.length), for (final r in regels) ...[...u32(r.length), ...r]],
       true);
-  uit.add(List.filled(8192, 0x5A));
+  uit.add(klank ?? List.filled(8192, 0x5A));
   return uit.toBytes();
 }
 
@@ -308,6 +315,23 @@ void main() {
         await nieuw.laad();
         expect(nieuw.bekend(elders), _plaat);
         expect(gemeten, hasLength(1));
+      });
+
+      test('DE KERN: ook zonder controlesom in de kop — anders kwam een nep-vinyl zo binnen (Kalemba, 26-12-2026)', () async {
+        // Even lang, en ze verschillen pas halverwege: het begin van een nummer is vaak stilte.
+        List<int> klank(int b) => [...List.filled(200000, 0), ...List.filled(200000, b)];
+        final kandidaat = schrijf('a.flac', _flac(hz: 48000, bits: 16, md5: null, klank: klank(1)));
+        final ander = schrijf('b.flac', _flac(hz: 48000, bits: 16, md5: null, klank: klank(2)));
+        final gemeten = <String>[];
+        final m = meter(gemeten, _digitaal);
+        expect((await m.meet(anker, kandidaat))?.soort, Draaisoort.digitaal);
+        expect(gemeten, hasLength(1));
+        final elders = schrijf('Up! (vinyl)${sep}03.flac',
+            _flac(hz: 48000, bits: 16, md5: null, klank: klank(1), tags: {'ALBUM': 'Up! (vinyl)', 'COMMENT': 'x' * 5000}));
+        expect(m.bekend(elders), _digitaal, reason: 'verhuisd en opnieuw getagd is hetzelfde geluid');
+        expect(m.bekend(ander), isNull, reason: 'een ander nummer zonder controlesom krijgt niet zijn uitslag');
+        final kort = schrijf('c.flac', _flac(hz: 48000, bits: 16, md5: null, klank: const []));
+        expect(geluidsSleutel(kort), isNull, reason: 'een kop zonder geluid: die lijken allemaal op elkaar');
       });
 
       test('één tegelijk, en een bekend antwoord wacht niet op een lopende meting', () async {

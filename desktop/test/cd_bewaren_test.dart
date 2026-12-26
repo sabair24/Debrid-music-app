@@ -569,11 +569,10 @@ void main() {
         versies.voegToe(scheef, Versie(pad: vinyl, soort: Kopiesoort.vinyl, verschuivingMs: -248), ankerSoort: Kopiesoort.cd);
       }
 
-      for (final antwoord in [false, null]) {
-        begin();
-        expect(await zetScheveAnkersRecht(nummers: [goed, scheef], onder: root.path, zelfdeOpname: (a, b) async => antwoord), 0);
-        expect(versies.isVersie(scheef), isFalse, reason: 'niet bewezen: blijven staan zoals het stond');
-      }
+      begin();
+      expect(
+          await zetScheveAnkersRecht(nummers: [goed, scheef], onder: root.path, zelfdeOpname: (a, b) async => null), 0);
+      expect(File(scheef).existsSync() && !versies.isVersie(scheef), isTrue, reason: 'niet te zeggen: blijft staan');
       begin();
       final regels = <String>[], verhuisd = <String, String>{};
       expect(
@@ -590,6 +589,33 @@ void main() {
       expect(versies.groep(scheef), isNull);
       expect([goed, scheef, vinyl].every((p) => File(p).existsSync()), isTrue, reason: 'opruimen doet één per soort');
       expect(regels.single, contains('één nummer'));
+    });
+
+    // The Rolling Stones, Satisfaction: twee mixen (84 % gelijk), en één ervan stond in "Out of Our Heads (vinyl)".
+    test('staat er een ANDERE opname onder die naam: naast elkaar in "Spirit", elk een eigen nummer', () async {
+      const n = '01 - Bleeding Love.flac';
+      String leg(String album, String naam) =>
+          schrijf(pad(album, naam), hz: 44100, bits: 16, tags: tags('Bleeding Love', album: album)).path;
+      final goed = leg('Spirit', n), scheef = leg('Spirit (vinyl)', n);
+      final vinyl = leg('Spirit (vinyl)', '01 - Bleeding Love (3).flac');
+      versies.voegToe(scheef, Versie(pad: vinyl, soort: Kopiesoort.vinyl), ankerSoort: Kopiesoort.cd);
+      // Wat er al staat, blijft van zichzelf, ook als "(2)" al bezet is.
+      final bezet = leg('Spirit', '01 - Bleeding Love (2).flac');
+      final was = File(goed).readAsBytesSync(), wasBezet = File(bezet).readAsBytesSync();
+      final naar = pad('Spirit', '01 - Bleeding Love (3).flac'), verhuisd = <String, String>{};
+      Future<int> ronde(List<String> nummers) => zetScheveAnkersRecht(
+          nummers: nummers,
+          onder: root.path,
+          zelfdeOpname: (a, b) async => false,
+          verhuisd: (oud, nieuw) async => verhuisd[oud] = nieuw);
+      expect(await ronde([goed, scheef]), 1);
+      expect(verhuisd, {scheef: naar});
+      expect(readTags(File(naar))?.album, 'Spirit');
+      expect({for (final v in versies.versiesVan(naar)) v.pad}, {vinyl}, reason: 'zijn versies gaan mee');
+      expect(File(goed).readAsBytesSync(), was);
+      expect(File(bezet).readAsBytesSync(), wasBezet);
+      expect(File(scheef).existsSync(), isFalse);
+      expect(await ronde([goed, naar]), 0, reason: 'klaar is klaar');
     });
 
     test('aangesloten: na elke scan, met de losse nummers van de bibliotheek, en alleen op de pc', () {
