@@ -1108,6 +1108,9 @@ Future<Soortopruiming> eenPerSoort(
 
       for (final p in vinyls) {
         if (vast.contains(p) || soortVoor(p)?.gekozen == true) continue;
+        // De golf van een draaitafel gaat voor: loopt je "studio" dan even snel, dan is díe de vinylrip (Happy Xmas,
+        // 26-12-2026).
+        if (bekendeDraai?.call(p)?.soort == Draaisoort.plaat) continue;
         // Wat de uitlijner al mat (versies.json) en niet 1 is, is een plaat: niet elke start opnieuw meten.
         final al = lijst.where((v) => v.pad == p).firstOrNull?.snelheid;
         if (al != null && (al - 1).abs() > kSnelheidGelijk) continue;
