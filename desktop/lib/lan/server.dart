@@ -2783,6 +2783,7 @@ class LanServer {
           _ => null,
         }),
       'weg' => await gooiVersieWeg(library, anker, v.path),
+      'keur' => await keurVersie(anker.path, v.path, opruimen: downloads?.naVinylNee),
       _ => null,
     };
     if (zin == null) return _json(req.response, {'error': 'Onbekende keuze.'}, status: HttpStatus.badRequest);
@@ -4377,7 +4378,7 @@ class LanServer {
         case 'removeTracks':
           final paths = <String>[];
           for (final id in (body['trackIds'] as List? ?? const [])) {
-            final t = id is String ? catalog.track(id) : null;
+            final t = id is String ? catalog.trackNu(id) : null;
             if (t != null) paths.add(t.path);
           }
           if (paths.isEmpty) return await _json(req.response, {'ok': false, 'reason': 'niets gevonden'});

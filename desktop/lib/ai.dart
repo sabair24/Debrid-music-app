@@ -34,7 +34,11 @@ const int kRadioMaxTokens = 8000;
 
 /// Voor de verzamelvoorstellen (`verzamelvraag.dart`): het denken over een hele bibliotheek, en daarna tientallen
 /// artiesten en correcties. Een afgebroken antwoord is niet te lezen, dus ruim.
-const int kVerzamelMaxTokens = 24000;
+///
+/// Was 24.000. Hoe meer hoeken er al staan, hoe langer hij zoekt naar een nieuwe (8.039, 12.875, 15.089 …), en op
+/// 26-12-2026 was het op: "te lang en werd afgebroken" — en dat betaal je toch. Een grens kost niets zolang je er onder
+/// blijft; het antwoord stroomt binnen ([AiService._verstuurStroom]), want zo lang blijft een stille verbinding niet open.
+const int kVerzamelMaxTokens = 64000;
 
 /// De vraag zoals hij de deur uitgaat.
 ///
@@ -136,7 +140,8 @@ class AiFout implements Exception {
 
 /// De vraag stellen.
 class AiService {
-  AiService(this.sleutelVan, {String Function()? werkruimteVan, http.Client? client})
+  AiService(this.sleutelVan,
+      {String Function()? werkruimteVan, http.Client? client, this.stilHoogstens = const Duration(minutes: 5)})
       : werkruimteVan = werkruimteVan ?? _geen,
         _http = client ?? http.Client();
 
@@ -149,6 +154,9 @@ class AiService {
   final String Function() werkruimteVan;
 
   final http.Client _http;
+
+  /// Zo lang mag een binnenstromend antwoord ([_verstuurStroom]) zwijgen voor de verbinding dood heet.
+  final Duration stilHoogstens;
 
   bool get beschikbaar => sleutelVan().trim().isNotEmpty;
 
@@ -387,7 +395,7 @@ class AiService {
   Future<Object?> vraagVerzamelvoorstel(String prompt) async {
     final sleutel = sleutelVan().trim();
     if (sleutel.isEmpty) throw const AiFout('Er staat geen AI-sleutel in Instellingen.');
-    final body = await _verstuur(
+    final body = await _verstuurStroom(
       {
         'model': kRadioModel,
         'max_tokens': kVerzamelMaxTokens,
@@ -401,11 +409,12 @@ class AiService {
       },
       sleutel,
       werkruimteVan().trim(),
-      wacht: const Duration(minutes: 8),
+      wacht: kVerzamelWacht,
     );
     _meldGebruik('verzamelvoorstel', body);
-    if (body is Map && body['stop_reason'] == 'max_tokens') {
-      throw const AiFout('Het antwoord van het taalmodel was te lang en werd afgebroken. Probeer het zo nog eens.');
+    if (body['stop_reason'] == 'max_tokens') {
+      throw const AiFout('Het antwoord van het taalmodel was te lang en werd afgebroken. Meteen opnieuw proberen helpt '
+          'meestal niet, en kost wel geld.');
     }
     return jsonUitAntwoord(body);
   }
@@ -588,14 +597,7 @@ class AiService {
       res = await _http
           .post(
             Uri.parse('https://api.anthropic.com/v1/messages'),
-            headers: {
-              'content-type': 'application/json',
-              'x-api-key': sleutel,
-              'anthropic-version': '2023-06-01',
-              // Alleen als hij ingevuld is. Een sleutel die aan een werkruimte hangt heeft deze
-              // kopregel niet nodig; een sleutel die aan een PERSOON hangt weigert zonder.
-              if (werkruimte.isNotEmpty) 'anthropic-workspace-id': werkruimte,
-            },
+            headers: _koppen(sleutel, werkruimte),
             body: jsonEncode(vraag),
           )
           .timeout(wacht);
@@ -603,18 +605,99 @@ class AiService {
       throw AiFout('Kon het taalmodel niet bereiken: $e');
     }
 
-    if (res.statusCode == 401 || res.statusCode == 403) {
+    _keurStatus(res.statusCode, res.bodyBytes, werkruimte);
+
+    Object? body;
+    try {
+      body = jsonDecode(utf8.decode(res.bodyBytes));
+    } catch (_) {
+      throw const AiFout('Het antwoord van het taalmodel was niet te lezen.');
+    }
+    _keurWeigering(body);
+    return body;
+  }
+
+  /// Zoals [_verstuur], maar het antwoord stroomt binnen (`stream: true`): voor een vraag waar het model minuten over
+  /// nadenkt. Geeft dezelfde vorm terug — de tekst, de `stop_reason` en het verbruik — zonder wat het dacht. Nooit een
+  /// half antwoord: zonder `message_stop` is het een fout.
+  Future<Map<String, dynamic>> _verstuurStroom(Map<String, dynamic> vraag, String sleutel, String werkruimte,
+      {required Duration wacht}) async {
+    final klok = Stopwatch()..start();
+    final tekst = StringBuffer();
+    var inT = 0, uitT = 0, af = false;
+    String? stop;
+    try {
+      final res = await _http
+          .send(http.Request('POST', Uri.parse('https://api.anthropic.com/v1/messages'))
+            ..headers.addAll(_koppen(sleutel, werkruimte))
+            ..body = jsonEncode({...vraag, 'stream': true}))
+          .timeout(stilHoogstens);
+      if (res.statusCode != 200) {
+        _keurStatus(res.statusCode, await res.stream.toBytes().timeout(stilHoogstens), werkruimte);
+      }
+      final regels = res.stream.timeout(stilHoogstens).transform(utf8.decoder).transform(const LineSplitter());
+      await for (final regel in regels) {
+        if (klok.elapsed > wacht) throw const AiFout('Het taalmodel deed er te lang over.');
+        if (!regel.startsWith('data:')) continue;
+        final d = jsonDecode(regel.substring(5)) as Map;
+        switch (d['type']) {
+          case 'message_start':
+            inT = (((d['message'] as Map?)?['usage'] as Map?)?['input_tokens'] as int?) ?? 0;
+          case 'content_block_delta':
+            final stuk = d['delta'] as Map;
+            if (stuk['type'] == 'text_delta') tekst.write(stuk['text']);
+          case 'message_delta':
+            stop = (d['delta'] as Map?)?['stop_reason'] as String? ?? stop;
+            uitT = ((d['usage'] as Map?)?['output_tokens'] as int?) ?? uitT;
+          case 'message_stop':
+            af = true;
+          case 'error':
+            final fout = d['error'] as Map?;
+            throw AiFout(fout?['type'] == 'overloaded_error'
+                ? _teDruk
+                : 'Het taalmodel brak het antwoord af. ${fout?['message'] ?? ''}'.trim());
+        }
+      }
+    } on AiFout {
+      rethrow;
+    } catch (e) {
+      throw AiFout('Kon het taalmodel niet bereiken: $e');
+    }
+    if (!af) throw const AiFout('Het antwoord van het taalmodel kwam niet helemaal binnen.');
+    final body = {
+      'content': [
+        {'type': 'text', 'text': tekst.toString()}
+      ],
+      'stop_reason': stop,
+      'usage': {'input_tokens': inT, 'output_tokens': uitT},
+    };
+    _keurWeigering(body);
+    return body;
+  }
+
+  Map<String, String> _koppen(String sleutel, String werkruimte) => {
+        'content-type': 'application/json',
+        'x-api-key': sleutel,
+        'anthropic-version': '2023-06-01',
+        // Alleen als hij ingevuld is. Een sleutel die aan een werkruimte hangt heeft deze
+        // kopregel niet nodig; een sleutel die aan een PERSOON hangt weigert zonder.
+        if (werkruimte.isNotEmpty) 'anthropic-workspace-id': werkruimte,
+      };
+
+  static const _teDruk = 'Het taalmodel heeft het even te druk. Probeer het zo nog eens.';
+
+  /// Alles behalve 200 wordt een [AiFout] met een leesbare reden.
+  void _keurStatus(int status, List<int> bytes, String werkruimte) {
+    if (status == 401 || status == 403) {
       throw const AiFout('Die AI-sleutel wordt niet geaccepteerd. Kijk hem na in Instellingen.');
     }
-    if (res.statusCode == 429) {
-      throw const AiFout('Het taalmodel heeft het even te druk. Probeer het zo nog eens.');
-    }
-    if (res.statusCode != 200) {
+    if (status == 429) throw const AiFout(_teDruk);
+    if (status != 200) {
       // MET de reden erbij. Dit stond er als kaal "antwoordde met 400", en dat is precies het
       // antwoord waar niemand iets mee kan: de API zegt er zelf bij wát er mis is met het verzoek —
       // een veld dat niet in `required` staat, een schema dat geweigerd wordt — en die zin werd hier
       // weggegooid. Een fout die je niet kunt lezen kost een uur zoeken.
-      final reden = _reden(res.bodyBytes);
+      final reden = _reden(bytes);
       // Eén fout krijgt een eigen uitleg, want het is de enige waarbij je precies weet wat je moet
       // doen én waarbij de tekst van de API dat niet zegt in taal die je kunt volgen.
       if (reden.contains('workspace') && werkruimte.isEmpty) {
@@ -623,20 +706,15 @@ class AiService {
             'sleutel — of maak in de console een gewone sleutel binnen een werkruimte aan; die heeft '
             'het niet nodig.');
       }
-      throw AiFout('Het taalmodel antwoordde met ${res.statusCode}. $reden'.trim());
+      throw AiFout('Het taalmodel antwoordde met $status. $reden'.trim());
     }
+  }
 
-    Object? body;
-    try {
-      body = jsonDecode(utf8.decode(res.bodyBytes));
-    } catch (_) {
-      throw const AiFout('Het antwoord van het taalmodel was niet te lezen.');
-    }
-    // Een weigering levert een 200 op met `stop_reason: refusal`, en dan klopt het antwoord niet met
-    // het schema. Zonder deze regel zou dat als "ik snapte je zin niet" leiden.
+  /// Een weigering levert een 200 op met `stop_reason: refusal`, en dan klopt het antwoord niet met
+  /// het schema. Zonder deze regel zou dat als "ik snapte je zin niet" leiden.
+  void _keurWeigering(Object? body) {
     if (body is Map && body['stop_reason'] == 'refusal') {
       throw const AiFout('Het taalmodel wilde hier niet op antwoorden. Probeer het anders te zeggen.');
     }
-    return body;
   }
 }

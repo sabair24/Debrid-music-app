@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import '../organize.dart' show artistKey;
 import '../schudvolgorde.dart'
@@ -983,6 +983,68 @@ class LanStateStore {
     }
     // [rijApart]: deze pc kent een stand zonder rij ([rijMerk]); een oudere zegt het niet, en krijgt dus altijd de rij.
     return {'rev': rev, 'progressRev': progressRev, 'rijApart': 1, if (rijNodig) 'rijNodig': 1};
+  }
+
+  /// Nummers die op de pc verhuisden en daardoor een ander id kregen (oud → nieuw): alles wat aan het oude hing, hangt
+  /// aan het nieuwe. Had het nieuwe ook al iets — het stond er vroeger al eens — dan tellen de keren op en wint de laatste.
+  ///
+  /// Voor een nummer dat uit een versiemap terug naar zijn album gaat (`zetScheveAnkersRecht`; Saber, 26-12-2026, "Spirit
+  /// (cd)"). De rij die een toestel nu speelt blijft zoals het die meldde ([LanCatalog.track] kent het oude id nog).
+  void nummersVerhuisd(Map<String, String> ids) {
+    var iets = false;
+    String naar(String id) {
+      final n = ids[id];
+      if (n == null) return id;
+      iets = true;
+      return n;
+    }
+
+    List<String> lijst(List<String> l) => {for (final id in l) naar(id)}.toList();
+    Object? diep(Object? j) => switch (j) {
+          final Map m => {for (final e in m.entries) '${e.key}': e.key == 'id' ? naar('${e.value}') : diep(e.value)},
+          final List l => [for (final x in l) diep(x)],
+          _ => j,
+        };
+    int om(Map<String, dynamic>? v) => (v?['at'] as num?)?.toInt() ?? 0;
+
+    final nu = DateTime.now().millisecondsSinceEpoch;
+    for (final MapEntry(key: oud, value: nieuw) in ids.entries) {
+      if (oud == nieuw) continue;
+      if (favoriteTracks.remove(oud)) favoriteTracks.add(naar(oud));
+      if (plays.remove(oud) case final p?) {
+        final al = plays[naar(oud)] ?? PlayStat();
+        plays[nieuw] = PlayStat(count: al.count + p.count, lastPlayedMs: max(al.lastPlayedMs, p.lastPlayedMs));
+      }
+      if (ratings.remove(oud) case final r?) ratings.putIfAbsent(naar(oud), () => r);
+      for (final kaart in [geopend, overgeslagen]) {
+        final v = kaart.remove(oud);
+        if (v != null && om(v) >= om(kaart[naar(oud)])) kaart[nieuw] = v;
+      }
+    }
+    for (final p in playlists.values) {
+      if (!p.trackIds.any(ids.containsKey) && p.ai == null) continue;
+      final was = iets;
+      iets = false;
+      final nummers = lijst(p.trackIds);
+      final ai = diep(p.ai) as Map<String, dynamic>?;
+      if (iets) {
+        p
+          ..trackIds = nummers
+          ..ai = ai
+          ..updatedAt = nu;
+      }
+      iets = iets || was;
+    }
+    for (final v in verzamelingen.values) {
+      if (!v.koppelingen.any(ids.containsKey)) continue;
+      v
+        ..koppelingen = lijst(v.koppelingen)
+        ..updatedAt = nu;
+    }
+    if (!iets) return;
+    rev++;
+    _scheduleSave();
+    _changes.add({'rev': rev, 'progressRev': progressRev, 'from': ''});
   }
 
   void _pruneTombstones() {

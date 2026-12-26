@@ -44,6 +44,9 @@ const int kVerzamelMinstens = 8;
 /// Hoogstens zoveel correcties per keer: genoeg om te helpen, niet zoveel dat goedkeuren een avond werk is.
 const int kCorrectiesHoogstens = 40;
 
+/// Zo lang mag Claude over je bibliotheek nadenken (`kVerzamelMaxTokens`), en zo lang wacht een toestel op de pc.
+const Duration kVerzamelWacht = Duration(minutes: 20);
+
 /// Per artiest zoveel titels in de vraag; wie er meer heeft, krijgt er zoveel als voorbeeld.
 const int kTitelsPerArtiest = 6;
 

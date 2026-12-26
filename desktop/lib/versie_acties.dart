@@ -1,14 +1,34 @@
 /// Wat je met een versie doet (versies.dart), op de pc — vanaf zijn eigen scherm of vanaf een toestel (`/api/versie`).
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'draaitafel.dart' show draaiZin;
+import 'draaitafel_meter.dart' show draaiVan;
 import 'library.dart';
 import 'models.dart';
 import 'prullenbak.dart';
+import 'versie_opbergen.dart' show digitaleReferentie;
 import 'versies.dart';
+
+/// De draaitafelproef (draaitafel.dart) op [pad] — een versie van [anker], of het nummer zelf — en daarna de opruiming
+/// ([opruimen]), die er dan naar handelt: een "vinyl" zonder golf gaat naar `_dubbel`, een "studio" met golf wordt vinyl.
+/// Alleen op verzoek, kopie per kopie: wat er al lag, kijkt de app niet uit zichzelf na (Saber, 26-12-2026: eerst de
+/// lijst zien). Geeft de zin terug.
+Future<String> keurVersie(String anker, String pad, {Future<void> Function()? opruimen}) async {
+  final proef = draaiVan;
+  if (proef == null) return 'Dit toestel kan de draaitafelproef niet doen';
+  if (pad != anker && versies.ankerVan(pad) != anker) return 'Dat is geen versie (meer) van dit nummer';
+  final cd = digitaleReferentie(anker);
+  if (cd == null || cd == pad) return 'Er staat geen cd naast om mee te vergelijken';
+  final d = await proef(cd, pad);
+  if (d == null) return 'Niet te meten naast je cd — er verandert niets';
+  if (opruimen != null) unawaited(opruimen());
+  return 'Nagekeken: ${draaiZin(d)}';
+}
 
 /// Welke versie er voor [anker] speelt: [gekozen] (het pad van een versie, of van het nummer zelf), voor [bereik]. Null
 /// als bereik: alleen nu, niets onthouden — dan wist dit een eerdere keuze voor dit nummer niet. Geeft de zin terug.

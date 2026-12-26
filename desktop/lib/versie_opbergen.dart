@@ -20,7 +20,10 @@ library;
 import 'dart:io';
 
 import 'adem.dart';
+import 'album_facts.dart' show kSidecarName;
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
+import 'draaitafel.dart';
+import 'draaitafel_meter.dart';
 import 'echtheid.dart' show Bandbreedte, Echtheidsoordeel, waarom;
 import 'echtheid_meter.dart' show leesStreaminfo;
 import 'echtheid_oordelen.dart' show bewezenNep, gemeten, onthoudOordeel;
@@ -290,7 +293,8 @@ Soortbewijs soortbewijsVoor(String pad, Kopiesoort soort,
       nultoetsBron: nulBron,
       nultoetsOngemeten: nulOngemeten,
       stilste: (stilte ?? bekendeStilte?.call(pad))?.stilste,
-      opVinyl: opVinyl);
+      opVinyl: opVinyl,
+      draai: soort == Kopiesoort.vinyl ? bekendeDraai?.call(pad) : null);
 }
 
 /// Bestaat het nummer [titel] van [artiest] op vinyl, volgens wat Discogs al zei (vinyl_bestaan.dart)? Zonder te vragen:
@@ -399,14 +403,50 @@ List<({String pad, Kopiesoort soort})> digitaleReferenties(String anker) {
   ];
 }
 
+/// De draaitafelproef op [kandidaat] ([soort], volgens pad en tags) naast de cd van [anker]: een "vinyl" zonder golf heet
+/// voortaan wat hij digitaal is, een "studio" met golf heet vinyl. Waar als de soort zo veranderde, onwaar als de proef
+/// hem bevestigde, null als ze niets te zeggen heeft. Niet tegen je studio: die kan zelf van een plaat komen. En een
+/// studio van een officiële winkel wordt niet gemeten: die komt van geen plaat.
+Future<bool?> _merkDraai(
+    String kandidaat, String anker, String bronpad, Kopiesoort? soort, void Function(String regel)? log) async {
+  final proef = draaiVan;
+  if (proef == null || (soort != Kopiesoort.vinyl && soort != Kopiesoort.studio)) return null;
+  final cd = digitaleReferentie(anker);
+  if (cd == null || cd.toLowerCase() == kandidaat.toLowerCase()) return null;
+  if (soort == Kopiesoort.studio &&
+      (bronpad.startsWith('TIDAL ') || officieleBronUitTags(readFlacRawFields(File(kandidaat))))) {
+    return null;
+  }
+  final d = await proef(cd, kandidaat);
+  if (d == null) return null;
+  if (soort == Kopiesoort.vinyl) {
+    if (d.soort == Draaisoort.plaat) {
+      log?.call('   vinyl bewezen: ${draaiZin(d)}');
+      return false;
+    }
+    final s = digitaleSoort(kandidaat);
+    zetSoort(kandidaat, s);
+    log?.call('   noemt zich vinyl, maar is van geen plaat — ${draaiZin(d)}: telt als ${s.naam}');
+    return true;
+  }
+  if (d.soort != Draaisoort.plaat) return null;
+  zetSoort(kandidaat, Kopiesoort.vinyl);
+  log?.call('   noemt zich studio, maar komt ${draaiZin(d)} — telt als vinyl');
+  return true;
+}
+
 /// Het vinylspoor bij binnenkomst ([klinktAlsVinyl]): is [kandidaat] studio volgens pad ([bronpad]) en tags, maar houdt
 /// hij groefruis waar je cd van [anker] stil wordt, dan wordt hij als vinyl genoteerd — [versieplanVoor] neemt dat over.
 /// En andersom ([isDigitaleVinyl]): noemt hij zich vinyl maar is hij digitaal, dan wordt hij als cd genoteerd. Waar als
 /// de soort zo veranderde. Zonder meter ([stilteVan], voor vinyl ook [uitlijningVan]) of zonder cd: niets.
+///
+/// Eerst de draaitafelproef naast je cd ([draaiVan]; Saber, 26-12-2026): alleen de golf van een draaitafel maakt vinyl.
+/// Is ze niet te doen (geen cd, een andere mix), dan het vinylspoor zoals voordien.
 Future<bool> merkVinylspoor(String kandidaat, String anker, String bronpad, {void Function(String regel)? log}) async {
   final meet = stilteVan;
   if (meet == null) return false;
   final soort = soortVoor(kandidaat)?.soort ?? soortVanBestand(kandidaat, bronpad, metMeter: false);
+  if (await _merkDraai(kandidaat, anker, bronpad, soort, log) case final veranderd?) return veranderd;
   final lijn = uitlijningVan;
   if (soort != Kopiesoort.studio && (soort != Kopiesoort.vinyl || lijn == null)) return false;
   if (soort == Kopiesoort.vinyl) {
@@ -530,19 +570,49 @@ Future<void> _zetVersieAlbum(String pad, String? album, Kopiesoort soort) async 
   } catch (_) {/* het bestand staat goed; alleen de albumnaam bleef die van het nummer */}
 }
 
+/// Is [pad] een nummer (geen versie) dat in een versiemap staat ("Spirit (cd)"), onder de map [onder] van de app?
+bool staatScheef(String pad, String onder) {
+  String gelijk(String p) => p.replaceAll('\\', '/').toLowerCase();
+  final map = _map(pad);
+  return map != zonderSoortAchtervoegsel(map) && gelijk(pad).startsWith('${gelijk(onder)}/') && !versies.isVersie(pad);
+}
+
 /// Een nummer (het anker van een groep) dat in een versiemap terechtkwam, terug naar zijn album: "30 (cd) (cd)\11 - To Be
 /// Loved.flac" → "30\11 - To Be Loved.flac", met ALBUM "30" in plaats van "30 (cd)". Alleen als daar nog niets staat en
 /// niets het bestand open heeft ([inGebruik]); het register, de soort en de metingen verhuizen mee ([verplaatsZonderKopie]).
 /// Saber, 05-11-2026: *"gewoon 30, waarom die cd erachter? hoeft toch niet"*. Een lege versiemap gaat weg. Geeft het
 /// aantal.
-Future<int> zetScheveAnkersRecht({bool Function(String pad)? inGebruik, void Function(String regel)? log}) async {
+///
+/// **Ook een nummer zonder versies** ([nummers], de bibliotheek; alleen onder [onder], de map van de app). Valt de studio
+/// weg, dan wordt de cd het nummer ([Versieregister.ruimOp]) en is er geen groep meer — en dit liep alleen langs groepen.
+/// Saber, 26-12-2026, bij Leona Lewis: *"bij sommige zet hij (CD) er bij, dan lijkt het dat ik dit album 2 keer heb ?"*;
+/// die dag 29 nummers, 19 albums dubbel.
+///
+/// **Staat het liedje ook al in zijn album** (Satisfaction, Break Stuff: twee nummers, elk met eigen versies), dan wordt
+/// het daar een versie van, met zijn versies erbij — alleen als [zelfdeOpname] het bewijst. Welke kopie van een soort
+/// blijft, zegt [eenPerSoort].
+///
+/// [verhuisd] hoort van elk nummer waar het nu staat (of welk nummer het nu is): zijn id verandert mee met zijn pad, en
+/// daar hangen je correcties, je tellingen en je lijsten aan.
+Future<int> zetScheveAnkersRecht(
+    {Iterable<String> nummers = const [],
+    String? onder,
+    Future<bool?> Function(String a, String b)? zelfdeOpname,
+    Future<void> Function(String oud, String nieuw)? verhuisd,
+    bool Function(String pad)? inGebruik,
+    void Function(String regel)? log}) async {
   var n = 0;
   final sep = Platform.pathSeparator;
   // 3 minuten na de start, op de hoofddraad: per groep synchroon `existsSync` op een draaiende schijf (adem.dart).
   final adem = Ademhaling();
-  for (final g in versies.groepen.toList()) {
+  final alle = {
+    for (final g in versies.groepen) g.anker,
+    if (onder != null)
+      for (final p in nummers)
+        if (staatScheef(p, onder)) p,
+  };
+  for (final anker in alle) {
     await adem.adem();
-    final anker = g.anker;
     final map = _map(anker);
     final i = map.lastIndexOf(RegExp(r'[\\/]'));
     if (i < 0) continue;
@@ -552,17 +622,35 @@ Future<int> zetScheveAnkersRecht({bool Function(String pad)? inGebruik, void Fun
     final f = File(anker);
     if (!f.existsSync() || (inGebruik?.call(anker) ?? false)) continue;
     final doel = File('${map.substring(0, i)}$sep$basis$sep${_naam(anker)}');
-    if (doel.existsSync()) continue;
+    if (doel.existsSync()) {
+      if (versies.isVersie(doel.path) || await zelfdeOpname?.call(doel.path, anker) != true) continue;
+      final soort = soortVoor(anker)?.soort ?? versies.groep(anker)?.soort ?? soortVanBestand(anker, anker);
+      if (soort == null) continue;
+      // Zonder uitlijning: die was gemeten naast het andere nummer.
+      for (final v in versies.versiesVan(anker)) {
+        versies.voegToe(doel.path, Versie(pad: v.pad, soort: v.soort, persing: v.persing, bron: v.bron, sindsMs: v.sindsMs));
+      }
+      versies.voegToe(doel.path, Versie(pad: anker, soort: soort, bron: 'was een tweede nummer'));
+      await verhuisd?.call(anker, doel.path);
+      n++;
+      log?.call('"${_stam(_naam(anker))}": stond twee keer in je bibliotheek ("$basis" en "$mapNaam") — nu één nummer '
+          'met versies');
+      continue;
+    }
     try {
       await doel.parent.create(recursive: true);
       final naar = await verplaatsZonderKopie(f, doel);
       if (naar == null) continue;
+      await verhuisd?.call(anker, naar);
       final album = readTags(File(naar))?.album;
       if (album != null && zonderSoortAchtervoegsel(album) != album) {
         await writeTagFields(File(naar), {'ALBUM': zonderSoortAchtervoegsel(album)});
       }
-      final oud = Directory(map);
-      if (oud.existsSync() && oud.listSync().isEmpty) await oud.delete();
+      // Bleven alleen de albumgegevens van de app achter, dan gaan die mee (of weg, als het album ze al had).
+      final zij = File('$map$sep$kSidecarName'), zijDoel = File('${doel.parent.path}$sep$kSidecarName');
+      final over = Directory(map).existsSync() ? Directory(map).listSync() : const <FileSystemEntity>[];
+      if (over.length == 1 && zij.existsSync() && !zijDoel.existsSync()) await verplaatsZonderKopie(zij, zijDoel);
+      await pruneVacated(map, map.substring(0, i));
       n++;
       log?.call('"${_stam(_naam(anker))}": het nummer stond in "$mapNaam" — terug in "$basis"');
     } catch (e) {
@@ -941,6 +1029,21 @@ Future<Soortopruiming> eenPerSoort(
         soortVan[a.pad] = s;
         soortVan[b.pad] = s;
       }
+    }
+    // Een studio die bij het nakijken van een plaat bleek te komen ([bekendeDraai], draaitafel.dart). Hier wordt niets
+    // gemeten: alleen wat al bekend is.
+    for (final p in [anker, for (final v in lijst) v.pad]) {
+      if ((p == anker ? ankerSoort : soortVan[p]) != Kopiesoort.studio) continue;
+      if (vast.contains(p) || soortVoor(p)?.gekozen == true) continue;
+      final d = bekendeDraai?.call(p);
+      if (d == null || d.soort != Draaisoort.plaat) continue;
+      if (p == anker) {
+        ankerSoort = Kopiesoort.vinyl;
+      } else {
+        soortVan[p] = Kopiesoort.vinyl;
+      }
+      vinylspoor++;
+      log?.call('"$naam": ${wie(p)} komt ${draaiZin(d)} — nu vinyl');
     }
     // Het vinylspoor: een studio met groefruis waar je cd stil wordt, is vinyl ([klinktAlsVinyl]).
     final cd = ankerSoort == Kopiesoort.cd

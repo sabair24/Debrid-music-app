@@ -172,6 +172,7 @@ import 'afspeellijsten.dart';
 import 'favorieten.dart';
 import 'buitenproef.dart';
 import 'lan/deur.dart';
+import 'lan/ids.dart' show trackIdFor;
 import 'lan/sharing.dart';
 import 'lan/tokens.dart';
 import 'cloud/catalog_mirror.dart';
@@ -297,8 +298,9 @@ import 'versie_acties.dart';
 import 'versie_uitlijner.dart' show VersieUitlijnRonde, meetUitlijning;
 import 'nultoets_meter.dart' show Nultoetser, laadNultoetsen, meetNultoets;
 import 'versie_opbergen.dart'
-    show eenPerSoort, heeftSchoneCd, herkeurLosseSoorten, vinylVolgensDiscogs, zetScheveAnkersRecht;
+    show eenPerSoort, heeftSchoneCd, herkeurLosseSoorten, staatScheef, vinylVolgensDiscogs, zetScheveAnkersRecht;
 import 'soort_rechtzetting.dart' show leesRechtzettingen, wisRechtzettingen;
+import 'draaitafel_meter.dart' show Draaimeter, bekendeDraai, draaiVan;
 import 'vinylspoor.dart' show Stiltemeter, bekendeStilte, stilteVan, uitlijningVan;
 import 'versie_terugzetter.dart';
 import 'soortjacht.dart' show CdjachtStand, Soortvragen, gezochtVoor, soortvraagUitgave;
@@ -3132,6 +3134,7 @@ Future<void> main([List<String> args = const []]) async {
       s.vraagVerzamelvoorstellen = () => verzamelvoorstellen.vraagOpPc(() => maakVerzamelvoorstellen(library,
           verzamelingen, AiService(() => settings.anthropicKey, werkruimteVan: () => settings.anthropicWorkspace),
           afgewezen: verzamelvoorstellen.afgewezen, spoor: radioLog.line));
+      verzamelvoorstellen.spoor = radioLog.line;
       zoneLijst
         ..zetVerbonden(true)
         ..zet(s.zones.snapshot());
@@ -3974,6 +3977,11 @@ Future<void> main([List<String> args = const []]) async {
       // Wat al gemeten is, zonder te wachten: het plaatspoor als bewijs voor vinyl bij binnenkomst (`soortBewijs`).
       bekendeStilte = stiltemeter.bekend;
       unawaited(stiltemeter.laad());
+      // De draaitafelproef (draaitafel.dart; Saber, 26-12-2026): bij elke binnenkomer, en wat je laat nakijken.
+      final draaimeter = Draaimeter(bestand: '$appDir${Platform.pathSeparator}draaitafel.json');
+      await draaimeter.laad();
+      draaiVan = draaimeter.meet;
+      bekendeDraai = draaimeter.bekend;
       // En andersom: een "vinyl" die precies even snel draait als je cd, is digitaal (Trip on This, 01-11-2026).
       uitlijningVan = (digitaal, kandidaat) async {
         final u = await meetUitlijning(digitaal, kandidaat);
@@ -3983,15 +3991,30 @@ Future<void> main([List<String> args = const []]) async {
       // hebt niet bestaat ([DownloadManager.naVinylNee]; Saber, 04-12-2026: "Als de app niet zeker is, gewoon weggooien en
       // CD bijhouden"). Nooit twee tegelijk: wie komt terwijl hij loopt, krijgt daarna meteen nog een ronde.
       var opruimenLoopt = false, opruimenNogEens = false;
-      Future<void> eenPerSoortRonde() async {
+      // Een nummer dat in een versiemap belandde ("30 (cd) (cd)", "Spirit (cd)"), terug naar zijn album (05-11 en
+      // 26-12-2026).
+      Future<void> zetScheveNummersRecht() async {
         try {
-          // Een nummer dat in een versiemap belandde ("30 (cd) (cd)"), terug naar zijn album (05-11-2026).
           final recht = await zetScheveAnkersRecht(
-              inGebruik: (p) => downloads.speeltNu?.call(p) ?? false, log: downloads.logRegel);
+              nummers: [for (final t in library.tracks) t.path],
+              onder: downloads.downloadsRoot,
+              zelfdeOpname: downloads.zelfdeOpname,
+              // Zijn pad en dus zijn id veranderen: je correctie, je tellingen, je hartje en je lijsten gaan mee.
+              verhuisd: (oud, nieuw) async {
+                await library.nummerTerugInAlbum(oud, nieuw);
+                sharing.state.nummersVerhuisd(
+                    {trackIdFor(oud, library.rootPath): trackIdFor(nieuw, library.rootPath)});
+              },
+              inGebruik: (p) => downloads.speeltNu?.call(p) ?? false,
+              log: downloads.logRegel);
           if (recht > 0) await library.scan();
         } catch (e) {
           downloads.logRegel('scheve nummers rechtzetten: MISLUKT: $e');
         }
+      }
+
+      Future<void> eenPerSoortRonde() async {
+        await zetScheveNummersRecht();
         try {
           // Rechtzettingen van buitenaf (soort_rechtzetting.dart): wat toegepast is, of niet meer klopt, gaat eruit.
           final rechtBestand = '$appDir${Platform.pathSeparator}soort_rechtzetting.json';
@@ -4039,6 +4062,16 @@ Future<void> main([List<String> args = const []]) async {
 
       downloads.naVinylNee = opruimen;
       Timer(const Duration(minutes: 3), () => unawaited(opruimen()));
+      // En meteen na een scan die er een ziet: gooi je de studio weg, dan is je cd het nummer, en stond je album tot de
+      // volgende start twee keer in de lijst (Leona Lewis, 26-12-2026).
+      library.naScan = () {
+        if (opruimenLoopt || !library.tracks.any((t) => staatScheef(t.path, downloads.downloadsRoot))) return;
+        opruimenLoopt = true;
+        unawaited(zetScheveNummersRecht().whenComplete(() {
+          opruimenLoopt = false;
+          if (opruimenNogEens) unawaited(opruimen());
+        }));
+      };
     }
     meldAanBijHartslag(() =>
         LuidheidVeger.voortgang.value.isEmpty ? '' : 'luidheid ${LuidheidVeger.voortgang.value}');
@@ -4507,7 +4540,13 @@ class DebridApp extends StatelessWidget {
         // TextStyle: er was niets om op terug te vallen. Zie ui/typografie.dart voor de telling.
         textTheme: kTekstThema,
         colorScheme: Thema.licht
-            ? ColorScheme.light(primary: _accent, secondary: _accent2, surface: _panel, onSurface: _text)
+            // Wit op [kAccent2]: Material neemt zwart, en dan las je "Opnieuw laten indelen" amper (26-12-2026).
+            ? ColorScheme.light(
+                primary: _accent,
+                secondary: _accent2,
+                onSecondary: Colors.white,
+                surface: _panel,
+                onSurface: _text)
             : ColorScheme.dark(
                 primary: _accent,
                 secondary: _accent2,
@@ -20872,7 +20911,7 @@ Future<void> vraagVerzamelvoorstellen(BuildContext context) {
   return v.vraag(
       opPc: () => v.vraagOpPc(() => maakVerzamelvoorstellen(
           lib, verz, AiService(() => cfg.anthropicKey, werkruimteVan: () => cfg.anthropicWorkspace),
-          afgewezen: v.afgewezen)));
+          afgewezen: v.afgewezen, spoor: v.spoor)));
 }
 
 /// De vraag aan Claude op de pc (verzamelvraag.dart): je gewone bibliotheek per artiest, je verzamelingen erbij, en het

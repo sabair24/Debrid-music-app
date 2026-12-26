@@ -2295,6 +2295,9 @@ class DownloadManager extends ChangeNotifier {
     return s == null ? null : s >= maybeSameRecordingScore;
   }
 
+  /// [_zelfdeOpname], voor wie twee nummers van je bibliotheek vergelijkt (`zetScheveAnkersRecht`).
+  Future<bool?> zelfdeOpname(String a, String b) => _zelfdeOpname(a, b);
+
   /// De vingerafdruk van [a] tegen [b] (0–1), of null als het niet te zeggen valt. Zie [opnameOordeel].
   Future<double?> _opnameScore(String a, String b) async {
     try {

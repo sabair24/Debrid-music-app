@@ -13,9 +13,9 @@ import '../models.dart';
 import '../organize.dart';
 import '../vaste_keuze.dart';
 import '../twijfel.dart' show twijfelUitgave, twijfelVoor;
-import '../kopiesoort.dart' show KopiesoortTekst, echteSoort, soortUitgave, soortVoor;
+import '../kopiesoort.dart' show Kopiesoort, KopiesoortTekst, echteSoort, soortUitgave, soortVoor;
 import '../soortjacht.dart' show gezochtVoor, soortvraagUitgave;
-import '../versies.dart' show versies;
+import '../versies.dart' show versieMap, versies;
 import 'dtos.dart';
 import 'ids.dart';
 
@@ -178,7 +178,30 @@ class LanCatalog {
   /// (tussendoor beluisteren op een speaker, `CastManager.tussendoor`). Gezet door de server.
   Track? Function(String id)? extraTrack;
 
-  Track? track(String id) => snapshot().trackById[id] ?? extraTrack?.call(id);
+  Track? track(String id) => trackNu(id) ?? _vanVersiemap(id);
+
+  /// [track] zonder de oude adressen ([_vanVersiemap]): voor wie iets weggooit. Een toestel dat een versie noemt die al
+  /// weg is, bedoelt niet het nummer zelf.
+  Track? trackNu(String id) => snapshot().trackById[id] ?? extraTrack?.call(id);
+
+  /// Een id van toen het nummer nog in een versiemap stond ("Spirit (cd)"; `zetScheveAnkersRecht`): een toestel dat de rij
+  /// al had, vraagt het zo. Alleen gerekend als niets anders het id kent, en één keer per catalogus.
+  Track? _vanVersiemap(String id) {
+    final snap = snapshot();
+    if (!identical(snap, _versiemapVan)) {
+      _versiemapVan = snap;
+      _versiemapIds = {
+        for (final t in library.tracks)
+          if (t.path.lastIndexOf(RegExp(r'[\\/]')) case final i when i > 0)
+            for (final soort in Kopiesoort.values)
+              trackIdFor('${versieMap(t.path.substring(0, i), soort)}${t.path.substring(i)}', library.rootPath): t,
+      };
+    }
+    return _versiemapIds[id];
+  }
+
+  CatalogSnapshot? _versiemapVan;
+  Map<String, Track> _versiemapIds = const {};
 
   /// Het id waaronder [pad] gespeeld wordt (ook een versie, versies.dart), zoals [_build] het rekent.
   String idVoorPad(String pad) => _trackIdCache.putIfAbsent(pad, () => trackIdFor(pad, library.rootPath));

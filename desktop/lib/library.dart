@@ -1711,7 +1711,10 @@ class LibraryStore extends ChangeNotifier {
     for (final naam in verzamelingNamen) {
       if (op(relInVerzameling(rel, naam)) case final t?) return t;
     }
-    return null;
+    // Of uit een versiemap terug naar zijn album ("Spirit (cd)" → "Spirit", `zetScheveAnkersRecht`; 26-12-2026).
+    final i = rel.lastIndexOf('/');
+    final map = rel.substring(0, i), album = zonderSoortAchtervoegsel(map);
+    return album == map ? null : op('$album${rel.substring(i)}');
   }
 
   /// Bumped whenever a track's TEXT changes — its title, artist, album or numbering.
@@ -3540,6 +3543,20 @@ class LibraryStore extends ChangeNotifier {
     _corrections.putIfAbsent(to, () => {}).addAll(old);
   }
 
+  /// Het nummer op [van] staat nu in zijn album, op [naar] (`zetScheveAnkersRecht`): je correctie gaat mee. Stond er in dat
+  /// album nog niets, dan is het dezelfde plaat onder een andere naam, en gaat ook haar identiteit mee ([uids]); anders
+  /// hoort het voortaan bij de plaat die er al is.
+  Future<void> nummerTerugInAlbum(String van, String naar) async {
+    String map(String p) => File(p).parent.path.toLowerCase();
+    if (tracks.any((t) => map(t.path) == map(naar))) {
+      final c = _corrections.remove(van);
+      if (c != null && c.isNotEmpty) _corrections.putIfAbsent(naar, () => {}).addAll(c);
+    } else {
+      _reKeyCorrection(van, naar);
+    }
+    await saveCorrectionsNow();
+  }
+
   /// Public save, for the move extension.
   Future<void> saveCorrectionsNow() => _saveCorrections();
 
@@ -4002,6 +4019,10 @@ class LibraryStore extends ChangeNotifier {
   /// Dezelfde vorm als `fase()` in main.dart, zodat `start.log` doorzoekbaar blijft.
   void Function(String)? meetlog;
 
+  /// Na elke geslaagde scan (de laatste, als er een in de rij stond). De pc kijkt dan of er een nummer in een versiemap
+  /// belandde ("Spirit (cd)", main.dart).
+  void Function()? naScan;
+
   Future<T> _stap<T>(String naam, Future<T> Function() werk) async {
     final m = meetlog;
     if (m == null) return werk();
@@ -4145,7 +4166,9 @@ class LibraryStore extends ChangeNotifier {
     if (_rescanQueued) {
       _rescanQueued = false;
       await scan();
+      return;
     }
+    naScan?.call();
   }
 
   // ── Client mode: the library comes from a paired PC ────────────────────────

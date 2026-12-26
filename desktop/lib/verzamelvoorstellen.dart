@@ -281,6 +281,9 @@ class Verzamelvoorstellen extends ChangeNotifier {
   /// Op een toestel: de vraag aan de pc (`/api/verzamelvoorstel`). Null op de pc, of zolang er geen pc is.
   Future<Map<String, dynamic>> Function(Map<String, dynamic> body)? Function()? viaPc;
 
+  /// Op de pc: het logboek voor wat een vraag kostte en opleverde, ook als ze mislukt (`maakVerzamelvoorstellen`).
+  void Function(String regel)? spoor;
+
   List<VerzamelAiVoorstel> voorstellen = [];
   List<AiCorrectieVoorstel> correcties = [];
 
@@ -385,7 +388,10 @@ class Verzamelvoorstellen extends ChangeNotifier {
 
   /// Vragen om nieuwe voorstellen: op de pc met [opPc] (zie [vraagOpPc]), op een toestel aan de pc — en dan kijken tot
   /// de pc klaar is.
-  Future<void> vraag({Future<void> Function()? opPc, Duration elke = const Duration(seconds: 5)}) async {
+  Future<void> vraag(
+      {Future<void> Function()? opPc,
+      Duration elke = const Duration(seconds: 5),
+      Duration hoogstens = kVerzamelWacht}) async {
     final pc = viaPc?.call();
     if (pc == null) {
       if (opPc != null) await opPc();
@@ -401,12 +407,15 @@ class Verzamelvoorstellen extends ChangeNotifier {
       bezig = 'Claude deelt je bibliotheek in (op de pc)…';
       fout = null;
       notifyListeners();
-      for (var i = 0; i < 120; i++) {
+      for (var i = 0; i < hoogstens.inMicroseconds ~/ elke.inMicroseconds; i++) {
         await Future<void>.delayed(elke);
         _vanJson(await pc({'op': 'lijst'}));
         notifyListeners();
         if (bezig == null) return;
       }
+      bezig = null;
+      fout = 'De pc is nog bezig. Kijk straks nog eens.';
+      notifyListeners();
     } catch (e) {
       bezig = null;
       fout = 'Kon de pc niet bereiken: $e';
