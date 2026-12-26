@@ -1000,6 +1000,8 @@ Future<Soortopruiming> eenPerSoort(
       if (v.soort != Kopiesoort.studio || v.bron.isEmpty || !isVinylRip(v.bron)) continue;
       if (vast.contains(v.pad) || soortVoor(v.pad)?.gekozen == true) continue;
       if (tidalDownloadUitTags(readFlacRawFields(File(v.pad)))) continue;
+      // Gemeten en geen draaitafel: wat de map zegt, telt niet meer (A Whiter Shade of Pale, 26-12-2026).
+      if (bekendeDraai?.call(v.pad) case final d? when d.soort != Draaisoort.plaat) continue;
       soortVan[v.pad] = Kopiesoort.vinyl;
       bronVinyl++;
       final delen = v.bron.split(RegExp(r'[\\/]'));
@@ -1072,6 +1074,8 @@ Future<Soortopruiming> eenPerSoort(
         if (bekendeDraai?.call(p) != null) continue;
         final k = await meet(p);
         if (k == null || !klinktAlsVinyl(k, ref)) continue;
+        // Wat van TIDAL komt, is geen plaat: anders heet het de ene ronde vinyl en de volgende weer studio (Snowman).
+        if (tidalDownloadUitTags(readFlacRawFields(File(p)))) continue;
         if (p == anker) {
           ankerSoort = Kopiesoort.vinyl;
         } else {

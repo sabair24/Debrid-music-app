@@ -3,11 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:debridmusic/draaitafel.dart';
+import 'package:debridmusic/draaitafel_meter.dart';
+import 'package:debridmusic/echtheid.dart';
+import 'package:debridmusic/echtheid_oordelen.dart';
 import 'package:debridmusic/fingerprint.dart';
 import 'package:debridmusic/kopiesoort.dart';
 import 'package:debridmusic/organize.dart' show readTags;
+import 'package:debridmusic/versie_opbergen.dart';
 import 'package:debridmusic/versie_terugzetter.dart';
 import 'package:debridmusic/versies.dart';
+import 'package:debridmusic/vinylspoor.dart' show stilteVan;
 import 'package:flutter_test/flutter_test.dart';
 
 Uint8List _flac({required int hz, required int bits, required Map<String, String> tags, int vulling = 4096}) {
@@ -229,6 +235,138 @@ void main() {
     expect(besluiten[hires.path], 'andere opname (0.84)');
     expect(besluiten[cd.path], isNot(startsWith('andere opname')), reason: 'een cd die het nummer nog mist: 0,84 is genoeg');
     expect(besluiten[cd.path], isNotNull);
+  });
+
+  group('een plaat of studio die in _dubbel belandde (Hotel California en In The Closet, 26-12-2026)', () {
+    Draai draai(Draaisoort s) => (soort: s, toeren: 33, golfUs: 351, maal: 49, trilUs: 545, ppm: -955, seconden: 387);
+    const hires = Echtheidsoordeel(
+        bits: Bitdiepte.spreektNietTegen,
+        boven: Bovenband.vol,
+        band: Bandbreedte.doorlopend,
+        gebruikteBits: 24,
+        streng: true,
+        ultraMed: -47,
+        randDb: 3);
+    late String cd;
+    late List<String> gemetenProef;
+    late Map<String, Draai> bekend;
+
+    /// Het nummer in [soort], met je cd ernaast; de kopie in _dubbel klinkt 0,84 — onder de grens van 0,90.
+    void klaar(Kopiesoort soort, {int hz = 192000}) {
+      schrijf(anker, hz: hz, bits: 24, vulling: 60000);
+      zetSoort(anker, soort);
+      cd = '${root.path}${sep}Albums${sep}Toto${sep}Toto IV (cd)${sep}10 - Africa.flac';
+      schrijf(cd, hz: 44100, bits: 16, vulling: 9000);
+      zetSoort(cd, Kopiesoort.cd);
+      versies.voegToe(anker, Versie(pad: cd, soort: Kopiesoort.cd, persing: '', sindsMs: 1), ankerSoort: soort);
+      onthoudOordeelVanPc(anker, hires);
+      schrijf(dubbelCd, hz: 96000, bits: 24, vulling: 20000);
+      onthoudOordeelVanPc(dubbelCd, hires);
+    }
+
+    VersieTerugzetter zetter(Map<String, String> besluiten, {Fingerprinter? vingerafdruk}) => VersieTerugzetter(
+          wortel: root.path,
+          nummerVan: (a, t, {int? seconden}) => t == 'Africa' ? anker : null,
+          klaar: () async {},
+          bestand: '${config.path}${sep}versies_dubbel.json',
+          vingerafdruk: vingerafdruk ?? _AndereMastering(anker),
+          bijBesluit: (p, b) => besluiten[p] = b,
+        );
+
+    void proef(Draai? uit) => draaiVan = (d, p) async {
+          expect(d, cd, reason: 'altijd tegen je cd');
+          gemetenProef.add(p);
+          if (uit != null) bekend[p] = uit;
+          return uit;
+        };
+
+    setUp(() {
+      gemetenProef = [];
+      bekend = {};
+      bekendeDraai = (p) => bekend[p];
+      stilteVan = (p) async => null;
+    });
+    tearDown(() {
+      draaiVan = null;
+      bekendeDraai = null;
+      stilteVan = null;
+      vergeetOordeel(dubbelCd);
+      vergeetOordeel(anker);
+    });
+
+    test('DE KERN: 0,84 tegen je studio, maar de proef legt hem op je cd: dezelfde opname, en vinyl', () async {
+      klaar(Kopiesoort.studio);
+      proef(draai(Draaisoort.plaat));
+      final b = <String, String>{};
+      expect((await zetter(b).ronde()).versies, 1, reason: '$b');
+      final vinyl = versies.versiesVan(anker).singleWhere((v) => v.soort == Kopiesoort.vinyl);
+      expect(File(vinyl.pad).existsSync(), isTrue);
+      expect(File(dubbelCd).existsSync(), isFalse);
+      expect(soortVoor(anker)?.soort, Kopiesoort.studio, reason: 'je studio blijft het nummer');
+    });
+
+    test('lukt de proef niet, dan is het een andere opname; ver onder de grens wordt er niet eens gemeten', () async {
+      klaar(Kopiesoort.studio);
+      proef(null);
+      var b = <String, String>{};
+      await zetter(b).ronde();
+      expect(b[dubbelCd], 'andere opname (0.84)');
+      expect(gemetenProef, isNotEmpty);
+      gemetenProef.clear();
+      schrijf(dubbelCd, hz: 96000, bits: 24, vulling: 21000);
+      b = {};
+      await zetter(b, vingerafdruk: _NepVingerafdruk(anders: {dubbelCd})).ronde();
+      expect(b[dubbelCd], startsWith('andere opname'));
+      expect(gemetenProef, isEmpty);
+    });
+
+    test('DE KERN: al eens nagekeken, maar je nummer mist die soort: één keer opnieuw', () async {
+      for (final (soort, uit, bekendVooraf, verwacht) in [
+        (Kopiesoort.studio, Draaisoort.plaat, true, Kopiesoort.vinyl), // Hotel California
+        (Kopiesoort.vinyl, Draaisoort.geenDraai, false, Kopiesoort.studio), // In The Closet
+      ]) {
+        versies.wis();
+        resetSoortenVoorToets();
+        bekend.clear();
+        klaar(soort);
+        proef(draai(uit));
+        if (bekendVooraf) bekend[dubbelCd] = draai(uit);
+        bekend[anker] = draai(soort == Kopiesoort.vinyl ? Draaisoort.plaat : Draaisoort.digitaal);
+        final lijst = File('${config.path}${sep}versies_dubbel.json')
+          ..writeAsStringSync(jsonEncode(['$dubbelCd|${File(dubbelCd).lengthSync()}']));
+        final b = <String, String>{};
+        final r = await zetter(b).ronde();
+        expect(r.versies + r.nummers, 1, reason: '$soort $b');
+        expect({
+          soortVoor(anker)?.soort,
+          for (final v in versies.versiesVan(anker)) v.soort,
+        }, {Kopiesoort.cd, soort, verwacht});
+        lijst.deleteSync();
+      }
+    });
+
+    test('heeft je nummer die soort al, of lukte het de tweede keer niet, dan blijft hij staan zonder nog te meten',
+        () async {
+      klaar(Kopiesoort.vinyl);
+      bekend[dubbelCd] = draai(Draaisoort.plaat);
+      proef(null);
+      final lijst = File('${config.path}${sep}versies_dubbel.json')
+        ..writeAsStringSync(jsonEncode(['$dubbelCd|${File(dubbelCd).lengthSync()}']));
+      expect((await zetter({}).ronde()).bekeken, 0, reason: 'er staat al een vinyl');
+      expect(gemetenProef, isEmpty);
+      // Ook als versie naast je studio.
+      zetSoort(anker, Kopiesoort.studio);
+      final naast = '${root.path}${sep}Albums${sep}Toto${sep}Toto IV (vinyl)${sep}10 - Africa.flac';
+      schrijf(naast, hz: 96000, bits: 24, vulling: 50000);
+      versies.voegToe(anker, Versie(pad: naast, soort: Kopiesoort.vinyl, persing: '', sindsMs: 2),
+          ankerSoort: Kopiesoort.studio);
+      lijst.writeAsStringSync(jsonEncode(['$dubbelCd|${File(dubbelCd).lengthSync()}']));
+      expect((await zetter({}).ronde()).bekeken, 0, reason: 'er staat al een vinyl als versie');
+      versies.verwijder(naast);
+      lijst.writeAsStringSync(jsonEncode(['$dubbelCd|${File(dubbelCd).lengthSync()}']));
+      expect((await zetter({}).ronde()).bekeken, 1);
+      expect((await zetter({}).ronde()).bekeken, 0, reason: 'één tweede kans, niet bij elke start');
+    });
   });
 
   test('kapot is kapot: _dubbel/afgekeurd komt niet terug', () async {
