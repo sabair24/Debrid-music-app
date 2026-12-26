@@ -39,10 +39,25 @@ typedef Draai = ({
 /// Op deze frequentie, mono, komen beide kopieën binnen.
 const int kDraaiHz = 44100;
 
-/// Zoveel keer moet de golf boven de rest van de lijn uitkomen, en zoveel µs moet hij zijn. Gemeten 26-12-2026: platen
-/// ×9 tot ×140 en 13 tot 900 µs; zekere digitale kopieën 0 µs.
+/// Zoveel keer moet de golf boven de rest van de lijn uitkomen, en zoveel µs moet hij zijn. Gemeten 26-12-2026 op 717
+/// platen: 15 tot ruim 2000 µs, op één na boven 19. Lager is geen plaat maar de muziek zelf: een maat op 133 slagen per
+/// minuut duurt net zo lang als één omwenteling, en een andere klank schuift dan elke maat een paar µs mee (Ace of Base
+/// "Beautiful Life": 6 µs, en digitaal stil).
 const double kDraaiMaal = 8;
-const double kDraaiUs = 5;
+const double kDraaiUs = 12;
+
+/// Zover (in Hz) rond het toerental wordt de golf gezocht; bij een golf over twee omwentelingen de helft. In de tijd van je
+/// cd ligt hij vast, ook als de draaitafel te snel of te traag loopt: één omwenteling is altijd evenveel muziek. Van 742
+/// platen lagen er 27 meer dan 0,002 Hz ernaast, en vijf rond 0,005 (50 Cent "Candy Shop").
+///
+/// **Smal, en niet de sterkste golf uit de buurt.** Een snaar om het plateau is iets langer dan het plateau, en golft
+/// dus iets trager: bij negen nummers van Michael Jackson en Lady Gaga op 0,54, sterker dan de plaat zelf op 0,5556. Wie
+/// alleen naar de sterkste keek, vond de plaat niet (26-12-2026).
+const double kDraaiNaast = 0.007;
+
+/// Is de rest van de lijn onrustiger dan dit (µs), dan zou de golf van een gewone plaat erin wegvallen (99 % van de platen
+/// golft meer dan 33 µs, en ×[kDraaiMaal] is nodig). Dan is geen golf geen nee, maar niet te meten.
+const double kDraaiOnrust = 4;
 
 /// De golf van een plaat loopt het hele nummer door in de pas: tussen de twee helften mag hij zoveel graden verschuiven.
 const double kDraaiFase = 60;
@@ -53,7 +68,7 @@ const double kDraaiStil = 25;
 
 /// [d] in woorden, voor het logboek en als reden bij het bewijs (`soortBewijs`).
 String draaiZin(Draai d) => switch (d.soort) {
-      Draaisoort.plaat => 'van een plaat op ${d.toeren} toeren: een golf van ${d.golfUs.round()} µs per omwenteling',
+      Draaisoort.plaat => 'van een plaat op ${d.toeren} toeren: een golf van ${d.golfUs.round()} µs',
       Draaisoort.digitaal => d.ppm.abs() <= 10
           ? 'geen plaat: hij loopt gelijk met je cd, zonder de golf van een draaitafel'
           : 'geen plaat: hij loopt kaarsrecht van je cd weg, zonder de golf van een draaitafel',
@@ -254,7 +269,7 @@ Float32List _opSnelheid(Float32List b, ({double plaats, double helling}) lijn, i
 }
 
 /// De draaitafelproef op [kandidaat], naast [digitaal] (je cd): allebei mono op [kDraaiHz]. Null als het niet te meten
-/// is — een andere opname of mix, of te weinig muziek. Rekent seconden lang: buiten een toets op een eigen draad.
+/// is — een andere opname of mix, te weinig muziek, of een te onrustige lijn ([kDraaiOnrust]). Rekent seconden lang: buiten een toets op een eigen draad.
 Draai? meetDraai(Float32List digitaal, Float32List kandidaat) {
   final eerste = _grof(digitaal, kandidaat);
   if (eerste == null) return null;
@@ -311,7 +326,7 @@ Draai? meetDraai(Float32List digitaal, Float32List kandidaat) {
     rij.add((m / kDraaiHz, verwacht + v.lag + grof.helling * m));
   }
   if (rij.length < 300) return null;
-  return _oordeel(rij);
+  return draaiOordeel(rij);
 }
 
 /// Ligt [x] op dezelfde lijn als minstens de helft van zijn buren binnen 8 s?
@@ -321,8 +336,8 @@ bool _pastBijBuren((double, double) x, List<(double, double)> alle) {
   return mee >= math.max(2, buren.length / 2);
 }
 
-/// Het oordeel over [rij]: (seconde, samples achter).
-Draai? _oordeel(List<(double, double)> rij) {
+/// Het oordeel over [rij]: (seconde, samples achter). Null als er te weinig is, of als de lijn te onrustig is.
+Draai? draaiOordeel(List<(double, double)> rij) {
   // Een gat van meer dan 5 s breekt de lijn: een knip in een van de twee.
   final stukken = <List<(double, double)>>[[]];
   for (final x in rij) {
@@ -377,9 +392,15 @@ Draai? _oordeel(List<(double, double)> rij) {
       );
 
   var hoogste = 0.0;
-  for (final (f0, toeren) in [(_f33, 33), (_f45, 45)]) {
+  // Eén golf per omwenteling, of een over twee: sommige draaitafels wiebelen zo (Toto "Rosanna": 105 µs).
+  for (final (f0, toeren, naast) in [
+    (_f33, 33, kDraaiNaast),
+    (_f45, 45, kDraaiNaast),
+    (_f33 / 2, 33, kDraaiNaast / 2),
+    (_f45 / 2, 45, kDraaiNaast / 2),
+  ]) {
     var beste = 0.0, op = f0;
-    for (var f = f0 * 0.988; f <= f0 * 1.012; f += 0.0005) {
+    for (var f = f0 - naast; f <= f0 + naast; f += 0.0003) {
       final h = golf(f, z).hoog;
       if (h > beste) {
         beste = h;
@@ -388,9 +409,12 @@ Draai? _oordeel(List<(double, double)> rij) {
     }
     hoogste = math.max(hoogste, beste);
     if (beste <= kDraaiUs || beste < kDraaiMaal * rest) continue;
+    // Op de rand is het de flank van een golf die ernaast ligt, geen top.
+    if ((op - f0).abs() > naast - 0.00045) continue;
     var d = (golf(op, z.where((x) => x.$1 < midden)).fase - golf(op, z.where((x) => x.$1 >= midden)).fase).abs();
     if (d > math.pi) d = 2 * math.pi - d;
     if (d * 180 / math.pi < kDraaiFase) return uit(Draaisoort.plaat, toeren, beste);
   }
+  if (rest > kDraaiOnrust) return null;
   return uit(tril < kDraaiStil ? Draaisoort.digitaal : Draaisoort.geenDraai, 0, hoogste);
 }

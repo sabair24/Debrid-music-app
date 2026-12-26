@@ -501,4 +501,103 @@ void main() {
       expect(File(scheef).existsSync(), isTrue);
     });
   });
+
+  // Leona Lewis, 26-12-2026: "bij sommige zet hij (CD) er bij, dan lijkt het dat ik dit album 2 keer heb ?" — "Spirit" met
+  // Run, en "Spirit (cd)" met Bleeding Love en Better in Time. Hun studio was weg, dus was de cd het nummer geworden; en
+  // zonder versies is er geen groep meer, dus zag het herstel hierboven ze niet. Die dag: 29 nummers, 19 albums dubbel.
+  group('een los nummer in een versiemap', () {
+    String pad(String map, String naam) => '${root.path}${sep}Albums${sep}Leona Lewis$sep$map$sep$naam';
+    File zij(String map) => File(pad(map, '.debridmusic-album.json'));
+    Map<String, String> tags(String titel, {String album = 'Spirit (cd)'}) =>
+        {'ALBUM': album, 'TITLE': titel, 'ARTIST': 'Leona Lewis'};
+
+    test('DE KERN: "Spirit (cd)" zonder versies erbij: terug bij "Spirit", en de map is weg', () async {
+      schrijf(pad('Spirit', '17 - Run.flac'), hz: 44100, bits: 16, tags: tags('Run', album: 'Spirit'));
+      zij('Spirit').writeAsStringSync('{"uid":"van Spirit"}');
+      final een = schrijf(pad('Spirit (cd)', '01 - Bleeding Love.flac'), hz: 44100, bits: 16, tags: tags('Bleeding Love')).path;
+      final twee = schrijf(pad('Spirit (cd)', '04 - Better in Time.flac'), hz: 44100, bits: 16, tags: tags('Better in Time')).path;
+      zij('Spirit (cd)').writeAsStringSync('{"uid":"van de cd"}');
+      final regels = <String>[];
+      final verhuisd = <String, String>{};
+      expect(
+          await zetScheveAnkersRecht(
+              nummers: [een, twee, pad('Spirit', '17 - Run.flac')],
+              onder: root.path,
+              verhuisd: (oud, nieuw) async => verhuisd[oud] = nieuw,
+              log: regels.add),
+          2);
+      expect(verhuisd, {
+        een: pad('Spirit', '01 - Bleeding Love.flac'),
+        twee: pad('Spirit', '04 - Better in Time.flac'),
+      });
+      for (final n in ['01 - Bleeding Love.flac', '04 - Better in Time.flac', '17 - Run.flac']) {
+        expect(readTags(File(pad('Spirit', n)))?.album, 'Spirit');
+      }
+      expect(Directory(pad('Spirit (cd)', '')).existsSync(), isFalse, reason: 'alleen het zijbestand van de app stond er nog');
+      expect(zij('Spirit').readAsStringSync(), contains('van Spirit'), reason: 'dat van de plaat zelf blijft');
+      expect(regels, hasLength(2));
+      expect(await zetScheveAnkersRecht(nummers: [een, twee], onder: root.path), 0);
+    });
+
+    test('bestond "Spirit" nog niet, dan verhuizen de albumgegevens mee', () async {
+      final een = schrijf(pad('Spirit (cd)', '01 - Bleeding Love.flac'), hz: 44100, bits: 16, tags: tags('Bleeding Love')).path;
+      zij('Spirit (cd)').writeAsStringSync('{"uid":"van de cd"}');
+      expect(await zetScheveAnkersRecht(nummers: [een], onder: root.path), 1);
+      expect(zij('Spirit').readAsStringSync(), contains('van de cd'));
+      expect(Directory(pad('Spirit (cd)', '')).existsSync(), isFalse);
+    });
+
+    test('een echte versie blijft in haar map, en jouw eigen mappen buiten de app ook', () async {
+      // Het nummer heet anders dan zijn versie: anders houdt "er staat al iets" haar ook tegen.
+      final anker = schrijf(pad('Spirit', '01 - Bleeding Love (studio).flac'), hz: 96000, bits: 24, tags: tags('Bleeding Love', album: 'Spirit')).path;
+      final cd = schrijf(pad('Spirit (cd)', '01 - Bleeding Love.flac'), hz: 44100, bits: 16, tags: tags('Bleeding Love')).path;
+      versies.voegToe(anker, Versie(pad: cd, soort: Kopiesoort.cd), ankerSoort: Kopiesoort.studio);
+      expect(await zetScheveAnkersRecht(nummers: [anker, cd], onder: root.path), 0);
+      versies.wis();
+      expect(await zetScheveAnkersRecht(nummers: [cd], onder: '${root.path}${sep}elders'), 0);
+      expect(File(cd).existsSync(), isTrue);
+    });
+
+    // The Rolling Stones, Satisfaction en Limp Bizkit, Break Stuff: hetzelfde liedje twee keer, elk met zijn eigen versies.
+    test('staat het liedje ook al in "Spirit": één nummer met versies, als het bewezen dezelfde opname is', () async {
+      const n = '01 - Bleeding Love.flac';
+      final goed = schrijf(pad('Spirit', n), hz: 96000, bits: 24, tags: tags('Bleeding Love', album: 'Spirit')).path;
+      final scheef = schrijf(pad('Spirit (vinyl)', n), hz: 44100, bits: 16, tags: tags('Bleeding Love', album: 'Spirit (vinyl)')).path;
+      final vinyl = schrijf(pad('Spirit (vinyl)', '01 - Bleeding Love (3).flac'), hz: 96000, bits: 24, tags: tags('Bleeding Love')).path;
+      void begin() {
+        versies.wis();
+        versies.voegToe(scheef, Versie(pad: vinyl, soort: Kopiesoort.vinyl, verschuivingMs: -248), ankerSoort: Kopiesoort.cd);
+      }
+
+      for (final antwoord in [false, null]) {
+        begin();
+        expect(await zetScheveAnkersRecht(nummers: [goed, scheef], onder: root.path, zelfdeOpname: (a, b) async => antwoord), 0);
+        expect(versies.isVersie(scheef), isFalse, reason: 'niet bewezen: blijven staan zoals het stond');
+      }
+      begin();
+      final regels = <String>[], verhuisd = <String, String>{};
+      expect(
+          await zetScheveAnkersRecht(
+              nummers: [goed, scheef],
+              onder: root.path,
+              zelfdeOpname: (a, b) async => true,
+              verhuisd: (oud, nieuw) async => verhuisd[oud] = nieuw,
+              log: regels.add),
+          1);
+      expect(verhuisd, {scheef: goed}, reason: 'zijn tellingen horen nu bij het nummer dat blijft');
+      expect({for (final v in versies.versiesVan(goed)) v.pad: v.soort}, {scheef: Kopiesoort.cd, vinyl: Kopiesoort.vinyl});
+      expect(versies.versie(vinyl)!.verschuivingMs, isNull, reason: 'gemeten naast het andere nummer: opnieuw meten');
+      expect(versies.groep(scheef), isNull);
+      expect([goed, scheef, vinyl].every((p) => File(p).existsSync()), isTrue, reason: 'opruimen doet één per soort');
+      expect(regels.single, contains('één nummer'));
+    });
+
+    test('aangesloten: na elke scan, met de losse nummers van de bibliotheek, en alleen op de pc', () {
+      final main = File('lib/main.dart').readAsStringSync(), lib = File('lib/library.dart').readAsStringSync();
+      expect(lib, matches(RegExp(r'_rescanQueued = false;\s+await scan\(\);\s+return;\s+}\s+naScan\?\.call\(\);')));
+      expect(main, contains('library.naScan = '));
+      expect(main, contains('nummers: [for (final t in library.tracks) t.path]'));
+      expect(main, contains('onder: downloads.downloadsRoot'));
+    });
+  });
 }

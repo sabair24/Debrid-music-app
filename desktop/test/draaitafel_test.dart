@@ -39,14 +39,26 @@ Float32List _muziek(int seconden, {int zaad = 1}) {
 }
 
 /// [bron] zoals een andere weg hem afspeelt: [vooraf] s stilte, [snelheid] sneller, een golf van [golfUs] µs op [golfHz],
-/// [ruis] erbij.
+/// [ruis] erbij. [wiebelUs]: een loopwerk dat onregelmatig wiebelt, op vier tempo's door elkaar.
 Float32List _kopie(Float32List bron,
-    {double vooraf = 0, double snelheid = 0, double golfUs = 0, double golfHz = 0, double ruis = 0, double sterkte = 0.8}) {
+    {double vooraf = 0,
+    double snelheid = 0,
+    double golfUs = 0,
+    double golfHz = 0,
+    double ruis = 0,
+    double wiebelUs = 0,
+    double sterkte = 0.8}) {
   final r = math.Random(99);
   final uit = Float32List(bron.length + (vooraf * _hz).round());
   for (var i = 0; i < uit.length; i++) {
     final t = i / _hz - vooraf;
-    final x = (t * (1 + snelheid) + golfUs * 1e-6 * math.sin(2 * math.pi * golfHz * t)) * _hz;
+    var w = 0.0;
+    if (wiebelUs > 0) {
+      for (final (f, g) in const [(0.31, 0.023), (0.47, 0.031), (0.93, 0.041), (1.37, 0.017)]) {
+        w += wiebelUs * 1e-6 * math.sin(2 * math.pi * (f * t + 6 * math.sin(2 * math.pi * g * t)));
+      }
+    }
+    final x = (t * (1 + snelheid) + golfUs * 1e-6 * math.sin(2 * math.pi * golfHz * t) + w) * _hz;
     final k = x.floor();
     var v = 0.0;
     if (k >= 1 && k + 2 < bron.length) {
@@ -103,7 +115,7 @@ void main() {
 
   group('meetDraai', () {
     test('DE KERN: een golf op 33 toeren is een plaat, ook 0,5 % te snel en met groefruis', () {
-      final d = meetDraai(cd, _kopie(cd, vooraf: 1.7, snelheid: 0.005, golfUs: 120, golfHz: t33, ruis: 0.004))!;
+      final d = meetDraai(cd, _kopie(cd, vooraf: 1.7, snelheid: 0.005, golfUs: 120, golfHz: t33 * 1.005, ruis: 0.004))!;
       expect(d.soort, Draaisoort.plaat);
       expect(d.toeren, 33);
       expect(d.golfUs, closeTo(120, 25));
@@ -111,7 +123,8 @@ void main() {
     });
 
     test('een draaitafel die 1 % te traag draait: ook dan gevonden', () {
-      final d = meetDraai(cd, _kopie(cd, vooraf: 1.1, snelheid: -0.01, golfUs: 150, golfHz: t33, ruis: 0.004))!;
+      // Ook de omwenteling duurt dan 1 % langer: in de tijd van de cd ligt de golf dus nog altijd op 33⅓.
+      final d = meetDraai(cd, _kopie(cd, vooraf: 1.1, snelheid: -0.01, golfUs: 150, golfHz: t33 * 0.99, ruis: 0.004))!;
       expect(d.soort, Draaisoort.plaat);
       expect(d.ppm.abs(), closeTo(10000, 150));
     });
@@ -139,6 +152,58 @@ void main() {
       expect(d.soort, Draaisoort.geenDraai);
     });
 
+    test('een golfje van 6 µs is geen plaat: een maat van 1,8 s wiegt in dezelfde pas (Ace of Base)', () {
+      expect(meetDraai(cd, _kopie(cd, golfUs: 6, golfHz: t33, ruis: 0.0005))!.soort, Draaisoort.digitaal);
+      expect(meetDraai(cd, _kopie(cd, golfUs: 20, golfHz: t33, ruis: 0.0005))!.soort, Draaisoort.plaat,
+          reason: 'de kleinste echte plaat: 15 µs');
+    });
+
+    test('een golf naast het toerental telt niet', () {
+      expect(meetDraai(cd, _kopie(cd, golfUs: 120, golfHz: t33 * 1.018, ruis: 0.002))!.soort, Draaisoort.geenDraai);
+    });
+
+    test('een golf over twee omwentelingen is ook een draaitafel (Toto, Rosanna)', () {
+      final d = meetDraai(cd, _kopie(cd, vooraf: 0.6, snelheid: 0.004, golfUs: 105, golfHz: t33 / 2 * 1.004, ruis: 0.003))!;
+      expect(d.soort, Draaisoort.plaat);
+      expect(d.toeren, 33);
+    });
+
+    // De lijn zelf, zoals hij uit een echt nummer kwam: [golven] als (µs, Hz), tien punten per seconde.
+    Draai? lijn(List<(double, double)> golven, {double sec = 250}) {
+      final toeval = math.Random(7);
+      return draaiOordeel([
+        for (var i = 0; i < sec * 10; i++)
+          (
+            i / 10,
+            (golven.fold<double>(0, (s, g) => s + g.$1 * math.sin(2 * math.pi * g.$2 * i / 10)) +
+                    30 * (toeval.nextDouble() - .5)) *
+                _hz /
+                1e6
+          )
+      ]);
+    }
+
+    test('DE KERN: een sterkere golf vlak naast het toerental (de snaar) verbergt de plaat niet (Michael Jackson)', () {
+      final d = lijn([(71, t33), (138, 0.5442)])!;
+      expect((d.soort, d.toeren), (Draaisoort.plaat, 33));
+      expect(d.golfUs, closeTo(71, 12), reason: 'de golf van de plaat, niet die van de snaar');
+      expect(lijn([(138, 0.5442)])!.soort, isNot(Draaisoort.plaat), reason: 'de snaar alleen bewijst geen toerental');
+    });
+
+    test('een plaat die 1 % naast het toerental golft, telt nog (50 Cent, Candy Shop)', () {
+      expect(lijn([(335, 0.5500)], sec: 207)!.soort, Draaisoort.plaat);
+      expect(lijn([(335, 0.5450)], sec: 207)!.soort, isNot(Draaisoort.plaat));
+    });
+
+    test('een golf over twee omwentelingen op 45 toeren (Backstreet Boys, Spanish Eyes)', () {
+      final d = lijn([(597, t45 / 2)])!;
+      expect((d.soort, d.toeren), (Draaisoort.plaat, 45));
+    });
+
+    test('wiebelt de lijn zo hard dat een golf erin zou wegvallen: niet te meten, geen nee (Etta James, At Last)', () {
+      expect(meetDraai(cd, _kopie(cd, wiebelUs: 700, ruis: 0.002)), isNull);
+    });
+
     test('een ander nummer, of te weinig muziek: niet te meten, dus geen oordeel', () {
       expect(meetDraai(cd, _muziek(80, zaad: 7)), isNull);
       expect(meetDraai(Float32List(5 * _hz), Float32List(5 * _hz)), isNull);
@@ -159,7 +224,7 @@ void main() {
 
     test('de golf van een draaitafel bewijst een plaat, ook als de ripper de stiltes dempte', () {
       expect(vinyl(_plaat).stand, Bewijsstand.bewezen);
-      expect(vinyl(_plaat).waarom, 'van een plaat op 33 toeren: een golf van 342 µs per omwenteling');
+      expect(vinyl(_plaat).waarom, 'van een plaat op 33 toeren: een golf van 342 µs');
       expect(vinyl(_plaat, stilste: -200).stand, Bewijsstand.bewezen);
       expect(vinyl(_plaat, stilste: null).stand, Bewijsstand.bewezen);
     });

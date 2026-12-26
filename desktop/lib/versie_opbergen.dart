@@ -20,6 +20,7 @@ library;
 import 'dart:io';
 
 import 'adem.dart';
+import 'album_facts.dart' show kSidecarName;
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
 import 'draaitafel.dart';
 import 'draaitafel_meter.dart';
@@ -569,19 +570,49 @@ Future<void> _zetVersieAlbum(String pad, String? album, Kopiesoort soort) async 
   } catch (_) {/* het bestand staat goed; alleen de albumnaam bleef die van het nummer */}
 }
 
+/// Is [pad] een nummer (geen versie) dat in een versiemap staat ("Spirit (cd)"), onder de map [onder] van de app?
+bool staatScheef(String pad, String onder) {
+  String gelijk(String p) => p.replaceAll('\\', '/').toLowerCase();
+  final map = _map(pad);
+  return map != zonderSoortAchtervoegsel(map) && gelijk(pad).startsWith('${gelijk(onder)}/') && !versies.isVersie(pad);
+}
+
 /// Een nummer (het anker van een groep) dat in een versiemap terechtkwam, terug naar zijn album: "30 (cd) (cd)\11 - To Be
 /// Loved.flac" → "30\11 - To Be Loved.flac", met ALBUM "30" in plaats van "30 (cd)". Alleen als daar nog niets staat en
 /// niets het bestand open heeft ([inGebruik]); het register, de soort en de metingen verhuizen mee ([verplaatsZonderKopie]).
 /// Saber, 05-11-2026: *"gewoon 30, waarom die cd erachter? hoeft toch niet"*. Een lege versiemap gaat weg. Geeft het
 /// aantal.
-Future<int> zetScheveAnkersRecht({bool Function(String pad)? inGebruik, void Function(String regel)? log}) async {
+///
+/// **Ook een nummer zonder versies** ([nummers], de bibliotheek; alleen onder [onder], de map van de app). Valt de studio
+/// weg, dan wordt de cd het nummer ([Versieregister.ruimOp]) en is er geen groep meer — en dit liep alleen langs groepen.
+/// Saber, 26-12-2026, bij Leona Lewis: *"bij sommige zet hij (CD) er bij, dan lijkt het dat ik dit album 2 keer heb ?"*;
+/// die dag 29 nummers, 19 albums dubbel.
+///
+/// **Staat het liedje ook al in zijn album** (Satisfaction, Break Stuff: twee nummers, elk met eigen versies), dan wordt
+/// het daar een versie van, met zijn versies erbij — alleen als [zelfdeOpname] het bewijst. Welke kopie van een soort
+/// blijft, zegt [eenPerSoort].
+///
+/// [verhuisd] hoort van elk nummer waar het nu staat (of welk nummer het nu is): zijn id verandert mee met zijn pad, en
+/// daar hangen je correcties, je tellingen en je lijsten aan.
+Future<int> zetScheveAnkersRecht(
+    {Iterable<String> nummers = const [],
+    String? onder,
+    Future<bool?> Function(String a, String b)? zelfdeOpname,
+    Future<void> Function(String oud, String nieuw)? verhuisd,
+    bool Function(String pad)? inGebruik,
+    void Function(String regel)? log}) async {
   var n = 0;
   final sep = Platform.pathSeparator;
   // 3 minuten na de start, op de hoofddraad: per groep synchroon `existsSync` op een draaiende schijf (adem.dart).
   final adem = Ademhaling();
-  for (final g in versies.groepen.toList()) {
+  final alle = {
+    for (final g in versies.groepen) g.anker,
+    if (onder != null)
+      for (final p in nummers)
+        if (staatScheef(p, onder)) p,
+  };
+  for (final anker in alle) {
     await adem.adem();
-    final anker = g.anker;
     final map = _map(anker);
     final i = map.lastIndexOf(RegExp(r'[\\/]'));
     if (i < 0) continue;
@@ -591,17 +622,35 @@ Future<int> zetScheveAnkersRecht({bool Function(String pad)? inGebruik, void Fun
     final f = File(anker);
     if (!f.existsSync() || (inGebruik?.call(anker) ?? false)) continue;
     final doel = File('${map.substring(0, i)}$sep$basis$sep${_naam(anker)}');
-    if (doel.existsSync()) continue;
+    if (doel.existsSync()) {
+      if (versies.isVersie(doel.path) || await zelfdeOpname?.call(doel.path, anker) != true) continue;
+      final soort = soortVoor(anker)?.soort ?? versies.groep(anker)?.soort ?? soortVanBestand(anker, anker);
+      if (soort == null) continue;
+      // Zonder uitlijning: die was gemeten naast het andere nummer.
+      for (final v in versies.versiesVan(anker)) {
+        versies.voegToe(doel.path, Versie(pad: v.pad, soort: v.soort, persing: v.persing, bron: v.bron, sindsMs: v.sindsMs));
+      }
+      versies.voegToe(doel.path, Versie(pad: anker, soort: soort, bron: 'was een tweede nummer'));
+      await verhuisd?.call(anker, doel.path);
+      n++;
+      log?.call('"${_stam(_naam(anker))}": stond twee keer in je bibliotheek ("$basis" en "$mapNaam") — nu één nummer '
+          'met versies');
+      continue;
+    }
     try {
       await doel.parent.create(recursive: true);
       final naar = await verplaatsZonderKopie(f, doel);
       if (naar == null) continue;
+      await verhuisd?.call(anker, naar);
       final album = readTags(File(naar))?.album;
       if (album != null && zonderSoortAchtervoegsel(album) != album) {
         await writeTagFields(File(naar), {'ALBUM': zonderSoortAchtervoegsel(album)});
       }
-      final oud = Directory(map);
-      if (oud.existsSync() && oud.listSync().isEmpty) await oud.delete();
+      // Bleven alleen de albumgegevens van de app achter, dan gaan die mee (of weg, als het album ze al had).
+      final zij = File('$map$sep$kSidecarName'), zijDoel = File('${doel.parent.path}$sep$kSidecarName');
+      final over = Directory(map).existsSync() ? Directory(map).listSync() : const <FileSystemEntity>[];
+      if (over.length == 1 && zij.existsSync() && !zijDoel.existsSync()) await verplaatsZonderKopie(zij, zijDoel);
+      await pruneVacated(map, map.substring(0, i));
       n++;
       log?.call('"${_stam(_naam(anker))}": het nummer stond in "$mapNaam" — terug in "$basis"');
     } catch (e) {
