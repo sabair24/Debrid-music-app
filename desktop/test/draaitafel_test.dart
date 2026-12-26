@@ -452,10 +452,16 @@ void main() {
                 if (e is File && e.path.endsWith('.flac')) e,
           ];
       late String naast;
-      void ernaast(Kopiesoort soort, {int hz = 48000, int bits = 16, Echtheidsoordeel oordeel = _cdOordeel}) {
-        naast = schrijf('Up! (${soort.name})${sep}02.flac', _flac(hz: hz, bits: bits, sec: 201, md5: 50));
+      void ernaast(Kopiesoort soort,
+          {int hz = 48000,
+          int bits = 16,
+          Echtheidsoordeel oordeel = _cdOordeel,
+          Map<String, String> tags = const {},
+          String bron = ''}) {
+        naast = schrijf('Up! (${soort.name})${sep}02.flac', _flac(hz: hz, bits: bits, sec: 201, md5: 50, tags: tags));
         onthoudOordeelVanPc(naast, oordeel);
-        versies.voegToe(anker, Versie(pad: naast, soort: soort, persing: '', sindsMs: 1), ankerSoort: Kopiesoort.cd);
+        versies.voegToe(anker, Versie(pad: naast, soort: soort, persing: '', bron: bron, sindsMs: 1),
+            ankerSoort: Kopiesoort.cd);
         zetSoort(naast, soort);
       }
 
@@ -524,6 +530,26 @@ void main() {
               stilte: (p) async => (stilste: p == anker ? -89.0 : -61.0, seconden: 200.0));
           expect(regels.join('\n').contains('nu vinyl'), vinyl, reason: '$draai');
           expect(versies.versiesVan(anker).single.soort, vinyl ? Kopiesoort.vinyl : Kopiesoort.studio);
+        }
+      });
+
+      test('DE KERN: wat van TIDAL komt, springt niet elke ronde heen en weer op zijn ruis (Snowman, 26-12-2026)',
+          () async {
+        ernaast(Kopiesoort.studio, hz: 96000, bits: 24, oordeel: _hires, tags: {'TIDAL_TRACK_ID': '169908941'});
+        for (var ronde = 1; ronde <= 3; ronde++) {
+          final r = await eenPerSoort(
+              dubbel: dubbel(), stilte: (p) async => (stilste: p == anker ? -89.0 : -61.0, seconden: 200.0));
+          expect((r.vinylspoor, r.tidalVinyl), (0, 0), reason: 'ronde $ronde');
+          expect(versies.versiesVan(anker).single.soort, Kopiesoort.studio);
+        }
+      });
+
+      test('de map zegt vinyl, de meting zegt digitaal: niet elke ronde opnieuw vinyl (A Whiter Shade)', () async {
+        ernaast(Kopiesoort.studio, hz: 96000, bits: 24, oordeel: _hires, bron: r'x\Medusa [LP 24-96]\06.flac');
+        for (final (draai, vinyl) in [(_digitaal, false), (_geen, false), (null, true)]) {
+          bekendeDraai = (p) => p == naast ? draai : null;
+          final r = await eenPerSoort(dubbel: dubbel());
+          expect(r.bronVinyl, vinyl ? 1 : 0, reason: '$draai');
         }
       });
 

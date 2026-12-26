@@ -20,15 +20,17 @@ import 'dart:isolate';
 
 import 'adem.dart';
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
+import 'draaitafel.dart' show Draaisoort;
+import 'draaitafel_meter.dart' show bekendeDraai, draaiVan;
 import 'echtheid_oordelen.dart' show gemeten;
 import 'fingerprint.dart';
 import 'flac_tags.dart' show readFlacTags;
 import 'vinyl.dart' show isVinylRip;
-import 'kopiesoort.dart' show Kopiesoort, soortVoor, zetSoort;
+import 'kopiesoort.dart' show Bewijsstand, Kopiesoort, soortVoor, zetSoort;
 import 'organize.dart' show TrackTags, looptijdInSeconden, parkeerAfgekeurd, parkeerMap, readTags;
-import 'twijfel.dart' show cdAlsVersieGoed;
+import 'twijfel.dart' show cdAlsVersieGoed, kCdMasteringVanaf;
 import 'versie_opbergen.dart';
-import 'versies.dart' show soortRang;
+import 'versies.dart' show soortRang, versies;
 import 'warm_log.dart';
 
 /// Kop en tags van een bestand in `_dubbel`: [cd] = 16 bit / 44,1 kHz volgens de FLAC-kop; [fout] als het lezen mislukte.
@@ -212,8 +214,17 @@ class VersieTerugzetter {
         // Wat een oudere versie noteerde (enkel het pad), geldt voor het bestand dat er nu staat.
         if (!droog && gedaan.remove(f.path)) gedaan.add(sleutel);
         final herkans = gedaan.contains(sleutel) || gedaan.contains(f.path);
-        if (herkans && (cdNodig == null || !kop.cd)) continue;
-        final uit = await _kijk(f, kop, herkans: herkans);
+        // Een cd krijgt zijn tweede kans bij elke start ([cdNodig]), een bewezen plaat of studio één keer — en van wat
+        // niet bewezen is, wordt het nummer niet eens gezocht.
+        Kopiesoort? bewezen;
+        if (herkans && kop.cd && cdNodig == null) continue;
+        if (herkans && !kop.cd) {
+          if (gedaan.contains('$sleutel|2')) continue;
+          if (!droog) gedaan.add('$sleutel|2');
+          bewezen = _bewezenSoort(f.path);
+          if (bewezen == null) continue;
+        }
+        final uit = await _kijk(f, kop, herkans: herkans, bewezen: bewezen);
         if (uit == 'al nagekeken') continue;
         bekeken++;
         bijBesluit?.call(f.path, uit);
@@ -249,10 +260,31 @@ class VersieTerugzetter {
     }
   }
 
+  /// Vinyl als [pad] gemeten van een plaat komt, studio als hij gemeten echte hi-res is, anders null.
+  Kopiesoort? _bewezenSoort(String pad) => bekendeDraai?.call(pad)?.soort == Draaisoort.plaat
+      ? Kopiesoort.vinyl
+      : soortbewijsVoor(pad, Kopiesoort.studio).stand == Bewijsstand.bewezen
+          ? Kopiesoort.studio
+          : null;
+
+  /// Heeft het nummer [anker] geen kopie (meer) van [soort]?
+  bool _mistSoort(String anker, Kopiesoort? soort) =>
+      soort != null &&
+      (soortVoor(anker)?.soort ?? versies.groep(anker)?.soort) != soort &&
+      !versies.versiesVan(anker).any((v) => v.soort == soort);
+
+  /// Een plaat en een studiokopie lopen niet even snel, en dan haalt dezelfde opname de 0,90 niet: Hotel California
+  /// 0,85, In The Closet 0,88 (26-12-2026). De draaitafelproef legt de kopie minutenlang op je cd; lukt dat, dan is het
+  /// dezelfde opname — een andere is niet te meten.
+  Future<bool> _zelfdeVolgensProef(String anker, String pad, double score) async {
+    final proef = draaiVan, cd = digitaleReferentie(anker);
+    return score >= kCdMasteringVanaf && proef != null && cd != null && await proef(cd, pad) != null;
+  }
+
   /// Wat er met [f] gebeurde: 'versie', 'nummer', of waarom hij bleef. [kop]: zijn kop en tags, vooraf gelezen
-  /// ([leesDubbelKoppen]). [herkans]: al eens nagekeken; alleen opnieuw als het nummer nog een cd nodig heeft ([cdNodig]),
-  /// anders 'al nagekeken'.
-  Future<String> _kijk(File f, DubbelKop kop, {bool herkans = false}) async {
+  /// ([leesDubbelKoppen]). [herkans]: al eens nagekeken; alleen opnieuw als het nummer nog een cd nodig heeft
+  /// ([cdNodig]) of de [bewezen] soort van deze kopie mist ([_mistSoort]), anders 'al nagekeken'.
+  Future<String> _kijk(File f, DubbelKop kop, {bool herkans = false, Kopiesoort? bewezen}) async {
     try {
       // Nep (opgeschaald, uit een mp3) komt niet terug.
       if (gemeten(f.path)?.isNep ?? false) return herkans ? 'al nagekeken' : 'nep';
@@ -265,7 +297,7 @@ class VersieTerugzetter {
       final anker = nummerVan(tags.artist, tags.title, seconden: tags.seconds) ??
           nummerVan(tags.artist, tags.title);
       if (anker == null || !File(anker).existsSync()) return herkans ? 'al nagekeken' : 'geen nummer';
-      if (herkans && !(cdNodig?.call(anker) ?? false)) return 'al nagekeken';
+      if (herkans && !(kop.cd ? cdNodig?.call(anker) ?? false : _mistSoort(anker, bewezen))) return 'al nagekeken';
       final a = await _fp.of(anker), b = await _fp.of(f.path);
       if (a == null || b == null || a.raw.isEmpty || b.raw.isEmpty) return 'geen vingerafdruk';
       final score = similarity(a.raw, b.raw, maxOffset: 120);
@@ -274,7 +306,9 @@ class VersieTerugzetter {
       final goed = kop.cd && (cdNodig?.call(anker) ?? false)
           ? cdAlsVersieGoed(score, lengte: looptijdInSeconden(f), seconden: looptijdInSeconden(File(anker)))
           : score >= maybeSameRecordingScore;
-      if (!goed) return 'andere opname (${score.toStringAsFixed(2)})';
+      if (!goed && !await _zelfdeVolgensProef(anker, f.path, score)) {
+        return 'andere opname (${score.toStringAsFixed(2)})';
+      }
       // Alleen de bestandsnaam als bron: de mappen erboven ("D:\Flac music 2024\…\_dubbel") zeggen niets over de persing.
       // Wat de nultoets als je cd zag (bewerkt, of gedecodeerd), komt niet terug als eigen soort ([isNulTweeling]).
       await bereidNultoets(f.path, anker);
