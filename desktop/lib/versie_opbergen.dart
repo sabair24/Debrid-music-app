@@ -590,7 +590,8 @@ bool staatScheef(String pad, String onder) {
 ///
 /// **Staat het liedje ook al in zijn album** (Satisfaction, Break Stuff: twee nummers, elk met eigen versies), dan wordt
 /// het daar een versie van, met zijn versies erbij — alleen als [zelfdeOpname] het bewijst. Welke kopie van een soort
-/// blijft, zegt [eenPerSoort].
+/// blijft, zegt [eenPerSoort]. Is het een andere opname (een andere mix van Satisfaction), dan staan ze naast elkaar in dat
+/// album: "07 - … (2).flac". Valt het niet te zeggen, dan blijft alles staan.
 ///
 /// [verhuisd] hoort van elk nummer waar het nu staat (of welk nummer het nu is): zijn id verandert mee met zijn pad, en
 /// daar hangen je correcties, je tellingen en je lijsten aan.
@@ -621,9 +622,18 @@ Future<int> zetScheveAnkersRecht(
     if (basis == mapNaam || basis.trim().isEmpty) continue;
     final f = File(anker);
     if (!f.existsSync() || (inGebruik?.call(anker) ?? false)) continue;
-    final doel = File('${map.substring(0, i)}$sep$basis$sep${_naam(anker)}');
+    File inAlbum(String naam) => File('${map.substring(0, i)}$sep$basis$sep$naam');
+    var doel = inAlbum(_naam(anker));
     if (doel.existsSync()) {
-      if (versies.isVersie(doel.path) || await zelfdeOpname?.call(doel.path, anker) != true) continue;
+      final zelfde = versies.isVersie(doel.path) ? null : await zelfdeOpname?.call(doel.path, anker);
+      if (zelfde == null) continue;
+      if (!zelfde) {
+        final vrij = vrijeNamen(_naam(anker)).map(inAlbum).where((v) => !v.existsSync()).firstOrNull;
+        if (vrij == null) continue;
+        doel = vrij;
+      }
+    }
+    if (doel.existsSync()) {
       final soort = soortVoor(anker)?.soort ?? versies.groep(anker)?.soort ?? soortVanBestand(anker, anker);
       if (soort == null) continue;
       // Zonder uitlijning: die was gemeten naast het andere nummer.

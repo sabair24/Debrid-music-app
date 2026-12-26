@@ -1,8 +1,8 @@
 /// De draaitafelproef (draaitafel.dart) op bestanden: lezen met ffmpeg, rekenen op een eigen draad, en de uitslag
 /// onthouden in `draaitafel.json`.
 ///
-/// De sleutel is het geluid zelf (de MD5 uit de STREAMINFO): een kopie die verhuist, een andere albumnaam krijgt of naar
-/// `_dubbel` gaat, blijft dezelfde kopie.
+/// De sleutel is het geluid zelf (de MD5 uit de STREAMINFO, of zonder MD5 een stuk van het geluid: [geluidsSleutel]): een
+/// kopie die verhuist, een andere albumnaam krijgt of naar `_dubbel` gaat, blijft dezelfde kopie.
 ///
 /// Wie meet: elke binnenkomer (`merkVinylspoor`), en wat je zelf laat nakijken (`keurVersie`, versie_acties.dart). De
 /// opruiming bij de start meet niets: zij kijkt alleen wat al bekend is ([bekendeDraai]). Saber, 26-12-2026, over de
@@ -14,6 +14,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'draaitafel.dart';
 import 'echtheid_meter.dart' show leesStreaminfo;
@@ -55,6 +57,45 @@ Future<Draai?> meetDraaiVanBestanden(String ffmpeg, String digitaal, String kand
       return b == null ? null : meetDraai(a!, b);
     }, debugName: 'draaitafelproef');
 
+/// Een kenmerk voor het geluid in de FLAC [pad], voor een bestand zonder MD5 in zijn kop: hoe lang het geluid is, en 64 KB
+/// aan het begin en in het midden ervan. De tags tellen niet mee. Null als er geen geluid in zit.
+///
+/// Eén op de zes "studio's" en één op de dertig vinyls heeft geen MD5. Zonder kenmerk was er geen proef, en dan gold de
+/// oude regel weer: zo'n nep-vinyl kwam binnen (Kalemba en I Don't Need a Man, 26-12-2026).
+String? geluidsSleutel(String pad) {
+  RandomAccessFile? f;
+  try {
+    f = File(pad).openSync();
+    final lengte = f.lengthSync();
+    final kop = f.readSync(1 << 20);
+    var p = 0;
+    while (p + 4 <= kop.length && !(kop[p] == 0x66 && kop[p + 1] == 0x4C && kop[p + 2] == 0x61 && kop[p + 3] == 0x43)) {
+      p++;
+    }
+    p += 4;
+    // Voorbij de blokken met tags en hoezen.
+    for (var laatste = false; !laatste;) {
+      f.setPositionSync(p);
+      final b = f.readSync(4);
+      if (b.length < 4) return null;
+      laatste = b[0] & 0x80 != 0;
+      p += 4 + ((b[1] << 16) | (b[2] << 8) | b[3]);
+    }
+    final geluid = lengte - p;
+    if (geluid <= 0) return null;
+    final uit = BytesBuilder()..add(utf8.encode('$geluid|'));
+    for (final van in [p, p + geluid ~/ 2]) {
+      f.setPositionSync(van);
+      uit.add(f.readSync(1 << 16));
+    }
+    return 'g${sha256.convert(uit.takeBytes())}';
+  } catch (_) {
+    return null;
+  } finally {
+    f?.closeSync();
+  }
+}
+
 class Draaimeter {
   /// [meting]: de proef zelf; alleen een toets geeft een andere.
   Draaimeter({this.bestand, Future<Draai?> Function(String digitaal, String kandidaat)? meting}) : _meting = meting;
@@ -70,7 +111,8 @@ class Draaimeter {
 
   static String? _sleutel(String pad) {
     final md5 = leesStreaminfo(pad)?.md5;
-    return md5 == null || RegExp(r'^0*$').hasMatch(md5) ? null : md5;
+    if (md5 == null) return null;
+    return RegExp(r'^0*$').hasMatch(md5) ? geluidsSleutel(pad) : md5;
   }
 
   /// Inlezen, zodat [bekend] meteen antwoordt.
