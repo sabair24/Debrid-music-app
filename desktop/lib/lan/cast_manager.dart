@@ -1740,12 +1740,14 @@ class CastManager {
 
   /// Een andere versie van het spelende nummer op de speaker (Saber, 26-10-2026: speakers ook, "met ~1 s stilte"): hij
   /// opent [versieId] en spoelt naar hetzelfde moment in de muziek ([versiePlek]). De rij en de radio blijven staan.
-  Future<void> wisselVersie(String deviceId, String versieId) async {
+  /// [nummer]: van welk nummer het een versie is. Speelt hier intussen iets anders, dan gebeurt er niets (27-12-2026).
+  Future<void> wisselVersie(String deviceId, String versieId, {String nummer = ''}) async {
     final s = _sessies[deviceId];
     if (s == null) throw StateError('Die speaker speelt nu niets.');
     if (_tussendoor.containsKey(deviceId)) throw StateError('Er wordt tussendoor iets beluisterd.');
     final anker = s.queue.elementAtOrNull(s.index);
     if (anker == null) return;
+    if (nummer.isNotEmpty && nummer != anker) throw StateError('Dat nummer speelt hier niet (meer).');
     final van = _speelId(s, s.index, anker);
     if (van == versieId) return;
     final pos = await _voor(s.renderer).positionInfo(s.renderer).catchError((_) => null);

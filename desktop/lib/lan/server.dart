@@ -852,11 +852,11 @@ class LanServer {
             await cast.tussendoorAB(speaker);
           case 'tussendoorKlaar':
             await cast.tussendoorKlaar(speaker, hervat: op['hervat'] != false);
-          // Een andere versie van het spelende nummer (versies.dart): {versieId}.
+          // Een andere versie van het spelende nummer (versies.dart): {trackId, versieId}.
           case 'versie':
             final vid = '${op['versieId'] ?? ''}';
             if (catalog.track(vid) == null) return (status: 409, antwoord: {'error': 'Die versie kent de pc niet.'});
-            await cast.wisselVersie(speaker, vid);
+            await cast.wisselVersie(speaker, vid, nummer: '${op['trackId'] ?? ''}');
           case 'jump':
             await cast.springNaar(speaker, (op['plek'] as num?)?.toInt() ?? 0, trackId: '${op['trackId'] ?? ''}');
           case 'remove':

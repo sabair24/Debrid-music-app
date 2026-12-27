@@ -153,6 +153,7 @@ class ZoneStaat {
     this.bronSoort = '',
     this.bronNaam = '',
     this.kwaliteit = '',
+    this.versieId = '',
     this.omgezet = '',
     this.klaarId = '',
     this.klaarTitel = '',
@@ -179,6 +180,10 @@ class ZoneStaat {
 
   /// Het bestand: "FLAC 24/96", "MP3" — leeg als de pc het niet weet ([kwaliteitLabel]).
   final String kwaliteit;
+
+  /// Het id van wat er klinkt: het nummer zelf ([trackId]), of de versie ervan die er speelt (versies.dart). Leeg bij
+  /// een pc van vóór 27-12-2026. Zo weet wie bedient welke versie het echt is, ook als iemand anders wisselde.
+  final String versieId;
 
   /// Zet de pc het onderweg om: naar welke maat ("16/44.1"). Leeg: het origineel ([omgezetNaar]).
   final String omgezet;
@@ -307,6 +312,7 @@ class ZoneStaat {
         if (volgendeId.isNotEmpty) 'volgendeId': volgendeId,
         if (bronSoort.isNotEmpty) ...{'bronSoort': bronSoort, 'bronNaam': bronNaam},
         if (kwaliteit.isNotEmpty) 'kwaliteit': kwaliteit,
+        if (versieId.isNotEmpty) 'versieId': versieId,
         if (omgezet.isNotEmpty) 'omgezet': omgezet,
         if (klaarId.isNotEmpty) ...{
           'klaarId': klaarId,
@@ -356,6 +362,7 @@ class ZoneStaat {
         bronSoort: '${m['bronSoort'] ?? ''}',
         bronNaam: '${m['bronNaam'] ?? ''}',
         kwaliteit: '${m['kwaliteit'] ?? ''}',
+        versieId: '${m['versieId'] ?? ''}',
         omgezet: '${m['omgezet'] ?? ''}',
         klaarId: '${m['klaarId'] ?? ''}',
         klaarTitel: '${m['klaarTitel'] ?? ''}',
@@ -401,6 +408,7 @@ class ZoneStaat {
       other.bronSoort == bronSoort &&
       other.bronNaam == bronNaam &&
       other.kwaliteit == kwaliteit &&
+      other.versieId == versieId &&
       other.omgezet == omgezet &&
       other.klaarId == klaarId &&
       other.klaarTitel == klaarTitel &&
@@ -1037,6 +1045,7 @@ class ZoneRegister {
         bronSoort: bron?.soort ?? '',
         bronNaam: bron?.naam ?? '',
         kwaliteit: b == null ? '' : kwaliteitLabel(ext: b.ext, rate: b.rate, bits: b.bits),
+        versieId: s.trackId == null ? '' : versieOpSpeaker?.call(s.id) ?? s.trackId!,
         omgezet: s.trackId == null ? '' : omzettingOpSpeaker?.call(s.id, s.trackId!) ?? '',
         radioStatus: r?.status ?? '',
         radioPast: r?.past ?? '',
@@ -1173,6 +1182,7 @@ class ZoneRegister {
       bronSoort: bron?.soort ?? '',
       bronNaam: bron?.naam ?? '',
       kwaliteit: b == null ? '' : kwaliteitLabel(ext: b.ext, rate: b.rate, bits: b.bits),
+      versieId: p.versie.isNotEmpty ? p.versie : p.trackId,
       omgezet: b == null || stroom == null
           ? ''
           : omgezetNaar(

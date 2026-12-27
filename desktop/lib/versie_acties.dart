@@ -50,8 +50,12 @@ String kiesVersie(LibraryStore library, Track anker, String gekozen, VersieBerei
   final v = lijst.where((x) => x.track.path == gekozen).firstOrNull;
   if (v == null) return 'Die versie staat er niet meer';
   if (bereik == null) return 'Niet onthouden';
-  versies.kies(anker.path, v.sleutel.isEmpty ? null : v.sleutel, bereik: bereik);
-  // Het nummer zelf kiezen voor dit nummer: geen aparte keuze nodig, behalve als de plaat iets anders zegt.
+  // Het nummer zelf kiezen voor dit nummer: geen aparte keuze nodig, behalve als de plaat iets anders zegt. Anders
+  // bleef wie de vinyl probeerde en terugging, voor altijd op de cd — ook als er later een studio kwam (27-12-2026).
+  if (v.anker && bereik == VersieBereik.nummer) versies.kies(anker.path, null, bereik: bereik);
+  if (!v.anker || bereik == VersieBereik.plaat || versies.keuzeVoor(anker.path) != null) {
+    versies.kies(anker.path, v.sleutel.isEmpty ? null : v.sleutel, bereik: bereik);
+  }
   return switch (bereik) {
     VersieBereik.nummer => 'Onthouden voor dit nummer: ${v.label}',
     VersieBereik.plaat => 'Onthouden voor deze plaat: ${v.label}',

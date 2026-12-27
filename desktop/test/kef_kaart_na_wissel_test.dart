@@ -269,6 +269,22 @@ void main() {
     });
   });
 
+  // 27-12-2026: het menu zei bij elk nummer "speelt nu" als je een speaker bediende. Wie dan bij een ander nummer Vinyl
+  // koos, kreeg dat nummer op de speaker, midden in wat er speelde.
+  test('een versie van een nummer dat hier niet speelt: een zin, en de speaker speelt gewoon door', () {
+    metKef((fa, cast, kef) {
+      Object? fout;
+      unawaited(cast.wisselVersie(_ls50.id, ids[3], nummer: ids[2]).catchError((Object e) => fout = e));
+      fa.elapse(const Duration(seconds: 5));
+      expect('$fout', contains('Dat nummer speelt hier niet (meer)'));
+      expect(kef.geopend, hasLength(1), reason: 'er is niets anders geopend');
+      expect(kaart(cast).trackId, ids[0]);
+      unawaited(cast.wisselVersie(_ls50.id, ids[3], nummer: ids[0]));
+      fa.elapse(const Duration(seconds: 5));
+      expect(kef.geopend, hasLength(2), reason: 'het nummer dat speelt: wel');
+    });
+  });
+
   test('een andere versie terwijl hij speelt: hij speelt gewoon door', () {
     metKef((fa, cast, kef) {
       unawaited(cast.wisselVersie(_ls50.id, ids[3]));
