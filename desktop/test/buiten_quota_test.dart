@@ -63,6 +63,11 @@ class _Vanger extends LibraryStore {
     weg.add((fromDisk: fromDisk, naarPrullenbak: naarPrullenbak));
     return paths.length;
   }
+
+  @override
+  Future<({int weg, int bleven})> verwijderNummers(Iterable<String> paths,
+          {required bool fromDisk, bool naarPrullenbak = false}) async =>
+      (weg: await removeTracks(paths, fromDisk: fromDisk, naarPrullenbak: naarPrullenbak), bleven: 0);
 }
 
 void main() {

@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'audioformaten.dart' show isVerliesvrij, soortVan;
+import 'cd_niet_meer.dart' show studioNietMeer;
 import 'models.dart' show Track;
 import 'organize.dart' show normKey, zonderFeat, zonderNeutraalMerk;
 import 'tidal.dart' show TidalKwaliteit, TidalTrack, tidalKwaliteitUit;
@@ -57,10 +58,11 @@ enum TidalMinstens {
 
 /// Wat TIDAL minstens moet hebben voor [t]. [verdacht]: het spectrum van dit bestand heeft een muur (afgekapt of
 /// vermoedelijk), dan is het geen echte cd-kopie, ook al is het een FLAC. Een bitdiepte die de kop niet noemt (0) telt
-/// als 16 bit; of een 24-bitbestand echt 24 bit draagt, meet de keuring pas als er iets binnenkomt.
+/// als 16 bit; of een 24-bitbestand echt 24 bit draagt, meet de keuring pas als er iets binnenkomt. Gooide je de
+/// studioversie van dit nummer weg, dan valt er boven je cd niets te winnen (cd_niet_meer.dart).
 TidalMinstens tidalMinstens(Track t, {bool verdacht = false}) {
   if (!isVerliesvrij(soortVan(t.path)) || verdacht) return TidalMinstens.cd;
-  if (t.bitsPerSample <= 16) return TidalMinstens.hires;
+  if (t.bitsPerSample <= 16 && !studioNietMeer.bevat(t.path)) return TidalMinstens.hires;
   return TidalMinstens.geenWinst;
 }
 

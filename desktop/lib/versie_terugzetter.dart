@@ -30,7 +30,7 @@ import 'kopiesoort.dart' show Bewijsstand, Kopiesoort, soortVoor, zetSoort;
 import 'organize.dart' show TrackTags, looptijdInSeconden, parkeerAfgekeurd, parkeerMap, readTags;
 import 'twijfel.dart' show cdAlsVersieGoed, kCdMasteringVanaf;
 import 'versie_opbergen.dart';
-import 'versies.dart' show soortRang, versies;
+import 'versies.dart' show soortNietMeer, soortRang, versies;
 import 'warm_log.dart';
 
 /// Kop en tags van een bestand in `_dubbel`: [cd] = 16 bit / 44,1 kHz volgens de FLAC-kop; [fout] als het lezen mislukte.
@@ -315,6 +315,7 @@ class VersieTerugzetter {
       await merkVinylspoor(f.path, anker, f.uri.pathSegments.last);
       var plan = versieplanVoor(f, anker, f.uri.pathSegments.last);
       if (!plan.isVersie) return 'dezelfde versie';
+      if (soortNietMeer(anker, plan.soort)) return 'je gooide deze versie weg';
       // Wie hoger staat dan het nummer en tóch in _dubbel belandde, verloor met een reden — een "studiokopie" die van een
       // cd verloor, was opgeschaald (gemeten 26-10-2026: 18 van zulke in _dubbel). Die komt niet terug. Behalve tegenover
       // een vinylrip: die won alleen op zijn 24 bit, en de vaste volgorde is studio > cd > vinyl. Een cd mag dan weer het

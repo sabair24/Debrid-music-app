@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'cd_niet_meer.dart' show nietMeerVan;
 import 'echtheid_oordelen.dart' show toonBitsVoor;
 import 'kopiesoort.dart';
 import 'models.dart';
@@ -452,6 +453,7 @@ class Versieregister {
   /// Een ander bestand is nu het anker van de groep van [oud] — een opwaardering die op een andere plek landde (een
   /// andere extensie), of een versie die het anker werd. Een keuze voor het nummer verhuist mee.
   void verhuisAnker(String oud, String nieuw, {Kopiesoort? soort, String? persing}) {
+    _nietMeerMee(oud, nieuw);
     final ok = _sleutel(oud), nk = _sleutel(nieuw);
     final g = _groepen.remove(ok);
     if (g == null) return;
@@ -501,9 +503,17 @@ class Versieregister {
       }
       return;
     }
+    if (!weg) _nietMeerMee(van, naar);
     // Een anker dat naar _dubbel gaat: wie het verving, heeft de groep al overgenomen ([verhuisAnker]). Zo niet, dan
     // ruimt [ruimOp] het op bij de volgende scan.
     if (_groepen.containsKey(vk) && !weg) verhuisAnker(van, naar);
+  }
+
+  /// Welke soorten je van dit nummer niet meer wil ([soortNietMeer]), hangt aan zijn pad en gaat dus mee.
+  static void _nietMeerMee(String van, String naar) {
+    for (final s in Kopiesoort.values) {
+      nietMeerVan(s).verhuis(van, naar);
+    }
   }
 
   static bool _ligtInDubbel(String pad) {
@@ -675,3 +685,8 @@ final Versieregister versies = Versieregister(bestand: () {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
   return '$appDir${Platform.pathSeparator}versies.json';
 });
+
+/// Gooide je de [soort]-versie van dit nummer zelf weg (cd_niet_meer.dart)? Dan haalt, bewaart en vraagt de app er geen
+/// meer, tot je er zelf om vraagt. [pad]: het nummer, of een versie ervan.
+bool soortNietMeer(String pad, Kopiesoort? soort) =>
+    soort != null && nietMeerVan(soort).bevat(versies.ankerVan(pad) ?? pad);
