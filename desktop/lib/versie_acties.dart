@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'cd_niet_meer.dart' show nietMeerVan;
 import 'draaitafel.dart' show Draaisoort, draaiZin;
 import 'draaitafel_meter.dart' show bekendeDraai, draaiVan;
 import 'kopiesoort.dart' show Kopiesoort, soortVoor;
@@ -68,13 +69,18 @@ Future<Set<String>> Function(List<String> paden) versiePrullenbak = naarPrullenb
 
 /// Versie [pad] van [anker] naar de prullenbak (Saber: alles bewaren — maar wat je zelf weggooit, gaat weg). Het nummer
 /// zelf gooit dit niet weg: dat doet de gewone weg (Verwijderen). Geeft de zin terug.
-Future<String> gooiVersieWeg(LibraryStore library, Track anker, String pad) async {
+///
+/// [zelf]: jij gooit hem weg, niet de app. Dan komt die soort voor dit nummer niet vanzelf terug ([nietMeerVan]). Een
+/// nep-studio die de app opruimt, onthoudt niets: daar mag een echte voor komen.
+Future<String> gooiVersieWeg(LibraryStore library, Track anker, String pad, {bool zelf = false}) async {
   final v = versies.versie(pad);
-  if (v == null || versies.ankerVan(pad) == null) return 'Dat is geen versie (meer) van dit nummer';
+  final nummer = versies.ankerVan(pad);
+  if (v == null || nummer == null) return 'Dat is geen versie (meer) van dit nummer';
   if (!heeftPrullenbak) return 'Op dit systeem is er geen prullenbak — de versie blijft staan';
   final weg = await versiePrullenbak([pad]);
   if (!weg.contains(pad) && File(pad).existsSync()) return 'Naar de prullenbak lukte niet — de versie blijft staan';
   versies.verwijder(pad);
+  if (zelf) await nietMeerVan(v.soort).zet([nummer]);
   await library.scan();
   return 'Versie in de prullenbak: ${versieLabel(v.soort, v.persing)}';
 }

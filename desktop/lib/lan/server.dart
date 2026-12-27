@@ -2824,7 +2824,7 @@ class LanServer {
           'nummer' => VersieBereik.nummer,
           _ => null,
         }),
-      'weg' => await gooiVersieWeg(library, anker, v.path),
+      'weg' => await gooiVersieWeg(library, anker, v.path, zelf: true),
       'keur' => await keurVersie(anker.path, v.path, opruimen: downloads?.naVinylNee),
       _ => null,
     };
@@ -4427,9 +4427,10 @@ class LanServer {
           final vanSchijf = body['fromDisk'] == true;
           // Van buiten gaat er nooit iets definitief weg: altijd de prullenbak, en zonder prullenbak
           // alleen thuis. Een gestolen gsm kan zo hoogstens iets in de prullenbak zetten.
-          // Je verwijderde het nummer zelf: alles ervan weg ([LibraryStore.verwijderNummers]). Een ouder toestel zegt
-          // het niet.
-          final heel = body['heelNummer'] == true;
+          // Je verwijderde het nummer zelf: alles ervan weg ([LibraryStore.verwijderNummers]). Een toestel van vóór
+          // 3.9.849 zegt dat niet, maar daar was "Verwijderen" de enige die niet om de prullenbak vroeg. De pc wiste
+          // dan alleen de cd, en haalde die daarna zelf opnieuw (Saber, 27-12-2026: "Brother (cd)" kwam telkens terug).
+          final heel = body['heelNummer'] == true || body['naarPrullenbak'] != true;
           if (vanBuiten && vanSchijf) {
             if (!prullenbakAanwezig()) {
               return await _json(req.response,

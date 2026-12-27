@@ -278,12 +278,39 @@ void main() {
       await tv.sub.cancel();
     });
 
-    test('een ouder toestel (zonder "heelNummer") wist zoals vroeger, en de tv hoort het ook dan', () async {
+    test('DE KERN: een ouder toestel (zonder "heelNummer") verwijdert ook het hele nummer, en de pc onthoudt het',
+        () async {
+      // Vóór 3.9.849 stuurde enkel "Verwijderen" een opdracht zonder prullenbak. De pc wiste dan alleen de cd, de
+      // studio werd het nummer, en de cd-jacht haalde de cd opnieuw: "Brother (cd)" kwam telkens terug (27-12-2026).
       final tv = await lijn('tv-1', tv: true);
-      await c.editMetAntwoord({'op': 'removeTracks', 'trackIds': [lib.gedeeldId(volgend)], 'fromDisk': true});
+      final antwoord =
+          await c.editMetAntwoord({'op': 'removeTracks', 'trackIds': [lib.gedeeldId(brother)], 'fromDisk': true});
       await tot(() => tv.cmds.any((o) => o['cmd'] == 'vergeet'));
       expect(tv.cmds.where((o) => o['cmd'] == 'vergeet'), hasLength(1));
+      expect(antwoord['gewist'], 2);
+      expect(File(brother).existsSync() || File(studio).existsSync(), isFalse);
+      expect(nummerNietMeer.bevat('DJ Khaled', 'Brother'), isTrue);
       await tv.sub.cancel();
+    });
+
+    test('wat een toestel zelf opruimt (een radio) blijft opruimen: alleen dat bestand, en niets onthouden', () async {
+      // Nooit de echte prullenbak van deze machine.
+      lib
+        ..heeftPrullenbak = true
+        ..prullenbak = (paden) async {
+          for (final p in paden) {
+            File(p).deleteSync();
+          }
+          return paden.toSet();
+        };
+      await c.editMetAntwoord({
+        'op': 'removeTracks',
+        'trackIds': [lib.gedeeldId(brother)],
+        'fromDisk': true,
+        'naarPrullenbak': true,
+      });
+      expect(File(studio).existsSync(), isTrue);
+      expect(nummerNietMeer.bevat('DJ Khaled', 'Brother'), isFalse);
     });
 
     test('was het het laatste nummer, dan zegt de kaart "Speelt niets" — niet nog altijd "Brother"', () async {

@@ -150,7 +150,7 @@ import 'dsp_scherm.dart';
 import 'dsp_winkel.dart';
 import 'discography.dart';
 import 'discography_service.dart';
-import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
+import 'cd_niet_meer.dart' show cdNietMeer, studioNietMeer, vinylNietMeer;
 import 'audiodb.dart';
 import 'editions.dart';
 import 'connectivity.dart';
@@ -1295,9 +1295,11 @@ Future<void> main([List<String> args = const []]) async {
   if (mode.owner) await laadVasteKeuzes();
   // Studio, cd of vinyl per nummer (kopiesoort.dart): vóór de eerste scan, want de catalogus en de labels lezen het.
   if (mode.owner) await laadSoorten();
-  // Nummers waarvan je de cd-versie weggooide (cd_niet_meer.dart): daar zoekt de cd-jacht niet meer. Net zo de vinyl.
+  // Nummers waarvan je de cd-versie weggooide (cd_niet_meer.dart): daar zoekt de cd-jacht niet meer. Net zo de vinyl en
+  // de studio.
   if (mode.owner) await cdNietMeer.laad();
   if (mode.owner) await vinylNietMeer.laad();
+  if (mode.owner) await studioNietMeer.laad();
   // Wat je zelf verwijderde (verwijderen.dart): dat haalt geen radio of wens terug.
   if (mode.owner) await nummerNietMeer.laad();
   // De versies van een nummer (versies.dart): vóór de eerste scan, want die houdt ze uit de albums.
@@ -17956,7 +17958,7 @@ Future<void> _gooiPlaatversieWeg(BuildContext context, Album album, Plaatversie 
   String? laatste;
   for (final x in leden) {
     if (c == null) {
-      laatste = await gooiVersieWeg(lib, x.nummer, x.versie.track.path);
+      laatste = await gooiVersieWeg(lib, x.nummer, x.versie.track.path, zelf: true);
       if (laatste.startsWith('Versie in de prullenbak')) weg++;
       continue;
     }

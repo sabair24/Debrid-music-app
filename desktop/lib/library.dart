@@ -49,7 +49,7 @@ import 'twijfel.dart' show twijfelMap, twijfelsVanPcGelezen, zetTwijfelVanPc;
 import 'kopiesoort.dart' show Kopiesoort, kopiesoortUit, soortVoor, zetSoortVanPc;
 import 'versies.dart';
 import 'verwijderen.dart';
-import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
+import 'cd_niet_meer.dart' show cdNietMeer, nietMeerVan, vinylNietMeer;
 import 'soortjacht.dart' show zetSoortvraagVanPc;
 import 'paths.dart';
 import 'artwork.dart';
@@ -3253,6 +3253,10 @@ class LibraryStore extends ChangeNotifier {
       ));
     }
     if (alles.isEmpty) return (weg: 0, bleven: 0);
+    // Het hele nummer weg: haal je het later zelf opnieuw, dan begint het van nul.
+    for (final s in Kopiesoort.values) {
+      await nietMeerVan(s).haalWeg(alles);
+    }
     try {
       await nietMeerGewild?.call(weggegooid);
     } catch (e) {

@@ -54,9 +54,9 @@ import 'luidheid_veger.dart' show meetLuidheid;
 import 'soortjacht.dart';
 import 'vinyl.dart' show isVinylRip, vinylAchteraan;
 import 'vinyl_bestaan.dart' show vinylBestaan, vinylVoorNummer, zonderNepVinyl;
-import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
+import 'cd_niet_meer.dart' show cdNietMeer, studioNietMeer, vinylNietMeer;
 import 'versie_opbergen.dart';
-import 'versies.dart' show VersieBereik, versieLabel, versieMapLabel, versies;
+import 'versies.dart' show VersieBereik, soortNietMeer, versieLabel, versieMapLabel, versies;
 import 'verwijderen.dart';
 import 'wav_naar_flac.dart' show wavNaarFlac;
 import 'tidaler.dart' show Tidaler, haalVanTidal, kTidalRadioPerUur, kiesTidalTreffers, zoekOpTidal;
@@ -2339,13 +2339,16 @@ class DownloadManager extends ChangeNotifier {
   /// Haalt uit [beter] wat alleen een studio kan zijn ([alleenStudio]) als TIDAL van het nummer op [pad] alleen cd
   /// heeft ([geenStudioOfficieel]): die zou de controle bij binnenkomst, Kiezen of de nakijker toch weggooien. Een
   /// vinylrip of een cd-kopie blijft. Burning Heart: zes uploaders met dezelfde 24/48 op één ochtend (30-11-2026).
+  /// Net zo als je de studioversie van dit nummer zelf weggooide ([soortNietMeer]).
   @visibleForTesting
   void laatStudioWeg(String pad, String naam, List<SoulseekFile> beter) {
-    if (beter.isEmpty || !geenStudioOfficieel(pad)) return;
+    final zelfWeg = soortNietMeer(pad, Kopiesoort.studio);
+    if (beter.isEmpty || !(zelfWeg || geenStudioOfficieel(pad))) return;
     final voor = beter.length;
     beter.removeWhere(alleenStudio);
     if (beter.length < voor) {
-      _log.line('"$naam": ${voor - beter.length} studiokandidaten overgeslagen — $kGeenStudioOpTidal');
+      _log.line('"$naam": ${voor - beter.length} studiokandidaten overgeslagen — '
+          '${zelfWeg ? 'je gooide de studioversie weg' : kGeenStudioOpTidal}');
     }
   }
 
@@ -2419,6 +2422,14 @@ class DownloadManager extends ChangeNotifier {
     if (!soortOntbreekt(plan.soort, plan.ankerSoort, [for (final v in versies.versiesVan(bestaand)) v.soort])) {
       final welke = plan.soort == null ? 'geen verliesvrije kopie' : 'je hebt al een ${plan.soort!.naam}';
       _log.line('   $bron: twijfel ($s) voor "$naam", maar $welke — niet gevraagd, weggegooid');
+      nietGevraagd?.call();
+      await _discardStaged(staged.path);
+      return true;
+    }
+    // Een soort die je van dit nummer zelf weggooide (cd_niet_meer.dart): niet opnieuw voorleggen.
+    if (soortNietMeer(bestaand, plan.soort)) {
+      _log.line('   $bron: twijfel ($s) voor "$naam", maar je gooide de ${plan.soort!.naam}-versie weg — '
+          'niet gevraagd, weggegooid');
       nietGevraagd?.call();
       await _discardStaged(staged.path);
       return true;
@@ -4992,6 +5003,12 @@ class DownloadManager extends ChangeNotifier {
   Future<_Wenskeuring?> _bergOpAlsVersie(File staged, Versieplan plan, TrackTags? gezag, String bron,
       {bool inJacht = true}) async {
     final naam = gezag == null ? baseName(plan.anker) : '${gezag.artist} — ${gezag.title}';
+    // Een soort die je van dit nummer zelf weggooide (cd_niet_meer.dart), komt niet vanzelf terug.
+    if (soortNietMeer(plan.anker, plan.soort)) {
+      _log.line('   $bron: "$naam" — je gooide de ${plan.soort!.naam}-versie weg — weggegooid');
+      await _discardStaged(staged.path);
+      return _Wenskeuring.afgewezen;
+    }
     // Een nep-kopie wordt nooit een versie (27-10-2026): zo kwamen er zes D'Eux-"studio's" van mp3 naast Sabers cd. Ook wat
     // een andere kopie als afgekapt bewees ([bereidNultoets]).
     final oordeel = gemeten(staged.path);
@@ -5052,6 +5069,13 @@ class DownloadManager extends ChangeNotifier {
       await onLibraryChanged();
     } catch (_) {}
     return uit.werdAnker ? _Wenskeuring.opgeborgen : _Wenskeuring.alsVersie;
+  }
+
+  /// [_bergOpAlsVersie] voor een toets: waar als hij bewaard is.
+  @visibleForTesting
+  Future<bool> bergOpVoorToets(File staged, Versieplan plan, TrackTags gezag, String bron) async {
+    final uit = await _bergOpAlsVersie(staged, plan, gezag, bron);
+    return uit == _Wenskeuring.opgeborgen || uit == _Wenskeuring.alsVersie;
   }
 
   /// Een bestand uit een torrent die je zelf koos, dat een andere versie is van [bestaand] (versies.dart): als versie
@@ -6457,6 +6481,8 @@ class DownloadManager extends ChangeNotifier {
         if (t.artist.trim().isNotEmpty && t.title.trim().isNotEmpty && !isVasteKeuze(t.path)) t
     ];
     if (te.isEmpty) return 0;
+    // Zelf om hi-res vragen heft "geen studio meer" op (cd_niet_meer.dart).
+    if (!alleenHires) await studioNietMeer.haalWeg([for (final t in te) t.path]);
     final begonnen = <String>{if (!alleenHires) ...?tidalNu?.call(te)};
     // Je klikte zelf: deze zoekopdracht is de eerste ronde van de blijvende jacht, in het snelle ritme
     // (blijvende_jacht.dart, [kJachtRitmeGevraagd]). Na het landen ([alleenHires]) niet: daar vroeg niemand iets.
@@ -7051,6 +7077,7 @@ class DownloadManager extends ChangeNotifier {
     // Zelf om cd-kwaliteit vragen heft "geen cd meer" op (cd_niet_meer.dart).
     if (soort == Kopiesoort.cd) await cdNietMeer.haalWeg([for (final t in te) t.path]);
     if (soort == Kopiesoort.vinyl) await vinylNietMeer.haalWeg([for (final t in te) t.path]);
+    if (soort == Kopiesoort.studio) await studioNietMeer.haalWeg([for (final t in te) t.path]);
     final nu = DateTime.now().millisecondsSinceEpoch;
     final nieuw = <Soortvraag>[];
     var klaar = 0, al = 0;

@@ -11,13 +11,20 @@
 ///
 /// Sinds 04-12-2026 hetzelfde voor vinyl ([vinylNietMeer]): de vinyljacht zoekt voor de hele bibliotheek (Saber: *"Hele
 /// bibliotheek"*), en een vinylversie die jij weggooit, zoekt hij niet opnieuw. Zelf om vinyl vragen heft het op.
+///
+/// Sinds 27-12-2026 ook voor studio ([studioNietMeer]), en nu ook echt. Saber, bij DJ Khaled "Brother (cd)": *"deze
+/// heb ik al heel veel verwijderd en die blijft maar terug komen ???"* De lijst van 12-11 was nooit gevuld: het scherm
+/// gooit een versie weg met `gooiVersieWeg` (versie_acties.dart), niet met [LibraryStore.removeTracks], en dat onthield
+/// niets.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'kopiesoort.dart' show Kopiesoort;
 import 'paths.dart';
 
 class CdNietMeer {
@@ -49,6 +56,13 @@ class CdNietMeer {
     if (_paden.length != voor) await bewaar();
   }
 
+  /// Het nummer op [van] staat nu op [naar] (verhuisd, of vervangen door een betere kopie): het geldt voor het nummer.
+  void verhuis(String van, String naar) {
+    if (_sleutel(van) == _sleutel(naar) || !_paden.remove(_sleutel(van))) return;
+    _paden.add(_sleutel(naar));
+    unawaited(bewaar());
+  }
+
   Future<void> laad() async {
     final f = bestand;
     if (f == null) return;
@@ -61,9 +75,16 @@ class CdNietMeer {
     }
   }
 
+  /// Eén schrijver tegelijk: een plaat van twaalf nummers bewaart twaalf keer, in hetzelfde tijdelijke bestand.
+  Future<void> _rij = Future.value();
+
   Future<void> bewaar() async {
     final f = bestand;
     if (f == null) return;
+    await (_rij = _rij.then((_) => _schrijf(f)));
+  }
+
+  Future<void> _schrijf(File f) async {
     try {
       await f.parent.create(recursive: true);
       final tmp = File('${f.path}.tmp');
@@ -90,3 +111,18 @@ File? vinylNietMeerBestand() => Platform.environment.containsKey('FLUTTER_TEST')
 
 /// Nummers waarvoor de vinyljacht geen vinyl meer zoekt: je gooide hun vinylversie weg.
 final CdNietMeer vinylNietMeer = CdNietMeer(bestand: vinylNietMeerBestand());
+
+/// Het bestand voor studio; ook hier niets naar schijf in een toets.
+File? studioNietMeerBestand() => Platform.environment.containsKey('FLUTTER_TEST')
+    ? null
+    : File('$appDir${Platform.pathSeparator}studio_niet_meer.json');
+
+/// Nummers waarvoor de app geen studio meer haalt: je gooide hun studioversie weg.
+final CdNietMeer studioNietMeer = CdNietMeer(bestand: studioNietMeerBestand());
+
+/// De lijst van [soort].
+CdNietMeer nietMeerVan(Kopiesoort soort) => switch (soort) {
+      Kopiesoort.cd => cdNietMeer,
+      Kopiesoort.vinyl => vinylNietMeer,
+      Kopiesoort.studio => studioNietMeer,
+    };
