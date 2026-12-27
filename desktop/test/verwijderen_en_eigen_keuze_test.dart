@@ -69,6 +69,10 @@ void main() {
     test('DE GRENS: alles weg is niets meer, en een lege wachtrij blijft leeg', () {
       final a = _t('a.flac');
       expect(rijZonderPaden([a], [a], 0, (_) => true).index, -1);
+      // Een speaker speelt, en hier gaat ook iets weg dat ervóór stond: op het eerste dat overblijft, zoals de speaker.
+      final b = _t('b.flac'), c = _t('c.flac'), d = _t('d.flac');
+      final uit = rijZonderPaden([a, b, c, d], [a, b, c, d], 1, (p) => p == 'a.flac' || p == 'b.flac');
+      expect(uit.order[uit.index].path, 'c.flac');
       expect(rijZonderPaden(const [], const [], -1, (_) => true).index, -1);
     });
 
@@ -221,7 +225,10 @@ void main() {
     final player = lees('lib/player.dart');
 
     test('DE KERN: main.dart hangt de speler aan het verwijderen', () {
-      expect(main, contains('library.speelNietMeer = player.vergeetPaden'));
+      // Sinds 27-12-2026 ook elk toestel en elke speaker (verwijderen_overal_test.dart).
+      final i = main.indexOf('library.speelNietMeer = (paden) async');
+      expect(i, greaterThan(0));
+      expect(main.substring(i, i + 700), contains('await player.vergeetPaden(paden)'));
     });
 
     test('DE KERN: de Kwaliteitspagina heeft de knop en vraagt het eerst', () {
@@ -237,9 +244,13 @@ void main() {
     test('DE VAL: vergeetPaden stapt eerst van het spelende nummer af, dan pas uit de lijst', () {
       final i = player.indexOf('Future<void> vergeetPaden(');
       final lijf = player.substring(i, player.indexOf('\n  }\n', i));
-      expect(lijf.indexOf('await next()'), greaterThan(0));
-      expect(lijf.indexOf('await next()'), lessThan(lijf.indexOf('rijZonderPaden(')),
-          reason: 'anders laat mpv het bestand niet los en lukt het wissen op Windows niet');
+      for (final stap in ['await _openCurrent(', 'await _openRadioCurrent(', 'await _player.stop()']) {
+        expect(lijf.indexOf(stap), greaterThan(0));
+        expect(lijf.indexOf(stap), lessThan(lijf.indexOf('rijZonderPaden(')),
+            reason: 'anders laat mpv het bestand niet los en lukt het wissen op Windows niet');
+      }
+      expect(lijf, isNot(contains('next()')),
+          reason: 'een speaker krijgt het van de pc (CastManager.vergeet): twee keer zeggen slaat er een over');
       expect(lijf, contains('_player.stop()'), reason: 'zonder volgende: stoppen, niet doorspelen');
     });
   });

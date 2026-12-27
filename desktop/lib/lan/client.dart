@@ -848,7 +848,11 @@ class RemoteClient {
   ///
   /// The album is named by the id the PC issued, not by its title: the library can hold two
   /// pressings of one record, and a title would be ambiguous exactly where it matters most.
-  Future<void> edit(Map<String, dynamic> operation) async {
+  Future<void> edit(Map<String, dynamic> operation) => editMetAntwoord(operation);
+
+  /// [edit], met wat de pc erover zegt: bij `removeTracks` hoeveel bestanden er werkelijk weg zijn (`gewist`) en
+  /// hoeveel er niet weg konden (`bleven`). Leeg bij een antwoord zonder inhoud.
+  Future<Map<String, dynamic>> editMetAntwoord(Map<String, dynamic> operation) async {
     final http.Response res;
     try {
       res = await _http
@@ -859,8 +863,8 @@ class RemoteClient {
     } catch (e) {
       throw RemoteException('Kon de pc niet bereiken: $e');
     }
-    if (res.statusCode == 200) return;
     final decoded = res.body.isEmpty ? null : jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode == 200) return decoded is Map<String, dynamic> ? decoded : const {};
     throw RemoteException(
       (decoded is Map ? decoded['error'] as String? : null) ??
           'De pc weigerde de wijziging (${res.statusCode}).',

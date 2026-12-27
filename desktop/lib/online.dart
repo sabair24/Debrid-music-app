@@ -57,6 +57,7 @@ import 'vinyl_bestaan.dart' show vinylBestaan, vinylVoorNummer, zonderNepVinyl;
 import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
 import 'versie_opbergen.dart';
 import 'versies.dart' show VersieBereik, versieLabel, versieMapLabel, versies;
+import 'verwijderen.dart';
 import 'wav_naar_flac.dart' show wavNaarFlac;
 import 'tidaler.dart' show Tidaler, haalVanTidal, kTidalRadioPerUur, kiesTidalTreffers, zoekOpTidal;
 import 'torbox_stand.dart';
@@ -2009,6 +2010,7 @@ class DownloadManager extends ChangeNotifier {
       ..jouwKeuze = jouwKeuze || exact != null
       ..ruim = ruim
       ..candidates = candidates;
+    _weerGewild(job.authority);
     jobs.insert(0, job);
     notifyListeners();
     // Written down BEFORE it starts: the point is to survive the app not getting a chance to
@@ -2056,6 +2058,7 @@ class DownloadManager extends ChangeNotifier {
       ..detail = 'bron zoeken…'
       ..canCancel = true
       ..authority = authority;
+    _weerGewild(job.authority);
     jobs.insert(0, job);
     notifyListeners();
     List<SoulseekFile> kandidaten;
@@ -3741,6 +3744,46 @@ class DownloadManager extends ChangeNotifier {
     return nieuw;
   }
 
+  /// Deze nummers verwijderde je zelf (`verwijderen.dart`): wat er nog voor loopt stopt, de wens vervalt, en een kopie
+  /// die klaarstond om te kiezen verdwijnt uit de lijst. Zie [LibraryStore.nietMeerGewild].
+  Future<void> vergeetNummers(List<Weggegooid> nummers) async {
+    final sleutels = <String>{};
+    var klaargezet = false;
+    await _ensureWants();
+    var wensen = false;
+    for (final n in nummers) {
+      for (final pad in n.paden) {
+        if (twijfel?.verwijder(pad) != null) klaargezet = true;
+      }
+      if (n.artiest.trim().isEmpty || n.titel.trim().isEmpty) continue;
+      sleutels.add(opnameSleutel(n.artiest, n.titel));
+      if (_wants.forget('${normKey(n.artiest)}|${normKey(n.titel)}')) {
+        wensen = true;
+        _log.line('wens "${n.artiest} — ${n.titel}" vervallen: je verwijderde het nummer');
+      }
+    }
+    if (wensen) await _wants.save();
+    if (klaargezet) await twijfel?.bewaar();
+    for (final j in jobs.toList()) {
+      final t = j.authority;
+      if (t == null || const {'done', 'failed', 'complete'}.contains(j.status)) continue;
+      if (!sleutels.contains(opnameSleutel(t.artist, t.title))) continue;
+      _log.line('"${j.name}" gestopt: je verwijderde het nummer');
+      cancelJob(j);
+    }
+  }
+
+  /// Er begint een download van [t]. Bij het verwijderen stopte alles wat er liep, en de radio slaat het nummer over:
+  /// dit vraag je dus zelf, en dan wil je het weer.
+  void _weerGewild(TrackTags? t) {
+    if (t != null) unawaited(nummerNietMeer.haalWeg(t.artist, t.title));
+  }
+
+  /// Verwijderde je dit nummer zelf, en staat het er niet ([bestaand])? Dan brengt een zoektocht die nog liep het niet
+  /// terug (Saber, 27-12-2026). Wat je zelf opnieuw haalt, landt gewoon.
+  bool _zelfWeggegooid(String? bestaand, String? artiest, String? titel) =>
+      bestaand == null && nummerNietMeer.bevat(artiest, titel);
+
   Future<void> vergeetWens(String artiest, String titel) async {
     if (titel.trim().isEmpty) return;
     await _ensureWants();
@@ -4843,6 +4886,11 @@ class DownloadManager extends ChangeNotifier {
     final bestaand = await _bereidVergelijkingVoor(
         staged,
         w.authority ?? TrackTags(title: w.title, artist: w.artist, album: w.album, trackNo: 0));
+    if (_zelfWeggegooid(bestaand, w.artist, w.title)) {
+      _log.line('   $bron: je verwijderde dit nummer zelf — weggegooid');
+      await _discardStaged(staged.path);
+      return _Wenskeuring.afgewezen;
+    }
     var score = bestaand == null ? null : await _opnameScore(staged.path, bestaand);
     // Een vinylrip begint vaak verder van de eerste noot dan de cd: dan nog eens, met meer ruimte om te schuiven.
     if (vinyl && bestaand != null && score != null && score < maybeSameRecordingScore) {
@@ -5189,6 +5237,16 @@ class DownloadManager extends ChangeNotifier {
     final al = mapVanBestaande?.call(artiest, titel, seconds: seconden);
     if (al != null) {
       if (File(al).existsSync()) throw RadioAlGehad(al);
+      return null;
+    }
+
+    // Je verwijderde het zelf ([nummerNietMeer]): de radio slaat het over, en vraagt er niet nog eens naar. Tik je op
+    // ▶, dan wil je het weer.
+    if (losVanDeRadio) {
+      await nummerNietMeer.haalWeg(artiest, titel);
+    } else if (nummerNietMeer.bevat(artiest, titel)) {
+      _log.line('radio: "$artiest — $titel" overgeslagen: je verwijderde het zelf');
+      _radioZonderKandidaat.add(_radioSleutel(artiest, titel));
       return null;
     }
 
@@ -8031,6 +8089,11 @@ class DownloadManager extends ChangeNotifier {
               await _discardStaged(staged.path);
               return;
             }
+            if (_zelfWeggegooid(bestaand, job.authority?.artist, job.authority?.title)) {
+              _log.line('   ${job.name}: ${f.username} leverde, maar je verwijderde dit nummer zelf — weggegooid');
+              await _discardStaged(staged.path);
+              return;
+            }
             var score = bestaand == null ? null : await _opnameScore(staged.path, bestaand);
             // Een vinylrip begint vaak verder van de eerste noot dan de cd: dan nog eens, met meer ruimte om te schuiven.
             if (isVinylRip(f.filename) && bestaand != null && score != null && score < maybeSameRecordingScore) {
@@ -8806,6 +8869,7 @@ class DownloadManager extends ChangeNotifier {
         // niet levert, en die uitwijk is juist waarom een albumdownload doorloopt. Zie
         // [DownloadJob.jouwKeuze].
         ..jouwKeuze = true;
+      _weerGewild(job.authority);
       jobs.insert(0, job);
       // Start them ALL now — _withSlsk runs up to _slskMaxParallel at once on the ONE shared
       // login and queues the rest, so a whole album downloads in parallel like the native client.

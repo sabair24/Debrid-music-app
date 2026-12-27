@@ -32,6 +32,11 @@ const kZoneOpdrachtGeheugen = 50;
   return (rij: rij, plek: nieuw < 0 ? 0 : nieuw);
 }
 
+/// De paden van de nummers hier die bij [ids] horen. Op hun eigen id, niet via de catalogus: die kent een nummer dat
+/// net verwijderd is al niet meer.
+Set<String> padenVanIds(Iterable<Track> nummers, Set<String> ids, String? Function(Track t) idVan) =>
+    {for (final t in nummers) if (ids.contains(idVan(t))) t.path};
+
 /// Voert opdrachten uit op de speler van dit toestel.
 class ZoneUitvoerder {
   ZoneUitvoerder({
@@ -56,7 +61,12 @@ class ZoneUitvoerder {
     this.tussendoorKlaar,
     this.versie,
     this.wek,
+    this.vergeet,
   });
+
+  /// Deze nummers zijn verwijderd: uit de rij, de eigen kopieën weg, en speelt er een van, dan door naar het volgende
+  /// (`LanServer.vergeetOveral`; Saber, 27-12-2026).
+  final Future<void> Function(Set<String> ids)? vergeet;
 
   /// Vóór een opdracht die muziek laat beginnen ([wektToestel]): een slapende Shield wekken en wachten tot de tv aan
   /// is (wekker.dart, Saber 31-10-2026). Null: hier valt niets te wekken.
@@ -228,6 +238,8 @@ class ZoneUitvoerder {
           } else {
             rij.zetAchteraan(ts);
           }
+        case 'vergeet':
+          await vergeet?.call(ids.toSet());
         case 'samen':
           final a = (op['anker'] as Map?)?.cast<String, dynamic>();
           if (a != null) await samen?.call(a);

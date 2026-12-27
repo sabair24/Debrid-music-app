@@ -294,6 +294,7 @@ import 'twijfel.dart';
 import 'kopie_versie.dart';
 import 'kopiesoort.dart';
 import 'versies.dart';
+import 'verwijderen.dart';
 import 'versie_acties.dart';
 import 'versie_uitlijner.dart' show VersieUitlijnRonde, meetUitlijning;
 import 'nultoets_meter.dart' show Nultoetser, laadNultoetsen, meetNultoets;
@@ -1297,6 +1298,8 @@ Future<void> main([List<String> args = const []]) async {
   // Nummers waarvan je de cd-versie weggooide (cd_niet_meer.dart): daar zoekt de cd-jacht niet meer. Net zo de vinyl.
   if (mode.owner) await cdNietMeer.laad();
   if (mode.owner) await vinylNietMeer.laad();
+  // Wat je zelf verwijderde (verwijderen.dart): dat haalt geen radio of wens terug.
+  if (mode.owner) await nummerNietMeer.laad();
   // De versies van een nummer (versies.dart): vóór de eerste scan, want die houdt ze uit de albums.
   if (mode.owner) await versies.laad();
   // Een keuze of een nieuwe versie: de schermen opnieuw tekenen (op een toestel komt dat met de catalogus).
@@ -2919,9 +2922,38 @@ Future<void> main([List<String> args = const []]) async {
     if (!volgende && t != null) await _naarPlekZodraHetSpeelt(player, t, l.plek);
     return LijstStart.speelt;
   };
+  // Deze nummers zijn verwijderd, hier of op een ander toestel (Saber, 27-12-2026: op de Mac gewist, en de tv speelde
+  // "Brother" gewoon uit): uit de rij, en speelt er een van, dan door naar het volgende — of stil als er geen is. De
+  // eigen kopieën op dit toestel gaan mee weg ([kopieen]). Twee keer is niet erg: wat al weg is, is er niet meer bij.
+  Future<void> vergeetHier(Set<String> ids, {bool kopieen = true}) async {
+    String? idVan(Track t) => library.gedeeldId(t.path);
+    final paden = padenVanIds([
+      ...player.queueTracks,
+      ?player.current,
+      for (final r in player.radioQueue) ?r.local,
+      for (final p in radio.plan) ?p.eigen,
+    ], ids, idVan);
+    if (paden.isNotEmpty) {
+      radio.weggegooid(paden);
+      // Wie een groep volgt, gaat mee met de leider. Zegt die niets meer (er was geen volgende), dan toch los.
+      final volgt = samenVolger.volgt;
+      await player.vergeetPaden(paden, door: !volgt);
+      if (volgt) Timer(const Duration(seconds: 4), () => unawaited(player.vergeetPaden(paden)));
+      player.meldStandNu();
+    }
+    if (!kopieen) return;
+    for (final t in offline.tracks) {
+      if (ids.contains(library.gedeeldId(t.path))) await offline.remove(t.path);
+    }
+    for (final t in vooruit.tracks) {
+      if (ids.contains(library.gedeeldId(t.path))) await vooruit.remove(t.path);
+    }
+  }
+
   final zoneUitvoerder = ZoneUitvoerder(
     speler: player,
     rij: player,
+    vergeet: vergeetHier,
     // Een slapende Shield wakker maken vóór de muziek (wekker.dart).
     wek: isTv ? wekVoorDeMuziek : null,
     nummer: verder.bron.nummer,
@@ -3594,7 +3626,8 @@ Future<void> main([List<String> args = const []]) async {
       // Een opdracht noemt nummers met hun id van de pc: op een tv moet de bibliotheek er dan zijn. Elke opdracht wacht
       // daarop, ook een die geen nummers noemt — anders haalt "volume" het "speel" ervoor in.
       Future<void> voerZoneOpdrachtUit(Map<String, dynamic> op) async {
-        if (isTv) {
+        // Iets loslaten ("vergeet") kan zonder de bibliotheek: daarvoor hoeft een stille tv haar niet te lezen.
+        if (isTv && op['cmd'] != 'vergeet') {
           try {
             await session.bibliotheekNodig();
           } catch (e) {
@@ -3890,7 +3923,23 @@ Future<void> main([List<String> args = const []]) async {
     }, onError: (Object e) => startLog.line('keuring hervatten MISLUKT: $e')));
     // Verwijderen is verwijderen: wat je weggooit hoort niet uit te blijven spelen, en een bestand
     // dat mpv open heeft laat zich op Windows niet eens wissen. Zie [PlayerStore.vergeetPaden].
-    library.speelNietMeer = player.vergeetPaden;
+    // En niet alleen hier: elk toestel en elke speaker hoort het (`LanServer.vergeetOveral`; Saber, 27-12-2026). Vanaf
+    // een toestel zegt de pc het de rest, zodra hij het wist — en ook dit toestel nog eens, dat dan pas zijn eigen
+    // kopie wist: is de pc niet bereikbaar, dan is er niets verwijderd.
+    library.speelNietMeer = (paden) async {
+      final ids = {for (final p in paden) ?library.gedeeldId(p)};
+      if (!mode.owner) return vergeetHier(ids, kopieen: false);
+      radio.weggegooid(paden.toSet());
+      await player.vergeetPaden(paden);
+      await sharing.server?.vergeetOveral(ids);
+    };
+    // Verwijderde je het zelf, dan komt het ook niet vanzelf terug (verwijderen.dart).
+    if (mode.owner) {
+      library.nietMeerGewild = (nummers) async {
+        await nummerNietMeer.zet(nummers);
+        await downloads.vergeetNummers(nummers);
+      };
+    }
     // Gelijk volume: de veger meet elk nummer één keer (luidheid_veger.dart). Een eigen Timer van drie
     // minuten — niet achter `fase('enrichArtists')`, die fouten doorgooit. Wissen en verplaatsen laten
     // een lopende meting eerst los: Windows houdt een bestand vast zolang ffmpeg het open heeft.
@@ -31452,16 +31501,17 @@ List<SoulseekFile> _slskCandidates(List<SoulseekFile> all, SoulseekFile f) {
 /// [paths] are the files it covers. Deliberately two distinct choices — removing something from
 /// the library must never silently wipe the files off disk.
 Future<void> _confirmDelete(BuildContext context, String what, List<String> paths) async {
-  final n = paths.length;
+  final lib = context.read<LibraryStore>();
+  // Ook de andere versies van het nummer gaan mee (Saber, 27-12-2026): zeg hoeveel het er zijn.
+  final versies = [for (final p in paths) if (lib.trackByPath(p) case final t?) lib.versiesVan(t).length]
+      .fold(0, (a, b) => a + b);
   final choice = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: _panel,
       title: Text('$what verwijderen?', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
       content: Text(
-        'Dit gaat over $n bestand${n == 1 ? "" : "en"}.\n\n'
-        '• Alleen uit bibliotheek: het blijft op je pc staan, maar verdwijnt uit de app.\n'
-        '• Ook van pc: de bestanden worden definitief verwijderd.',
+        verwijderUitleg(paths.length, versies),
         style: TextStyle(color: _muted, fontSize: 13, height: 1.45),
       ),
       actions: [
@@ -31490,15 +31540,17 @@ Future<void> _confirmDelete(BuildContext context, String what, List<String> path
   );
   if (choice == null || !context.mounted) return;
 
-  final lib = context.read<LibraryStore>();
   final fromDisk = choice == 'disk';
-  final deleted = await lib.removeTracks(paths, fromDisk: fromDisk);
+  final String melding;
+  try {
+    final uit = await lib.verwijderNummers(paths, fromDisk: fromDisk);
+    melding = verwijderMelding(what, vanSchijf: fromDisk, weg: uit.weg, bleven: uit.bleven);
+  } catch (e) {
+    if (context.mounted) _srcToast(context, '$what is niet verwijderd: $e');
+    return;
+  }
   if (!context.mounted) return;
-  _srcToast(
-      context,
-      fromDisk
-          ? '$what verwijderd — $deleted bestand${deleted == 1 ? "" : "en"} van je pc gewist.'
-          : '$what uit je bibliotheek gehaald (bestanden staan er nog).');
+  _srcToast(context, melding);
 }
 
 String _slskKey(SoulseekFile f) => '${f.username}|${f.filename}';

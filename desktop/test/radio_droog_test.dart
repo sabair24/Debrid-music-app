@@ -370,8 +370,9 @@ void main() {
     });
 
     test('weghalen, volgende, een landing en een pauze', () {
-      final v = stuk(speler, 'Future<void> vergeetPaden(', 3000);
-      expect(v, contains('if (radioMode) {\n          _radioDroog = true;'));
+      final v = stuk(speler, 'Future<void> vergeetPaden(', 3400);
+      // Op pauze blijft pauze (27-12-2026): dan begint een landing niet vanzelf.
+      expect(v, contains('if (radioMode) {\n          _radioDroog = speelde;'));
       expect(v, contains('radioIndexNaWeghalen(lengteNa: _radio.length)'));
       expect(stuk(speler, 'Future<void> next() async {', 800), contains('_wilVerder = true'));
       expect(stuk(speler, 'void voegToeAanRadio(', 600),

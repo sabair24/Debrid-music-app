@@ -132,7 +132,9 @@ abstract interface class NowPlayingSource implements Listenable {
     nieuweIndex = -1;
   } else {
     final i = anker == null ? -1 : nieuwOrder.indexWhere((t) => identical(t, anker));
-    nieuweIndex = i >= 0 ? i : index.clamp(0, nieuwOrder.length - 1);
+    // Valt het spelende nummer zelf weg, dan op het eerste dat erna overblijft: daar gaat ook een speaker heen.
+    final ervoor = order.take(index).where((t) => !isWeg(t.path)).length;
+    nieuweIndex = i >= 0 ? i : ervoor.clamp(0, nieuwOrder.length - 1);
   }
   return (original: nieuwOriginal, order: nieuwOrder, index: nieuweIndex);
 }
@@ -2432,6 +2434,18 @@ class PlayerStore extends ChangeNotifier
   /// Alleen "speel" zeggen doet dan niets: libmpv heeft geen bestand meer. Gemeten op 25-12-2026: hij meldt "speelt" en
   /// blijft op 0:00 staan, ook met de pc allang terug.
   bool _heropenBijAfspelen() {
+    if (_radioStil && radioMode) {
+      _radioStil = false;
+      if (_radioIndex + 1 < _radio.length) {
+        _radioIndex++;
+        unawaited(_openRadioCurrent());
+      } else {
+        _radioDroog = true; // wat er landt, begint meteen
+        notifyListeners();
+        _maybeExtend();
+      }
+      return true;
+    }
     final t = current;
     if (t == null || _nietGeopend != t.path || duration > Duration.zero) return false;
     _tweedePogingVoor = null;
@@ -3835,8 +3849,10 @@ class PlayerStore extends ChangeNotifier
     }();
   }
 
-  Future<void> _openRadioCurrent() async {
+  /// Open het radionummer dat aan de beurt is; met [spelen] onwaar gepauzeerd ([vergeetPaden] op pauze).
+  Future<void> _openRadioCurrent({bool spelen = true}) async {
     final gen = ++_radioGen; // any earlier in-flight open is now stale
+    _radioStil = false;
     while (_radioIndex >= 0 && _radioIndex < _radio.length) {
       final it = _radio[_radioIndex];
       if (it.url == null && !it.failed && !it.isLocal) {
@@ -3857,7 +3873,7 @@ class PlayerStore extends ChangeNotifier
         _zetLuidheid(it.local ?? Track(path: path, title: it.title, artist: it.artist, album: ''),
             adres: bron, rij: const [], plek: 0, opVolgorde: false);
         final pauze = _pauzeGen;
-        await _player.open(Media(bron), play: true);
+        await _player.open(Media(bron), play: spelen);
         // Gepauzeerd of de radio verlaten terwijl dit opende (Saber, 22-11-2026: Mac → tv, "spelen ze beide"): niet
         // alsnog laten klinken.
         if (pauze != _pauzeGen || !radioMode) {
@@ -3874,7 +3890,8 @@ class PlayerStore extends ChangeNotifier
     }
     _radioIndex = _radio.isEmpty ? -1 : _radioIndex.clamp(0, _radio.length - 1);
     radioStatus = 'Radio klaar';
-    _radioDroog = true;
+    _radioDroog = spelen;
+    _radioStil = !spelen;
     notifyListeners();
     _maybeExtend();
   }
@@ -3884,6 +3901,10 @@ class PlayerStore extends ChangeNotifier
   /// Zonder dit was "de rij is op" niet te onderscheiden van "er speelt gewoon niets", en dan zou een
   /// nummer dat vijf seconden later alsnog binnenkomt stil achteraan blijven liggen.
   bool _radioDroog = false;
+
+  /// De radio staat op pauze, en het nummer waarop hij stond ging weg zonder dat er een volgende was ([vergeetPaden]):
+  /// "afspelen" opent wat er intussen landde ([_heropenBijAfspelen]).
+  bool _radioStil = false;
 
   /// Nummers achter de radiorij plakken zonder hem te onderbreken.
   ///
@@ -4089,35 +4110,41 @@ class PlayerStore extends ChangeNotifier
   ///
   /// **Eerst doorschakelen, dan pas wissen.** Daarom roept [LibraryStore.removeTracks] dit aan
   /// vóórdat er iets van schijf gaat: pas als de speler het bestand heeft losgelaten, kan het weg.
-  Future<void> vergeetPaden(Iterable<String> paden) async {
+  ///
+  /// **Op pauze blijft pauze** (27-12-2026): sinds elk toestel het hoort als je ergens iets wist, mag een gsm die stil
+  /// in je zak zit niet ineens beginnen te spelen. Het volgende staat dan klaar.
+  ///
+  /// **Heeft een speaker de muziek**, dan gaat die zelf door (de pc zegt het hem, `CastManager.vergeet`); hier alleen
+  /// de lijst, op dezelfde plek als de zijne.
+  ///
+  /// [door] onwaar: dit toestel volgt een groep. Het spelende nummer blijft staan tot de leider zegt waar het heen
+  /// gaat.
+  Future<void> vergeetPaden(Iterable<String> paden, {bool door = true}) async {
     final weg = {for (final p in paden) sleutelVoor(p)};
+    if (current case final t? when !door) weg.remove(sleutelVoor(t.path));
     if (weg.isEmpty) return;
+    final speelde = playing;
     bool isWeg(String? pad) => pad != null && pad.isNotEmpty && weg.contains(sleutelVoor(pad));
 
-    if (isWeg(current?.path)) {
-      // Een speaker kiest zelf zijn volgende nummer; de speler hier heeft het bestand dan niet open.
-      final plek = _bijSpeaker != null
-          ? null
-          : radioMode
-              ? plekNaWeghalen(_radio.length, _radioIndex, (i) => !isWeg(_radio[i].local?.path))
-              : plekNaWeghalen(_order.length, _index, (i) => !isWeg(_order[i].path),
+    if (_bijSpeaker == null && isWeg(current?.path)) {
+      final plek = radioMode
+          ? plekNaWeghalen(_radio.length, _radioIndex, (i) => !isWeg(_radio[i].local?.path))
+          : plekNaWeghalen(_order.length, _index, (i) => !isWeg(_order[i].path),
               rondAf: repeat == RepeatMode.all);
-      if (_bijSpeaker != null && hasNext) {
-        await next();
-      } else if (plek != null && radioMode) {
+      if (plek != null && radioMode) {
         _wilVerder = false;
         _radioIndex = plek;
-        await _openRadioCurrent();
+        await _openRadioCurrent(spelen: speelde);
       } else if (plek != null) {
         _index = plek;
-        await _openCurrent();
+        await _openCurrent(spelen: speelde);
       } else {
         // Niets meer om naar door te gaan: stoppen, en het bestand loslaten. In een radio niet op -1:
         // dan vond de droogtak hieronder het spelende nummer niet terug, zette `clamp` de index op 0
         // en lag de radio dood (beoordeling van 08-10-2026).
         await _player.stop();
         if (radioMode) {
-          _radioDroog = true;
+          _radioDroog = speelde;
         } else {
           _index = -1;
         }
@@ -4134,10 +4161,12 @@ class PlayerStore extends ChangeNotifier
       final huidig = (_radioIndex >= 0 && _radioIndex < _radio.length) ? _radio[_radioIndex] : null;
       _radio = [for (final it in _radio) if (!isWeg(it.local?.path)) it];
       final nieuw = huidig == null ? -1 : _radio.indexWhere((it) => identical(it, huidig));
-      if (radioMode && nieuw < 0 && huidig != null) {
-        // Het nummer dat speelde is weg en er kwam niets na: droog, op het laatste nummer dat over is.
+      if (radioMode && nieuw < 0 && huidig != null && _bijSpeaker == null) {
+        // Het nummer dat speelde is weg en er kwam niets na: droog, op het laatste nummer dat over is. Stond hij op
+        // pauze, dan begint wat er landt niet vanzelf, maar pas als je op afspelen drukt.
         _radioIndex = radioIndexNaWeghalen(lengteNa: _radio.length);
-        _radioDroog = true;
+        _radioDroog = speelde;
+        _radioStil = !speelde;
       } else {
         _radioIndex = _radio.isEmpty ? -1 : (nieuw >= 0 ? nieuw : _radioIndex.clamp(0, _radio.length - 1));
       }

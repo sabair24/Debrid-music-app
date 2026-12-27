@@ -97,7 +97,7 @@ void main() {
       expect(l, contains("        if (behoudInEenRij) 'behoudInEenRij': true,\n"));
       expect(l, contains('    if (behoudInEenRij) paths = [for (final p in paths) if (!(inEenRij?.call(p) ?? false)) p];\n'
           '    if (isRemote) {'), reason: 'ook op een toestel eerst de eigen rij');
-      expect(_bron('lib/lan/server.dart'), contains("              behoudInEenRij: body['behoudInEenRij'] == true);"));
+      expect(_bron('lib/lan/server.dart'), contains("behoudInEenRij: body['behoudInEenRij'] == true"));
     });
 
     test('de pc kijkt naar zijn eigen rij én naar de rij die elk toestel het afgelopen uur meldde', () {
