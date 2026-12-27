@@ -520,6 +520,13 @@ class RadioBesturing extends ChangeNotifier {
   /// nog bij kunnen. Zonder dat is de vraag "wat heb je zojuist opgehaald" onbeantwoordbaar.
   List<Radioplek> get plan => _plan;
 
+  /// Deze bestanden zijn verwijderd (`verwijderen.dart`): niet als herhaling terug in deze radio.
+  void weggegooid(Set<String> paden) {
+    for (final p in _plan) {
+      if (p.eigen case final t? when paden.contains(t.path)) p.weer = Weerreden.verdwenen;
+    }
+  }
+
   /// Waarmee de radio zichzelf omschrijft, voor op het scherm.
   String naam = '';
 

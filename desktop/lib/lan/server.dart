@@ -83,6 +83,7 @@ import '../ontdek.dart' show OntdekLijst, OntdekVoorJou;
 import '../smaak_overzicht.dart' show SmaakOverzicht, smaakZin;
 import '../twijfel.dart' show GenoegStand;
 import '../vertaler.dart';
+import '../verwijderen.dart' show nummerNietMeer;
 
 /// The port the other devices look for. Fixed on purpose — an ephemeral port would mean every
 /// restart hands out a different address, and anything a client saved would go stale.
@@ -566,6 +567,41 @@ class LanServer {
     }
   }
 
+  /// Hoe lang een toestel krijgt om na [vergeetOveral] te melden wat het nu speelt.
+  Duration vergeetNakijken = const Duration(seconds: 2);
+  int _vergeten = 0;
+
+  /// Deze nummers zijn weg: elk toestel en elke speaker laat ze los en gaat naar het volgende, en is er geen, dan stopt
+  /// het (Saber, 27-12-2026: op de Mac gewist, en de tv speelde "Brother" gewoon uit). Het toestel waarop je wiste en
+  /// de pc zelf doen hetzelfde met hun eigen speler (main.dart, `vergeetHier`).
+  Future<void> vergeetOveral(Iterable<String> ids) async {
+    final weg = {for (final id in ids) if (id.isNotEmpty) id};
+    if (weg.isEmpty) return;
+    final toestellen = [for (final t in _zoneLijnen.keys) if (t != zones.pcId) t];
+    _zoneLog.line('vergeet ${weg.length} id(s) → ${toestellen.isEmpty ? 'geen toestel' : toestellen.join(', ')}');
+    final op = {'cmd': 'vergeet', 'ids': [...weg], 'id': 'vergeet-${zones.nu}-${_vergeten++}'};
+    for (final t in toestellen) {
+      unawaited(_naarToestel(t, op));
+    }
+    // Een toestel zonder volgend nummer meldt niets meer: zijn kaart bleef dan op het gewiste nummer staan. Speelt het
+    // toch nog (een oudere app), dan haalt zijn eigen melding dit weer weg.
+    Timer(vergeetNakijken, () {
+      var geraakt = false;
+      for (final e in state.perToestel.entries) {
+        if (!weg.contains(e.value.trackId)) continue;
+        zones.gestopt('dev:${e.key}');
+        geraakt = true;
+      }
+      if (geraakt) zones.herzie();
+    });
+    // Een speaker die niet antwoordt, mag het wissen niet ophouden.
+    try {
+      await cast.vergeet(weg).timeout(const Duration(seconds: 4));
+    } catch (e) {
+      _zoneLog.line('vergeet op de speakers: $e');
+    }
+  }
+
   /// Een opdracht naar een toestel zelf (de pc of over zijn lijn), zonder antwoord af te wachten.
   Future<void> _naarToestel(String toestel, Map<String, dynamic> op) async {
     if (toestel == zones.pcId) {
@@ -852,11 +888,11 @@ class LanServer {
             await cast.tussendoorAB(speaker);
           case 'tussendoorKlaar':
             await cast.tussendoorKlaar(speaker, hervat: op['hervat'] != false);
-          // Een andere versie van het spelende nummer (versies.dart): {versieId}.
+          // Een andere versie van het spelende nummer (versies.dart): {trackId, versieId}.
           case 'versie':
             final vid = '${op['versieId'] ?? ''}';
             if (catalog.track(vid) == null) return (status: 409, antwoord: {'error': 'Die versie kent de pc niet.'});
-            await cast.wisselVersie(speaker, vid);
+            await cast.wisselVersie(speaker, vid, nummer: '${op['trackId'] ?? ''}');
           case 'jump':
             await cast.springNaar(speaker, (op['plek'] as num?)?.toInt() ?? 0, trackId: '${op['trackId'] ?? ''}');
           case 'remove':
@@ -2548,6 +2584,12 @@ class LanServer {
     }
     send('zones', zones.snapshot());
     send('stand', stand());
+    // Wat er verwijderd is terwijl dit toestel weg was (een gsm in je zak): ook zijn eigen kopie moet weg. Niet wat je
+    // intussen zelf opnieuw haalde, en niet zolang de pc zijn bibliotheek nog leest.
+    if (toestel.isNotEmpty && toestel != zones.pcId && library.tracks.isNotEmpty) {
+      final weg = [for (final id in nummerNietMeer.ids) if (catalog.trackNu(id) == null) id];
+      if (weg.isNotEmpty) send('cmd', {'cmd': 'vergeet', 'ids': weg, 'id': 'vergeet-${weg.length}-${weg.last}'});
+    }
 
     final subZones = zones.veranderd.listen((_) => send('zones', zones.snapshot()));
     final subStand = state.changes.listen((e) {
@@ -4385,19 +4427,35 @@ class LanServer {
           final vanSchijf = body['fromDisk'] == true;
           // Van buiten gaat er nooit iets definitief weg: altijd de prullenbak, en zonder prullenbak
           // alleen thuis. Een gestolen gsm kan zo hoogstens iets in de prullenbak zetten.
+          // Je verwijderde het nummer zelf: alles ervan weg ([LibraryStore.verwijderNummers]). Een ouder toestel zegt
+          // het niet.
+          final heel = body['heelNummer'] == true;
           if (vanBuiten && vanSchijf) {
             if (!prullenbakAanwezig()) {
               return await _json(req.response,
                   {'error': 'Van buitenaf gaat verwijderen alleen naar de prullenbak, en deze pc heeft er geen.'},
                   status: HttpStatus.forbidden);
             }
-            final teVeel = _quotum(req, kQuotumPrullenbak, paths.length);
+            var aantal = paths.length;
+            if (heel) {
+              for (final p in paths) {
+                aantal += versies.versiesVan(p).length;
+              }
+            }
+            final teVeel = _quotum(req, kQuotumPrullenbak, aantal);
             if (teVeel != null) return await _teVeel(req, teVeel);
           }
-          await library.removeTracks(paths,
-              fromDisk: vanSchijf,
-              naarPrullenbak: body['naarPrullenbak'] == true || (vanBuiten && vanSchijf),
-              behoudInEenRij: body['behoudInEenRij'] == true);
+          final naarBak = body['naarPrullenbak'] == true || (vanBuiten && vanSchijf);
+          final uit = heel
+              ? await library.verwijderNummers(paths, fromDisk: vanSchijf, naarPrullenbak: naarBak)
+              : (
+                  weg: await library.removeTracks(paths,
+                      fromDisk: vanSchijf,
+                      naarPrullenbak: naarBak,
+                      behoudInEenRij: body['behoudInEenRij'] == true),
+                  bleven: 0
+                );
+          return await _json(req.response, {'ok': true, 'gewist': uit.weg, 'bleven': uit.bleven});
         default:
           return await _json(req.response, {'error': 'Onbekende bewerking: $op'},
               status: HttpStatus.badRequest);

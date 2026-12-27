@@ -1131,6 +1131,8 @@ class CastManager {
   }
 
   void _zag(_Session s, {Duration? positie, Duration? duur, bool? speelt}) {
+    // Wat er klaarstaat is nog niet geopend ([_staatKlaar]): wat de speaker intussen zegt, gaat over het vorige nummer.
+    if (s.teOpenen) return;
     final nu = DateTime.now().millisecondsSinceEpoch;
     final speeltWas = s.speelt;
     // Waar hij nu zou moeten zijn als hij gewoon doorspeelde: wijkt de melding meer dan drie seconden
@@ -1551,6 +1553,14 @@ class CastManager {
       // Een droge radio: het eerste nieuwe nummer meteen.
       s.droog = false;
       s.index++;
+      if (s.teOpenen) {
+        // Op pauze gezet, en het nummer dat klaarstond ging weg ([vergeet]): het nieuwe staat klaar, en begint niet
+        // vanzelf.
+        s.beurt++;
+        _staatKlaar(s, opnieuw: true);
+        _rijGemeld(s);
+        return;
+      }
       _log?.line('radio weer verder op ${s.renderer.name}');
       await _openCurrent(s);
       bijStand?.call();
@@ -1564,6 +1574,146 @@ class CastManager {
     bijStand?.call();
     _rijVeranderd(s);
     _meldRadio(s);
+  }
+
+  /// Deze nummers zijn weg (Saber, 27-12-2026: *"het moet stoppen en naar het volgende gaan, is er geen volgende moet
+  /// het stoppen"*): uit de rij van elke speaker, en speelt er een van, dan meteen door naar het eerste dat blijft. Een
+  /// radio zonder volgend nummer wacht op wat hij nog aanvult; staat de speaker op pauze, dan staat het volgende klaar
+  /// en blijft het stil. Zie `LanServer.vergeetOveral`.
+  Future<void> vergeet(Set<String> ids) async {
+    if (ids.isEmpty) return;
+    await Future.wait([for (final s in _sessies.values.toList()) _vergeetOp(s, ids)]);
+  }
+
+  Future<void> _vergeetOp(_Session s, Set<String> ids) async {
+    final id = s.renderer.id;
+    // Tussendoor ([tussendoor]): in de rij die terugkomt. Gaat het nummer waarmee je vergeleek zelf weg, of dat waar je
+    // naar terug zou gaan, dan is het vergelijken voorbij.
+    if (_tussendoor[id] case final td?) {
+      final terug = td.queue.elementAtOrNull(td.index);
+      if (terug == null || !ids.contains(terug)) {
+        td.index -= td.queue.take(td.index).where(ids.contains).length;
+        td.queue.removeWhere(ids.contains);
+        if (ids.contains(td.a)) await tussendoorKlaar(id);
+        return;
+      }
+      s.speelt = td.speelde;
+      _zonderTussendoor(s);
+    }
+    if (!s.queue.any(ids.contains)) return;
+    final was = s.index;
+    final huidigWeg = ids.contains(s.queue.elementAtOrNull(was));
+    final volgendeWas = _volgendNummer(s);
+    // Wat er vóór het spelende nummer overblijft: daar staat hij dan zelf, of — gaat hij weg — het nummer erna.
+    final voor = s.queue.take(max(0, was)).where((x) => !ids.contains(x)).length;
+    final rest = [for (final x in s.queue) if (!ids.contains(x)) x];
+    final wat = '${s.queue.length - rest.length} weg uit de rij van ${s.renderer.name}';
+
+    if (!huidigWeg || s.droog) {
+      // Wat speelt, gaat gewoon door. (Droog: er speelt niets, en de plek is die van het laatste nummer.)
+      s.queue = rest;
+      _plekVerschoven(s, huidigWeg ? voor - 1 : voor);
+      _log?.line('$wat (nu ${rest.length})');
+      _rijGemeld(s);
+      if (_volgendNummer(s) != volgendeWas) await _armNext(s);
+      return;
+    }
+
+    final naar = voor < rest.length
+        ? voor
+        : s.radio == null && herhaalVan(id) == 'all' && rest.isNotEmpty
+            ? 0
+            : null;
+    if (naar == null && s.radio == null) {
+      _log?.line('$wat: er is geen volgende, dus stop');
+      try {
+        await control(id, 'stop');
+      } catch (e) {
+        _log?.line('stoppen lukte niet: $e');
+      }
+      return;
+    }
+    // Stond hij stil, dan begint er niets vanzelf.
+    final stil = s.gepauzeerd || s.speelt == false;
+    _meldStil(s, _kaartPlekMs(s));
+    s
+      ..queue = rest
+      ..index = naar ?? rest.length - 1
+      ..beurt += 1
+      ..eindVoor = -1
+      ..versie = null
+      ..nextUrl = null;
+    if (naar != null && !stil) {
+      _log?.line('$wat: door naar ${_naam(rest[naar])}');
+      try {
+        await _openCurrent(s);
+      } catch (e) {
+        // Dan in elk geval niet verder met wat weg moet; de tijdklok probeert het daarna opnieuw.
+        _log?.line('het volgende openen lukte niet: $e');
+        await _zwijg(s);
+      }
+      _rijGemeld(s);
+      return;
+    }
+    _log?.line('$wat: ${naar == null ? 'de radio wacht op iets nieuws' : '${_naam(rest[naar])} staat klaar'}'
+        '${stil ? ' (op pauze)' : ''}');
+    s.droog = naar == null;
+    if (stil) {
+      s
+        ..gepauzeerd = true
+        ..gepauzeerdOpMs = 0;
+    }
+    _staatKlaar(s, opnieuw: stil);
+    await _zwijg(s);
+    _rijGemeld(s);
+  }
+
+  /// Het nummer dat na het spelende komt, of null.
+  String? _volgendNummer(_Session s) {
+    final i = _volgendeIndex(s);
+    return i == null ? null : s.queue.elementAtOrNull(i);
+  }
+
+  /// Hetzelfde nummer staat nu op plek [naar]: er begon niets nieuws, alleen de rij werd korter.
+  void _plekVerschoven(_Session s, int naar) {
+    if (s.zagIndex == s.index) s.zagIndex = naar;
+    if (s.eindVoor == s.index) s.eindVoor = naar;
+    if (s.versie case final v? when v.index == s.index) s.versie = (index: naar, anker: v.anker, id: v.id);
+    s.index = naar;
+  }
+
+  /// Het nummer op de plek van [s] staat klaar, stil, op 0:00 — nog niet geopend, dus het telt ook nog niet als
+  /// gespeeld. Met [opnieuw] opent "verder" het ([_Session.teOpenen]).
+  void _staatKlaar(_Session s, {required bool opnieuw}) {
+    final id = s.queue.elementAtOrNull(s.index);
+    s
+      ..zagIndex = s.index
+      ..zagBeurt = s.beurt
+      ..hoogstePositie = Duration.zero
+      ..duur = id == null ? null : catalog.track(id)?.duration;
+    _zag(s, speelt: false, positie: Duration.zero);
+    _meldStil(s, 0);
+    s.teOpenen = opnieuw;
+    bijStand?.call();
+  }
+
+  /// De speaker van [s] stil, met wie via de pc meespeelt: hij hoort niet verder te spelen met een nummer dat weg is.
+  Future<void> _zwijg(_Session s) async {
+    for (final v in _volgersVan(s.renderer.id)) {
+      unawaited(_volgerDoet(v, 'pause', null));
+    }
+    try {
+      await _voor(s.renderer).stop(s.renderer);
+    } catch (e) {
+      _log?.line('stil krijgen van ${s.renderer.name} lukte niet: $e');
+    }
+  }
+
+  void _rijGemeld(_Session s) {
+    bijStand?.call();
+    _rijVeranderd(s);
+    _meldRadio(s);
+    _bewaarSessies();
   }
 
   /// De wachtrij van een speaker met een sessie, en waar hij is. Null zonder sessie.
@@ -1740,12 +1890,14 @@ class CastManager {
 
   /// Een andere versie van het spelende nummer op de speaker (Saber, 26-10-2026: speakers ook, "met ~1 s stilte"): hij
   /// opent [versieId] en spoelt naar hetzelfde moment in de muziek ([versiePlek]). De rij en de radio blijven staan.
-  Future<void> wisselVersie(String deviceId, String versieId) async {
+  /// [nummer]: van welk nummer het een versie is. Speelt hier intussen iets anders, dan gebeurt er niets (27-12-2026).
+  Future<void> wisselVersie(String deviceId, String versieId, {String nummer = ''}) async {
     final s = _sessies[deviceId];
     if (s == null) throw StateError('Die speaker speelt nu niets.');
     if (_tussendoor.containsKey(deviceId)) throw StateError('Er wordt tussendoor iets beluisterd.');
     final anker = s.queue.elementAtOrNull(s.index);
     if (anker == null) return;
+    if (nummer.isNotEmpty && nummer != anker) throw StateError('Dat nummer speelt hier niet (meer).');
     final van = _speelId(s, s.index, anker);
     if (van == versieId) return;
     final pos = await _voor(s.renderer).positionInfo(s.renderer).catchError((_) => null);
@@ -1857,6 +2009,7 @@ class CastManager {
     if (id == null || track == null) return;
     // Een nummer dat opent, speelt: geen pauze meer om te onthouden ([_Session.gepauzeerd]).
     session.gepauzeerd = false;
+    session.teOpenen = false;
     // En de lengte is die van dit nummer; wat de speaker zelf meldt, volgt bij de volgende blik. Anders toonde de kaart
     // de lengte van het vorige nummer tot er iets anders gebeurde (12-12-2026, 3.9.801: "Case Of The Ex", 236 s, stond
     // na de wissel op 225 s), en rekende wie meespeelt het einde met de verkeerde lengte uit.
@@ -2376,6 +2529,18 @@ class CastManager {
     if (sessie != null && (action == 'next' || action == 'previous' || action == 'stop')) _zonderTussendoor(sessie);
     switch (action) {
       case 'play':
+        if (sessie != null && sessie.teOpenen) {
+          // Het nummer waarop je pauzeerde ging weg ([vergeet]): het volgende opent nu pas.
+          sessie.gepauzeerd = false;
+          if (sessie.droog) {
+            sessie.teOpenen = false;
+            _meldRadio(sessie, wilVerder: true);
+          } else {
+            sessie.beurt++;
+            await _openCurrent(sessie);
+          }
+          break;
+        }
         if (sessie != null && sessie.gepauzeerd) {
           sessie.gepauzeerd = false;
           final stand = await _voor(renderer).transportState(renderer).catchError((_) => null);
@@ -2658,7 +2823,8 @@ class _Tussendoor {
   _Tussendoor({required this.queue, required this.index, required this.positieMs, required this.speelde,
       required this.a, required this.b});
   final List<String> queue;
-  final int index, positieMs;
+  int index;
+  final int positieMs;
   final bool speelde;
   final String a, b;
   bool opB = true;
@@ -2812,6 +2978,10 @@ class _Session {
 
   /// Waar je pauzeerde (ms): daar gaat "verder" heen als de speaker het nummer intussen kwijt is.
   int gepauzeerdOpMs = 0;
+
+  /// Het nummer op [index] staat klaar maar is nog niet geopend: je pauzeerde, en het nummer waarop hij stond ging weg
+  /// ([CastManager.vergeet]). "Verder" opent het.
+  bool teOpenen = false;
 
   /// Een radio van de pc (`speaker_radio.dart`): zijn naam. Null bij een gewone wachtrij.
   String? radio;

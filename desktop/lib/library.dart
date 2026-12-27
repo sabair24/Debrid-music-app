@@ -48,6 +48,7 @@ import 'vaste_keuze.dart';
 import 'twijfel.dart' show twijfelMap, twijfelsVanPcGelezen, zetTwijfelVanPc;
 import 'kopiesoort.dart' show Kopiesoort, kopiesoortUit, soortVoor, zetSoortVanPc;
 import 'versies.dart';
+import 'verwijderen.dart';
 import 'cd_niet_meer.dart' show cdNietMeer, vinylNietMeer;
 import 'soortjacht.dart' show zetSoortvraagVanPc;
 import 'paths.dart';
@@ -3118,6 +3119,13 @@ class LibraryStore extends ChangeNotifier {
   /// bestand vast zolang ffmpeg het open heeft). Gezet in `main.dart`; zie luidheid_veger.dart.
   Future<void> Function(List<String> paden)? laatLos;
 
+  /// Deze nummers wil je niet meer ([verwijderNummers]): geen download, wens of radio haalt ze terug. Gezet in
+  /// `main.dart`, alleen op de pc. Loopt vóór het wissen, zodat er intussen niets meer landt.
+  Future<void> Function(List<Weggegooid> nummers)? nietMeerGewild;
+
+  /// Eén bestand definitief wissen. Een haak, zodat een toets een bestand kan laten vastzitten.
+  Future<void> Function(File f) wisBestand = (f) async => f.delete();
+
   /// Waar [removeTracks] met `naarPrullenbak` heen gaat, en of dat hier kan. Haken, zodat een toets
   /// niets in een echte prullenbak gooit — en op de Linux-bouwstraat hetzelfde toetst als op Windows.
   Future<Set<String>> Function(List<String> paden) prullenbak = pb.naarPrullenbak;
@@ -3202,6 +3210,57 @@ class LibraryStore extends ChangeNotifier {
     return (verhuisd: verhuisd, bezet: bezet);
   }
 
+  /// De nummers op [paths] die JIJ verwijdert: alles ervan weg, ook hun cd-, studio- en vinylversie (Saber, 27-12-2026:
+  /// *"als ik manueel een liedje verwijder moet alles weg, dit is teken dat ik dit liedje niet wil"*). Zie
+  /// `verwijderen.dart`. Geeft terug hoeveel bestanden er werkelijk weg zijn, en hoeveel er niet weg konden.
+  ///
+  /// [removeTracks] blijft voor wat de app opruimt (een nep nummer, een radio): daar wordt de beste versie het nummer.
+  Future<({int weg, int bleven})> verwijderNummers(Iterable<String> paths,
+      {required bool fromDisk, bool naarPrullenbak = false}) async {
+    if (isRemote) {
+      final lijst = paths.toList();
+      if (lijst.isEmpty) return (weg: 0, bleven: 0);
+      try {
+        await speelNietMeer?.call(lijst);
+      } catch (_) {/* de speler mag het wissen nooit tegenhouden */}
+      final ids = [for (final p in lijst) ?_remoteTrackId(p)];
+      final uit = await _editOnPcMetAntwoord({
+        'op': 'removeTracks',
+        'trackIds': ids,
+        'fromDisk': fromDisk,
+        'heelNummer': true,
+        if (naarPrullenbak) 'naarPrullenbak': true,
+      });
+      // Wat de pc werkelijk deed. Een oudere pc zegt het niet: dan wat er gevraagd werd.
+      return (
+        weg: (uit['gewist'] as num?)?.toInt() ?? (fromDisk ? ids.length : 0),
+        bleven: (uit['bleven'] as num?)?.toInt() ?? 0,
+      );
+    }
+    final alles = <String>{};
+    final weggegooid = <Weggegooid>[];
+    for (final p in paths) {
+      final anker = versies.ankerVan(p) ?? p;
+      final paden = [anker, for (final v in versies.versiesVan(anker)) v.pad];
+      if (!alles.add(anker)) continue;
+      alles.addAll(paden);
+      final t = trackByPath(anker) ?? trackByPath(p);
+      weggegooid.add((
+        artiest: t?.artist ?? '',
+        titel: t?.title ?? '',
+        paden: paden,
+        ids: [for (final x in paden) ?gedeeldId(x)],
+      ));
+    }
+    if (alles.isEmpty) return (weg: 0, bleven: 0);
+    try {
+      await nietMeerGewild?.call(weggegooid);
+    } catch (e) {
+      debugPrint('niet meer gewild: $e');
+    }
+    return _haalWeg(alles.toList(), fromDisk: fromDisk, naarPrullenbak: naarPrullenbak);
+  }
+
   /// Remove tracks from the library. With [fromDisk] the files are DELETED permanently;
   /// otherwise they're only excluded from the library and stay on disk.
   /// Returns how many files were actually deleted from disk.
@@ -3243,7 +3302,14 @@ class LibraryStore extends ChangeNotifier {
       // What the PC deleted from disk is its count to give; the caller only shows it.
       return fromDisk ? ids.length : 0;
     }
-    final list = paths.toList();
+    return (await _haalWeg(paths.toList(), fromDisk: fromDisk, naarPrullenbak: naarPrullenbak)).weg;
+  }
+
+  /// Het wissen zelf, op de pc: voor [verwijderNummers] en [removeTracks].
+  Future<({int weg, int bleven})> _haalWeg(List<String> list,
+      {required bool fromDisk, required bool naarPrullenbak}) async {
+    // Gaat het nummer zelf mee weg, dan is er over een versie niets te onthouden.
+    final gaan = {for (final p in list) _padSleutel(p)};
     // **Eerst de speler, dan pas de schijf.** Verwijderen is verwijderen: wat je weggooit hoort niet
     // uit te blijven spelen. En het is niet alleen netjes — op Windows laat een bestand dat mpv open
     // heeft staan zich niet wissen, dus bleef het nummer klinken én staan.
@@ -3259,14 +3325,14 @@ class LibraryStore extends ChangeNotifier {
     final cdVan = <String, String>{
       for (final p in list)
         if (fromDisk && versies.versie(p)?.soort == Kopiesoort.cd)
-          if (versies.ankerVan(p) case final anker?) p: anker,
+          if (versies.ankerVan(p) case final anker? when !gaan.contains(_padSleutel(anker))) p: anker,
     };
     final cdWeg = <String>[];
     // Net zo een vinylversie: de vinyljacht zoekt er dan geen meer voor dat nummer (Saber, 04-12-2026).
     final vinylVan = <String, String>{
       for (final p in list)
         if (fromDisk && versies.versie(p)?.soort == Kopiesoort.vinyl)
-          if (versies.ankerVan(p) case final anker?) p: anker,
+          if (versies.ankerVan(p) case final anker? when !gaan.contains(_padSleutel(anker))) p: anker,
     };
     final vinylWeg = <String>[];
     // Een nummer met versies ernaast: na het weghalen wordt een van die versies het nummer, maar pas bij een scan (de stap
@@ -3274,7 +3340,7 @@ class LibraryStore extends ChangeNotifier {
     // hun cd's waren weg uit de bibliotheek tot de volgende scan.
     final metVersies = {
       for (final p in list)
-        if (fromDisk && versies.versiesVan(p).isNotEmpty) p,
+        if (fromDisk) p: [for (final v in versies.versiesVan(p)) v.pad],
     };
     var versieWordtNummer = false;
     // De mappen waar iets uit weggehaald is. Een map die daardoor leegloopt hoort niet te blijven
@@ -3284,18 +3350,21 @@ class LibraryStore extends ChangeNotifier {
     // Bij de prullenbak: alleen wat daar werkelijk terechtkwam. Null is "gewoon wissen".
     final Set<String>? inPrullenbak =
         fromDisk && naarPrullenbak && heeftPrullenbak ? await prullenbak(list) : null;
+    // Wat niet weg kon: dat blijft in de bibliotheek staan, anders is het bij de volgende scan stil terug.
+    final bleven = <String>{};
     if (fromDisk) {
+      final gewist = inPrullenbak ?? await _wisVanSchijf(list, bleven);
+      if (inPrullenbak != null) bleven.addAll(list.where((p) => !inPrullenbak.contains(p)));
       for (final p in list) {
         try {
-          final f = File(p);
-          final weg = inPrullenbak != null ? inPrullenbak.contains(p) : await f.exists();
-          if (weg) {
-            mappen.add(f.parent.path);
-            if (inPrullenbak == null) await f.delete();
+          if (gewist.contains(p)) {
+            mappen.add(File(p).parent.path);
             deleted++;
             if (cdVan[p] case final anker?) cdWeg.add(anker);
             if (vinylVan[p] case final anker?) vinylWeg.add(anker);
-            if (metVersies.contains(p)) versieWordtNummer = true;
+            if (metVersies[p]!.any((v) => !gaan.contains(_padSleutel(v)) || bleven.contains(v))) {
+              versieWordtNummer = true;
+            }
             // Het bestand is weg, dus de meting slaat nergens meer op. Zonder dit blijft ze staan
             // en telt "701 onderzocht" spoken mee — en erger: een pad dat later opnieuw gebruikt
             // wordt zou het oordeel van een héél ander bestand erven.
@@ -3306,7 +3375,7 @@ class LibraryStore extends ChangeNotifier {
             // theoretisch geval meer: die lijst groeit met elk nummer dat je binnenhaalt.
             unawaited(vergeetVasteKeuze(p));
           }
-        } catch (_) {/* locked/permission — leave it, it stays visible */}
+        } catch (_) {/* het bestand is weg; wat we erover onthielden is bijzaak */}
       }
       if (cdWeg.isNotEmpty) await cdNietMeer.zet(cdWeg);
       if (vinylWeg.isNotEmpty) await vinylNietMeer.zet(vinylWeg);
@@ -3322,14 +3391,43 @@ class LibraryStore extends ChangeNotifier {
       _hidden.addAll(list);
     }
     await _saveHidden();
-    // Wat niet naar de prullenbak kon staat er nog, en hoort dan ook in de bibliotheek te blijven.
-    tracks.removeWhere((t) =>
-        list.contains(t.path) && (inPrullenbak == null || inPrullenbak.contains(t.path)));
+    // Wat niet naar de prullenbak kon of vastzat, staat er nog, en hoort dan ook in de bibliotheek te blijven.
+    final uitBeeld = list.toSet();
+    tracks.removeWhere((t) => uitBeeld.contains(t.path) && !bleven.contains(t.path));
     rebuildAlbums();
     _bumpMeta();
     notifyListeners();
     if (versieWordtNummer && rootPath.isNotEmpty) unawaited(scan());
-    return deleted;
+    return (weg: deleted, bleven: bleven.length);
+  }
+
+  /// De bestanden op [paden] definitief wissen; geeft terug wat er werkelijk weg is, en zet in [bleven] wat niet weg
+  /// kon.
+  ///
+  /// Een bestand kan heel even vastzitten: een speler die het net loslaat, een meting of een omzetting die het nog open
+  /// heeft (een toestel dat hem nog streamt, laat hem los zodra het naar het volgende gaat). Daarom nog enkele rondes
+  /// over wat bleef, samen hoogstens drie seconden.
+  Future<Set<String>> _wisVanSchijf(List<String> paden, Set<String> bleven) async {
+    final gewist = <String>{};
+    var over = paden;
+    for (var ronde = 0; ronde < 6 && over.isNotEmpty; ronde++) {
+      if (ronde > 0) await Future<void>.delayed(Duration(milliseconds: 200 * ronde));
+      final vast = <String>[];
+      for (final p in over) {
+        try {
+          final f = File(p);
+          if (!await f.exists()) continue;
+          await wisBestand(f);
+          gewist.add(p);
+        } catch (e) {
+          if (ronde == 5) debugPrint('wissen lukte niet: $p — $e');
+          vast.add(p);
+        }
+      }
+      over = vast;
+    }
+    bleven.addAll(over);
+    return gewist;
   }
 
   /// Read the hand-made metadata. Reads only — it never decides anything is gone.
@@ -4117,6 +4215,11 @@ class LibraryStore extends ChangeNotifier {
     // Only now may anything be forgotten: this scan saw the music, so a path it did not see is
     // genuinely absent rather than merely unreachable.
     await _stap('correcties', _sweepCorrections);
+    // Wat je verwijderde en zelf opnieuw haalde, wil je weer (verwijderen.dart). Alleen als er muziek gezien is.
+    if (!nummerNietMeer.isLeeg && tracks.isNotEmpty) {
+      final hier = {for (final t in tracks) gedeeldId(t.path)};
+      await nummerNietMeer.ruimOp(heb: (a, t) => ownedTrack(a, t) != null, kent: hier.contains);
+    }
 
     // And pick up what previous installs left next to the music.
     unawaited(_adoptSidecars());
@@ -4707,10 +4810,13 @@ class LibraryStore extends ChangeNotifier {
   /// PC decided that we did not, like a regroup that follows from a corrected track count. Editing
   /// optimistically here would mean guessing at that, and being wrong in exactly the cases the
   /// user is trying to fix.
-  Future<void> _editOnPc(Map<String, dynamic> operation) async {
+  Future<void> _editOnPc(Map<String, dynamic> operation) => _editOnPcMetAntwoord(operation);
+
+  /// [_editOnPc], met wat de pc erover zei: hoeveel er bij een verwijdering werkelijk weg is.
+  Future<Map<String, dynamic>> _editOnPcMetAntwoord(Map<String, dynamic> operation) async {
     final client = _remote;
-    if (client == null) return;
-    await client.edit(operation);
+    if (client == null) return const {};
+    final uit = await client.editMetAntwoord(operation);
     // Straight away rather than on the next poll: the screen that asked is still open, and a
     // correction that takes fifteen seconds to appear reads as one that did not work.
     _catalogEtag = null;
@@ -4723,6 +4829,7 @@ class LibraryStore extends ChangeNotifier {
     // sweep die dáár aan hangt draait nooit. Pas een herstart haalde de hoezen terug.
     final hoesInstellingen = _hoesInstellingen;
     if (hoesInstellingen != null) unawaited(loadRemoteCovers(hoesInstellingen));
+    return uit;
   }
 
   /// Waar elk nummer op de pc staat, ten opzichte van de bibliotheekmap (`TrackDto.rel`), per pad zoals het hier

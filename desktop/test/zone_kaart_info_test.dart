@@ -134,6 +134,32 @@ void main() {
       expect(ZoneStaat.fromJson(z.toJson()), z, reason: 'zo gaat het naar de andere toestellen');
     });
 
+    // 27-12-2026: wie een zone bediende, wist niet welke versie daar speelde en toonde zijn eigen laatste keuze.
+    test('welke versie er klinkt: van een toestel en van een speaker, en anders het nummer zelf', () {
+      reg.stroomOpen('gsm-1', naam: 'Galaxy', soort: ZoneSoort.gsm);
+      ZoneStaat meld(Map<String, dynamic> extra) {
+        staat.applyOps([
+          {
+            'type': 'progress', 'trackId': 'r1', 'positionMs': 0, 'queue': ['r1'], 'index': 0, 'playing': true, //
+            'at': nu, ...extra,
+          },
+        ], deviceId: 'gsm-1', deviceName: 'Galaxy');
+        return reg.lijst().firstWhere((x) => x.id == 'dev:gsm-1');
+      }
+
+      expect(meld({}).versieId, 'r1');
+      final z = meld({'versie': 'r1-vinyl'});
+      expect(z.versieId, 'r1-vinyl');
+      expect(ZoneStaat.fromJson(z.toJson()), z);
+      expect(z == meld({}), isFalse, reason: 'een wissel is een wijziging, ook als de kwaliteit gelijk blijft');
+      reg.versieOpSpeaker = (_) => 'r1-studio';
+      reg.zetSpeakers([
+        (id: 'amp', naam: 'Sonos Amp', trackId: 'r1', index: 0, lengte: 2, speelt: true, positieMs: 0, duurMs: 0, //
+            opMs: nu, volume: 30, radio: ''),
+      ], bekend: [(id: 'amp', naam: 'Sonos Amp', sonos: true)]);
+      expect(reg.lijst().firstWhere((x) => x.id == 'spk:amp').versieId, 'r1-studio');
+    });
+
     test('een radio op een toestel: de rij is alleen het spelende nummer, "Hierna" komt uit "volgend"', () {
       reg.stroomOpen('gsm-1', naam: 'Galaxy', soort: ZoneSoort.gsm);
       staat.applyOps([

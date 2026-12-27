@@ -138,7 +138,7 @@ void main() {
     expect(p, contains('    _wilVerder = false;\n'
         '    // En niet als er net een radionummer opent: dan is [playing] nog onwaar en deed de pauze niets ([_pauzeGen]).\n'
         '    _pauzeGen++;'));
-    expect(p, contains('        final pauze = _pauzeGen;\n        await _player.open(Media(bron), play: true);'));
+    expect(p, contains('        final pauze = _pauzeGen;\n        await _player.open(Media(bron), play: spelen);'));
     expect(p, contains('        if (pauze != _pauzeGen || !radioMode) {\n          if (gen == _radioGen) await _player.pause();'));
     expect(p, contains('    if (!radioMode) return;\n    _pauzeGen++;\n    radioMode = false;'));
   });

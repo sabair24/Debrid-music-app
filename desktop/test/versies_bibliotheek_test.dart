@@ -9,6 +9,7 @@ import 'package:debridmusic/lan/client.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/main.dart' show enkeleVersieZin, plaatversieZin, plaatversies;
 import 'package:debridmusic/models.dart';
+import 'package:debridmusic/versie_acties.dart' show kiesVersie;
 import 'package:debridmusic/versies.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -114,6 +115,22 @@ void main() {
     expect(lib.speelPadVoor(anker1), vinyl1);
     expect(lib.versiesVan(t).firstWhere((v) => v.standaard).track.path, vinyl1);
     expect(lib.speelPadVoor(anker2), anker2, reason: 'zonder vinylversie speelt het nummer zelf');
+  });
+
+  // Eén tik is de keuze (27-12-2026): wie de vinyl probeert en teruggaat, heeft niet "voor altijd cd" gekozen — komt er
+  // later een studio bij, dan hoort hij die, zoals zonder keuze.
+  test('terug naar het nummer zelf: geen keuze meer, tenzij de plaat iets anders zegt', () async {
+    final lib = await pc();
+    final t = lib.trackByPath(anker1)!;
+    expect(kiesVersie(lib, t, vinyl1, VersieBereik.nummer), 'Onthouden voor dit nummer: Vinyl · LP 1996 · 24/96');
+    expect(lib.speelPadVoor(anker1), vinyl1);
+    expect(kiesVersie(lib, t, anker1, VersieBereik.nummer), 'Onthouden voor dit nummer: CD · 16/44.1');
+    expect(lib.speelPadVoor(anker1), anker1);
+    expect(versies.keuzeVoor(anker1), isNull);
+    kiesVersie(lib, t, vinyl1, VersieBereik.plaat);
+    kiesVersie(lib, t, anker1, VersieBereik.nummer);
+    expect(lib.speelPadVoor(anker1), anker1, reason: 'de plaat speelt vinyl, dit nummer niet');
+    expect(versies.bereikVan(anker1), VersieBereik.nummer);
   });
 
   test('nieuwe versies op Start, en Recent toegevoegd blijft de dag dat de plaat binnenkwam', () async {

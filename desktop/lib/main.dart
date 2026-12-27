@@ -294,6 +294,7 @@ import 'twijfel.dart';
 import 'kopie_versie.dart';
 import 'kopiesoort.dart';
 import 'versies.dart';
+import 'verwijderen.dart';
 import 'versie_acties.dart';
 import 'versie_uitlijner.dart' show VersieUitlijnRonde, meetUitlijning;
 import 'nultoets_meter.dart' show Nultoetser, laadNultoetsen, meetNultoets;
@@ -1297,6 +1298,8 @@ Future<void> main([List<String> args = const []]) async {
   // Nummers waarvan je de cd-versie weggooide (cd_niet_meer.dart): daar zoekt de cd-jacht niet meer. Net zo de vinyl.
   if (mode.owner) await cdNietMeer.laad();
   if (mode.owner) await vinylNietMeer.laad();
+  // Wat je zelf verwijderde (verwijderen.dart): dat haalt geen radio of wens terug.
+  if (mode.owner) await nummerNietMeer.laad();
   // De versies van een nummer (versies.dart): vóór de eerste scan, want die houdt ze uit de albums.
   if (mode.owner) await versies.laad();
   // Een keuze of een nieuwe versie: de schermen opnieuw tekenen (op een toestel komt dat met de catalogus).
@@ -2919,9 +2922,38 @@ Future<void> main([List<String> args = const []]) async {
     if (!volgende && t != null) await _naarPlekZodraHetSpeelt(player, t, l.plek);
     return LijstStart.speelt;
   };
+  // Deze nummers zijn verwijderd, hier of op een ander toestel (Saber, 27-12-2026: op de Mac gewist, en de tv speelde
+  // "Brother" gewoon uit): uit de rij, en speelt er een van, dan door naar het volgende — of stil als er geen is. De
+  // eigen kopieën op dit toestel gaan mee weg ([kopieen]). Twee keer is niet erg: wat al weg is, is er niet meer bij.
+  Future<void> vergeetHier(Set<String> ids, {bool kopieen = true}) async {
+    String? idVan(Track t) => library.gedeeldId(t.path);
+    final paden = padenVanIds([
+      ...player.queueTracks,
+      ?player.current,
+      for (final r in player.radioQueue) ?r.local,
+      for (final p in radio.plan) ?p.eigen,
+    ], ids, idVan);
+    if (paden.isNotEmpty) {
+      radio.weggegooid(paden);
+      // Wie een groep volgt, gaat mee met de leider. Zegt die niets meer (er was geen volgende), dan toch los.
+      final volgt = samenVolger.volgt;
+      await player.vergeetPaden(paden, door: !volgt);
+      if (volgt) Timer(const Duration(seconds: 4), () => unawaited(player.vergeetPaden(paden)));
+      player.meldStandNu();
+    }
+    if (!kopieen) return;
+    for (final t in offline.tracks) {
+      if (ids.contains(library.gedeeldId(t.path))) await offline.remove(t.path);
+    }
+    for (final t in vooruit.tracks) {
+      if (ids.contains(library.gedeeldId(t.path))) await vooruit.remove(t.path);
+    }
+  }
+
   final zoneUitvoerder = ZoneUitvoerder(
     speler: player,
     rij: player,
+    vergeet: vergeetHier,
     // Een slapende Shield wakker maken vóór de muziek (wekker.dart).
     wek: isTv ? wekVoorDeMuziek : null,
     nummer: verder.bron.nummer,
@@ -3594,7 +3626,8 @@ Future<void> main([List<String> args = const []]) async {
       // Een opdracht noemt nummers met hun id van de pc: op een tv moet de bibliotheek er dan zijn. Elke opdracht wacht
       // daarop, ook een die geen nummers noemt — anders haalt "volume" het "speel" ervoor in.
       Future<void> voerZoneOpdrachtUit(Map<String, dynamic> op) async {
-        if (isTv) {
+        // Iets loslaten ("vergeet") kan zonder de bibliotheek: daarvoor hoeft een stille tv haar niet te lezen.
+        if (isTv && op['cmd'] != 'vergeet') {
           try {
             await session.bibliotheekNodig();
           } catch (e) {
@@ -3890,7 +3923,23 @@ Future<void> main([List<String> args = const []]) async {
     }, onError: (Object e) => startLog.line('keuring hervatten MISLUKT: $e')));
     // Verwijderen is verwijderen: wat je weggooit hoort niet uit te blijven spelen, en een bestand
     // dat mpv open heeft laat zich op Windows niet eens wissen. Zie [PlayerStore.vergeetPaden].
-    library.speelNietMeer = player.vergeetPaden;
+    // En niet alleen hier: elk toestel en elke speaker hoort het (`LanServer.vergeetOveral`; Saber, 27-12-2026). Vanaf
+    // een toestel zegt de pc het de rest, zodra hij het wist — en ook dit toestel nog eens, dat dan pas zijn eigen
+    // kopie wist: is de pc niet bereikbaar, dan is er niets verwijderd.
+    library.speelNietMeer = (paden) async {
+      final ids = {for (final p in paden) ?library.gedeeldId(p)};
+      if (!mode.owner) return vergeetHier(ids, kopieen: false);
+      radio.weggegooid(paden.toSet());
+      await player.vergeetPaden(paden);
+      await sharing.server?.vergeetOveral(ids);
+    };
+    // Verwijderde je het zelf, dan komt het ook niet vanzelf terug (verwijderen.dart).
+    if (mode.owner) {
+      library.nietMeerGewild = (nummers) async {
+        await nummerNietMeer.zet(nummers);
+        await downloads.vergeetNummers(nummers);
+      };
+    }
     // Gelijk volume: de veger meet elk nummer één keer (luidheid_veger.dart). Een eigen Timer van drie
     // minuten — niet achter `fase('enrichArtists')`, die fouten doorgooit. Wissen en verplaatsen laten
     // een lopende meting eerst los: Windows houdt een bestand vast zolang ffmpeg het open heeft.
@@ -17475,21 +17524,39 @@ Future<String?> tussendoorStart(BuildContext context, Track t) async {
 
 // ── Versies (versies.dart) ───────────────────────────────────────────────
 
-/// Wat er op een zone of speaker op afstand voor een nummer klinkt, na een wissel van hier ([wisselNaarVersie]): daar is
-/// geen speler om het aan te vragen. Anker-pad → pad van de versie.
-final Map<String, String> _versieOpAfstand = {};
+/// De laatste wissel van hier op een zone of speaker op afstand ([wisselNaarVersie]): wat daar zo klinkt, tot die zone
+/// zelf meldt welke versie ze speelt ([ZoneStaat.versieId]) of [tot] voorbij is.
+({String zone, String anker, String pad, DateTime tot})? _versieOpAfstand;
 
-/// Het pad van wat er voor [t] klinkt, waar de muziek nu is: op dit toestel de speler, op een zone of speaker de laatste
-/// wissel van hier, en anders de standaard.
+/// Speelt [t] nu, waar de muziek is: op dit toestel, op een speaker, of op de zone die je bedient?
+///
+/// **Waarom (Saber, 27-12-2026, Keep The Faith: "Ik moet nu 2 keer bevoorbeeld voor LP kiezen … echt onhandig").** Wie
+/// een zone bediende, kreeg bij élk nummer "speelt nu". Zijn eerste tik op Vinyl ging als wissel naar de tv, die iets
+/// anders speelde: er gebeurde niets, en pas na een tweede ronde door het menu was het gekozen.
+bool speeltNuVoor(BuildContext context, Track t) {
+  final zone = context.read<GekozenZone>().opAfstand;
+  return (zone == null ? context.read<PlayerStore>().current : zone.current)?.path == t.path;
+}
+
+/// Het pad van wat er voor [t] klinkt, waar de muziek nu is: op dit toestel zegt de speler het, op een zone of speaker
+/// die zone. Speelt [t] niet: de standaard.
 String klinktNuVoor(BuildContext context, Track t) {
-  final waar = tussendoorWaar(context);
-  if (waar.zone == null) {
-    final speler = context.read<PlayerStore>();
-    if (speler.current?.path == t.path) return speler.speelPad ?? t.path;
-  } else if (_versieOpAfstand[t.path] case final pad?) {
-    return pad;
+  final lib = context.read<LibraryStore>();
+  if (!speeltNuVoor(context, t)) return lib.speelPadVoor(t.path);
+  final zone = tussendoorWaar(context).zone;
+  if (zone == null) return context.read<PlayerStore>().speelPad ?? t.path;
+  final staat = context.read<ZoneLijst>().zones.where((z) => z.id == zone).firstOrNull;
+  final id = staat != null && staat.trackId == lib.gedeeldId(t.path) ? staat.versieId : '';
+  final net = _versieOpAfstand;
+  if (net != null && net.zone == zone && net.anker == t.path) {
+    if (id == lib.gedeeldId(net.pad)) {
+      _versieOpAfstand = null; // bevestigd: vanaf nu zegt de zone het
+    } else if (id.isEmpty || DateTime.now().isBefore(net.tot)) {
+      return net.pad;
+    }
   }
-  return context.read<LibraryStore>().speelPadVoor(t.path);
+  return lib.versiesVan(t).where((v) => id.isNotEmpty && lib.gedeeldId(v.track.path) == id).firstOrNull?.track.path ??
+      lib.speelPadVoor(t.path);
 }
 
 /// Naar versie [naar] van [anker], waar de muziek nu is ([tussendoorWaar]): op dit toestel met een korte overvloei
@@ -17499,8 +17566,8 @@ Future<String?> wisselNaarVersie(BuildContext context, Track anker, VersieInfo n
   final speler = context.read<PlayerStore>();
   final waar = tussendoorWaar(context);
   final zone = waar.zone;
+  if (!speeltNuVoor(context, anker)) return 'Dit nummer speelt nu niet';
   if (zone == null) {
-    if (speler.current?.path != anker.path) return 'Dit nummer speelt nu niet';
     return await speler.wisselVersie(naar, lib.versiesVan(anker)) ? null : 'Wisselen lukte niet';
   }
   final stuur = context.read<ZoneLijst>().stuur;
@@ -17508,14 +17575,16 @@ Future<String?> wisselNaarVersie(BuildContext context, Track anker, VersieInfo n
   if (stuur == null || id == null || vid == null) return 'Dat kan op ${waar.naam} niet';
   final fout = await stuur(
       zone, {'cmd': 'versie', 'trackId': id, 'versieId': vid, 'id': 'versie-${DateTime.now().microsecondsSinceEpoch}'});
-  if (fout == null) _versieOpAfstand[anker.path] = naar.track.path;
+  if (fout == null) {
+    _versieOpAfstand =
+        (zone: zone, anker: anker.path, pad: naar.track.path, tot: DateTime.now().add(kZoneVerwachtNummer));
+  }
   return fout;
 }
 
 /// Onthouden welke versie er voor [anker] speelt ([bereik]: dit nummer of de hele plaat). Op de pc meteen, op een
 /// toestel via de pc — die bewaart het, en elk toestel krijgt het met de catalogus. Geeft de zin terug.
-Future<String> onthoudVersie(BuildContext context, Track anker, VersieInfo v, VersieBereik bereik) async {
-  final lib = context.read<LibraryStore>();
+Future<String> onthoudVersie(LibraryStore lib, Track anker, VersieInfo v, VersieBereik bereik) async {
   final c = lib.remote;
   if (c == null) return kiesVersie(lib, anker, v.track.path, bereik);
   final id = lib.gedeeldId(anker.path), vid = lib.gedeeldId(v.track.path);
@@ -17529,15 +17598,65 @@ Future<String> onthoudVersie(BuildContext context, Track anker, VersieInfo v, Ve
   }
 }
 
-/// Na een wissel (Saber, 26-10-2026: "Vragen bij het wisselen"): onthouden voor de plaat, voor dit nummer, of niet
-/// (de melding gaat vanzelf weg). Niet op een tv — daar staat het in het versieblad ([toonVersies]).
+/// Hebben andere nummers van de plaat van [t] ook een kopie van de soort van [v], terwijl ze nu een andere spelen?
+/// Alleen dan zegt "voor de hele plaat" iets.
+bool _plaatKanMee(LibraryStore lib, Track t, VersieInfo v) {
+  if (v.soort == null) return false;
+  return (lib.albumForPath(t.path)?.tracks ?? const <Track>[]).any((x) {
+    final zelfde = [for (final w in lib.versiesVan(x)) if (w.soort == v.soort) w];
+    return x.path != t.path && zelfde.isNotEmpty && !zelfde.any((w) => w.standaard);
+  });
+}
+
+/// Eén tik op een versie in een lijst (het menu, het kwaliteitsblad) is de keuze: speelt het nummer nu, dan hoor je
+/// haar meteen, en ze blijft zo voor dit nummer. De melding biedt de hele plaat aan; op een tv staat dat in het menu.
+///
+/// Saber, 27-12-2026: *"Ik moet nu 2 keer bevoorbeeld voor LP kiezen voor het veranderd naar dit ?? echt onhandig"*.
+/// Vegen over de hoes in Nu speelt vraagt het nog wel ([vraagOnthouden]): daar blader je.
+Future<void> kiesMetEenTik(BuildContext context, Track t, VersieInfo v) async {
+  // Alles vooraf: tijdens het wisselen kan het scherm waar je tikte al weg zijn, en de keuze moet toch blijven.
+  final lib = context.read<LibraryStore>();
+  final m = ScaffoldMessenger.maybeOf(context);
+  final wisselt = speeltNuVoor(context, t) && klinktNuVoor(context, t) != v.track.path;
+  // Eerst wisselen, dan pas bewaren: kent de speler de nieuwe standaard al, dan denkt hij dat ze al klinkt.
+  final fout = wisselt ? await wisselNaarVersie(context, t, v) : null;
+  final zin = v.standaard ? null : await onthoudVersie(lib, t, v, VersieBereik.nummer);
+  final tekst = [?zin, if (fout != null) 'Nu wisselen lukte niet: $fout'].join('. ');
+  if (m == null || !m.mounted || tekst.isEmpty) return;
+  void toon(String wat, {Widget? knop}) {
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(
+      key: const ValueKey('versie-gekozen'),
+      duration: Duration(seconds: knop == null ? 3 : 8),
+      persist: false,
+      content: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        runSpacing: 2,
+        children: [Text(wat), ?knop],
+      ),
+    ));
+  }
+
+  toon(tekst,
+      knop: isTv || zin == null || !_plaatKanMee(lib, t, v)
+          ? null
+          : TextButton(
+              key: const ValueKey('versie-hele-plaat'),
+              onPressed: () async => toon(await onthoudVersie(lib, t, v, VersieBereik.plaat)),
+              child: const Text('Voor de hele plaat')));
+}
+
+/// Na een wissel door te vegen (Saber, 26-10-2026: "Vragen bij het wisselen"): onthouden voor de plaat, voor dit
+/// nummer, of niet (de melding gaat vanzelf weg). Niet op een tv — daar staat het in het versieblad ([toonVersies]).
 void vraagOnthouden(BuildContext context, Track anker, VersieInfo v) {
   if (isTv) return;
   final m = ScaffoldMessenger.maybeOf(context);
   if (m == null) return;
+  final lib = context.read<LibraryStore>();
   Future<void> kies(VersieBereik b) async {
     m.hideCurrentSnackBar();
-    final zin = await onthoudVersie(context, anker, v, b);
+    final zin = await onthoudVersie(lib, anker, v, b);
     m.showSnackBar(SnackBar(content: Text(zin), duration: const Duration(seconds: 3)));
   }
 
@@ -17573,20 +17692,18 @@ IconData versieIcoon(Kopiesoort? s) => switch (s) {
       null => Icons.music_note_rounded,
     };
 
-/// De versies van [t] als menu: elke versie (tik = wisselen, of spelen als het nummer niet speelt), en daaronder
-/// onthouden voor de plaat of dit nummer. Wat klinkt staat erbij, en wat de standaard is.
+/// De versies van [t] als menu: één tik is de keuze ([kiesMetEenTik]). Wat klinkt staat erbij, en wat de standaard is.
+/// Daaronder diezelfde keuze voor de hele plaat, als daar nog nummers iets anders spelen.
 ItemMenu versieMenu(BuildContext context, Track t) {
   final lib = context.read<LibraryStore>();
-  final speler = context.read<PlayerStore>();
   final lijst = lib.versiesVan(t);
-  final speelt = speler.current?.path == t.path || tussendoorWaar(context).zone != null;
+  final speelt = speeltNuVoor(context, t);
   final klinkt = klinktNuVoor(context, t);
-  final nu = lijst.where((v) => v.track.path == klinkt).firstOrNull;
-  void doe(Future<void> Function() f) => unawaited(f());
+  final gekozen = lijst.where((v) => v.standaard).firstOrNull;
   return ItemMenu(
     titel: '${t.title} — versies',
     ondertitel: speelt
-        ? 'Tik om te wisselen, op hetzelfde moment in de muziek'
+        ? 'Eén tik: je hoort haar meteen, en dit nummer blijft zo'
         : 'Tik om te kiezen wat dit nummer voortaan speelt',
     blokken: [
       [
@@ -17598,33 +17715,20 @@ ItemMenu versieMenu(BuildContext context, Track t) {
               if (v.track.path == klinkt && speelt) 'speelt nu',
               if (v.standaard) 'standaard',
             ].join(' · '),
-            () => doe(() async {
-              // Speelt het nummer niet: dan kies je wat het voortaan speelt.
-              if (!speelt) return _onthoudEnMeld(context, t, v, VersieBereik.nummer);
-              final fout = await wisselNaarVersie(context, t, v);
-              if (!context.mounted) return;
-              if (fout != null) {
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(fout)));
-              } else {
-                vraagOnthouden(context, t, v);
-              }
-            }),
+            () => unawaited(kiesMetEenTik(context, t, v)),
           ),
       ],
       [
-        if (nu != null && !nu.standaard) ...[
-          MenuRegel(Icons.library_music_rounded, 'Onthouden voor deze plaat: ${nu.label}',
-              () => doe(() => _onthoudEnMeld(context, t, nu, VersieBereik.plaat))),
-          MenuRegel(Icons.music_note_rounded, 'Onthouden voor dit nummer: ${nu.label}',
-              () => doe(() => _onthoudEnMeld(context, t, nu, VersieBereik.nummer))),
-        ],
+        if (gekozen != null && _plaatKanMee(lib, t, gekozen))
+          MenuRegel(Icons.library_music_rounded, 'Ook voor de hele plaat: ${gekozen.label}',
+              () => unawaited(_onthoudEnMeld(context, t, gekozen, VersieBereik.plaat))),
       ],
     ],
   );
 }
 
 Future<void> _onthoudEnMeld(BuildContext context, Track t, VersieInfo v, VersieBereik b) async {
-  final zin = await onthoudVersie(context, t, v, b);
+  final zin = await onthoudVersie(context.read<LibraryStore>(), t, v, b);
   if (context.mounted) _meldVersieZin(context, zin);
 }
 
@@ -31397,16 +31501,17 @@ List<SoulseekFile> _slskCandidates(List<SoulseekFile> all, SoulseekFile f) {
 /// [paths] are the files it covers. Deliberately two distinct choices — removing something from
 /// the library must never silently wipe the files off disk.
 Future<void> _confirmDelete(BuildContext context, String what, List<String> paths) async {
-  final n = paths.length;
+  final lib = context.read<LibraryStore>();
+  // Ook de andere versies van het nummer gaan mee (Saber, 27-12-2026): zeg hoeveel het er zijn.
+  final versies = [for (final p in paths) if (lib.trackByPath(p) case final t?) lib.versiesVan(t).length]
+      .fold(0, (a, b) => a + b);
   final choice = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: _panel,
       title: Text('$what verwijderen?', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
       content: Text(
-        'Dit gaat over $n bestand${n == 1 ? "" : "en"}.\n\n'
-        '• Alleen uit bibliotheek: het blijft op je pc staan, maar verdwijnt uit de app.\n'
-        '• Ook van pc: de bestanden worden definitief verwijderd.',
+        verwijderUitleg(paths.length, versies),
         style: TextStyle(color: _muted, fontSize: 13, height: 1.45),
       ),
       actions: [
@@ -31435,15 +31540,17 @@ Future<void> _confirmDelete(BuildContext context, String what, List<String> path
   );
   if (choice == null || !context.mounted) return;
 
-  final lib = context.read<LibraryStore>();
   final fromDisk = choice == 'disk';
-  final deleted = await lib.removeTracks(paths, fromDisk: fromDisk);
+  final String melding;
+  try {
+    final uit = await lib.verwijderNummers(paths, fromDisk: fromDisk);
+    melding = verwijderMelding(what, vanSchijf: fromDisk, weg: uit.weg, bleven: uit.bleven);
+  } catch (e) {
+    if (context.mounted) _srcToast(context, '$what is niet verwijderd: $e');
+    return;
+  }
   if (!context.mounted) return;
-  _srcToast(
-      context,
-      fromDisk
-          ? '$what verwijderd — $deleted bestand${deleted == 1 ? "" : "en"} van je pc gewist.'
-          : '$what uit je bibliotheek gehaald (bestanden staan er nog).');
+  _srcToast(context, melding);
 }
 
 String _slskKey(SoulseekFile f) => '${f.username}|${f.filename}';
@@ -33311,22 +33418,14 @@ Track _klinktAls(BuildContext context, Track t) {
   return pad == t.path ? t : (lib.trackByPath(pad) ?? t);
 }
 
-/// Eén versie in het kwaliteitsblad: tik = daarheen wisselen.
+/// Eén versie in het kwaliteitsblad: tik = de keuze ([kiesMetEenTik]).
 Widget _versieRegel(BuildContext context, BuildContext blad, Track t, VersieInfo v, {required bool klinkt}) => Pressable(
       key: ValueKey('kwaliteit-versie-${v.sleutel}'),
-      onPressed: klinkt
+      onPressed: klinkt && v.standaard
           ? null
           : () {
               Navigator.of(blad).pop();
-              unawaited(() async {
-                final fout = await wisselNaarVersie(context, t, v);
-                if (!context.mounted) return;
-                if (fout != null) {
-                  _meldVersieZin(context, fout);
-                } else {
-                  vraagOnthouden(context, t, v);
-                }
-              }());
+              unawaited(kiesMetEenTik(context, t, v));
             },
       borderRadius: BorderRadius.circular(8),
       scaleOnFocus: false,
