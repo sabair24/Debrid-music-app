@@ -16,7 +16,7 @@ constexpr int kSleepGrens = 4;
 constexpr int kRand = 24;  // Van de rand van het scherm, de eerste keer.
 constexpr UINT kMenuBericht = WM_APP + 1;
 constexpr UINT_PTR kSchermKlok = 1;
-constexpr UINT_PTR kRustKlok = 2;
+constexpr UINT_PTR kKijkKlok = 2;
 
 int Keer(int maat, double schaal) { return static_cast<int>(std::lround(maat * schaal)); }
 
@@ -110,6 +110,8 @@ bool Mini::Open(std::optional<POINT> plek, int b, int h, bool boven) {
   const int rand = plek->x == werk.right - 1 && plek->y == werk.bottom - 1 ? Keer(kRand, schaal()) : 0;
   POINT past = OpScherm(*plek, breed, hoog);
   ::SetWindowPos(venster_, nullptr, past.x - rand, past.y - rand, breed, hoog, SWP_NOZORDER | SWP_NOACTIVATE);
+  // Zolang het openstaat, ook bij pauze: of er iemand kijkt, en of de videokaart er nog is.
+  ::SetTimer(venster_, kKijkKlok, 2000, nullptr);
   return true;
 }
 
@@ -399,10 +401,7 @@ void Mini::Draai(bool aan) {
   }
   wil_draaien_ = aan;
   if (aan) {
-    ::SetTimer(venster_, kRustKlok, 2000, nullptr);
     KijkRust();
-  } else {
-    ::KillTimer(venster_, kRustKlok);
   }
   Beweeg(aan && !rust_);
 }
@@ -430,6 +429,17 @@ void Mini::KijkRust() {
       toestel_->Commit();
     }
     Meld("rust", 0, rust_ ? 1 : 0);
+  }
+}
+
+void Mini::KijkToestel() {
+  // [Toon] merkt het ook, maar staat de muziek stil, dan wordt er niets getekend en bleef het venster leeg.
+  if ((toestel_ && SUCCEEDED(d3d_->GetDeviceRemovedReason())) || ::GetTickCount64() < volgende_poging_) {
+    return;
+  }
+  volgende_poging_ = ::GetTickCount64() + 30000;
+  if (MaakToestel()) {
+    Meld("opnieuw");
   }
 }
 
@@ -553,8 +563,15 @@ LRESULT Mini::Verwerk(UINT bericht, WPARAM wparam, LPARAM lparam) noexcept {
   const HWND venster = venster_;
   switch (bericht) {
     case WM_CLOSE:
-      Sluit();
+      // Een installatie stuurt dit naar elk venster van de app: het hoofdvenster regelt dat, en dit gaat mee. Sluiten
+      // zou onthouden worden, en dan kwam het na de update niet terug.
       return 0;
+    case WM_SYSCOMMAND:
+      if ((wparam & 0xFFF0) == SC_CLOSE) {  // Alt+F4.
+        Sluit();
+        return 0;
+      }
+      break;
     case WM_NCDESTROY:
       // Het hoofdvenster ging weg en nam dit mee.
       LaatLos();
@@ -672,8 +689,9 @@ LRESULT Mini::Verwerk(UINT bericht, WPARAM wparam, LPARAM lparam) noexcept {
         Meld("plek", MAKELPARAM(past.x, past.y));
         return 0;
       }
-      if (wparam == kRustKlok) {
+      if (wparam == kKijkKlok) {
         KijkRust();
+        KijkToestel();
         return 0;
       }
       break;

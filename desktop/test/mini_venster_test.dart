@@ -93,7 +93,11 @@ void main() {
     await gebeurt('tik', plek: plek);
   }
 
-  Future<void> maak({Duration leegNa = kMiniLeegNa, Duration kleurNa = Duration.zero}) async {
+  Future<void> maak({
+    Duration leegNa = kMiniLeegNa,
+    Duration kleurNa = Duration.zero,
+    Duration nogEensNa = kMiniNogEensNa,
+  }) async {
     mini = MiniVenster(
       map: '${map.path}/mini',
       lees: () => bewaard,
@@ -104,6 +108,7 @@ void main() {
         return (kleur: 0x804020, vlekken: const [HoesVlek(.5, .5, 0x804020, 1)]);
       },
       leegNa: leegNa,
+      nogEensNa: nogEensNa,
     );
     await mini.klaar((wat, args) async {
       if (wat == 'aantal') aantallen.add(args);
@@ -528,6 +533,31 @@ void main() {
     await mini.stand(stand(speelt: false, titel: 'Neon'));
     await even(200);
     expect(getekend(beelden().last), containsAll([kLaagOnder, kLaagSchijf, kLaagBoven]));
+  });
+
+  test('de videokaart begon opnieuw terwijl er niets veranderde: Windows zegt het, en alles komt terug', () async {
+    await maak();
+    await mini.toon();
+    await mini.stand(stand(speelt: false));
+    await even(200);
+    final eerst = getekend(beelden().first);
+    final voor = beelden().length;
+    await gebeurt('opnieuw');
+    await even(200);
+    expect(getekend(beelden()[voor]), unorderedEquals(eerst));
+  });
+
+  test('neemt Windows het beeld een tijd niet aan, dan later nog eens', () async {
+    await maak(nogEensNa: const Duration(milliseconds: 400));
+    neemtAan = false;
+    await mini.toon();
+    await mini.stand(stand(speelt: false));
+    await even(300);
+    final voor = beelden().length;
+    neemtAan = true;
+    await even(500);
+    expect(beelden().length, voor + 1);
+    expect(getekend(beelden().last), contains(kLaagOnder));
   });
 
   test('op een scherm met een andere schaal wordt alles opnieuw getekend', () async {

@@ -35,8 +35,8 @@ class Mini {
   // [wat]: "binnen" en "buiten" (de muis), "op" ([getal] = de knop onder de muis, of -1), "druk", "sleep" (met
   // een knop ingedrukt), "tik", "los" (niet op een gewone manier losgelaten), "wiel" ([getal] = de draai),
   // "menu" (rechtsklik), "keuze" ([getal] = de id), "plek" (het venster staat ergens anders, of op een andere
-  // schaal), "rust" ([getal] = 1: er kijkt niemand) en "dicht". [x] en [y] in beeldpunten van het venster; bij "plek"
-  // die van het scherm.
+  // schaal), "rust" ([getal] = 1: er kijkt niemand), "opnieuw" (de videokaart begon opnieuw: elke laag moet nog
+  // eens) en "dicht". [x] en [y] in beeldpunten van het venster; bij "plek" die van het scherm.
   struct Gebeurtenis {
     const char* wat;
     int x = 0;
@@ -120,6 +120,7 @@ class Mini {
   void Volgorde();
   void Beweeg(bool aan);
   void KijkRust();
+  void KijkToestel();
   void ZetDraai();
   void ZetBreedte(Laagje& laag, IDCompositionAnimation* loop);
   double Hoek() const;
@@ -150,6 +151,7 @@ class Mini {
   bool loopt_uit_ = false;
   double hoek_ = 0;               // Bij het begin van deze beweging.
   unsigned long long sinds_ = 0;  // Wanneer die begon.
+  unsigned long long volgende_poging_ = 0;
 
   bool muis_binnen_ = false;
   bool gedrukt_ = false;

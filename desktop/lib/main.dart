@@ -2979,10 +2979,16 @@ Future<void> main([List<String> args = const []]) async {
         }
       },
       druk: widgetBron.druk,
-      zoneKlaar: () => gekozenZone.wachtOpKeuze(() async {
-        final c = library.remote;
-        if (c != null) zoneLijst.zet(await c.zones());
-      }),
+      zoneKlaar: () {
+        // De pc heeft de zones zelf; deelt hij niets, dan is er geen andere speaker om op te wachten.
+        final eigen = sharing.server;
+        if (mode.owner && eigen == null) return Future.value();
+        return gekozenZone.wachtOpKeuze(() async {
+          if (eigen != null) return zoneLijst.zet(eigen.zones.snapshot());
+          final c = library.remote;
+          if (c != null) zoneLijst.zet(await c.zones());
+        });
+      },
       straks: straksVoorWidget,
       radio: () => (widgetBron.opAfstand ?? player).radioMode,
       platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),

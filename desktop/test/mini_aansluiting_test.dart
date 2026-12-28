@@ -103,6 +103,9 @@ void main() {
       reason: 'het venstertje toont wat de balk van de app toont',
     );
     expect(m, contains('unawaited(initNowPlaying(volgbron ?? player, cover: library.coverForTrack, lokaal: player));'));
+    // De pc kent de zones zelf. Deelt hij niets, dan komt er nooit een antwoord, en zou elke knop zes tellen wachten.
+    expect(m, contains('if (mode.owner && eigen == null) return Future.value();'));
+    expect(m, contains('if (eigen != null) return zoneLijst.zet(eigen.zones.snapshot());'));
     // De brug ruimt haar map op: daar mag niets anders in staan.
     expect(m, contains(r"map: '$logDir${Platform.pathSeparator}mini_beelden',"));
     expect('mini_beelden'.allMatches(m).length, 1);
@@ -116,6 +119,14 @@ void main() {
       expect(File('windows/runner/$f').existsSync(), isTrue);
     }
     expect(bron('windows/runner/icoon.cpp'), contains('L"Mini-speler"'));
+    final mini = bron('windows/runner/mini.cpp');
+    final sluiten = mini.substring(mini.indexOf('    case WM_CLOSE:'), mini.indexOf('    case WM_NCDESTROY:'));
+    expect(
+      sluiten.substring(0, sluiten.indexOf('return 0;')),
+      isNot(contains('Sluit()')),
+      reason: 'een installatie stuurt dit naar elk venster: dan zou hij na een update dicht blijven',
+    );
+    expect(sluiten, contains('SC_CLOSE'), reason: 'Alt+F4 sluit hem wel');
     final venster = bron('windows/runner/flutter_window.cpp');
     expect(venster, contains('zeg("mini")'));
     // Eerst het venstertje weg, dan pas de motor: het praat er nog mee.

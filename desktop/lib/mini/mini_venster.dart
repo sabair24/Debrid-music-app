@@ -28,6 +28,9 @@ import 'mini_teken.dart';
 /// Zo lang gepauzeerd: dan de laatste platen, zoals op de gsm.
 const kMiniLeegNa = Duration(minutes: 30);
 
+/// Lukte het tekenen niet, dan zo lang wachten voor een nieuwe poging.
+const kMiniNogEensNa = Duration(seconds: 30);
+
 /// Zo ver steekt de schaduw buiten de vorm.
 const kMiniSchaduw = 11.0;
 
@@ -41,6 +44,7 @@ class MiniVenster implements WidgetKant {
     this.kanaal = const MethodChannel('debridmusic/mini'),
     this.kleurenVan = kleurEnVlekkenBuitenDeTekendraad,
     this.leegNa = kMiniLeegNa,
+    this.nogEensNa = kMiniNogEensNa,
   });
 
   /// Het venstertje van deze app; null waar het niet bestaat (alles behalve Windows).
@@ -56,7 +60,7 @@ class MiniVenster implements WidgetKant {
   final void Function(String regel)? log;
   final MethodChannel kanaal;
   final Future<({int? kleur, List<HoesVlek> vlekken})> Function(Uint8List bytes) kleurenVan;
-  final Duration leegNa;
+  final Duration leegNa, nogEensNa;
 
   final ValueNotifier<bool> open = ValueNotifier(false);
 
@@ -260,6 +264,13 @@ class MiniVenster implements WidgetKant {
     _tijdKlok = Timer(Duration(milliseconds: stap - _plek.inMilliseconds % 1000 + 15), _teken);
   }
 
+  /// Het tekenen lukte niet. Zonder dit bleef het venster zo tot er iets anders gebeurde.
+  void _straksNogEens() {
+    if (!open.value) return;
+    _tijdKlok?.cancel();
+    _tijdKlok = Timer(nogEensNa, _teken);
+  }
+
   // ── Tekenen ───────────────────────────────────────────────────────────────
 
   bool _wil = false, _bezig = false;
@@ -285,6 +296,7 @@ class MiniVenster implements WidgetKant {
       }
     } catch (e, spoor) {
       log?.call('mini: tekenen: $e\n${'$spoor'.split('\n').take(6).join('\n')}');
+      _straksNogEens();
     } finally {
       _bezig = false;
     }
@@ -406,6 +418,7 @@ class MiniVenster implements WidgetKant {
       } else {
         log?.call('mini: Windows neemt het beeld niet aan');
         _mislukt = 0;
+        _straksNogEens();
       }
     }
   }
@@ -648,6 +661,10 @@ class MiniVenster implements WidgetKant {
         _keuzesBewaren();
       case 'rust':
         _rust = getal == 1;
+        _teken();
+      case 'opnieuw':
+        // De videokaart begon opnieuw: Windows heeft geen enkele laag meer.
+        _getoond.clear();
         _teken();
     }
     return null;
