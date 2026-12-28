@@ -11,6 +11,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,7 +33,9 @@ sealed class MuziekWidget : AppWidgetProvider() {
         // Ook na een update van de app en na een herstart van de gsm: dan weet dit proces niet wat er getekend stond.
         ids.forEach { WidgetTekenaar.vergeet(it) }
         val klaar = goAsync()
-        WidgetTekenaar.teken(c) { klaar.finish() }
+        WidgetTekenaar.teken(c) {
+            Handler(Looper.getMainLooper()).post { if (moetVragen(c)) vraagEnTeken(c, klaar) else klaar.finish() }
+        }
         WidgetBrug.aantalGewijzigd(c)
     }
 
@@ -52,6 +56,31 @@ sealed class MuziekWidget : AppWidgetProvider() {
 @RequiresApi(Build.VERSION_CODES.S) class WidgetOpkomst : MuziekWidget()
 @RequiresApi(Build.VERSION_CODES.S) class WidgetBalk : MuziekWidget()
 @RequiresApi(Build.VERSION_CODES.S) class WidgetDiscman : MuziekWidget()
+
+/**
+ * Toont de widget wat een speaker speelt, en hoort de app daar niets meer van? Op mobiele data niet uit zichzelf (Saber,
+ * 02-11-2026: "Helemaal stil"); een tik vraagt het daar wel.
+ */
+@RequiresApi(Build.VERSION_CODES.S)
+private fun moetVragen(c: Context) = WidgetOpslag.stand(c)?.waar != null && !WidgetBrug.volgt && opWifi(c)
+
+/**
+ * Is er wifi of een kabel die niet per MB telt? Uit de lijst van alle netwerken: van een app die net nog sliep, houdt
+ * Android het actieve netwerk nog even achter, en dan leek mobiel "onbekend" (emulator, 28-12-2026).
+ */
+private fun opWifi(c: Context): Boolean {
+    val cm = c.getSystemService(ConnectivityManager::class.java) ?: return false
+    @Suppress("DEPRECATION")
+    return cm.allNetworks.any { n ->
+        val k = cm.getNetworkCapabilities(n) ?: return@any false
+        k.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            (k.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || k.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.S)
+private fun vraagEnTeken(c: Context, klaar: BroadcastReceiver.PendingResult) =
+    WidgetBrug.ververs(c) { WidgetTekenaar.teken(c) { klaar.finish() } }
 
 /**
  * Een tik op een widget. Eerst meteen tonen wat er hoort te gebeuren, dan pas de speler vragen: het antwoord van een
@@ -78,7 +107,7 @@ class WidgetKnop : BroadcastReceiver() {
         if (intent.hasExtra("vakje")) args["vakje"] = intent.getIntExtra("vakje", 0)
         for (k in arrayOf("titel", "sleutel")) intent.getStringExtra(k)?.let { args[k] = it }
         when (knop) {
-            "kijk" -> return teken(c)
+            "kijk" -> return if (moetVragen(c)) vraagEnTeken(c, goAsync()) else teken(c)
             "omdraaien" -> { WidgetOpslag.draaiOm(c, !WidgetOpslag.omgedraaid(c)); return teken(c) }
             "volume", "harder", "zachter" -> if (st?.volume == null) { gsmVolume(c, knop, args["vakje"] as? Int); return teken(c) }
         }

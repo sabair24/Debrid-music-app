@@ -45,4 +45,21 @@ void main() {
 
     expect(licht('w_led_uit'), greaterThan(170), reason: 'een donkere stip op lichte kunststof leek aan');
   });
+
+  test('de wekkers van de widget wekken het toestel nooit', () {
+    final bron = File('android/app/src/main/kotlin/com/debridmusic/app/widget/WidgetTekenaar.kt').readAsStringSync();
+    final zet = RegExp(r'\ba\.set\w*\(([\w.]+)').allMatches(bron).map((m) => m[1]).toList();
+    expect(zet, isNotEmpty);
+    expect(zet.toSet(), {'AlarmManager.RTC'}, reason: 'met het scherm uit ziet niemand de widget');
+  });
+
+  test('uit zichzelf vraagt de widget alleen iets op bewezen wifi, nooit op mobiele data', () {
+    final bron = File('android/app/src/main/kotlin/com/debridmusic/app/widget/Widgets.kt').readAsStringSync();
+    final van = bron.indexOf('private fun moetVragen');
+    final stuk = bron.substring(van, bron.indexOf('private fun vraagEnTeken'));
+    expect(stuk, contains('opWifi(c)'));
+    // Van een app die net nog sliep, houdt Android het actieve netwerk achter: "onbekend" was op de emulator mobiel.
+    expect(stuk, isNot(contains('netsoort(')));
+    expect(stuk, isNot(contains('.activeNetwork')));
+  });
 }

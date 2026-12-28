@@ -62,6 +62,14 @@ internal object WidgetTekenaar {
     /** De plek van de schijf is ruimer dan de schijf: daar valt zijn schaduw (`cd()` in widget_lagen.py). */
     private const val RAND = .08f / 1.16f
 
+    /**
+     * Hoe lang de widget hoogstens wacht voor hij de pc vraagt wat een speaker speelt, en als er al lang niets speelt.
+     * Android mag er driekwart bij doen: uit 35 seconden wordt hoogstens een minuut.
+     */
+    private const val VRAAG = 35_000L
+    private const val VRAAG_LEEG = 5 * 60_000L
+
+
     private val werk: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "muziekwidget") }
     private val gevraagd = AtomicBoolean(false)
 
@@ -129,12 +137,21 @@ internal object WidgetTekenaar {
 
     /**
      * Nog eens kijken als het nummer voorbij hoort te zijn, of als het een half uur stilstaat. Zonder het toestel te
-     * wekken: met het scherm uit ziet niemand de widget.
+     * wekken (`RTC`, niet `RTC_WAKEUP`): met het scherm uit ziet niemand de widget, en een wekker die intussen verliep,
+     * gaat af zodra je het aanzet.
+     *
+     * Speelt het op een speaker, dan vaker: Android bevriest deze app als ze niet open staat, en dan zegt niemand haar dat
+     * er een ander nummer speelt. [WidgetKnop] vraagt het dan aan de pc.
      */
     private fun wekker(c: Context, st: Stand?, nu: Long) {
         val a = c.getSystemService(AlarmManager::class.java) ?: return
         val p = tik(c, "kijk")
         when {
+            st?.waar != null -> a.set(AlarmManager.RTC, nu + when {
+                st.speeltNu(nu) -> (st.eindeMs() - Stand.SPELING + 3_000 - nu).coerceIn(15_000, VRAAG)
+                st.leeg(nu) -> VRAAG_LEEG
+                else -> VRAAG
+            }, p)
             st == null || st.leeg(nu) -> a.cancel(p)
             st.speeltNu(nu) -> a.set(AlarmManager.RTC, max(st.eindeMs(), nu + 60_000), p)
             else -> a.set(AlarmManager.RTC, st.op + Stand.LEEG_NA + 1000, p)

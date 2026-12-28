@@ -194,6 +194,112 @@ void main() {
       v.dispose();
     });
 
+    // Gemeten op de S26 en de Shield (28-12-2026): bij elk nieuw nummer meldt de tv even "speelt niet", tot het
+    // geladen is. De gsm liet dan de mediadienst los, mocht hem uit de achtergrond niet meer starten, en Android bevroor
+    // de app: het vergrendelscherm en de widget bleven staan op het nummer dat net begon.
+    group('de wissel naar een volgend nummer, in de achtergrond', () {
+      var nu = 1000000;
+      late Volgbron v;
+      void zone({required bool speelt, required String nummer, int plek = 0}) => lijst.zet({
+            'nu': nu,
+            'zones': [
+              ZoneStaat(
+                      id: 'dev:pc-THUIS',
+                      soort: ZoneSoort.pc,
+                      naam: 'THUIS',
+                      online: true,
+                      playing: speelt,
+                      trackId: nummer,
+                      positionMs: plek,
+                      durationMs: 200000,
+                      opMs: nu)
+                  .toJson()
+            ],
+          });
+
+      setUp(() {
+        nu = 1000000;
+        lijst = ZoneLijst(hier: 'dev:gsm-1', klok: () => nu);
+        zone(speelt: true, nummer: 'b', plek: 1000);
+        gekozen = GekozenZone(
+            lijst: lijst,
+            bewaar: (_) {},
+            maak: (id) => ZoneSpeler(
+                lijst: lijst,
+                zoneId: id,
+                nummer: _t,
+                idVan: (t) => t.title,
+                hoesVan: (_) => null,
+                stuur: (_) async => null));
+        v = Volgbron(lokaal: lokaal, gekozen: gekozen, opVoorgrond: () => false, klok: () => nu);
+        gekozen.kies('dev:pc-THUIS');
+        v.druk();
+        expect(v.speeltErgens, isTrue);
+        nu += 100000;
+      });
+      tearDown(() => v.dispose());
+
+      test('DE KERN: even stil terwijl het nieuwe nummer laadt is geen einde', () {
+        zone(speelt: false, nummer: 'c');
+        expect(v.speeltErgens, isTrue);
+        nu += 3000;
+        zone(speelt: true, nummer: 'c');
+        expect(v.speeltErgens, isTrue);
+        nu += 60000;
+        zone(speelt: true, nummer: 'c', plek: 60000);
+        expect(v.speeltErgens, isTrue, reason: 'de gsm volgt de zone nog altijd');
+      });
+
+      test('ook als "stil" nog bij het oude nummer hoort, op zijn laatste seconde', () {
+        zone(speelt: false, nummer: 'b', plek: 199500);
+        expect(v.speeltErgens, isTrue);
+      });
+
+      test('stopt de zone na het laatste nummer van de lijst, dan is het na even wachten gedaan', () {
+        zone(speelt: false, nummer: 'b', plek: 200000);
+        expect(v.speeltErgens, isTrue);
+        nu += 4000;
+        zone(speelt: false, nummer: 'b', plek: 200000);
+        expect(v.speeltErgens, isTrue);
+        nu += 4001;
+        zone(speelt: false, nummer: 'b', plek: 200000);
+        expect(v.speeltErgens, isFalse);
+      });
+
+      test('DE GRENS: een pauze midden in een nummer is meteen een pauze', () {
+        zone(speelt: false, nummer: 'b', plek: 101000);
+        expect(v.speeltErgens, isFalse);
+      });
+
+      test('zelf op pauze drukken wacht nooit, ook niet vlak na een wissel', () {
+        zone(speelt: true, nummer: 'c');
+        expect(v.speeltErgens, isTrue);
+        v.pauzeer();
+        expect(v.speeltErgens, isFalse);
+      });
+
+      test('blijft het stil, dan is het gedaan — en dat wordt gemeld', () async {
+        v.dispose();
+        v = Volgbron(
+            lokaal: lokaal,
+            gekozen: gekozen,
+            opVoorgrond: () => false,
+            klok: () => nu,
+            adem: const Duration(milliseconds: 40));
+        v.druk();
+        expect(v.speeltErgens, isTrue);
+        nu += 100000;
+        zone(speelt: false, nummer: 'c');
+        expect(v.speeltErgens, isTrue);
+        var gemeld = 0;
+        v.addListener(() => gemeld++);
+        nu += 41;
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(gemeld, 1);
+        expect(v.speeltErgens, isFalse);
+      });
+    });
+
     test('speelt de gsm zelf, dan is hij het weer', () {
       gekozen.kies('dev:pc-THUIS');
       lokaal

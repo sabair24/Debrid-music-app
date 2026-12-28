@@ -82,9 +82,11 @@ void main() {
   late List<int> gedruktVoor;
   late Completer<void> zone;
   late List<String> logboek;
+  Future<void> Function()? vers;
 
   setUp(() {
     logboek = [];
+    vers = null;
     map = Directory.systemTemp.createTempSync('widget_brug_');
     bron = Bron();
     standen = [];
@@ -129,6 +131,8 @@ void main() {
       zetVolume: (v) => bron.zet(() => bron.vol = v),
       druk: () => gedruktVoor.add(bron.gedaan.length),
       zoneKlaar: () => zone.future,
+      vraagVers: () async => vers?.call(),
+      wachtOpBeeld: const Duration(milliseconds: 150),
       fout: () => fout,
       straks: () => (regels: const [StraksRegel(plek: 1, titel: 'Straks', artiest: 'X')], nummers: [nr('Straks')]),
       radio: () => false,
@@ -178,6 +182,57 @@ void main() {
         expect(opdrachten.single.split(' ').first, k);
       }
     }
+  });
+
+  // Speelt de muziek op een speaker en staat de app niet open, dan bevriest Android haar: de widget bleef op een oud
+  // nummer staan (Saber, 28-12-2026: "nu speelt er iets anders dan wat de widget toont").
+  group('de widget vraagt zelf of het nog klopt', () {
+    setUp(() => bron
+      ..nu = nr('A')
+      ..speel = true
+      ..vol = 40);
+
+    test('DE KERN: eerst de pc, dan de stand, en dan pas klaar', () async {
+      await maak();
+      expect(standen.last['titel'], 'A');
+      vers = () async {
+        await even(20);
+        hoezen['B'] = Uint8List.fromList(List.filled(300, 7));
+        bron.zet(() => bron.nu = nr('B'));
+      };
+      expect(await knop('ververs'), isNull);
+      expect(standen.last['titel'], 'B');
+      expect(standen.last['hoes'], isNotNull);
+      expect(gedruktVoor, isEmpty, reason: 'dit is geen druk van jou: de mediadienst mag er niet op starten');
+      expect(bron.gedaan, isEmpty);
+    });
+
+    test('klopt het nog, dan gaat er niets naar het toestel', () async {
+      await maak();
+      final eerst = standen.length;
+      expect(await knop('ververs'), isNull);
+      expect(standen.length, eerst);
+    });
+
+    test('wacht even op de hoes van een nieuw nummer: daarna staat de app weer stil', () async {
+      await maak();
+      vers = () async {
+        bron.zet(() => bron.nu = nr('B'));
+        unawaited(even(70).then((_) {
+          hoezen['B'] = Uint8List.fromList(List.filled(300, 8));
+          bron.zet(() {});
+        }));
+      };
+      await knop('ververs');
+      expect(standen.last['hoes'], isNotNull);
+    });
+
+    test('DE GRENS: geen pc is geen melding op de widget', () async {
+      await maak();
+      vers = () async => throw const SocketException('weg');
+      expect(await knop('ververs'), isNull);
+      expect(standen.last['titel'], 'A');
+    });
   });
 
   test('komt er geen rij terug, dan zeggen hartje en straks dat', () async {

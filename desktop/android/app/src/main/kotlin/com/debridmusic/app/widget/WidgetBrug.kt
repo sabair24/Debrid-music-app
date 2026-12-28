@@ -33,6 +33,10 @@ import org.json.JSONObject
 object WidgetBrug {
     private const val LOG = "MuziekWidget"
     private const val SCHERM = "scherm"
+    private const val VERVERS = "ververs"
+
+    /** Zo lang wacht [ververs] hoogstens: Android geeft wat de widget wakker maakt soms maar tien seconden. */
+    private const val VERVERS_MS = 8_000L
 
     private class Opdracht(val knop: String, val args: Map<String, Any?>, val klaar: () -> Unit)
 
@@ -169,10 +173,40 @@ object WidgetBrug {
         return true
     }
 
+    private val vragers = ArrayList<() -> Unit>()
+
+    /**
+     * Vraag de pc wat de gekozen speaker nu speelt, en start daarvoor de app als ze niet draait. [klaar] zodra de stand
+     * er is: tot dan houdt de wekker van de widget haar wakker en op het netwerk, daarna bevriest Android haar weer.
+     */
+    internal fun ververs(context: Context, klaar: () -> Unit) {
+        val c = context.applicationContext
+        vragers.add(klaar)
+        if (vragers.size > 1) return
+        var gedaan = false
+        val af = {
+            if (!gedaan) {
+                gedaan = true
+                val l = vragers.toList()
+                vragers.clear()
+                l.forEach { it() }
+            }
+        }
+        hoofd.postDelayed({ af() }, VERVERS_MS)
+        try {
+            if (motor == null) AudioServicePlugin.getFlutterEngine(c)
+            if (!stuur(c, VERVERS, emptyMap()) { af() }) af()
+        } catch (e: Throwable) {
+            Log.w(LOG, "ververs: $e")
+            af()
+        }
+    }
+
     private fun stuurNu(c: Context, o: Opdracht) {
         val k = kanaal ?: return o.klaar()
         k.invokeMethod("knop", o.args + ("knop" to o.knop), object : MethodChannel.Result {
             override fun success(r: Any?) {
+                if (o.knop == VERVERS) return o.klaar()
                 val reden = r as? String
                 if (reden == SCHERM) {
                     zeg(c, null)
@@ -184,7 +218,10 @@ object WidgetBrug {
                 } else zeg(c, reden, 5000)
                 o.klaar()
             }
-            override fun error(a: String, b: String?, d: Any?) { zeg(c, "Dat lukte niet", 5000); o.klaar() }
+            override fun error(a: String, b: String?, d: Any?) {
+                if (o.knop != VERVERS) zeg(c, "Dat lukte niet", 5000)
+                o.klaar()
+            }
             override fun notImplemented() { o.klaar() }
         })
     }

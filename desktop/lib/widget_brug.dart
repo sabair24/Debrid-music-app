@@ -73,10 +73,12 @@ class WidgetBrug {
     required this.radio,
     required this.platen,
     required this.opdracht,
+    this.vraagVers,
     this.kant = const KanaalKant(),
     this.log,
     this.rust = const Duration(milliseconds: 200),
     this.wachtOpNummer = const Duration(seconds: 8),
+    this.wachtOpBeeld = const Duration(seconds: 5),
   });
 
   /// Wat het vergrendelscherm ook volgt: dit toestel, of de gekozen zone.
@@ -114,7 +116,10 @@ class WidgetBrug {
   final Future<String?> Function(String knop, Map<String, Object?> args) opdracht;
   final WidgetKant kant;
   final void Function(String regel)? log;
-  final Duration rust, wachtOpNummer;
+  final Duration rust, wachtOpNummer, wachtOpBeeld;
+
+  /// Vraag de pc wat de gekozen speaker nu speelt. Zie [_ververs].
+  final Future<void> Function()? vraagVers;
 
   String? _map;
   int _aantal = 0;
@@ -398,6 +403,10 @@ class WidgetBrug {
         return null;
       case 'knop':
         final knop = '${args['knop']}';
+        if (knop == 'ververs') {
+          await _ververs();
+          return null;
+        }
         String? reden;
         try {
           await zoneKlaar();
@@ -413,6 +422,26 @@ class WidgetBrug {
         return reden;
     }
     throw MissingPluginException();
+  }
+
+  /// De widget vraagt of het nog klopt. Speelt de muziek op een speaker en staat de app niet open, dan bevriest
+  /// Android haar, en hoort ze niets meer. Eerst de pc, dan de stand, en pas antwoorden als die bij het toestel is:
+  /// daarna staat de app weer stil. Geen druk van jou, en geen pc is geen melding.
+  Future<void> _ververs() async {
+    final was = _sleutel;
+    try {
+      await zoneKlaar();
+      await vraagVers?.call();
+    } catch (e) {
+      log?.call('ververs: $e');
+    }
+    kijk();
+    final tot = Stopwatch()..start();
+    // De beelden van een nieuw nummer komen even later; bij hetzelfde nummer waren ze er al.
+    bool nog() => _klok != null || _maakt || _sleutel != was && _nummer != null && (_hoes == null || _schijf == null);
+    while (_aantal > 0 && nog() && tot.elapsed < wachtOpBeeld) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
   }
 
   Future<String?> _knop(String knop, Map<String, Object?> args) async {

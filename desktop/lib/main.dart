@@ -2989,6 +2989,16 @@ Future<void> main([List<String> args = const []]) async {
           if (c != null) zoneLijst.zet(await c.zones());
         });
       },
+      // Of dit mag (niet op mobiele data), weet de widget zelf: `moetVragen` in Widgets.kt. [netStore] loopt achter bij
+      // een app die net nog sliep.
+      vraagVers: () async {
+        if (gekozenZone.opAfstand == null) return;
+        // Na het stilstaan is de verbinding in voorraad vaak dood: dan nog eens, op een verse.
+        await stuurMetHerkansing(() async {
+          final c = library.remote;
+          if (c != null) zoneLijst.zet(await c.zones());
+        });
+      },
       straks: straksVoorWidget,
       radio: () => (widgetBron.opAfstand ?? player).radioMode,
       platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),
