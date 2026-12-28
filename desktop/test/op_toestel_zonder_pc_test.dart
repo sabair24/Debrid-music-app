@@ -481,8 +481,14 @@ void main() {
     ]) {
       expect(main, contains(regel), reason: '$waar: zonder pc alleen wat hier staat');
     }
-    expect(RegExp(r'\.shuffleAll\(').allMatches(main).length, 2,
-        reason: 'alleen speelLijst en de knop van Op dit toestel schudden zelf; de rest gaat via speelLijst');
+    expect(RegExp(r'\.shuffleAll\(').allMatches(main).length, 3,
+        reason: 'alleen speelLijst, de knop van Op dit toestel en de widget schudden zelf; de rest gaat via speelLijst');
+    final widget = main.substring(main.indexOf('Future<String?> speelVanWidget('), main.indexOf('scansVoorWidget('));
+    expect(widget, contains('pcWeg(library, verbinding: session.verbinding)'));
+    expect(widget, contains('final nu = alleenHier ? [for (final t in lijst) if (offline.has(t.path)) t] : lijst;'),
+        reason: 'de widget: zonder pc alleen wat hier staat');
+    expect(widget, contains('final Rijbediening speler = alleenHier ? player : gekozenZone.opAfstand ?? player;'),
+        reason: 'een zone bereik je alleen via de pc');
     final grijs = _bron('lib/ui/op_toestel.dart');
     expect(grijs, contains('(pcWeg(l) || (l.isRemote && losVanPc))'), reason: 'grijs zodra de verbinding weg is');
   });
