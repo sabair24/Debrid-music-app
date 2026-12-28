@@ -159,7 +159,7 @@ def layout(naam, w, h, kids, vol=True):
     # Zo hoog als het voorbeeld, in de breedte uitgerekt; het vlak erachter vult de hele widget.
     vak = f'<FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="{dp(h)}" ' \
           f'android:layout_gravity="center_vertical" android:clipChildren="false">{inhoud[1]}</FrameLayout>'
-    wortel = 'android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true"' \
+    wortel = 'android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:clipChildren="false"' \
         if vol else 'android:id="@+id/w_wortel" android:clipChildren="false"'
     schrijf(f'layout-v31/{naam}.xml', f'<FrameLayout {NS} {wortel} android:tag="{w}x{h}" '
             f'android:layout_width="match_parent" android:layout_height="match_parent">{inhoud[0]}{vak}</FrameLayout>'
@@ -315,8 +315,9 @@ INKT = '#FF1D2A14'
 KLOK = dict(kleur=INKT, tag='Chronometer', fontFamily='monospace', textStyle='bold')
 layout('w_e_42', 344, 176, lambda: (kleurvlak(), beeld('w_put', 'w_put', w=160, h=160, l=10, t=8, scaleType='fitXY')
        + cd(18, 16, 144) + kaart(108, l=36, t=34) + beeld('w_ruit', 'w_ruit', w=156, h=156, l=12, t=10, scaleType='fitXY')
-       + lcd(beeld('w_lcd1', scaleType='fitStart', l=11, r=8, t=10, h=13), tekst('w_tijd', 15, w='om', l=11, b=8, **KLOK),
-             beeld('w_lcd2', scaleType='fitStart', l=66, r=6, b=10, h=10), l=180, r=12, t=10, h=56)
+       + lcd(beeld('w_lcd1', scaleType='fitStart', l=11, r=8, t=7, h=12), beeld('w_lcd2', scaleType='fitStart', l=11, r=8, t=21.5, h=10),
+             tekst('w_tijd', 15, w='om', l=11, b=4, **KLOK), beeld('w_lcd3', scaleType='fitStart', l=66, r=6, b=7.5, h=10),
+             l=180, r=12, t=10, h=56)
        + rij(kunststof('vo'), kunststof('pp'), kunststof('na'), l=180, r=12, t=73)
        + rij(kunststof('sh', 36, 19, True), kunststof('vm', 36, 19), kunststof('vp', 36, 19), kunststof('op', 36, 15),
              h=36, l=180, r=12, t=127)))
@@ -450,7 +451,7 @@ vorm('w_leegte', '#00000000')
 vorm('w_vak_aan', '#FFFFFFFF', '4dp', meer='<size android:width="4dp" android:height="4dp"/>')
 vorm('w_vak_uit', '#4DFFFFFF', '4dp', meer='<size android:width="4dp" android:height="4dp"/>')
 vorm('w_led_aan', '#FFFF3B30', soort='oval', meer='<size android:width="7dp" android:height="7dp"/>')
-vorm('w_led_uit', '#FF5A5E67', soort='oval', meer='<size android:width="7dp" android:height="7dp"/>')
+vorm('w_led_uit', '#FFBFC3CC', soort='oval', rand='<stroke android:width="1dp" android:color="#FF9A9EA8"/>', meer='<size android:width="7dp" android:height="7dp"/>')
 schrijf('drawable/w_rimpel.xml', f'''<ripple {NS} android:color="#40FFFFFF"><item android:id="@android:id/mask">
 <shape android:shape="rectangle"><solid android:color="#FFFFFFFF"/><corners android:radius="22dp"/></shape></item></ripple>''')
 schrijf('drawable/w_lijn.xml', f'''<layer-list {NS}>

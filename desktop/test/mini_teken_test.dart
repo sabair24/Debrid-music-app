@@ -225,6 +225,19 @@ void main() {
     tekenLcd(c, '', const Rect.fromLTWH(0, 0, 80, 10), const Color(0xFF000000), 'Inter');
   });
 
+  test('het kleine schermpje: titel, artiest en speaker elk op hun eigen regel, en de speaker past', () {
+    expect(lcdRegels(stand(waar: 'Tv in woonkamer')), ('Zomeravond', 'Debrid Music', 'Tv in woonkamer'));
+    expect(lcdRegels(stand()), ('Zomeravond', 'Debrid Music', ''));
+    // Een melding krijgt de plaats van de titel, met het nummer eronder.
+    expect(lcdRegels(stand(waar: 'Keuken', fout: 'Pc niet bereikbaar')), (
+      'Pc niet bereikbaar',
+      'Zomeravond',
+      'Keuken',
+    ));
+    expect(lcdPassend('Tv in woonkamer', 80, 10).$1, 'Tv in woonkamer');
+    expect(lcdPassend('Een speaker met een heel lange naam', 80, 10).$1, endsWith('..'));
+  });
+
   test('elk icoon is te lezen en blijft in zijn vak', () {
     for (final d in ['M4 12V9.5A3.5 3.5 0 0 1 7.5 6H20', 'M3 7h3.5c2 0 3 1 4 2.5l3 5c1 1.5 2 2.5 4 2.5H21']) {
       expect(padUit(d).getBounds().isEmpty, isFalse);

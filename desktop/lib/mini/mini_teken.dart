@@ -1053,7 +1053,9 @@ class _Bouw {
               ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
           );
         }
-        c.drawCircle(p, 3.5, Paint()..color = lampje ? const Color(0xFFFF3B30) : const Color(0xFF5A5E67));
+        // Uit is een licht glaasje: een donkere stip op lichte kunststof leek aan (op de gsm gezien, 28-12-2026).
+        c.drawCircle(p, 3.5, Paint()..color = lampje ? const Color(0xFFFF3B30) : const Color(0xFFBFC3CC));
+        if (!lampje) c.drawCircle(p, 3, _lijn(1, const Color(0xFF9A9EA8)));
       }
     });
   }
@@ -1078,20 +1080,18 @@ class _Bouw {
   void _lcd(String t, double l, double y, double b, double h) =>
       _boven.add((c) => tekenLcd(c, t, _r(l, y, b, h), _inkt, i.letter));
 
-  (String, String) get _lcdRegels => st.fout != null
-      ? (st.fout!, st.titel)
-      : (st.titel, [if (st.artiest.isNotEmpty) st.artiest, ?st.waar].join(' · '));
-
   void _discmanKlein() {
     _kast(176);
     _put(10, 8, 160);
     _cd(18, 16, 144, const Rect.fromLTWH(36, 34, 108, 108), schaduw: false);
     _scherm(180, 10, 152, 56);
-    final (een, twee) = _lcdRegels;
+    final (een, twee, waar) = lcdRegels(st);
     final uren = st.duurMs >= 3600000;
-    _lcd(een, 191, 20, 133, 13);
-    if (!uren) _lcd(twee, 246, 46, 80, 10);
-    _tijd(_r(191, 40, uren ? 80 : 50, 20), 15, klok: true);
+    _lcd(een, 191, 17, 133, 12);
+    _lcd(twee, 191, 31.5, 133, 10);
+    // Een tijd met uren erbij laat naast zich geen plaats voor de speaker.
+    if (!uren) _lcd(waar, 246, 48.5, 80, 10);
+    _tijd(_r(191, 43, uren ? 80 : 50, 20), 15, klok: true);
     for (final (n, id) in const ['vorige', 'speel', 'volgende'].indexed) {
       _kunst(id, 180 + 152 / 3 * (n + .5), 95);
     }
@@ -1110,9 +1110,9 @@ class _Bouw {
     _kunst('zachter', 36, 230);
     _kunst('harder', 308, 230);
     _scherm(20, 262, 304, 50);
-    final (een, twee) = _lcdRegels;
+    final (een, twee, waar) = lcdRegels(st);
     _lcd(een, 32, 271, 220, 16);
-    _lcd(twee, 32, 294, 220, 11);
+    _lcd([twee, if (st.fout == null) waar].where((t) => t.isNotEmpty).join(' · '), 32, 294, 220, 11);
     _tijd(_r(252, 274, 61, 26), st.duurMs >= 3600000 ? 15 : 21, klok: true, rechts: true);
     for (final (n, id) in const ['hart', 'vorige', 'speel', 'volgende', 'zones'].indexed) {
       _kunst(id, 14 + 316 / 5 * (n + .5), 342);
@@ -1292,6 +1292,29 @@ String lcdTekst(String t) {
   return uit.toString();
 }
 
+/// Wat er op het schermpje staat: titel, artiest en waar het speelt. Een melding krijgt de plaats van de titel.
+(String, String, String) lcdRegels(WidgetStand st) =>
+    st.fout != null ? (st.fout!, st.titel, st.waar ?? '') : (st.titel, st.artiest, st.waar ?? '');
+
+List<int> _kolommen(String s) => [
+  for (final u in s.codeUnits) ...[
+    if (u == 32) ...[0, 0] else ..._kaal(_letters[u - 32]),
+    0,
+  ],
+];
+
+/// [kaal] zoals het op een schermpje van [breed] bij [hoog] past, en hoe groot een puntje is. Acht rijen: zeven voor de
+/// letter, één voor de staart van een g of een y. Een lange naam wordt eerst iets kleiner, dan pas afgekapt.
+(String, double) lcdPassend(String kaal, double breed, double hoog) {
+  final stap = (breed / math.max(1, _kolommen(kaal).length)).clamp(hoog / 8 * .66, hoog / 8), past = breed ~/ stap;
+  if (_kolommen(kaal).length <= past) return (kaal, stap);
+  var tekst = kaal;
+  while (tekst.isNotEmpty && _kolommen('$tekst..').length > past) {
+    tekst = tekst.substring(0, tekst.length - 1);
+  }
+  return ('${tekst.trimRight()}..', stap);
+}
+
 void tekenLcd(Canvas c, String t, Rect vak, Color inkt, String letter) {
   if (t.isEmpty) return;
   final kaal = lcdTekst(t);
@@ -1314,24 +1337,10 @@ void tekenLcd(Canvas c, String t, Rect vak, Color inkt, String letter) {
     )..layout(maxWidth: vak.width)).paint(c, vak.topLeft);
     return;
   }
-  List<int> kolommen(String s) => [
-    for (final u in s.codeUnits) ...[
-      if (u == 32) ...[0, 0] else ..._kaal(_letters[u - 32]),
-      0,
-    ],
-  ];
-  // Acht rijen: zeven voor de letter, één voor de staart van een g of een y. Een lange naam eerst iets kleiner.
-  final stap = (vak.width / math.max(1, kolommen(kaal).length)).clamp(vak.height / 8 * .66, vak.height / 8);
-  final op = (vak.height - 8 * stap) / 2, past = vak.width ~/ stap;
-  var tekst = kaal;
-  if (kolommen(tekst).length > past) {
-    while (tekst.isNotEmpty && kolommen('$tekst..').length > past) {
-      tekst = tekst.substring(0, tekst.length - 1);
-    }
-    tekst = '${tekst.trimRight()}..';
-  }
+  final (tekst, stap) = lcdPassend(kaal, vak.width, vak.height);
+  final op = (vak.height - 8 * stap) / 2;
   final p = Paint()..color = inkt;
-  for (final (x, bits) in kolommen(tekst).indexed) {
+  for (final (x, bits) in _kolommen(tekst).indexed) {
     for (var y = 0; y < 8; y++) {
       if (bits >> y & 1 == 1) c.drawCircle(vak.topLeft + Offset((x + .5) * stap, op + (y + .5) * stap), stap * .46, p);
     }

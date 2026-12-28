@@ -190,7 +190,7 @@ jobs:
         working-directory: desktop
         run: |
           flutter test --file-reporter=json:"$RUNNER_TEMP/toetsuitslag.json" \
-            test/onderbalk_test.dart test/artiestkop_knoppen_test.dart test/widget_stand_test.dart test/widget_brug_test.dart test/mini_teken_test.dart test/mini_venster_test.dart test/mini_aansluiting_test.dart \
+            test/onderbalk_test.dart test/artiestkop_knoppen_test.dart test/widget_stand_test.dart test/widget_brug_test.dart test/widget_lagen_test.dart test/mini_teken_test.dart test/mini_venster_test.dart test/mini_aansluiting_test.dart \
             test/uitgave_rij_test.dart \
             test/offline_test.dart test/catalogus_kopie_test.dart test/catalogus_hergebruik_test.dart \
             test/lossless_want_test.dart test/bron_venster_test.dart \

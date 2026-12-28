@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:tag="344x372" android:layout_width="match_parent" android:layout_height="match_parent">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:clipChildren="false" android:tag="344x372" android:layout_width="match_parent" android:layout_height="match_parent">
 <ImageView android:id="@+id/w_bk" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
 <FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="372dp" android:layout_gravity="center_vertical" android:clipChildren="false">
 <TextView android:id="@+id/w_kop" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="left|top" android:layout_marginLeft="20dp" android:layout_marginTop="20dp" android:layout_marginRight="110dp" android:textSize="20dp" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:singleLine="true" android:includeFontPadding="false" android:textDirection="locale" android:text="Verder met" android:fontFamily="sans-serif" android:textStyle="bold"/>

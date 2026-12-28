@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:tag="166x176" android:layout_width="match_parent" android:layout_height="match_parent">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:clipChildren="false" android:tag="166x176" android:layout_width="match_parent" android:layout_height="match_parent">
 <ImageView android:id="@+id/w_bk" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
 <FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="176dp" android:layout_gravity="center_vertical" android:clipChildren="false">
 <FrameLayout android:id="@+id/w_cd" android:layout_width="174dp" android:layout_height="174dp" android:layout_gravity="right|bottom" android:layout_marginRight="-43dp" android:layout_marginBottom="-62dp" android:contentDescription="Cd omdraaien" android:clipChildren="false"/>

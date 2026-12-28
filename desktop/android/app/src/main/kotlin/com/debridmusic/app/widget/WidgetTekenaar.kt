@@ -295,10 +295,15 @@ internal object WidgetTekenaar {
         val draait = speelt && !zuinig(c)
         val om = WidgetOpslag.omgedraaid(c)
         val uren = st.duurMs >= 3_600_000
-        // Een tijd met uren erbij vult het smalle schermpje.
-        val lcd = if (v.heeft(R.id.w_lcd1))
-            WidgetOpslag.zin(st)?.let { listOf(it, st.titel) }
-                ?: listOf(st.titel, if (uren && v.layout == R.layout.w_e_42) "" else tweede(st)) else null
+        val zin = WidgetOpslag.zin(st)
+        val lcd = when {
+            !v.heeft(R.id.w_lcd1) -> null
+            // Drie regels. Een tijd met uren erbij laat naast zich geen plaats voor de speaker.
+            v.heeft(R.id.w_lcd3) -> (if (zin != null) listOf(zin, st.titel) else listOf(st.titel, st.artiest)) +
+                if (uren) "" else st.waar ?: ""
+            zin != null -> listOf(zin, st.titel)
+            else -> listOf(st.titel, tweede(st))
+        }
         val sleutel = listOf(v.layout, v.breed, v.hoog, st.sleutel, st.hoes, st.schijf, st.achter, st.vinyl, speelt, draait, om,
             lcd, if (v.heeft(R.id.w_k1)) st.straks.map { it.hoes } else null)
         val rv = RemoteViews(c.packageName, v.layout)
@@ -337,7 +342,14 @@ internal object WidgetTekenaar {
                 if (s == Soort.DISCMAN) setViewVisibility(R.id.w_schaduw, View.GONE)
             }
         }
-        fun laag(hoe: Int, wat: RemoteViews) = RemoteViews(c.packageName, hoe).apply { addView(R.id.w_in, wat) }
+        // Een vast nummer per tekening. Samsung stuurt ook bij een kleine wijziging ([lichte]) het hele beeld door; met
+        // hetzelfde nummer laat Android de schijf dan staan, en zonder begint hij te draaien vanaf zijn beginstand (S26,
+        // 28-12-2026). Een nieuwe tekening heeft een ander nummer: dan hoort hij wel opnieuw te beginnen.
+        val nr = (klok shl 1 and 0x7FFFFFFE).toInt()
+        fun laag(hoe: Int, wat: RemoteViews) = RemoteViews(c.packageName, hoe).apply {
+            removeAllViews(R.id.w_in)
+            addStableView(R.id.w_in, wat, nr)
+        }
         val kaartMaat = (v.elementen.getValue(R.id.w_kaart).w * v.k).roundToInt().coerceIn(80, 620)
         fun kaart(b: Bitmap) = RemoteViews(c.packageName, R.layout.w_kaart_beeld).apply { setImageViewBitmap(R.id.w_beeld, b) }
         fun achter() = kaart(WidgetBeelden.achterkant(map, st, kaartMaat, kl))
@@ -351,31 +363,33 @@ internal object WidgetTekenaar {
                 R.layout.w_a_44 -> R.layout.w_laag_schuif_uit_44 to R.layout.w_laag_schuif_in_44
                 else -> R.layout.w_laag_schuif_uit_42 to R.layout.w_laag_schuif_in_42
             }
-            if (speelt) rv.addView(R.id.w_cd, laag(if (begint) uit else R.layout.w_laag_stil, schijf()))
-            else if (stopt) rv.addView(R.id.w_cd, laag(erin, schijf()))
+            if (speelt) rv.addStableView(R.id.w_cd, laag(if (begint) uit else R.layout.w_laag_stil, schijf()), nr)
+            else if (stopt) rv.addStableView(R.id.w_cd, laag(erin, schijf()), nr)
             val voor = { kaart(WidgetBeelden.hoes(map, st.hoes, kaartMaat, kl)) }
-            if (gekeerd) rv.addView(R.id.w_kaart, laag(R.layout.w_laag_krimp, if (om) voor() else achter()))
-            rv.addView(R.id.w_kaart, laag(if (gekeerd) R.layout.w_laag_groei else R.layout.w_laag_stil, if (om) achter() else voor()))
+            if (gekeerd) rv.addStableView(R.id.w_kaart, laag(R.layout.w_laag_krimp, if (om) voor() else achter()), nr + 1)
+            rv.addStableView(R.id.w_kaart,
+                laag(if (gekeerd) R.layout.w_laag_groei else R.layout.w_laag_stil, if (om) achter() else voor()), nr)
         } else {
-            if (!om || gekeerd) rv.addView(R.id.w_cd, laag(when {
+            if (!om || gekeerd) rv.addStableView(R.id.w_cd, laag(when {
                 gekeerd -> if (om) R.layout.w_laag_krimp else R.layout.w_laag_groei
                 ander -> R.layout.w_laag_op
                 else -> R.layout.w_laag_stil
-            }, schijf()))
-            if (om || gekeerd) rv.addView(R.id.w_kaart, laag(when {
+            }, schijf()), nr)
+            if (om || gekeerd) rv.addStableView(R.id.w_kaart, laag(when {
                 gekeerd -> if (om) R.layout.w_laag_groei else R.layout.w_laag_krimp
                 else -> R.layout.w_laag_stil
-            }, achter()))
+            }, achter()), nr)
         }
         if (lcd != null) {
-            val h1 = (v.elementen.getValue(R.id.w_lcd1).h * v.k).toInt(); val h2 = (v.elementen.getValue(R.id.w_lcd2).h * v.k).toInt()
             if (uren && v.layout == R.layout.w_e_44) rv.setTextViewTextSize(R.id.w_tijd, TypedValue.COMPLEX_UNIT_PX,
                 v.elementen.getValue(R.id.w_tijd).tekst * v.k * .72f)
             // Het schermpje zelf zit ook vast tussen twee randen: die gaan er nog af.
             val scherm = if (v.layout == R.layout.w_e_42) 192 else 40
             val d = c.resources.displayMetrics.density * v.k
-            rv.setImageViewBitmap(R.id.w_lcd1, WidgetBeelden.lcd(lcd[0], v.rest(R.id.w_lcd1) - (scherm * d).toInt(), h1, INKT))
-            rv.setImageViewBitmap(R.id.w_lcd2, WidgetBeelden.lcd(lcd[1], v.rest(R.id.w_lcd2) - (scherm * d).toInt(), h2, INKT))
+            for ((regel, plek) in lcd.zip(listOf(R.id.w_lcd1, R.id.w_lcd2, R.id.w_lcd3))) {
+                val hoog = (v.elementen.getValue(plek).h * v.k).toInt()
+                rv.setImageViewBitmap(plek, WidgetBeelden.lcd(regel, v.rest(plek) - (scherm * d).toInt(), hoog, INKT))
+            }
         }
         if (v.heeft(R.id.w_k1)) {
             val px = (48 * v.k * c.resources.displayMetrics.density).roundToInt()
