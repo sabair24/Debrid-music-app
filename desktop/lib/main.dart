@@ -223,6 +223,8 @@ import 'wikipedia.dart';
 import 'warm_log.dart' show WarmLog;
 import 'wekker.dart';
 import 'warmtemeter.dart';
+import 'widget_brug.dart';
+import 'widget_stand.dart';
 import 'zacht_wiel.dart';
 import 'library.dart';
 import 'metadata.dart';
@@ -2835,6 +2837,146 @@ Future<void> main([List<String> args = const []]) async {
       : null;
   if (volgbron != null) AppLifecycleListener(onResume: volgbron.herbekijk);
   unawaited(initNowPlaying(volgbron ?? player, cover: library.coverForTrack, lokaal: player));
+
+  // De muziekwidgets op het startscherm van de gsm (Saber, 28-12-2026). Zie widget_brug.dart.
+  if (volgbron != null && !isTv) {
+    // Wacht tot er iets te kiezen valt: een tik op de widget kan de app net gestart hebben.
+    Future<bool> wachtOp(bool Function() klaar) async {
+      for (var i = 0; i < 80 && !klaar(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      return klaar();
+    }
+
+    // Zoals [speelLijst], zonder scherm: zonder pc of op mobiele data alleen wat hier staat, en dan hier.
+    Future<String?> speelVanWidget(List<Track> lijst, {required bool schud}) async {
+      final zonderPc = pcWeg(library, verbinding: session.verbinding);
+      final alleenHier = zonderPc || (alleenHierNu() && gekozenZone.opAfstand == null);
+      final nu = alleenHier ? [for (final t in lijst) if (offline.has(t.path)) t] : lijst;
+      if (nu.isEmpty) return nietHierZin(zonderPc: zonderPc);
+      final Rijbediening speler = alleenHier ? player : gekozenZone.opAfstand ?? player;
+      unawaited(schud ? speler.shuffleAll(nu) : speler.playQueue(nu, 0));
+      return null;
+    }
+
+    // Eerst wat er al ligt; wie doorklikt, vraagt de pc niets. Nooit de keten langs Discogs: hier kijkt niemand op te
+    // wachten, en zonder scan tekent de widget een cd.
+    Stream<WidgetScans> scansVoorWidget(Track t) {
+      late final StreamController<WidgetScans> uit;
+      uit = StreamController<WidgetScans>(onListen: () async {
+        final al = library.albumForPath(t.path);
+        if (al == null) return;
+        final v = albumArtVooruit(library, al);
+        final dienst = DiscogsService(settings);
+        Future<bool> vanSchijf() async {
+          final a = await dienst.cachedReleaseArt(v.artist, v.album,
+              expectedTracks: v.trackCount,
+              pinned: v.pinned,
+              pinnedMbid: v.pinnedMbid,
+              roles: v.roles,
+              plaat: v.plaat,
+              jaar: v.jaar);
+          if (a == null || !uit.hasListener) return false;
+          uit.add(WidgetScans(schijf: a.disc, achter: a.back, vinyl: isVinylFormaat(a.formaat)));
+          return a.disc != null && a.back != null;
+        }
+
+        try {
+          if (await vanSchijf()) return;
+          await Future<void>.delayed(const Duration(seconds: 2));
+          if (!uit.hasListener) return;
+          if (netStore.net == Netsoort.mobiel) {
+            // In gsm-formaat, en dan slaat hij de keten over (discogs.dart, `zuinig`).
+            await dienst.releaseArt(v.artist, v.album,
+                expectedTracks: v.trackCount,
+                pinned: v.pinned,
+                pinnedMbid: v.pinnedMbid,
+                roles: v.roles,
+                plaat: v.plaat,
+                jaar: v.jaar);
+          } else {
+            await dienst.scansVooraf(v.artist, v.album,
+                expectedTracks: v.trackCount,
+                pinned: v.pinned,
+                pinnedMbid: v.pinnedMbid,
+                roles: v.roles,
+                plaat: v.plaat);
+          }
+          await vanSchijf();
+        } catch (_) {/* dan blijft de getekende cd staan */}
+      });
+      return uit.stream;
+    }
+
+    ({List<StraksRegel> regels, List<Track?> nummers}) straksVoorWidget() {
+      final z = volgbron.opAfstand;
+      if (z == null && player.radioMode) {
+        final rij = player.radioQueue, nu = player.radioIndex;
+        final hierna = [for (var i = nu + 1; i < rij.length && i <= nu + 3; i++) (i, rij[i])];
+        return (
+          regels: [for (final (i, r) in hierna) StraksRegel(plek: i, titel: r.title, artiest: r.artist)],
+          nummers: [for (final (_, r) in hierna) r.local],
+        );
+      }
+      final rij = z?.queueTracks ?? player.queueTracks;
+      final regels = straksUit(rij, z?.currentIndex ?? player.currentIndex);
+      return (regels: regels, nummers: [for (final r in regels) rij[r.plek]]);
+    }
+
+    final widgetBrug = WidgetBrug(
+      bron: volgbron,
+      bezig: () => toontSpelend.value,
+      hoesVan: library.coverForTrack,
+      scansVan: scansVoorWidget,
+      hart: (t) => favorieten.idVanTrack(t) == null ? null : favorieten.isFavorietTrack(t),
+      waar: () => volgbron.opAfstand?.zone?.naam ?? (speakers.isCasting ? speakers.device?.name : null),
+      straks: straksVoorWidget,
+      radio: () => (volgbron.opAfstand ?? player).radioMode,
+      platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),
+      opdracht: (knop, args) async {
+        switch (knop) {
+          case 'hart':
+            final t = volgbron.current;
+            if (t == null) return 'Er speelt niets';
+            return await favorieten.wisselTrack(t) ? null : 'Dit nummer staat niet in je bibliotheek';
+          case 'straks':
+            final plek = (args['plek'] as num?)?.toInt() ?? -1;
+            final r = straksVoorWidget().regels.where((r) => r.plek == plek && r.titel == args['titel']).firstOrNull;
+            if (r == null) return 'De wachtrij is intussen anders';
+            await (volgbron.opAfstand ?? player).springNaar(plek);
+            return null;
+          case 'schud':
+            if (!await wachtOp(() => library.mixTracks.isNotEmpty)) return 'Je bibliotheek is nog niet geladen';
+            return speelVanWidget(library.mixTracks, schud: true);
+          case 'plaat':
+            if (!await wachtOp(() => library.mixAlbums.isNotEmpty)) return 'Je bibliotheek is nog niet geladen';
+            final al = library.mixAlbums.where((a) => plaatSleutel(a) == args['sleutel']).firstOrNull;
+            return al == null ? 'Deze plaat staat er niet meer' : speelVanWidget(al.tracks, schud: false);
+          case 'radio' || 'zones':
+            // Met een scherm: de radio leest zijn instellingen daar, en het zoneblad opent er. Is er geen, dan opent de
+            // widget de app en komt deze opdracht nog eens langs.
+            await wachtOp(() => args['open'] != true || appNavigator.currentContext != null);
+            final ctx = appNavigator.currentContext;
+            if (ctx == null || !ctx.mounted) return kWidgetWilScherm;
+            if (knop == 'zones') {
+              unawaited(toonZoneBlad(ctx));
+              return null;
+            }
+            if (!await wachtOp(() => volgbron.current != null)) return 'Er speelt niets';
+            final t = volgbron.current!;
+            if (ctx.mounted) unawaited(startRadio(ctx, t.artist, titel: t.title, zaad: t));
+            return null;
+        }
+        return 'Onbekende knop';
+      },
+      log: WarmLog('$logDir${Platform.pathSeparator}widget.log').line,
+    );
+    toontSpelend.addListener(widgetBrug.kijk);
+    favorieten.addListener(widgetBrug.kijk);
+    speakers.addListener(widgetBrug.kijk);
+    library.addListener(widgetBrug.kijk);
+    unawaited(widgetBrug.start());
+  }
 
   // Samen spelen (groeperen, stap 3.2): de klok van de pc en de volger. Zie samen.dart.
   final samenKlok = KlokIjk(vraag: mode.owner ? null : () async => library.remote?.tijd());
