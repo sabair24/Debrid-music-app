@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import 'models.dart';
-import 'player.dart' show RepeatMode;
+import 'player.dart' show RepeatMode, kAlleenHierZin;
 
 /// Een nummer dat straks komt. [plek] is de plek in de wachtrij, om erheen te springen.
 class StraksRegel {
@@ -59,6 +59,7 @@ class WidgetStand {
     this.volume,
     this.hart,
     this.waar,
+    this.fout,
     this.radio = false,
     this.vinyl = false,
     this.hoes,
@@ -86,6 +87,9 @@ class WidgetStand {
 
   /// De naam van de speaker of het toestel waar het klinkt, of null als dat de gsm is.
   final String? waar;
+
+  /// Waarom het niet speelt of niet luistert ("Woonkamer is niet bereikbaar"), op de plek van de artiest.
+  final String? fout;
   final bool radio, vinyl;
 
   /// Bestandsnamen in de map van de widget.
@@ -107,6 +111,7 @@ class WidgetStand {
         'volume': volume,
         'hart': hart,
         'waar': waar,
+        'fout': fout,
         'radio': radio,
         'vinyl': vinyl,
         'hoes': hoes,
@@ -118,11 +123,26 @@ class WidgetStand {
 
   /// Alles wat je ziet, behalve de tijd.
   List<Object?> get _beeld => [
-        sleutel, titel, artiest, album, speelt, duurMs, shuffle, herhaal, volume, hart, waar, radio, vinyl, //
+        sleutel, titel, artiest, album, speelt, duurMs, shuffle, herhaal, volume, hart, waar, fout, radio, vinyl, //
         hoes, schijf, achter,
         straks.length, ...straks, platen.length, ...platen,
       ];
 }
+
+/// Een fout van de speler ([PlayerStore.speelFout]) zoals ze op een widget past: zonder de technische reden erachter.
+String? korteFout(String? fout) {
+  if (fout == null) return null;
+  if (fout == kAlleenHierZin) return kWidgetNietHier;
+  final kern = fout.split(' — ').first;
+  return switch (kern) {
+    'Kan dit nummer niet openen' => 'Nummer opent niet',
+    'Je pc is niet te bereiken' || 'Geen verbinding met je pc' => kWidgetPcWeg,
+    _ => kern,
+  };
+}
+
+const kWidgetPcWeg = 'Pc niet bereikbaar';
+const kWidgetNietHier = 'Niet op dit toestel';
 
 /// Zoveel mag de tijd afwijken van wat de widget zelf al telt.
 const kWidgetSprongMs = 1500;

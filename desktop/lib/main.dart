@@ -2850,10 +2850,20 @@ Future<void> main([List<String> args = const []]) async {
 
     // Zoals [speelLijst], zonder scherm: zonder pc of op mobiele data alleen wat hier staat, en dan hier.
     Future<String?> speelVanWidget(List<Track> lijst, {required bool schud}) async {
-      final zonderPc = pcWeg(library, verbinding: session.verbinding);
-      final alleenHier = zonderPc || (alleenHierNu() && gekozenZone.opAfstand == null);
+      final mobiel = alleenHierNu() && gekozenZone.opAfstand == null;
+      var zonderPc = pcWeg(library, verbinding: session.verbinding);
+      // Stond de app stil op de achtergrond, dan heeft Android haar het internet afgesloten: dat de pc weg is, is dan oud
+      // nieuws. Zoals bij het openen van de app eerst nog eens kijken.
+      if (zonderPc && !mobiel) {
+        try {
+          await session.refreshNow().timeout(const Duration(seconds: 6));
+        } catch (_) {/* dan is hij echt weg */}
+        zonderPc = pcWeg(library, verbinding: session.verbinding);
+      }
+      final alleenHier = zonderPc || mobiel;
       final nu = alleenHier ? [for (final t in lijst) if (offline.has(t.path)) t] : lijst;
-      if (nu.isEmpty) return nietHierZin(zonderPc: zonderPc);
+      // Kort: op een widget is maar plaats voor twee regels ([nietHierZin] is er te lang voor).
+      if (nu.isEmpty) return zonderPc ? kWidgetPcWeg : kWidgetNietHier;
       final Rijbediening speler = alleenHier ? player : gekozenZone.opAfstand ?? player;
       unawaited(schud ? speler.shuffleAll(nu) : speler.playQueue(nu, 0));
       return null;
@@ -2925,11 +2935,12 @@ Future<void> main([List<String> args = const []]) async {
 
     final widgetBrug = WidgetBrug(
       bron: volgbron,
-      bezig: () => toontSpelend.value,
+      bezig: () => toontSpelend.value || volgbron.klinkt,
       hoesVan: library.coverForTrack,
       scansVan: scansVoorWidget,
       hart: (t) => favorieten.idVanTrack(t) == null ? null : favorieten.isFavorietTrack(t),
       waar: () => volgbron.opAfstand?.zone?.naam ?? (speakers.isCasting ? speakers.device?.name : null),
+      fout: () => (volgbron.opAfstand ?? player).speelFout,
       // Cast dit toestel zelf naar een speaker, dan gaat het volume over die speaker.
       volume: () =>
           volgbron.afstandsvolume ??
@@ -2937,6 +2948,11 @@ Future<void> main([List<String> args = const []]) async {
       zetVolume: (v) => unawaited(volgbron.opAfstand == null
           ? speakers.setVolume(v)
           : Future.sync(() => volgbron.zetAfstandsvolume(v))),
+      druk: volgbron.druk,
+      zoneKlaar: () => gekozenZone.wachtOpKeuze(() async {
+        final c = library.remote;
+        if (c != null) zoneLijst.zet(await c.zones());
+      }),
       straks: straksVoorWidget,
       radio: () => (volgbron.opAfstand ?? player).radioMode,
       platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),
@@ -2945,18 +2961,20 @@ Future<void> main([List<String> args = const []]) async {
           case 'hart':
             final t = volgbron.current;
             if (t == null) return 'Er speelt niets';
-            return await favorieten.wisselTrack(t) ? null : 'Dit nummer staat niet in je bibliotheek';
+            // Net gestart: de bibliotheek kent dit nummer pas even later.
+            await wachtOp(() => favorieten.idVanTrack(t) != null);
+            return await favorieten.wisselTrack(t) ? null : 'Staat niet in je bibliotheek';
           case 'straks':
             final plek = (args['plek'] as num?)?.toInt() ?? -1;
-            final r = straksVoorWidget().regels.where((r) => r.plek == plek && r.titel == args['titel']).firstOrNull;
-            if (r == null) return 'De wachtrij is intussen anders';
+            bool klopt() => straksVoorWidget().regels.any((r) => r.plek == plek && r.titel == args['titel']);
+            if (!await wachtOp(klopt)) return 'De wachtrij is veranderd';
             await (volgbron.opAfstand ?? player).springNaar(plek);
             return null;
           case 'schud':
-            if (!await wachtOp(() => library.mixTracks.isNotEmpty)) return 'Je bibliotheek is nog niet geladen';
+            if (!await wachtOp(() => library.mixTracks.isNotEmpty)) return 'Bibliotheek laadt nog';
             return speelVanWidget(library.mixTracks, schud: true);
           case 'plaat':
-            if (!await wachtOp(() => library.mixAlbums.isNotEmpty)) return 'Je bibliotheek is nog niet geladen';
+            if (!await wachtOp(() => library.mixAlbums.isNotEmpty)) return 'Bibliotheek laadt nog';
             final al = library.mixAlbums.where((a) => plaatSleutel(a) == args['sleutel']).firstOrNull;
             return al == null ? 'Deze plaat staat er niet meer' : speelVanWidget(al.tracks, schud: false);
           case 'radio' || 'zones':
@@ -2972,7 +2990,8 @@ Future<void> main([List<String> args = const []]) async {
             if (!await wachtOp(() => volgbron.current != null)) return 'Er speelt niets';
             final t = volgbron.current!;
             if (ctx.mounted) unawaited(startRadio(ctx, t.artist, titel: t.title, zaad: t));
-            return null;
+            // Het eerste nummer komt er na een paar tellen; de melding in de app ziet nu niemand.
+            return 'Radio starten…';
         }
         return 'Onbekende knop';
       },

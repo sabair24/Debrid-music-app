@@ -1,6 +1,7 @@
 package com.debridmusic.app.widget
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -45,6 +46,19 @@ object WidgetBrug {
     /** Draait de speler, en zegt die dus zelf of er muziek is? */
     @Volatile internal var leeft = false
         private set
+
+    /**
+     * Staat de app op de voorgrond, met een scherm of met muziek? Anders bevriest Android haar en sluit het haar het
+     * internet af ("Operation not permitted"): dan vindt een knop je pc niet, en merkt ze niet wat een speaker doet.
+     */
+    internal val wakker: Boolean get() {
+        val p = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(p)
+        return p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+    }
+
+    /** Zegt de speler het zelf zodra er iets verandert? */
+    internal val volgt get() = leeft && wakker
 
     private fun kan(c: Context) = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !OntvangerDienst.isTv(c)
 

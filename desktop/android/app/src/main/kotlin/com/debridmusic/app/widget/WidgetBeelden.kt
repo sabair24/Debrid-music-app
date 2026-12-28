@@ -404,7 +404,7 @@ internal object WidgetBeelden {
             smal + 0
         }
         // Acht rijen: zeven voor de letter, één voor de staart van een g of een y. Een lange naam eerst iets kleiner.
-        val stap = (breed / kolommen(kaal).size.coerceAtLeast(1).toFloat()).coerceIn(hoog / 8f * .74f, hoog / 8f)
+        val stap = (breed / kolommen(kaal).size.coerceAtLeast(1).toFloat()).coerceIn(hoog / 8f * .66f, hoog / 8f)
         val op = (hoog - 8 * stap) / 2
         val past = (breed / stap).toInt()
         var tekst = kaal

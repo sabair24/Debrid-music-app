@@ -1,12 +1,13 @@
 /// De muziekwidgets op het startscherm van de gsm (Saber, 28-12-2026): wat er speelt naar het toestel, en de knoppen
 /// terug. Tekenen en bewaren doet Kotlin (`android/…/widget/`); de cd draait de launcher zelf, zonder deze app.
 ///
-/// **Zuinig.** Staat er geen widget, dan gebeurt er niets: geen beelden, geen bestanden, geen bericht. Staat er wel een,
-/// dan gaat alleen een echte wijziging over het kanaal. De lopende tijd telt de widget zelf ([standVeranderd]).
+/// **Zuinig.** Staat er geen widget, dan gebeurt er niets: geen beelden, geen bestanden, geen bericht. Staat er wel
+/// een, dan gaat alleen een echte wijziging over het kanaal. De lopende tijd telt de widget zelf ([standVeranderd]).
 library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show min;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -37,8 +38,11 @@ class WidgetBrug {
     required this.scansVan,
     required this.hart,
     required this.waar,
+    required this.fout,
     required this.volume,
     required this.zetVolume,
+    required this.druk,
+    required this.zoneKlaar,
     required this.straks,
     required this.radio,
     required this.platen,
@@ -52,21 +56,29 @@ class WidgetBrug {
   final NowPlayingSource bron;
 
   /// Een wissel tussen twee nummers of een onderbreking: het vergrendelscherm heet dat "speelt", en de cd loopt dan ook
-  /// niet uit.
+  /// niet uit. En een zone die speelt terwijl het vergrendelscherm nog wacht (`Volgbron.klinkt`).
   final bool Function() bezig;
   final Uint8List? Function(Track t) hoesVan;
 
   /// De scans, zodra er iets is en nog eens als er meer komt. Hoogstens één abonnement: dat van het nummer van nu.
   final Stream<WidgetScans> Function(Track t) scansVan;
   final bool? Function(Track t) hart;
-  final String? Function() waar;
+  final String? Function() waar, fout;
 
   /// Het volume van de zone of de speaker die je hoort (0–100), of null: dan regelt de gsm het zelf.
   final int? Function() volume;
   final void Function(int v) zetVolume;
 
-  /// Wat er straks komt, met de nummers erbij voor hun hoes. Alleen gevraagd als een widget het toont: voor een zone haalt
-  /// dit haar wachtrij op.
+  /// Er werd op een knop gedrukt, nog voor er iets gebeurt (`Volgbron.druk`).
+  final void Function() druk;
+
+  /// Klaar zodra vaststaat welke speaker er gekozen is (`GekozenZone.wachtOpKeuze`). Tot dan blijft op de widget
+  /// staan wat er stond, en wacht een knop.
+  final Future<void> Function() zoneKlaar;
+  bool _zoneBekend = false;
+
+  /// Wat er straks komt, met de nummers erbij voor hun hoes. Alleen gevraagd als een widget het toont: voor een zone
+  /// haalt dit haar wachtrij op.
   final ({List<StraksRegel> regels, List<Track?> nummers}) Function() straks;
   final bool Function() radio;
   final List<Album> Function() platen;
@@ -94,6 +106,7 @@ class WidgetBrug {
   Uint8List? _hoesVan;
   bool _vinyl = false;
   StreamSubscription<WidgetScans>? _scans;
+  List<Album> _gekozen = const [];
   List<WidgetPlaat> _platen = const [];
   Set<String> _vorigeBestanden = const {};
 
@@ -127,6 +140,7 @@ class WidgetBrug {
       _sleutel = '';
       _hoesVan = null;
       _laatst = null;
+      _gekozen = const [];
       _platen = const [];
       _geschreven.clear();
     } else if (voor == 0 || straksVoor != _wilStraks) {
@@ -153,6 +167,9 @@ class WidgetBrug {
     }
     _maakt = true;
     try {
+      // Speelt dit toestel zelf, dan gaat het sowieso daarover.
+      if (!_zoneBekend && !bron.speeltErgens && !bezig()) await zoneKlaar();
+      _zoneBekend = true;
       final s = await _stand();
       if (_aantal == 0 || !(_dwing || standVeranderd(_laatst, s))) return;
       _dwing = false;
@@ -187,6 +204,7 @@ class WidgetBrug {
       _hoesVan = hoes;
       _hoes = await _schrijf(hoes) ?? _hoes;
     }
+    await _verversPlaten(speeltNiets: t == null);
     var regels = const <StraksRegel>[];
     if (_wilStraks && t != null) {
       final s = straks();
@@ -199,12 +217,14 @@ class WidgetBrug {
               hoes: i < s.nummers.length && s.nummers[i] != null ? await _schrijf(hoesVan(s.nummers[i]!)) : null),
       ];
     }
+    final f = _foutVan(sleutel: _sleutel);
     return WidgetStand(
       sleutel: _sleutel,
       titel: t?.title ?? '',
       artiest: t?.artist ?? '',
       album: t?.album ?? '',
-      speelt: t != null && (bron.speeltErgens || bezig()),
+      // Een speaker die een opdracht weigert, speelt gewoon verder; de gsm met een fout geeft geen geluid.
+      speelt: t != null && (bron.speeltErgens || bezig()) && (f == null || waar() != null),
       positieMs: bron.positieErgens.inMilliseconds,
       duurMs: bron.duurErgens.inMilliseconds,
       op: DateTime.now().millisecondsSinceEpoch,
@@ -213,6 +233,7 @@ class WidgetBrug {
       volume: volume(),
       hart: t == null ? null : hart(t),
       waar: waar(),
+      fout: f,
       radio: radio(),
       vinyl: _vinyl,
       hoes: _hoes,
@@ -223,6 +244,25 @@ class WidgetBrug {
     );
   }
 
+  String? _fout;
+  String _foutBij = '';
+  int _foutPlek = 0;
+
+  /// De fout van nu. Bij elke nieuwe poging wist de speler de zijne even; hier blijft ze staan tot de muziek echt
+  /// loopt, anders gaat de cd bij elke poging draaien en weer stil.
+  String? _foutVan({required String sleutel}) {
+    final nu = korteFout(fout()), plek = bron.positieErgens.inMilliseconds;
+    if (nu == null && _fout != null && _foutBij == sleutel && waar() == null) {
+      // Een nieuwe poging begint weer vooraan.
+      _foutPlek = min(_foutPlek, plek);
+      if (bron.speeltErgens && plek - _foutPlek < 500) return _fout;
+    }
+    _fout = nu;
+    _foutBij = sleutel;
+    _foutPlek = plek;
+    return nu;
+  }
+
   Future<void> _nieuwNummer(Track? t, String sleutel) async {
     _sleutel = sleutel;
     _hoes = _schijf = _achter = null;
@@ -230,16 +270,27 @@ class WidgetBrug {
     _vinyl = false;
     unawaited(_scans?.cancel());
     _scans = null;
+    _gekozen = const [];
+    if (t == null) return;
+    _scans =
+        scansVan(t).listen((s) => unawaited(_neemScans(sleutel, s)), onError: (Object e) => log?.call('scans: $e'));
+  }
+
+  /// De laatste platen, voor als er niets speelt. Opnieuw gekozen bij elk nummer en zolang er niets speelt: na een
+  /// verse start is de bibliotheek er later dan de widget. Speelt er iets, dan alleen nog de hoezen die er niet waren.
+  Future<void> _verversPlaten({required bool speeltNiets}) async {
+    if (speeltNiets || _gekozen.isEmpty) {
+      _gekozen = platen();
+    } else if (_platen.every((p) => p.hoes != null)) {
+      return;
+    }
     _platen = [
-      for (final al in platen())
+      for (final al in _gekozen)
         WidgetPlaat(
             sleutel: plaatSleutel(al),
             titel: al.title,
             hoes: al.tracks.isEmpty ? null : await _schrijf(hoesVan(al.tracks.first))),
     ];
-    if (t == null) return;
-    _scans =
-        scansVan(t).listen((s) => unawaited(_neemScans(sleutel, s)), onError: (Object e) => log?.call('scans: $e'));
   }
 
   Future<void> _neemScans(String sleutel, WidgetScans s) async {
@@ -262,19 +313,34 @@ class WidgetBrug {
     final al = _geschreven[bytes];
     if (al != null) return al;
     final naam = md5.convert(bytes).toString().substring(0, 16);
-    final f = File('$map/$naam');
-    try {
-      if (!await f.exists()) {
-        final half = File('$map/$naam.half');
-        await half.writeAsBytes(bytes, flush: false);
-        await half.rename(f.path);
-      }
-    } catch (e) {
-      log?.call('beeld: $e');
-      return null;
-    }
+    _vers.add(naam);
+    final klaar = await (_schrijft[naam] ??= _naarSchijf('$map/$naam', bytes).whenComplete(() {
+      // Geen pijl: `remove` geeft deze zelfde future terug, en dan wacht hij op zichzelf.
+      _schrijft.remove(naam);
+    }));
+    if (!klaar) return null;
     _geschreven[bytes] = naam;
     return naam;
+  }
+
+  /// Wat nu geschreven wordt: hetzelfde beeld komt soms van twee kanten tegelijk.
+  final _schrijft = <String, Future<bool>>{};
+
+  /// Wat er kwam sinds het vorige opruimen: dat staat nog in geen stand, en mag dus niet als oud weg.
+  var _vers = <String>{};
+
+  Future<bool> _naarSchijf(String pad, Uint8List bytes) async {
+    try {
+      if (!await File(pad).exists()) {
+        final half = File('$pad.half');
+        await half.writeAsBytes(bytes, flush: false);
+        await half.rename(pad);
+      }
+      return true;
+    } catch (e) {
+      log?.call('beeld: $e');
+      return false;
+    }
   }
 
   /// Weg wat noch deze stand, noch die ervoor toont: het toestel kan de vorige nog aan het tekenen zijn.
@@ -282,12 +348,14 @@ class WidgetBrug {
     final nu = {s.hoes, s.schijf, s.achter, for (final r in s.straks) r.hoes, for (final p in s.platen) p.hoes}
         .whereType<String>()
         .toSet();
-    final houden = {...nu, ..._vorigeBestanden};
     if (!setEquals(nu, _vorigeBestanden)) {
-      _geschreven.removeWhere((_, naam) => !houden.contains(naam));
+      final houden = {...nu, ..._vorigeBestanden, ..._vers};
+      _vers = {};
+      bool blijft(String naam) => houden.contains(naam) || _vers.contains(naam);
+      _geschreven.removeWhere((_, naam) => !blijft(naam));
       try {
         await for (final f in Directory(_map!).list()) {
-          if (f is File && !houden.contains(f.uri.pathSegments.last)) await f.delete();
+          if (f is File && !blijft(f.uri.pathSegments.last.split('.').first)) await f.delete();
         }
       } catch (e) {
         log?.call('opruimen: $e');
@@ -308,6 +376,8 @@ class WidgetBrug {
         final knop = '${args['knop']}';
         String? reden;
         try {
+          await zoneKlaar();
+          druk();
           reden = await _knop(knop, args);
         } catch (e) {
           reden = 'Dat lukte niet';
@@ -334,9 +404,12 @@ class WidgetBrug {
       case 'vorige':
         if (!await _nummerKlaar()) return 'Er staat niets klaar';
         await bron.prev();
+      // Ook deze wachten: de rij van de vorige keer brengt haar eigen shuffle en herhalen mee.
       case 'shuffle':
+        if (!await _nummerKlaar()) return 'Er staat niets klaar';
         bron.zetShuffle(!bron.shuffle);
       case 'herhaal':
+        if (!await _nummerKlaar()) return 'Er staat niets klaar';
         bron.zetHerhaal(switch (bron.repeat) {
           RepeatMode.off => RepeatMode.all,
           RepeatMode.all => RepeatMode.one,
@@ -351,6 +424,9 @@ class WidgetBrug {
           _ => volumeNaTik(nu, (args['vakje'] as num?)?.toInt() ?? 0),
         }
             .clamp(0, 100));
+      case 'hart' || 'straks':
+        if (!await _nummerKlaar()) return 'Er staat niets klaar';
+        return opdracht(knop, args);
       default:
         return opdracht(knop, args);
     }

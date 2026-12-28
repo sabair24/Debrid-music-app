@@ -27,6 +27,7 @@ internal class Stand(private val j: JSONObject) {
     val volume: Int? = if (j.isNull("volume")) null else j.optInt("volume")
     val hart: Boolean? = if (j.isNull("hart")) null else j.optBoolean("hart")
     val waar = tekst(j, "waar")
+    val fout = tekst(j, "fout")
     val radio = j.optBoolean("radio")
     val vinyl = j.optBoolean("vinyl")
     val hoes = tekst(j, "hoes")
@@ -43,10 +44,11 @@ internal class Stand(private val j: JSONObject) {
     }
 
     /**
-     * Speelt het nu nog? Zolang de app draait, zegt zij het. Draait ze niet meer en is het nummer al voorbij, dan niet:
-     * anders draait de cd door nadat Android de app afsloot.
+     * Speelt het nu nog? Zolang de app wakker is, zegt zij het. Is ze dat niet meer en is het nummer al voorbij, dan niet:
+     * anders draait de cd door nadat Android de app afsloot of bevroor. En op de gsm zelf speelt er niets zonder de speler.
      */
-    fun speeltNu(nu: Long): Boolean = speelt && (WidgetBrug.leeft || (nu >= op - 60_000 && nu < eindeMs()))
+    fun speeltNu(nu: Long): Boolean = speelt && (WidgetBrug.volgt ||
+        nu >= op - 60_000 && nu < eindeMs() && (waar != null || WidgetBrug.leeft))
 
     /** Tot wanneer deze stand kan kloppen, met wat speling voor een trage wissel. */
     fun eindeMs(): Long = op + SPELING + if (duurMs > 0) (duurMs - positieMs).coerceAtLeast(0) else ZONDER_LENGTE
@@ -104,4 +106,7 @@ internal object WidgetOpslag {
 
     /** Een korte zin op de plek van de artiest: "Even starten…", of waarom iets niet kon. */
     @Volatile var melding: String? = null
+
+    /** Wat er op de plek van de artiest komt in plaats van de artiest, of null. */
+    fun zin(st: Stand): String? = melding ?: st.fout
 }

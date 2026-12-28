@@ -262,8 +262,8 @@ layout('w_c_44', 344, 372, lambda: (kleurvlak(), cd(m=430, t=146, midden='h').re
 def balk():
     return el('FrameLayout', kleurvlak() + el('ProgressBar', id='w_vul', max=1000, indeterminateOnly='false',
                                               indeterminate='false', progressDrawable='@drawable/w_balkvul'),
-              l=0, r=0, t=8, h=68, background='@drawable/w_hoek_34', **LOS) \
-        + cd(1, 3, 78) + kaart(60, l=10, t=12) + titels(16, 13, 3, l=90, r=158, t=8, h=68, gravity='center_vertical') \
+              l=16, r=0, t=8, h=68, background='@drawable/w_hoek_34', **LOS) \
+        + cd(3, 3, 78) + kaart(60, l=12, t=12) + titels(16, 13, 3, l=90, r=158, t=8, h=68, gravity='center_vertical') \
         + rij(vast('vo').replace('"44dp"', '"38dp"', 1), pp().replace('0dp"', '44dp"', 1).replace(' android:layout_weight="1"', '', 1),
               vast('na').replace('"44dp"', '"38dp"', 1),
               vast('op', ic=16, alpha='.8').replace('"44dp"', '"30dp"', 1), w='om', r=6, t=20)
@@ -381,7 +381,9 @@ for naam, anim in (('stil', None), ('draait', 'w_la_draai'), ('uit', 'w_la_uitlo
 <ImageView android:id="@+id/w_glans" android:layout_width="match_parent" android:layout_height="match_parent"
     android:scaleType="fitCenter"/>
 </FrameLayout>''')
-for naam in ('stil', 'krimp', 'groei', 'schuif_uit', 'schuif_in', 'op'):
+SCHUIF_VER = {'22': 51.3, '42': 46.7, '44': 43.1}
+SCHUIF = [f'schuif_{kant}_{maat}' for kant in ('uit', 'in') for maat in SCHUIF_VER]
+for naam in ('stil', 'krimp', 'groei', *SCHUIF, 'op'):
     a = '' if naam == 'stil' else f' android:layoutAnimation="@anim/w_la_{naam}"'
     schrijf(f'layout-v31/w_laag_{naam}.xml', f'''<FrameLayout {NS} android:id="@+id/w_in" android:layout_width="match_parent"
     android:layout_height="match_parent" android:clipChildren="false"{a}/>''')
@@ -407,14 +409,15 @@ def smal(van, naar, na, tolk):
 
 schrijf('anim/w_krimp.xml', smal(1, 0, 0, 'accelerate'))
 schrijf('anim/w_groei.xml', smal(0, 1, 190, 'decelerate'))
-# 54,2 % van de schijf, in delen van het ruimere vak eromheen (1,16 x de schijf).
-schrijf('anim/w_schuif_uit.xml', f'''<translate {NS} android:fromXDelta="-46.7%" android:toXDelta="0" android:duration="700"
-    android:interpolator="{VLOT}"/>''')
-schrijf('anim/w_schuif_in.xml', f'''<translate {NS} android:fromXDelta="0" android:toXDelta="-46.7%" android:duration="700"
-    android:fillAfter="true" android:interpolator="{VLOT}"/>''')
+# Van midden achter de hoes naar ernaast, in delen van het vak om de schijf.
+for maat, ver in SCHUIF_VER.items():
+    schrijf(f'anim/w_schuif_uit_{maat}.xml', f'''<translate {NS} android:fromXDelta="-{ver}%" android:toXDelta="0"
+    android:duration="700" android:interpolator="{VLOT}"/>''')
+    schrijf(f'anim/w_schuif_in_{maat}.xml', f'''<translate {NS} android:fromXDelta="0" android:toXDelta="-{ver}%"
+    android:duration="700" android:fillAfter="true" android:interpolator="{VLOT}"/>''')
 schrijf('anim/w_op.xml', f'''<alpha {NS} android:fromAlpha="0" android:toAlpha="1" android:duration="320"
     android:interpolator="{REM}"/>''')
-for n in ('draai', 'uitloop', 'krimp', 'groei', 'schuif_uit', 'schuif_in', 'op'):
+for n in ('draai', 'uitloop', 'krimp', 'groei', *SCHUIF, 'op'):
     schrijf(f'anim/w_la_{n}.xml', f'<layoutAnimation {NS} android:delay="0" android:animation="@anim/w_{n}"/>')
 schrijf('animator/w_druk.xml', f'''<selector {NS}>
 <item android:state_pressed="true"><set>
@@ -470,7 +473,7 @@ schrijf('drawable/w_ring_boog.xml', f'''<layer-list {NS}>
 <item android:id="@android:id/secondaryProgress">{ringvorm('#73FFFFFF', 344 / 140.5, 68.8, 'true')}</item>
 <item android:id="@android:id/progress">{ringvorm('#FFFFFFFF', 344 / 140.5, 68.8, 'true')}</item></layer-list>''')
 schrijf('drawable/w_schaduw.xml', f'''<shape {NS} android:shape="oval"><gradient android:type="radial"
-    android:gradientRadius="50%" android:centerX=".5" android:centerY=".525" android:startColor="#B3000000"
+    android:gradientRadius="47.5%" android:centerX=".5" android:centerY=".525" android:startColor="#B3000000"
     android:centerColor="#A6000000" android:endColor="#00000000"/></shape>''')
 schrijf('drawable/w_put.xml', f'''<layer-list {NS}><item><shape android:shape="oval"><gradient android:type="radial"
     android:gradientRadius="70%" android:centerX=".34" android:centerY=".24" android:startColor="#FF5B606B"

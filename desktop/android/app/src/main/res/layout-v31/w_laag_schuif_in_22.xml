@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_in" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:clipChildren="false" android:layoutAnimation="@anim/w_la_schuif_in"/>
+    android:layout_height="match_parent" android:clipChildren="false" android:layoutAnimation="@anim/w_la_schuif_in_22"/>

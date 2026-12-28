@@ -76,10 +76,15 @@ void main() {
   late Map<String, Uint8List> hoezen;
   late Map<String, StreamController<WidgetScans>> scans;
   late List<String> opdrachten, gevraagd;
-  String? antwoord;
+  String? antwoord, fout;
   var aantal = 1, platenGevraagd = 0;
+  late List<Album> platenNu;
+  late List<int> gedruktVoor;
+  late Completer<void> zone;
+  late List<String> logboek;
 
   setUp(() {
+    logboek = [];
     map = Directory.systemTemp.createTempSync('widget_brug_');
     bron = Bron();
     standen = [];
@@ -88,8 +93,12 @@ void main() {
     opdrachten = [];
     gevraagd = [];
     antwoord = null;
+    fout = null;
     aantal = 1;
     platenGevraagd = 0;
+    platenNu = [Album('Dangerous', 'Michael Jackson', [nr('Jam', album: 'Dangerous')])];
+    gedruktVoor = [];
+    zone = Completer<void>()..complete();
     boodschapper.setMockMethodCallHandler(kanaal, (c) async {
       if (c.method == 'klaar') return {'map': map.path, 'aantal': aantal, 'straks': true};
       if (c.method == 'stand') standen.add(Map<String, Object?>.from(c.arguments as Map));
@@ -116,11 +125,14 @@ void main() {
       waar: () => bron.vol == null ? null : 'Woonkamer',
       volume: () => bron.vol,
       zetVolume: (v) => bron.zet(() => bron.vol = v),
+      druk: () => gedruktVoor.add(bron.gedaan.length),
+      zoneKlaar: () => zone.future,
+      fout: () => fout,
       straks: () => (regels: const [StraksRegel(plek: 1, titel: 'Straks', artiest: 'X')], nummers: [nr('Straks')]),
       radio: () => false,
       platen: () {
         platenGevraagd++;
-        return [Album('Dangerous', 'Michael Jackson', [nr('Jam', album: 'Dangerous')])];
+        return platenNu;
       },
       opdracht: (knop, args) async {
         opdrachten.add('$knop ${args['plek'] ?? args['sleutel'] ?? ''}'.trim());
@@ -128,6 +140,7 @@ void main() {
       },
       rust: const Duration(milliseconds: 20),
       wachtOpNummer: wacht,
+      log: logboek.add,
     );
     await b.start();
     await even();
@@ -140,6 +153,69 @@ void main() {
         kanaal.name, kanaal.codec.encodeMethodCall(MethodCall('knop', {'knop': naam, ...args})), uit.complete);
     return kanaal.codec.decodeEnvelope((await uit.future)!);
   }
+
+  test('net gestart door een tik: hartje, shuffle, herhalen en straks wachten op de rij van de vorige keer', () async {
+    for (final k in ['hart', 'shuffle', 'herhaal', 'straks']) {
+      bron = Bron();
+      opdrachten.clear();
+      await maak();
+      final uit = knop(k);
+      await even();
+      expect(opdrachten, isEmpty, reason: k);
+      expect((bron.schud, bron.her), (false, RepeatMode.off), reason: k);
+      // De rij komt terug, met shuffle uit en herhalen op alles.
+      bron.zet(() => bron
+        ..her = RepeatMode.all
+        ..nu = nr('A'));
+      expect(await uit, isNull, reason: k);
+      if (k == 'shuffle') {
+        expect(bron.schud, isTrue);
+      } else if (k == 'herhaal') {
+        expect(bron.her, RepeatMode.one);
+      } else {
+        expect(opdrachten.single.split(' ').first, k);
+      }
+    }
+  });
+
+  test('komt er geen rij terug, dan zeggen hartje en straks dat', () async {
+    await maak(wacht: const Duration(milliseconds: 40));
+    expect(await knop('hart'), 'Er staat niets klaar');
+    expect(await knop('straks'), 'Er staat niets klaar');
+    expect(opdrachten, isEmpty);
+  });
+
+  test('hetzelfde beeld tweemaal tegelijk: één keer geschreven, en geen fout', () async {
+    await maak();
+    bron.zet(() => bron.nu = nr('A'));
+    await even();
+    Uint8List beeld() => Uint8List.fromList(List.filled(200000, 5));
+    for (var i = 0; i < 12; i++) {
+      scans['A']!.add(WidgetScans(schijf: beeld()));
+    }
+    await even(200);
+    expect(logboek, isEmpty);
+    expect(File('${map.path}/${standen.last['schijf']}').existsSync(), isTrue);
+  });
+
+  test('het opruimen haalt niets weg wat er net bij kwam', () async {
+    await maak();
+    for (var i = 0; i < 40; i++) {
+      hoezen['N$i'] = Uint8List.fromList(List.filled(20000, i + 1));
+      bron.zet(() => bron.nu = nr('N$i'));
+      await even(i % 8);
+      (scans['N$i'] ??= StreamController<WidgetScans>.broadcast()).add(WidgetScans(
+          schijf: Uint8List.fromList(List.filled(20000, i + 101)),
+          achter: Uint8List.fromList([...List.filled(20000, i + 101), 3])));
+      await even(60);
+      final s = standen.last;
+      for (final k in ['hoes', 'schijf', 'achter']) {
+        if (s[k] != null) expect(File('${map.path}/${s[k]}').existsSync(), isTrue, reason: 'nummer $i: $k');
+      }
+    }
+    expect(logboek, isEmpty);
+    expect(map.listSync().length, lessThan(12), reason: 'oude beelden gaan weg');
+  });
 
   test('zonder widget op je startscherm gebeurt er niets', () async {
     aantal = 0;
@@ -193,7 +269,7 @@ void main() {
     expect(standen.last['speelt'], isFalse);
   });
 
-  test('hoes en scans staan als bestand in de map van de widget; een nagekomen scan van het vorige nummer niet', () async {
+  test('hoes en scans staan als bestand in de map van de widget; een late scan van het vorige nummer niet', () async {
     hoezen['A'] = Uint8List.fromList(List.filled(200, 1));
     hoezen['B'] = Uint8List.fromList(List.filled(200, 2));
     await maak();
@@ -225,6 +301,40 @@ void main() {
     bron.zet(() {});
     await even();
     expect(standen.last['hoes'], isNotNull);
+  });
+
+  test('speelt er niets, dan komen de laatste platen met de bibliotheek, en hun hoezen zodra die er zijn', () async {
+    platenNu = const [];
+    final b = await maak();
+    expect(standen.last['platen'], isEmpty);
+    platenNu = [Album('Dangerous', 'Michael Jackson', [nr('Jam', album: 'Dangerous')])];
+    b.kijk();
+    await even(60);
+    expect([for (final p in standen.last['platen'] as List) (p as Map)['titel']], ['Dangerous']);
+    expect(((standen.last['platen'] as List).single as Map)['hoes'], isNull);
+    hoezen['Jam'] = Uint8List.fromList(List.filled(200, 7));
+    b.kijk();
+    await even(60);
+    expect(((standen.last['platen'] as List).single as Map)['hoes'], isNotNull);
+  });
+
+  test('stond er al een nummer klaar voor de bibliotheek er was, dan komen de laatste platen er toch', () async {
+    platenNu = const [];
+    bron.nu = nr('Reminder');
+    final b = await maak();
+    expect(standen.last['platen'], isEmpty);
+    platenNu = [Album('Dangerous', 'Michael Jackson', [nr('Jam', album: 'Dangerous')])];
+    b.kijk();
+    await even(60);
+    hoezen['Jam'] = Uint8List.fromList(List.filled(200, 7));
+    b.kijk();
+    await even(60);
+    expect(((standen.last['platen'] as List).single as Map)['hoes'], isNotNull);
+    // Compleet: dan kost een volgende melding de bibliotheek niets meer.
+    final gevraagdTot = platenGevraagd;
+    bron.zet(() => bron.schud = true);
+    await even(60);
+    expect(platenGevraagd, gevraagdTot);
   });
 
   test('een verse catalogus (hetzelfde nummer, een nieuw object) haalt de cd niet weg', () async {
@@ -287,6 +397,39 @@ void main() {
       expect(bron.gedaan, ['speel', 'pauze', 'volgende', 'vorige']);
     });
 
+    test('elke knop telt als een druk van hier, voor hij iets doet', () async {
+      await maak();
+      bron.zet(() => bron.nu = nr('A'));
+      await knop('pauze');
+      await knop('hart');
+      expect(bron.gedaan, ['pauze']);
+      expect(gedruktVoor, [0, 1], reason: 'de eerste keer was er nog niets gedaan');
+    });
+
+    test('net gestart: eerst weten welke speaker gekozen is, dan pas doen en tonen', () async {
+      zone = Completer<void>();
+      await maak();
+      bron.zet(() => bron.nu = nr('Van de gsm'));
+      final k = knop('pauze');
+      await even(60);
+      expect(standen, isEmpty, reason: 'de widget toont nog wat er op de speaker speelt');
+      expect(bron.gedaan, isEmpty);
+      bron.zet(() => bron.nu = nr('Van de speaker'));
+      zone.complete();
+      await k;
+      await even(60);
+      expect(bron.gedaan, ['pauze']);
+      expect(standen.map((s) => s['titel']).toSet(), {'Van de speaker'});
+    });
+
+    test('speelt de gsm zelf al, dan wacht de widget daar niet op', () async {
+      zone = Completer<void>();
+      await maak(bezig: () => true);
+      bron.zet(() => bron.nu = nr('Van de gsm'));
+      await even(60);
+      expect(standen.last['titel'], 'Van de gsm');
+    });
+
     test('shuffle en de ronde van herhalen, zoals op het vergrendelscherm', () async {
       await maak();
       await knop('shuffle');
@@ -330,6 +473,68 @@ void main() {
       antwoord = 'Je pc is nu niet bereikbaar';
       await maak();
       expect(await knop('schud'), 'Je pc is nu niet bereikbaar');
+    });
+
+    test('een speaker die niet luistert, zegt dat op de widget: een melding in de app ziet niemand', () async {
+      await maak();
+      bron.zet(() => bron.nu = nr('A'));
+      await even();
+      expect(standen.last['fout'], isNull);
+      fout = 'Woonkamer is niet bereikbaar';
+      bron.zet(() {});
+      await even();
+      expect(standen.last['fout'], 'Woonkamer is niet bereikbaar');
+    });
+
+    test('de gsm krijgt geen geluid: de cd staat stil, ook tussen twee pogingen, tot er weer muziek is', () async {
+      await maak();
+      bron.zet(() => bron
+        ..nu = nr('A')
+        ..speel = true
+        ..plek = const Duration(seconds: 10));
+      await even();
+      expect(standen.last['speelt'], isTrue);
+      fout = 'Er komt geen geluid — staat de pc aan?';
+      bron.zet(() {});
+      await even();
+      expect(standen.last['speelt'], isFalse);
+      expect(standen.last['fout'], 'Er komt geen geluid');
+      fout = null; // hij probeert het nog eens, en dan wist de speler de fout
+      bron.zet(() => bron.plek = Duration.zero);
+      await even();
+      expect(standen.last['speelt'], isFalse, reason: 'er klinkt nog niets');
+      expect(standen.last['fout'], 'Er komt geen geluid');
+      bron.zet(() => bron.plek = const Duration(milliseconds: 900));
+      await even();
+      expect(standen.last['speelt'], isTrue);
+      expect(standen.last['fout'], isNull);
+    });
+
+    test('een ander nummer na een fout begint schoon', () async {
+      await maak();
+      fout = 'Je pc is niet te bereiken';
+      bron.zet(() => bron
+        ..nu = nr('A')
+        ..speel = true);
+      await even();
+      expect(standen.last['speelt'], isFalse);
+      fout = null;
+      bron.zet(() => bron.nu = nr('B'));
+      await even();
+      expect(standen.last['speelt'], isTrue);
+      expect(standen.last['fout'], isNull);
+    });
+
+    test('een speaker die een opdracht weigert, speelt gewoon verder', () async {
+      await maak();
+      fout = 'De gsm slaapt';
+      bron.zet(() => bron
+        ..nu = nr('A')
+        ..speel = true
+        ..vol = 40);
+      await even();
+      expect(standen.last['speelt'], isTrue);
+      expect(standen.last['fout'], 'De gsm slaapt');
     });
 
     test('na een knop krijgt de widget altijd de echte stand, ook als er niets veranderde', () async {

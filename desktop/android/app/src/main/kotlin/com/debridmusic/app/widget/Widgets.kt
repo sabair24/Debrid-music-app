@@ -82,9 +82,15 @@ class WidgetKnop : BroadcastReceiver() {
             "omdraaien" -> { WidgetOpslag.draaiOm(c, !WidgetOpslag.omgedraaid(c)); return teken(c) }
             "volume", "harder", "zachter" -> if (st?.volume == null) { gsmVolume(c, knop, args["vakje"] as? Int); return teken(c) }
         }
+        // De cd draaide nog, maar Android had de app al afgesloten: dan is er niets te pauzeren, en hoeft ze niet te starten.
+        if (knop == "pauze" && st != null && st.waar == null && !WidgetBrug.leeft) {
+            WidgetOpslag.bewaar(c, st.met(System.currentTimeMillis(), "speelt" to false))
+            return teken(c)
+        }
         vooruit(c, st, knop, args)
-        if (WidgetBrug.stuur(c, knop, args)) return teken(c)
-        WidgetOpslag.melding = "Even starten…"
+        // Staat de app stil op de achtergrond, dan houdt [WidgetDienst] haar wakker tot de knop zijn werk deed.
+        if (WidgetBrug.wakker && WidgetBrug.stuur(c, knop, args)) return teken(c)
+        if (!WidgetBrug.leeft) WidgetOpslag.melding = "Even starten…"
         teken(c)
         WidgetDienst.start(c, knop, args)
     }
@@ -131,7 +137,8 @@ class WidgetKnop : BroadcastReceiver() {
 }
 
 /**
- * De speler starten zonder scherm, door een tik op de widget terwijl de app niet draait.
+ * De speler starten zonder scherm, door een tik op de widget terwijl de app niet draait; of haar wakker houden als ze op de
+ * achtergrond stilstond.
  *
  * Een voorgronddienst, en meteen: Android bevriest een app op de achtergrond na een paar seconden, en de muziek begint pas
  * als de wachtrij terug is. Zodra de speler zelf op de voorgrond staat (audio_service), is deze niet meer nodig.
@@ -142,7 +149,7 @@ class WidgetDienst : Service() {
         private const val KANAAL = "widget"
         private const val MELDING = 4720
         private const val HOOGSTENS_MS = 25_000L
-        private const val NAZORG_MS = 4_000L
+        private const val NAZORG_MS = 8_000L
 
         fun start(c: Context, knop: String, args: Map<String, Any?>) {
             val i = Intent(c, WidgetDienst::class.java).putExtra(WidgetKnop.KNOP, knop)
@@ -151,7 +158,7 @@ class WidgetDienst : Service() {
                 c.startForegroundService(i)
             } catch (e: Exception) {
                 Log.w("MuziekWidget", "dienst geweigerd: ${e.javaClass.simpleName}")
-                WidgetBrug.zeg(c, "Open de app om te beginnen", 6000)
+                if (!WidgetBrug.stuur(c, knop, args)) WidgetBrug.zeg(c, "Open de app om te beginnen", 6000)
             }
         }
     }

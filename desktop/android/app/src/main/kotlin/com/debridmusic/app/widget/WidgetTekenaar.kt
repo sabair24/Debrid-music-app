@@ -256,8 +256,9 @@ internal object WidgetTekenaar {
     private fun titels(rv: RemoteViews, v: Vorm, st: Stand) {
         val t = v.elementen[R.id.w_t] ?: return
         val a = v.elementen[R.id.w_a]
-        val zin = WidgetOpslag.melding
-        val titel = if (a == null && zin != null) zin else st.titel
+        val zin = WidgetOpslag.zin(st)
+        // Een zin ("Pc niet bereikbaar") krijgt de plek en de ruimte van de titel, met het nummer eronder.
+        val titel = zin ?: st.titel
         var (k, past) = grootte(v, t, titel, if (t.samen > 0) 1 else t.regels, if (t.samen > 0) .84f else if (t.regels > 1) .6f else .8f)
         var over = 1
         if (t.samen > 0) {
@@ -265,7 +266,7 @@ internal object WidgetTekenaar {
         } else if (a != null && a.samen > 0 && regels(v, t, titel, k) <= 2) over = a.samen
         zet(rv, v, t, titel, k, if (past) 1 else 2)
         if (a == null) return
-        val artiest = zin ?: st.artiest
+        val artiest = if (zin == null) st.artiest else st.titel
         val waar = if (zin == null) st.waar else null
         val samen = listOfNotNull(artiest.ifEmpty { null }, waar).joinToString(" · ")
         val (ks, eenRegel) = grootte(v, a, samen, 1, .88f)
@@ -295,7 +296,9 @@ internal object WidgetTekenaar {
         val om = WidgetOpslag.omgedraaid(c)
         val uren = st.duurMs >= 3_600_000
         // Een tijd met uren erbij vult het smalle schermpje.
-        val lcd = if (v.heeft(R.id.w_lcd1)) listOf(st.titel, if (uren && v.layout == R.layout.w_e_42) "" else tweede(st)) else null
+        val lcd = if (v.heeft(R.id.w_lcd1))
+            WidgetOpslag.zin(st)?.let { listOf(it, st.titel) }
+                ?: listOf(st.titel, if (uren && v.layout == R.layout.w_e_42) "" else tweede(st)) else null
         val sleutel = listOf(v.layout, v.breed, v.hoog, st.sleutel, st.hoes, st.schijf, st.achter, st.vinyl, speelt, draait, om,
             lcd, if (v.heeft(R.id.w_k1)) st.straks.map { it.hoes } else null)
         val rv = RemoteViews(c.packageName, v.layout)
@@ -341,9 +344,15 @@ internal object WidgetTekenaar {
         rv.removeAllViews(R.id.w_cd)
         rv.removeAllViews(R.id.w_kaart)
         if (s == Soort.HOES) {
-            // De cd zit in de hoes tot er muziek speelt. Omdraaien doet hier de hoes zelf.
-            if (speelt) rv.addView(R.id.w_cd, laag(if (begint) R.layout.w_laag_schuif_uit else R.layout.w_laag_stil, schijf()))
-            else if (stopt) rv.addView(R.id.w_cd, laag(R.layout.w_laag_schuif_in, schijf()))
+            // De cd zit in de hoes tot er muziek speelt. Omdraaien doet hier de hoes zelf. Hoe ver hij schuift, hangt van het
+            // formaat af: tot midden achter de hoes, anders steekt er een randje uit.
+            val (uit, erin) = when (v.layout) {
+                R.layout.w_a_22 -> R.layout.w_laag_schuif_uit_22 to R.layout.w_laag_schuif_in_22
+                R.layout.w_a_44 -> R.layout.w_laag_schuif_uit_44 to R.layout.w_laag_schuif_in_44
+                else -> R.layout.w_laag_schuif_uit_42 to R.layout.w_laag_schuif_in_42
+            }
+            if (speelt) rv.addView(R.id.w_cd, laag(if (begint) uit else R.layout.w_laag_stil, schijf()))
+            else if (stopt) rv.addView(R.id.w_cd, laag(erin, schijf()))
             val voor = { kaart(WidgetBeelden.hoes(map, st.hoes, kaartMaat, kl)) }
             if (gekeerd) rv.addView(R.id.w_kaart, laag(R.layout.w_laag_krimp, if (om) voor() else achter()))
             rv.addView(R.id.w_kaart, laag(if (gekeerd) R.layout.w_laag_groei else R.layout.w_laag_stil, if (om) achter() else voor()))
@@ -378,7 +387,7 @@ internal object WidgetTekenaar {
         return rv to Getekend(sleutel, st.sleutel, draait && !om, om, hoek + if (stopt) 26f else 0f, klok)
     }
 
-    private fun tweede(st: Stand) = WidgetOpslag.melding ?: listOfNotNull(st.artiest.ifEmpty { null }, st.waar).joinToString(" · ")
+    private fun tweede(st: Stand) = listOfNotNull(st.artiest.ifEmpty { null }, st.waar).joinToString(" · ")
 
     /** Wat mag wijzigen zonder de schijf aan te raken. */
     private fun lichte(c: Context, rv: RemoteViews, v: Vorm, s: Soort, st: Stand, nu: Long, speelt: Boolean) {
@@ -456,8 +465,10 @@ internal object WidgetTekenaar {
             v.heeft(R.id.w_ring) -> { rv.setProgressBar(R.id.w_ring, 1000, (deel * 1000).roundToInt(), false); true }
             v.heeft(R.id.w_vul) -> {
                 // De balk begint onder de cd: het gevulde deel moet er meteen al naast uitkomen.
-                val begin = 74 * v.k * dichtheid / max(1, v.breed)
-                rv.setProgressBar(R.id.w_vul, 1000, ((begin + (1 - begin) * deel) * 1000).roundToInt(), false); true
+                val links = 16 * v.k * dichtheid
+                val begin = (76 * v.k * dichtheid - links) / max(1f, v.breed - links)
+                val vol = if (st.duurMs > 0) begin + (1 - begin) * deel else 0f
+                rv.setProgressBar(R.id.w_vul, 1000, (vol * 1000).roundToInt(), false); true
             }
             else -> false
         }

@@ -93,6 +93,15 @@ class Volgbron extends ChangeNotifier implements NowPlayingSource, Afstandsvolum
   }
 
   void _eigenDruk() => _eigenDrukTot = _nu + 10000;
+
+  /// Een knop op de widget: een druk van hier, die de mediadienst mag starten. Zo blijft de gsm de zone daarna volgen.
+  void druk() {
+    _eigenDruk();
+    notifyListeners();
+  }
+
+  /// Speelt het echt, los van de mediadienst ([speeltErgens])? Voor de widget: die start er geen.
+  bool get klinkt => (opAfstand ?? lokaal).speeltErgens;
   @override
   Duration get position => _actief.position;
   @override

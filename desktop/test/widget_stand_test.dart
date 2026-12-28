@@ -1,5 +1,5 @@
 import 'package:debridmusic/models.dart';
-import 'package:debridmusic/player.dart' show RepeatMode;
+import 'package:debridmusic/player.dart' show RepeatMode, kAlleenHierZin;
 import 'package:debridmusic/widget_stand.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -41,6 +41,20 @@ WidgetStand stand({
     );
 
 void main() {
+  test('een fout van de speler, zo kort dat hij op elke widget past', () {
+    const zinnen = {
+      'Kan dit nummer niet openen — tcp: Network is unreachable': 'Nummer opent niet',
+      'Er komt geen geluid — staat de pc aan?': 'Er komt geen geluid',
+      'Je pc is niet te bereiken': 'Pc niet bereikbaar',
+      'Geen verbinding met je pc — ik blijf het proberen': 'Pc niet bereikbaar',
+      'Wacht op de download — de uploader hapert…': 'Wacht op de download',
+      kAlleenHierZin: 'Niet op dit toestel',
+      'Woonkamer is niet bereikbaar': 'Woonkamer is niet bereikbaar',
+    };
+    zinnen.forEach((lang, kort) => expect(korteFout(lang), kort));
+    expect(korteFout(null), isNull);
+  });
+
   group('wanneer de widget opnieuw getekend wordt', () {
     test('niets ervoor: altijd', () => expect(standVeranderd(null, stand()), isTrue));
 

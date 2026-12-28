@@ -179,6 +179,19 @@ void main() {
       v.dispose();
     });
 
+    test('de widget toont de zone zoals ze is, en een tik erop telt als een druk van hier (28-12-2026)', () {
+      final v = Volgbron(lokaal: lokaal, gekozen: gekozen, opVoorgrond: () => false, klok: () => 1000000);
+      gekozen.kies('dev:pc-THUIS');
+      expect(v.speeltErgens, isFalse, reason: 'de mediadienst wacht nog');
+      expect(v.klinkt, isTrue, reason: 'een widget start geen dienst: die mag het gewoon zeggen');
+      var gemeld = 0;
+      v.addListener(() => gemeld++);
+      v.druk();
+      expect(v.speeltErgens, isTrue);
+      expect(gemeld, 1, reason: 'de melding moet er nu komen, anders volgt de gsm de zone niet');
+      v.dispose();
+    });
+
     test('speelt de gsm zelf, dan is hij het weer', () {
       gekozen.kies('dev:pc-THUIS');
       lokaal
