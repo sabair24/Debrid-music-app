@@ -6,8 +6,9 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../audioformaten.dart' show alsFlacVersturen;
-import '../dsp.dart' show metEq, speakerSleutel;
+import '../dsp.dart' show VolumeStand, luidheidVoorStand, metEq, speakerSleutel;
 import '../dsp_winkel.dart';
+import '../luidheid.dart' show kNulDrempel, metGelijk;
 import '../models.dart';
 import '../schudvolgorde.dart' show telMeeAlsGespeeld;
 import '../warm_log.dart';
@@ -916,7 +917,8 @@ class CastManager {
           final tot = v.wachtTotUs ??= nu + (rest.isNegative ? 0 : rest.inMicroseconds) + 600000;
           if (nu < tot) return;
         }
-        final url = await _streamUrlFor(id, track.ext, r, track.sampleRate, track.bitsPerSample);
+        final gelijk = _gelijkVoor(r, track, s.queue, s.index);
+        final url = await _streamUrlFor(id, track.ext, r, track.sampleRate, track.bitsPerSample, gelijk: gelijk);
         final a = ankerVan(v.leider);
         final bediening = _voor(r);
         // Speelt de leider dit nummer al, dan instappen waar hij is (een Nest kan dat bij het laden). Vlak na een wissel
@@ -943,7 +945,7 @@ class CastManager {
               title: track.title,
               artist: track.artist,
               album: track.album,
-              mime: _mimeVoor(track.ext, r),
+              mime: _mimeVoor(track.ext, r, gelijk),
               artUrl: hoes,
               vanaf: Duration(milliseconds: vanaf));
         } else {
@@ -951,7 +953,7 @@ class CastManager {
               title: track.title,
               artist: track.artist,
               album: track.album,
-              mime: _mimeVoor(track.ext, r),
+              mime: _mimeVoor(track.ext, r, gelijk),
               artUrl: hoes,
               duration: track.duration);
         }
@@ -997,9 +999,10 @@ class CastManager {
     v.klaarPaar = paar;
     final r = v.renderer;
     try {
-      final url = await _streamUrlFor(id, t.ext, r, t.sampleRate, t.bitsPerSample);
+      final gelijk = _gelijkVoor(r, t, s.queue, naar!);
+      final url = await _streamUrlFor(id, t.ext, r, t.sampleRate, t.bitsPerSample, gelijk: gelijk);
       await _voor(r).setNextUrl(r, url,
-          title: t.title, artist: t.artist, album: t.album, mime: _mimeVoor(t.ext, r), duration: t.duration);
+          title: t.title, artist: t.artist, album: t.album, mime: _mimeVoor(t.ext, r, gelijk), duration: t.duration);
     } catch (e) {
       v.klaarPaar = null;
       _log?.line('samen: ${r.name} kreeg het volgende niet mee: $e');
@@ -1954,6 +1957,45 @@ class CastManager {
   /// gemaakt, en dit hoort één keer bij het opstarten gezet te worden.
   static Map<String, dynamic>? Function(Track t, List<Track> rij, int plek)? luidheidOpgave;
 
+  /// Gelijk volume voor een gewone speaker: hoeveel dB dit nummer krijgt, met de instelling van deze pc. Ook ingehangen
+  /// vanuit main.dart. Saber moest op 28-12-2026 bij "Let a Boy Cry" de KEF van 36 naar 73 draaien.
+  static double Function(Track t, List<Track> rij, int plek)? gelijkVoor;
+
+  /// Laat de pc de kopie voor het volgende nummer alvast maken (server.dart `maakKlaar`).
+  static void Function(String url)? maakKlaar;
+
+  /// De bijstelling voor [t], op plek [index] in [rij], op speaker [r]; null als er niets te doen is. Alleen de drie
+  /// nummers ervoor en erna gaan mee: genoeg om te zien of je een plaat op volgorde speelt ([speeltAlsAlbum]).
+  double? _gelijkVoor(Renderer r, Track t, List<String> rij, int index) {
+    final reken = gelijkVoor;
+    if (reken == null || !_transcoder.available || index < 0 || index >= rij.length) return null;
+    final stand = DspWinkel.huidige?.standVoor(speakerSleutel(r.id)) ?? VolumeStand.normaal;
+    final buurt = <Track>[];
+    var plek = 0;
+    for (var i = max(0, index - 3); i <= min(rij.length - 1, index + 3); i++) {
+      final x = i == index ? t : catalog.track(rij[i]);
+      if (x == null) continue;
+      if (i == index) plek = buurt.length;
+      buurt.add(x);
+    }
+    final db = luidheidVoorStand(stand, reken(t, buurt, plek));
+    return db.abs() < kNulDrempel ? null : db;
+  }
+
+  /// Een andere keuze voor gelijk volume: geldt op een speaker vanaf het volgende nummer. Het lopende opnieuw openen
+  /// zou je horen.
+  void gelijkVeranderd() {
+    for (final s in [..._sessies.values]) {
+      if (_tussendoor.containsKey(s.renderer.id)) continue;
+      for (final v in _volgersVan(s.renderer.id)) {
+        v.klaarPaar = null;
+      }
+      unawaited(_armNext(s).catchError((Object e) {
+        _log?.line('gelijk volume: ${s.renderer.name} kreeg het volgende niet opnieuw mee: $e');
+      }));
+    }
+  }
+
   Future<void> _playOnShield(ShieldTarget shield, List<String> trackIds, int index) async {
     final base = await lanAddressFor(shield.host);
     if (base == null) throw StateError('no route to ${shield.host}');
@@ -2031,8 +2073,9 @@ class CastManager {
     // from when the speaker actually got the track.
     session.startedAt = DateTime.now();
 
+    final gelijk = _gelijkVoor(session.renderer, track, session.queue, session.index);
     final url = await _streamUrlFor(
-        id, track.ext, session.renderer, track.sampleRate, track.bitsPerSample);
+        id, track.ext, session.renderer, track.sampleRate, track.bitsPerSample, gelijk: gelijk);
     session.eqCode = _eqVoor(session.renderer);
     final hoes = await _artUrlFor(id, session.renderer);
     Future<void> open() => _voor(session.renderer).playUrl(
@@ -2041,7 +2084,7 @@ class CastManager {
           title: track.title,
           artist: track.artist,
           album: track.album,
-          mime: _mimeVoor(track.ext, session.renderer),
+          mime: _mimeVoor(track.ext, session.renderer, gelijk),
           artUrl: hoes,
           duration: track.duration,
         );
@@ -2100,18 +2143,21 @@ class CastManager {
       }
       return;
     }
+    final gelijk = _gelijkVoor(session.renderer, nextTrack, session.queue, naar!);
     final nextUrl = await _streamUrlFor(
-        nextId, nextTrack.ext, session.renderer, nextTrack.sampleRate, nextTrack.bitsPerSample);
+        nextId, nextTrack.ext, session.renderer, nextTrack.sampleRate, nextTrack.bitsPerSample, gelijk: gelijk);
     await _voor(session.renderer).setNextUrl(
       session.renderer,
       nextUrl,
       title: nextTrack.title,
       artist: nextTrack.artist,
       album: nextTrack.album,
-      mime: _mimeVoor(nextTrack.ext, session.renderer),
+      mime: _mimeVoor(nextTrack.ext, session.renderer, gelijk),
       duration: nextTrack.duration,
     );
     session.nextUrl = nextUrl;
+    // Een bewerkte of omgezette kopie: nu al maken, niet pas als de speaker erom vraagt.
+    if (nextUrl.contains('&cast=1')) maakKlaar?.call(nextUrl);
     _log?.line('    volgende meegegeven: ${_naam(nextId)}  (${_idVanUrl(nextUrl)})');
     for (final v in _volgersVan(session.renderer.id)) {
       unawaited(_volgerKlaarzetten(v, session));
@@ -2267,7 +2313,7 @@ class CastManager {
   /// speaker over het netwerk tot 24 bit / 384 kHz gaat. De frequentie was dus prima; de bitdiepte
   /// niet. Zie [Renderer.maxBitDepth].
   Future<String> _streamUrlFor(
-      String id, String ext, Renderer renderer, int sampleRate, int bits) async {
+      String id, String ext, Renderer renderer, int sampleRate, int bits, {double? gelijk}) async {
     final base = await _adresVoor(renderer.host);
     final ceiling = renderer.maxSampleRate;
     final bitPlafond = renderer.maxBitDepth;
@@ -2283,10 +2329,10 @@ class CastManager {
     // Speaker & Room DSP (Saber, 07-12-2026): een speaker met een profiel krijgt een bewerkte FLAC (64-bit float, 24 bit,
     // zelfde frequentie). Een Sonos niet: die krijgt zijn eigen bas/treble (dsp_scherm.dart).
     final eq = _eqVoor(renderer);
-    if (eq != null) {
+    if (eq != null || gelijk != null) {
       probleem = null;
       final plafond = grens.omzetten ? '&maxRate=${grens.rate}&maxBits=${grens.bits}' : '';
-      return metEq('http://$base:$port/stream/$id.flac?token=$token$plafond&cast=1', eq);
+      return metGelijk(metEq('http://$base:$port/stream/$id.flac?token=$token$plafond&cast=1', eq), gelijk);
     }
     if (grens.omzetten) {
       if (_transcoder.available) {
@@ -2321,8 +2367,9 @@ class CastManager {
   }
 
   /// Het audiotype dat een speaker voor [ext] hoort: FLAC voor wat [_streamUrlFor] als FLAC stuurt.
-  String _mimeVoor(String ext, Renderer r) =>
-      mimeForExt((alsFlacVersturen(ext) || _eqVoor(r) != null) && _transcoder.available ? 'flac' : ext);
+  String _mimeVoor(String ext, Renderer r, [double? gelijk]) =>
+      mimeForExt(
+          (alsFlacVersturen(ext) || gelijk != null || _eqVoor(r) != null) && _transcoder.available ? 'flac' : ext);
 
   /// De profielcode voor deze speaker, of null: geen profiel, Bypass, bit-perfect, een Sonos, of geen ffmpeg.
   String? _eqVoor(Renderer r) =>

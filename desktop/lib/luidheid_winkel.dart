@@ -22,6 +22,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'flac_tags.dart' show FlacKern;
+import 'kopiesoort.dart' show Kopiesoort, soortVoor;
 import 'luidheid.dart';
 import 'models.dart';
 import 'organize.dart' show RelKind, classifyRelease;
@@ -450,6 +451,7 @@ Map<String, dynamic>? zenderopgaveVoor(Track t, {required Bijstelling b, Luidhei
   if (m == null) return null;
   return {
     ...m.toJson(),
+    if (_isVinyl(t)) 'v': 1,
     if (b.alsAlbum && album != null) ...{'alb': true, 'ai': album.toJson()['i'], 'atp': album.toJson()['tp']},
   };
 }
@@ -530,13 +532,14 @@ Bijstelling bijstellingVoorNummer(
     if (o.kanalen != null) return Bijstelling(0, Bijstelbron.meerkanaals, doel: doel, vanZender: true);
     if (o.mislukt || o.meting == null) return Bijstelling(0, Bijstelbron.mislukt, doel: doel, vanZender: true);
     final albumMeting = Luidheidsmeting.fromJson({'i': z['ai'], 'tp': z['atp']});
+    final maxOp = maxOphogingVoor(s, vinyl: z['v'] == 1);
     if (z['alb'] == true && albumMeting != null) {
-      final g = albumVersterking(albumMeting, doel);
+      final g = albumVersterking(albumMeting, doel, maxOp: maxOp);
       final p = perNummerInAlbum(g, o.meting);
       return Bijstelling(p.db, p.bron,
           doel: doel, meting: o.meting, alsAlbum: true, albumDb: g, albumMeting: albumMeting, vanZender: true);
     }
-    final v = versterking(o.meting!, doel);
+    final v = versterking(o.meting!, doel, maxOp: maxOp);
     return Bijstelling(v.db, v.bron, doel: doel, meting: o.meting, vanZender: true);
   }
 
@@ -570,19 +573,24 @@ Bijstelling bijstellingVoorNummer(
 
   Bijstelling uitkomst;
   final album = albumVan(t.path);
-  final alsAlbum = album != null && _speeltAlsAlbum(album, rij, plek, opVolgorde, albumGeheel);
-  final am = alsAlbum ? _albumMetingVan(album) : null;
+  final alsPlaat = album != null && _speeltAlsAlbum(album, rij, plek, opVolgorde, albumGeheel);
+  // Een plaat met vinyl en cd of studio door elkaar: per nummer (Saber, 28-12-2026). De verschillen daar zijn die van
+  // de persing, niet van de artiest. Alleen op Gelijk: op Luider (de gsm) blijft alles zoals het was.
+  final gemengd = alsPlaat && stand == Luidheidsstand.normaal && gemengdePlaat(album.tracks.map(_isVinyl));
+  final maxOp = maxOphogingVoor(stand, vinyl: _isVinyl(t));
+  final am = alsPlaat && !gemengd ? _albumMetingVan(album) : null;
   if (am != null) {
-    final g = albumVersterking(am, doel);
+    final g = albumVersterking(am, doel, maxOp: maxOp);
     final p = perNummerInAlbum(g, meting);
     uitkomst = Bijstelling(p.db, p.bron, doel: doel, meting: meting, alsAlbum: true, albumDb: g, albumMeting: am);
   } else {
-    final v = versterking(meting, doel);
+    final v = versterking(meting, doel, maxOp: maxOp);
     uitkomst = Bijstelling(v.db, v.bron,
         doel: doel,
         meting: meting,
         // Voor het blad: waarom een plaat op volgorde tóch per nummer gaat.
-        verzamelaar: album != null && albumGeheel && opVolgorde && _isVerzamelaar(album));
+        verzamelaar: album != null && albumGeheel && opVolgorde && _isVerzamelaar(album),
+        gemengd: gemengd);
   }
 
   if (uitkomst.db > 0 && bibliotheek != null) {
@@ -596,6 +604,8 @@ Bijstelling bijstellingVoorNummer(
   }
   return uitkomst;
 }
+
+bool _isVinyl(Track t) => soortVoor(t.path)?.soort == Kopiesoort.vinyl;
 
 bool _isVerzamelaar(Album album) =>
     classifyRelease(album: album.title, artist: album.artist, trackCount: album.tracks.length) ==

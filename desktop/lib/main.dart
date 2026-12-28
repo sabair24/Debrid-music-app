@@ -1033,6 +1033,12 @@ Future<void> main([List<String> args = const []]) async {
 
   final settings = AppSettings();
   await settings.load();
+  // Thuis alles gelijk (Saber, 28-12-2026): op de pc en de tv gaat Luider één keer naar Gelijk. De gsm houdt Luider.
+  if (!settings.luidheidThuisGedaan && (Platform.isWindows || isTv)) {
+    settings.luidheid = luidheidThuis(settings.luidheid, thuis: true, gedaan: false);
+    settings.luidheidThuisGedaan = true;
+    unawaited(settings.save());
+  }
   // Het onzichtbare RuTracker-venster alvast opbouwen, maar alléén als je daar aangemeld bent.
   //
   // **Waarom vooraf en niet bij de eerste zoekopdracht.** Het opbouwen kost seconden — de pagina
@@ -1849,6 +1855,14 @@ Future<void> main([List<String> args = const []]) async {
       return lus == null ? pad : metEq(lus, code);
     };
   }
+  // Gelijk volume op de speakers die deze pc stuurt: een andere keuze geldt daar vanaf het volgende nummer.
+  var gelijkOpSpeakers = '${settings.luidheid}|${settings.luidheidAlbum}';
+  settings.addListener(() {
+    final nu = '${settings.luidheid}|${settings.luidheidAlbum}';
+    if (nu == gelijkOpSpeakers) return;
+    gelijkOpSpeakers = nu;
+    sharing.server?.cast.gelijkVeranderd();
+  });
   // Een wijziging pas toepassen als het schuiven even stilstaat: elke stap zou anders het nummer opnieuw openen.
   bool exclusiefNu() =>
       (Platform.isWindows || Platform.isMacOS) && dsp.standVoor(dsp.uitgangNu) == VolumeStand.bitPerfect;
@@ -4640,6 +4654,19 @@ Future<void> main([List<String> args = const []]) async {
       final o = zenderopgaveVoor(t, b: b, album: b.albumMeting);
       return o == null ? null : {...o, 'stand': settings.luidheid};
     };
+    // Een KEF, Sonos of Nest kan niets bijstellen: daar doet de pc het in de kopie die hij stuurt, met zijn eigen
+    // stand.
+    CastManager.gelijkVoor = (t, rij, plek) => !luidheidKlaar
+        ? 0
+        : bijstellingVoorNummer(t,
+                rij: rij,
+                plek: plek,
+                opVolgorde: true,
+                stand: luidheidsstandUit(settings.luidheid),
+                albumGeheel: settings.luidheidAlbum,
+                albumVan: library.albumForPath,
+                bibliotheek: () => library.tracks)
+            .db;
     unawaited(veger.start().then((_) => startLog.line('luidheid: veger gestart (eerste ronde na 3 min)'),
         onError: (Object e) => startLog.line('luidheid: veger MISLUKT: $e')));
     // Niet meteen: dit logde bij het opstarten in zonder dat iemand erom vroeg, en botste dan met de
@@ -33571,8 +33598,7 @@ class EchtheidDialog extends StatelessWidget {
 /// Het gelijk-volume-merk op Nu speelt: wat mpv WERKELIJK kreeg ([PlayerStore.luidheidToegepast]),
 /// met een woord erbij, en een tik opent het blad met de uitleg en de keuzes. Zie luidheid_keuze.dart.
 ///
-/// Speelt een speaker, dan zegt het merk dat (Sonos/KEF krijgen het origineel); bij de Shield rekent
-/// het merk zelf, want daar past de Shield het toe.
+/// Speelt een speaker, dan zegt het merk dat de pc het daar doet; bij de Shield dat de Shield het zelf doet.
 Widget _luidheidMerk(BuildContext context, Speelbron p, Track t, SpeakerTarget cast) {
   // Een zone op afstand: haar gelijk volume rekent dat toestel, en hier is het niet te zien.
   if (p is! PlayerStore) return const SizedBox.shrink();
@@ -33584,7 +33610,9 @@ Widget _luidheidMerk(BuildContext context, Speelbron p, Track t, SpeakerTarget c
   // nummer) kon een ander zijn dan wat de tv speelt.
   final b = shield
       ? const Bijstelling(0, Bijstelbron.shield)
-      : (p.luidheidToegepast ?? p.luidheidNu ?? Bijstelling.nul);
+      : speaker
+          ? const Bijstelling(0, Bijstelbron.speaker)
+          : (p.luidheidToegepast ?? p.luidheidNu ?? Bijstelling.nul);
   // Uit op dit toestel verbergt het merk alleen als er hier ook echt niets gebeurt. Bij casten naar de
   // Shield, en óp de Shield bij een nummer van de pc, geldt de stand van de pc: een Shield die zelf op
   // Uit stond speelde dan zachter zonder merk en zonder blad.

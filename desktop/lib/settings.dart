@@ -231,6 +231,9 @@ class AppSettings extends ChangeNotifier {
   /// Is de eenmalige aankondiging ("dit nummer speelt 6,2 dB zachter…") al gezien?
   bool luidheidUitgelegd = false;
 
+  /// Is Luider op dit toestel al één keer naar Gelijk gezet ([luidheidThuis] in luidheid.dart; Saber, 28-12-2026)?
+  bool luidheidThuisGedaan = false;
+
   /// Heeft Windows al één keer gezegd dat DebridMusic bij de klok blijft draaien? Zie `icoon_bij_de_klok.dart`.
   bool icoonUitgelegd = false;
 
@@ -437,6 +440,7 @@ class AppSettings extends ChangeNotifier {
         luidheid = (m['luidheid'] ?? 'normaal') as String;
         luidheidAlbum = (m['luidheid_album'] ?? true) as bool;
         luidheidUitgelegd = (m['luidheid_uitgelegd'] ?? false) as bool;
+        luidheidThuisGedaan = (m['luidheid_thuis'] ?? false) as bool;
         icoonUitgelegd = (m['icoon_uitgelegd'] ?? false) as bool;
         if (m['mini_speler'] case final Map mini) miniSpeler = Map<String, Object?>.from(mini);
         vroegLuisteren = (m['vroeg_luisteren'] ?? true) as bool;
@@ -499,6 +503,7 @@ class AppSettings extends ChangeNotifier {
         'luidheid': luidheid,
         'luidheid_album': luidheidAlbum,
         'luidheid_uitgelegd': luidheidUitgelegd,
+        'luidheid_thuis': luidheidThuisGedaan,
         'icoon_uitgelegd': icoonUitgelegd,
         'mini_speler': miniSpeler,
         'vroeg_luisteren': vroegLuisteren,

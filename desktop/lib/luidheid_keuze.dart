@@ -31,13 +31,13 @@ String dbTekst(double db) {
 /// De tekst van het merk. Leeg = niets tonen (stand Uit).
 ///
 /// [opPc] en [voortgang]: vóór de eerste ronde zegt de pc zelf "meten… 40 %" en een toestel "pc meet
-/// nog". [speaker]: Sonos/UPnP speelt; die krijgt het origineel. Gecast naar de Shield is een eigen
+/// nog". [speaker]: een KEF, Sonos of Nest speelt; daar stelt de pc bij. Gecast naar de Shield is een eigen
 /// bron ([Bijstelbron.shield]) zonder getal: de Shield rekent zelf, met de stand van de pc.
 /// [kort]: op de tv, waar alle tekst 1,35× groter is.
 String luidheidMerkTekst(Bijstelling b,
     {bool opPc = false, String voortgang = '', bool speaker = false, bool kort = false}) {
   if (b.bron == Bijstelbron.uit) return '';
-  if (speaker) return 'Gelijk · niet op deze speaker';
+  if (speaker) return 'Gelijk · op de speaker';
   final w = b.alsAlbum ? 'Album' : 'Gelijk';
   return switch (b.bron) {
     Bijstelbron.uit => '',
@@ -54,7 +54,7 @@ String luidheidMerkTekst(Bijstelling b,
       opPc ? (voortgang.isEmpty ? 'Gelijk · meten…' : 'Gelijk · $voortgang') : 'Gelijk · pc meet nog',
     Bijstelbron.pcOud => 'Gelijk · werk je pc bij',
     Bijstelbron.pcZonderFfmpeg => opPc ? 'Gelijk · ffmpeg ontbreekt' : 'Gelijk · pc mist ffmpeg',
-    Bijstelbron.speaker => 'Gelijk · niet op deze speaker',
+    Bijstelbron.speaker => 'Gelijk · op de speaker',
     Bijstelbron.shield => 'Gelijk · op de Shield',
     Bijstelbron.mpvWeigert => 'Gelijk · werkt hier niet',
     Bijstelbron.onbekendAdres => 'Gelijk · niet toegepast',
@@ -113,7 +113,7 @@ String luidheidUitleg(Bijstelling b, {bool opPc = false}) {
     Bijstelbron.pcZonderFfmpeg =>
       'ffmpeg ontbreekt op de pc, dus er wordt niets gemeten. Alles klinkt zoals vroeger.',
     Bijstelbron.speaker =>
-      'Speakers (Sonos, KEF) krijgen het origineel; daar geldt hun eigen volume.',
+      'De pc stuurt de speaker een kopie waarin het volume al gelijkgezet is, met de instelling van ${opPc ? 'deze' : 'je'} pc. In 24 bit en zonder pieken af te ronden: geen kwaliteitsverlies. Een wijziging op de pc geldt vanaf het volgende nummer.',
     Bijstelbron.shield => opPc
         ? 'De Shield rekent zelf, met de instelling van deze pc. Een wijziging hier geldt de volgende keer dat je naar de Shield cast.'
         : 'De Shield rekent zelf, met de instelling van je pc — niet die van dit toestel. Een wijziging op de pc geldt de volgende keer dat je naar de Shield cast.',
@@ -123,7 +123,9 @@ String luidheidUitleg(Bijstelling b, {bool opPc = false}) {
   final album = (b.alsAlbum && b.albumMeting != null && b.bron != Bijstelbron.album)
       ? ' Plaat ${dbTekst(b.albumDb ?? 0)}; dit nummer ${dbTekst(b.db)}.'
       : '';
-  final verzamel = b.verzamelaar ? ' Verzamelalbum — elk nummer apart.' : '';
+  final verzamel = b.gemengd
+      ? ' Vinyl en cd of studio door elkaar op deze plaat — elk nummer apart.'
+      : (b.verzamelaar ? ' Verzamelalbum — elk nummer apart.' : '');
   final zender = b.vanZender
       ? ' De stand komt van je pc; wijzig hem daar — hij geldt de volgende keer dat je naar de Shield cast.'
       : '';
@@ -454,8 +456,9 @@ const String luidheidInstellingUitleg =
     "zo'n 3 dB, één volumestap. Geen compressie, geen begrenzer: hetzelfde als aan de volumeknop "
     'draaien. Gelijk = zoals Spotify en TIDAL (−14 LUFS). Luider = even hard als zonder Gelijk volume: '
     'alleen de allerhardste nummers gaan iets omlaag, zachte omhoog waar het kan (−8 LUFS). Let op bij '
-    'vergelijken: Uit klinkt harder, niet beter — zet bij Gelijk je volume een stap hoger. Speakers '
-    "(Sonos, KEF) krijgen het origineel. Op Windows: laat 'Luidheidsvereffening' en andere "
+    'vergelijken: Uit klinkt harder, niet beter — zet bij Gelijk je volume een stap hoger. Vinyl gaat bij '
+    'Gelijk hoogstens 2 dB omhoog, en nooit verder dan de pieken toelaten. Speakers (KEF, Sonos, Nest) '
+    "volgen de instelling van de pc. Op Windows: laat 'Luidheidsvereffening' en andere "
     'geluidsverbeteringen uit.';
 
 /// Op de Shield, onder de instelling: de keuzes hier gelden niet voor wat de pc naar deze tv cast.
