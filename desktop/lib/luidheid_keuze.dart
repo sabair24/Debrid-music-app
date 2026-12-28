@@ -456,8 +456,8 @@ const String luidheidInstellingUitleg =
     "zo'n 3 dB, één volumestap. Geen compressie, geen begrenzer: hetzelfde als aan de volumeknop "
     'draaien. Gelijk = zoals Spotify en TIDAL (−14 LUFS). Luider = even hard als zonder Gelijk volume: '
     'alleen de allerhardste nummers gaan iets omlaag, zachte omhoog waar het kan (−8 LUFS). Let op bij '
-    'vergelijken: Uit klinkt harder, niet beter — zet bij Gelijk je volume een stap hoger. Vinyl gaat bij '
-    'Gelijk hoogstens 2 dB omhoog, en nooit verder dan de pieken toelaten. Speakers (KEF, Sonos, Nest) '
+    'vergelijken: Uit klinkt harder, niet beter — zet bij Gelijk je volume een stap hoger. Zacht '
+    'opgenomen vinyl gaat omhoog zo ver als de pieken toelaten, nooit verder. Speakers (KEF, Sonos, Nest) '
     "volgen de instelling van de pc. Op Windows: laat 'Luidheidsvereffening' en andere "
     'geluidsverbeteringen uit.';
 

@@ -1,8 +1,8 @@
 /// Vinyl even luid als cd en studio, zonder één piek af te ronden (Saber, 28-12-2026).
 ///
-/// *"Vinyl hoogstens 2 dB luider, cd en studio wat minder zacht … ik wil geen verlies !! op de pieken."* En een album
-/// blijft als geheel, behalve een plaat waar vinyl en cd of studio door elkaar staan: daar elk nummer apart. De gsm
-/// blijft op Luider, en daar verandert niets.
+/// *"Cd en studio wat minder zacht … ik wil geen verlies !! op de pieken"*, en over vinyl dat verder omhoog kan: *"zolang er
+/// geen verlies is doe maar"*. Een album blijft als geheel, behalve een plaat waar vinyl en cd of studio door elkaar
+/// staan: daar elk nummer apart. De gsm blijft op Luider, en daar verandert niets.
 library;
 
 import 'dart:io';
@@ -73,36 +73,22 @@ void main() {
     } on FileSystemException {/* een achtergebleven map is geen gezakte toets waard */}
   });
 
-  group('hoogstens 2 dB omhoog', () {
-    test('DE KERN: vinyl met veel ruimte gaat 2 dB omhoog, cd en studio zo ver als nodig', () {
-      const zacht = Luidheidsmeting(lufs: -20, piek: -8);
-      expect(versterking(zacht, -14, maxOp: maxOphogingVoor(Luidheidsstand.normaal, vinyl: true)).db, 2);
-      expect(versterking(zacht, -14, maxOp: maxOphogingVoor(Luidheidsstand.normaal, vinyl: false)).db, 6);
+  group('omhoog zo ver als er ruimte is, en nooit verder', () {
+    test('DE KERN: vinyl met veel ruimte komt op dezelfde hoogte uit als cd en studio', () {
+      final v = plaat([(-20, -8, Kopiesoort.vinyl), (-20, -8, Kopiesoort.vinyl), (-20, -8, Kopiesoort.vinyl)]);
+      expect([for (final b in v) b.db], everyElement(closeTo(6, 1e-9)));
+      expect([for (final b in v) b.alsAlbum], everyElement(isTrue), reason: 'een hele plaat vinyl blijft een geheel');
     });
 
     test('DE KERN: nooit een piek boven het plafond — Let a Boy Cry (−15,5, piek −0,75) blijft zoals hij is', () {
-      final b = versterking(const Luidheidsmeting(lufs: -15.5, piek: -0.75), -14, maxOp: 2);
-      expect(b.db, 0);
+      expect(versterking(const Luidheidsmeting(lufs: -15.5, piek: -0.75), -14).db, 0);
+      expect(versterking(const Luidheidsmeting(lufs: -21.9, piek: -6.55), -14).db, closeTo(5.55, 1e-9));
       for (var lufs = -30.0; lufs < -5; lufs += 0.7) {
         for (var piek = -12.0; piek < 4; piek += 0.3) {
-          final g = versterking(Luidheidsmeting(lufs: lufs, piek: piek), -14, maxOp: 2).db;
-          expect(g, lessThanOrEqualTo(2));
+          final g = versterking(Luidheidsmeting(lufs: lufs, piek: piek), -14).db;
           if (g > 0) expect(piek + g, lessThanOrEqualTo(kPiekPlafond + 1e-9), reason: 'LUFS $lufs, piek $piek');
         }
       }
-    });
-
-    test('DE GRENS: op Luider (de gsm) verandert er niets', () {
-      expect(maxOphogingVoor(Luidheidsstand.luid, vinyl: true), kMaxOphoging);
-      final v = plaat([(-20, -8, Kopiesoort.vinyl), (-20, -8, Kopiesoort.vinyl), (-20, -8, Kopiesoort.vinyl)],
-          stand: Luidheidsstand.luid);
-      expect(v.first.db, closeTo(7, 1e-9), reason: 'tot de piek op −1 staat, zoals voorheen');
-    });
-
-    test('een hele plaat vinyl gaat als geheel, en ook hoogstens 2 dB', () {
-      final v = plaat([(-19, -8, Kopiesoort.vinyl), (-20, -8, Kopiesoort.vinyl), (-21, -8, Kopiesoort.vinyl)]);
-      expect([for (final b in v) b.alsAlbum], everyElement(isTrue));
-      expect([for (final b in v) b.db], everyElement(closeTo(2, 1e-9)));
     });
   });
 
@@ -141,19 +127,5 @@ void main() {
     expect(luidheidThuis('luid', thuis: true, gedaan: true), 'luid', reason: 'daarna kies je zelf');
     expect(luidheidThuis('luid', thuis: false, gedaan: false), 'luid', reason: 'de gsm, voor in de auto');
     expect(luidheidThuis('uit', thuis: true, gedaan: false), 'uit', reason: 'Uit is een bewuste keuze');
-  });
-
-  test('DE KERN: de Shield krijgt mee dat het vinyl is, en houdt zich ook aan 2 dB', () {
-    final a = t('vinyl', 1);
-    zetLuidheidVoorTest(a, Gemeten(const Luidheidsmeting(lufs: -20, piek: -8)));
-    zetSoort(a.path, Kopiesoort.vinyl);
-    final o = zenderopgaveVoor(a, b: Bijstelling.nul)!;
-    expect(o['v'], 1);
-    const url = 'http://pc:47820/stream/x.flac?token=t';
-    onthoudLuidheidVanZender({url: {...o, 'stand': 'normaal'}});
-    final x = Track(path: url, title: 'x', artist: '', album: '');
-    final b = bijstellingVoorNummer(x,
-        rij: [x], plek: 0, opVolgorde: false, stand: Luidheidsstand.luid, albumGeheel: true, albumVan: (_) => null);
-    expect(b.db, closeTo(2, 1e-9));
   });
 }

@@ -76,14 +76,6 @@ const double kKlemMarge = -0.5;
 /// Vangnet tegen een meetfout. De grootste ophoging die deze bibliotheek nodig heeft is +9,3 dB.
 const double kMaxOphoging = 10.0;
 
-/// Vinyl gaat op Gelijk hoogstens zo ver omhoog (Saber, 28-12-2026: *"vinyl hoogstens 2 dB luider … ik wil geen verlies
-/// !! op de pieken"*). Dat laatste regelt [kPiekPlafond]: meer dan de ruimte die er is, komt er nooit bij.
-const double kMaxOphogingVinyl = 2.0;
-
-/// Hoe ver een nummer omhoog mag. Op Luider (de gsm in de auto) verandert er niets voor vinyl.
-double maxOphogingVoor(Luidheidsstand stand, {required bool vinyl}) =>
-    vinyl && stand == Luidheidsstand.normaal ? kMaxOphogingVinyl : kMaxOphoging;
-
 /// Staan vinyl en digitaal door elkaar op deze plaat? [vinyl] per nummer; onbekend telt als digitaal (gemeten
 /// 28-12-2026: de 896 nummers zonder soort klinken even luid als de cd's, −9,8 tegen −9,7 LUFS, en vinyl −16,2).
 bool gemengdePlaat(Iterable<bool> vinyl) => vinyl.contains(true) && vinyl.contains(false);
@@ -418,14 +410,14 @@ class Bijstelling {
 ///
 /// Invariant (eigenschapstoets): de uitkomst is 0, of piek + uitkomst ≤ −0,5; en een ophoging
 /// eindigt op ≤ −1,0 dBTP.
-({double db, Bijstelbron bron}) versterking(Luidheidsmeting m, double doel, {double maxOp = kMaxOphoging}) {
+({double db, Bijstelbron bron}) versterking(Luidheidsmeting m, double doel) {
   if (m.lufs <= kStilteGrens) return (db: 0, bron: Bijstelbron.stilte);
   final nodig = doel - m.lufs;
   if (nodig.abs() < kNulDrempel) return (db: 0, bron: Bijstelbron.opDoel);
   if (nodig < 0) return _klem(nodig, m.piek, Bijstelbron.nummer);
   final ruimte = kPiekPlafond - m.piek;
   if (ruimte < kNulDrempel) return (db: 0, bron: Bijstelbron.geenRuimte);
-  final g = math.min(nodig, math.min(ruimte, maxOp));
+  final g = math.min(nodig, math.min(ruimte, kMaxOphoging));
   return (db: g, bron: Bijstelbron.nummer);
 }
 
@@ -497,14 +489,14 @@ Luidheidsmeting? albumMeting(Iterable<Albumdeel> delen) {
 /// De versterking van een plaat als geheel. GEEN klem op albumniveau: die zou één nummer met hoge
 /// pieken de hele plaat laten bepalen (een maximum over 10–15 moderne nummers ligt bijna altijd boven
 /// 0 dBTP). De klem komt per nummer, in [perNummerInAlbum].
-double albumVersterking(Luidheidsmeting album, double doel, {double maxOp = kMaxOphoging}) {
+double albumVersterking(Luidheidsmeting album, double doel) {
   final nodig = doel - album.lufs;
   double g;
   if (nodig < 0) {
     g = nodig;
   } else {
     final ruimte = kPiekPlafond - album.piek;
-    g = ruimte <= 0 ? 0 : math.min(nodig, math.min(ruimte, maxOp));
+    g = ruimte <= 0 ? 0 : math.min(nodig, math.min(ruimte, kMaxOphoging));
   }
   return g.abs() < kNulDrempel ? 0 : g;
 }

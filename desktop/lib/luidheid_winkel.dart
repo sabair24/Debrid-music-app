@@ -451,7 +451,6 @@ Map<String, dynamic>? zenderopgaveVoor(Track t, {required Bijstelling b, Luidhei
   if (m == null) return null;
   return {
     ...m.toJson(),
-    if (_isVinyl(t)) 'v': 1,
     if (b.alsAlbum && album != null) ...{'alb': true, 'ai': album.toJson()['i'], 'atp': album.toJson()['tp']},
   };
 }
@@ -532,14 +531,13 @@ Bijstelling bijstellingVoorNummer(
     if (o.kanalen != null) return Bijstelling(0, Bijstelbron.meerkanaals, doel: doel, vanZender: true);
     if (o.mislukt || o.meting == null) return Bijstelling(0, Bijstelbron.mislukt, doel: doel, vanZender: true);
     final albumMeting = Luidheidsmeting.fromJson({'i': z['ai'], 'tp': z['atp']});
-    final maxOp = maxOphogingVoor(s, vinyl: z['v'] == 1);
     if (z['alb'] == true && albumMeting != null) {
-      final g = albumVersterking(albumMeting, doel, maxOp: maxOp);
+      final g = albumVersterking(albumMeting, doel);
       final p = perNummerInAlbum(g, o.meting);
       return Bijstelling(p.db, p.bron,
           doel: doel, meting: o.meting, alsAlbum: true, albumDb: g, albumMeting: albumMeting, vanZender: true);
     }
-    final v = versterking(o.meting!, doel, maxOp: maxOp);
+    final v = versterking(o.meting!, doel);
     return Bijstelling(v.db, v.bron, doel: doel, meting: o.meting, vanZender: true);
   }
 
@@ -577,14 +575,13 @@ Bijstelling bijstellingVoorNummer(
   // Een plaat met vinyl en cd of studio door elkaar: per nummer (Saber, 28-12-2026). De verschillen daar zijn die van
   // de persing, niet van de artiest. Alleen op Gelijk: op Luider (de gsm) blijft alles zoals het was.
   final gemengd = alsPlaat && stand == Luidheidsstand.normaal && gemengdePlaat(album.tracks.map(_isVinyl));
-  final maxOp = maxOphogingVoor(stand, vinyl: _isVinyl(t));
   final am = alsPlaat && !gemengd ? _albumMetingVan(album) : null;
   if (am != null) {
-    final g = albumVersterking(am, doel, maxOp: maxOp);
+    final g = albumVersterking(am, doel);
     final p = perNummerInAlbum(g, meting);
     uitkomst = Bijstelling(p.db, p.bron, doel: doel, meting: meting, alsAlbum: true, albumDb: g, albumMeting: am);
   } else {
-    final v = versterking(meting, doel, maxOp: maxOp);
+    final v = versterking(meting, doel);
     uitkomst = Bijstelling(v.db, v.bron,
         doel: doel,
         meting: meting,
