@@ -89,10 +89,10 @@ void main() {
       expect(kSpeelReisTv, .62);
     });
 
-    test('DE VAL: logo, hoes en plaatnaam passen in de hoogte', () {
+    test('DE VAL: hoes en plaatnaam passen in de hoogte', () {
       final hoes = hoesNaastTv(bruikbaar: shield);
-      // Logo 64 + 14, de hoes, 12 + twee regels plaatnaam (50), en de 32 onder de rij.
-      expect(64 + 14 + hoes + 12 + 50 + 32, lessThanOrEqualTo(shield.height));
+      // De hoes, 12 + twee regels plaatnaam (50), en de 32 onder de rij.
+      expect(hoes + 12 + 50 + 32, lessThanOrEqualTo(shield.height));
     });
 
     test('de knoppenrij past in de kolom', () {
@@ -244,7 +244,7 @@ void main() {
       expect(main, contains("key: const Key('np-dwars'),"));
       expect(main, contains('reisFactor: dwars ? kLiggendReis : (_naastOpTv ? kSpeelReisTv : null),'),
           reason: 'anders rekent de cd met de ruimte van een breed scherm en schuift hij in de kolom');
-      expect(main, contains('if (!dwars && artiestVanPlaat.trim().isNotEmpty)'),
+      expect(main, contains('if (!dwars && !isTv && artiestVanPlaat.trim().isNotEmpty)'),
           reason: 'het logo boven de hoes past niet in 384 punten hoogte');
     });
   });

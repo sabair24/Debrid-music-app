@@ -85,9 +85,9 @@ const double kSpeelGootTv = 0;
 /// shield !!". Met 0,30 was de hoes 304 punten maar kwam de cd er maar een derde uit; nu 279, met de cd ver uit.
 const double kSpeelReisTv = .62;
 
-/// Boven en onder het hoesblok op een tv: het artiestlogo (64) met zijn lucht (14), de plaatnaam (12 en
-/// twee regels van 13,5 punt maal 1,35) en de 32 onder de rij. Een balk met de chevron is er niet.
-const double kSpeelLuchtTv = 64 + 14 + 12 + 50 + 32;
+/// Boven en onder het hoesblok op een tv: de plaatnaam (12 en twee regels van 13,5 punt maal 1,35) en de 32 onder de
+/// rij. Een balk met de chevron is er niet, en sinds 28-12-2026 ook geen artiest meer boven de hoes.
+const double kSpeelLuchtTv = 12 + 50 + 32;
 
 /// De hoes naast elkaar op een tv. [bruikbaar] is het scherm zonder de overscanrand ([tvOverscan]).
 ///

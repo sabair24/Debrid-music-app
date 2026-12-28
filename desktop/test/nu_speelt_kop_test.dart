@@ -165,7 +165,7 @@ void main() {
       // Sinds 26-10-2026 (versies): de kwaliteit van wat klinkt, en naast elkaar een knop (niet op een tv).
       expect(bron, contains('          kwaliteit: !gestapeld && !merkenMee && t != null && t.sizeBytes > 0\n'
           '              ? (isTv ? _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t))) : _kwaliteitKnop(context, p, t, cast))\n'));
-      expect(bron, contains('merk: gestapeld || t == null ? null : _luidheidMerk(context, p, t, cast),'));
+      expect(bron, contains('merk: gestapeld || isTv || t == null ? null : _luidheidMerk(context, p, t, cast),'));
       final regel = bron.indexOf("key: const ValueKey('np-kwaliteitsregel'),");
       // Sinds 3.9.770 een VasteTijd (vaste_tijd_test.dart): de balk verspringt niet meer met de seconden.
       final balk = bron.indexOf('VasteTijd(_fmt(position), zoals: _fmt(duration),');

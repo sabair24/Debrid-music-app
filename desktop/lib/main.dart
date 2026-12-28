@@ -25779,7 +25779,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
     final fotoBreed = ArtiestRondjes.breed(fotoNamen.length, kKopFoto) + _kopFotoGat;
     final bovenHoes = <Widget>[
       // Dwars niet: op 384 punten hoog is er voor een logo boven de hoes geen plaats.
-      if (!dwars && artiestVanPlaat.trim().isNotEmpty) ...[
+      // Op een tv ook niet: de naam staat er al onder de titel, met de foto (Saber, 28-12-2026: "de naam van artiest
+      // staat 2 keer er op, dat is overbodig").
+      if (!dwars && !isTv && artiestVanPlaat.trim().isNotEmpty) ...[
         metDeHoes(kopMetFoto(
           gestapeld,
           fotoNamen,
@@ -25806,7 +25808,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
         const SizedBox(height: 12),
       ],
     ];
-    // Naast elkaar op een tv wél, zoals op pc en Mac: daar is de hoogte er (Saber, 23-10-2026).
+    // Naast elkaar op een tv alleen de plaatnaam eronder (Saber, 23-10 en 28-12-2026).
     final hoesKolom = isTv && !naast
         ? hoesOfStapel
         : Column(
@@ -25913,7 +25915,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           kwaliteit: !gestapeld && !merkenMee && t != null && t.sizeBytes > 0
               ? (isTv ? _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t))) : _kwaliteitKnop(context, p, t, cast))
               : null,
-          merk: gestapeld || t == null ? null : _luidheidMerk(context, p, t, cast),
+          // Niet op een tv ("Album ±0 dB" mag weg — Saber, 28-12-2026); de keuze staat daar in Instellingen.
+          merk: gestapeld || isTv || t == null ? null : _luidheidMerk(context, p, t, cast),
         ),
       ),
       // Twee regels die hier ontbraken, en allebei om dezelfde reden: dit scherm dekt op een
