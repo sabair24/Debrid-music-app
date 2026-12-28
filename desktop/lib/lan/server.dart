@@ -78,6 +78,7 @@ import '../artwork.dart';
 import '../dataverbruik.dart' show Verkeerssoort, soortVanPad;
 import '../discogs.dart' show DiscogsArtwork, DiscogsService, ReleaseArt, kKleinScan, kunstNaarJson, persingUitHerkomst;
 import '../aanbevolen.dart';
+import '../luidheid.dart' show gelijkKeten, gelijkUitVraag;
 import '../luistergeschiedenis.dart' show Luistergeschiedenis;
 import '../ontdek.dart' show OntdekLijst, OntdekVoorJou;
 import '../smaak_overzicht.dart' show SmaakOverzicht, smaakZin;
@@ -289,6 +290,7 @@ class LanServer {
       // De poort waar hij echt luistert ([boundPort]), niet die van de instelling.
       return 'http://127.0.0.1:$boundPort/stream/$id.flac?token=$token';
     };
+    CastManager.maakKlaar = (url) => unawaited(maakKlaar(url));
     cast.versiePlek = (van, naar, ms) {
       final a = catalog.track(van), b = catalog.track(naar);
       return a == null || b == null ? ms : versies.plekTussen(a.path, b.path, ms);
@@ -3036,7 +3038,11 @@ class LanServer {
     // filtertekst van buiten bij ffmpeg. De mpv van media_kit kan dit niet zelf: die mist de filters (gemeten).
     final eqProfiel = profielUitCode(req.uri.queryParameters['eq']);
     final eqKeten = eqProfiel == null ? null : lavfiKeten(eqProfiel);
-    if (eqKeten != null && transcoder.available) {
+    // Gelijk volume voor een speaker die zelf niets kan bijstellen (Saber, 28-12-2026: "ook KEF en Sonos"): ook alleen
+    // een getal ([gelijkUitVraag]). Altijd in 24 bit, ook uit een bron van 16: teruggezet is het bit voor bit het
+    // origineel.
+    final gelijk = gelijkUitVraag(req.uri.queryParameters['gv']);
+    if ((eqKeten != null || gelijk != null) && transcoder.available) {
       if (rate <= 0 || bits <= 0) {
         final maat = await transcoder.meet(file);
         if (rate <= 0) rate = maat?.rate ?? 0;
@@ -3047,10 +3053,12 @@ class LanServer {
       if (r > 0) {
         // Zelfde frequentie (of het plafond dat gevraagd werd). 16 bit blijft 16 bit, met dither NA de EQ; al het andere
         // 24 bit, zo diep als FLAC gaat — de afrondingsruis ligt dan rond −144 dB.
-        return _streamResampled(req, file, r, b > 0 && b <= 16 ? 16 : 24,
+        final keten = [eqKeten ?? 'aformat=sample_fmts=dbl', if (gelijk != null) gelijkKeten(gelijk)].join(',');
+        final smal = maxBits != null && maxBits <= 16;
+        return _streamResampled(req, file, r, (gelijk == null || smal) && b > 0 && b <= 16 ? 16 : 24,
             // Snel voor een speaker en voor de pc zelf (de lus); klein voor een toestel, dat over wifi of je bundel gaat.
             recept: (vanSpeaker || (req.connectionInfo?.remoteAddress.isLoopback ?? false) ? receptCast : receptStroom)
-                .metEq(eqKeten),
+                .metEq(keten),
             track: track);
       }
     }
@@ -3074,6 +3082,23 @@ class LanServer {
         if (req.headers.value(HttpHeaders.rangeHeader) case final r?) r,
         hoe,
       ].join(', '));
+
+  /// De kopie achter [url] (een stroomadres dat een speaker straks opent) alvast maken, zodat hij er niet op wacht. Een
+  /// KEF kent geen "volgende klaarzetten" (kef.dart): die vraagt pas aan het eind, en stond dan 0,3 tot 1 s stil.
+  ///
+  /// Via de eigen deur, met HEAD: precies dezelfde beslissing en dezelfde kopie als straks, zonder iets te versturen.
+  Future<void> maakKlaar(String url) async {
+    final client = HttpClient();
+    try {
+      final hier = Uri.parse(url).replace(scheme: 'http', host: '127.0.0.1', port: boundPort);
+      final res = await (await client.openUrl('HEAD', hier)).close().timeout(const Duration(seconds: 60));
+      await res.drain<void>();
+    } catch (_) {
+      // Dan maakt hij hem als de speaker erom vraagt, zoals altijd.
+    } finally {
+      client.close(force: true);
+    }
+  }
 
   /// De omgezette versie serveren — als BESTAND, nooit als pijp.
   ///

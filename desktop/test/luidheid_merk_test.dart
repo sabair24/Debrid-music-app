@@ -194,7 +194,7 @@ void main() {
       expect(luidheidMerkTekst(const Bijstelling(0, Bijstelbron.pcNietKlaar), opPc: true, voortgang: 'meten… 40 van 100'),
           'Gelijk · meten… 40 van 100');
       expect(luidheidMerkTekst(const Bijstelling(-3.4, Bijstelbron.nummer), speaker: true),
-          'Gelijk · niet op deze speaker');
+          'Gelijk · op de speaker');
       expect(luidheidMerkTekst(const Bijstelling(0, Bijstelbron.shield)), 'Gelijk · op de Shield',
           reason: 'de Shield rekent met de stand van de pc; een getal van hier kon een ander zijn');
       expect(tekst(Bijstelbron.pcOud, db: 0), 'Gelijk · werk je pc bij',

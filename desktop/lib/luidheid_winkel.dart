@@ -22,6 +22,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'flac_tags.dart' show FlacKern;
+import 'kopiesoort.dart' show Kopiesoort, soortVoor;
 import 'luidheid.dart';
 import 'models.dart';
 import 'organize.dart' show RelKind, classifyRelease;
@@ -570,8 +571,11 @@ Bijstelling bijstellingVoorNummer(
 
   Bijstelling uitkomst;
   final album = albumVan(t.path);
-  final alsAlbum = album != null && _speeltAlsAlbum(album, rij, plek, opVolgorde, albumGeheel);
-  final am = alsAlbum ? _albumMetingVan(album) : null;
+  final alsPlaat = album != null && _speeltAlsAlbum(album, rij, plek, opVolgorde, albumGeheel);
+  // Een plaat met vinyl en cd of studio door elkaar: per nummer (Saber, 28-12-2026). De verschillen daar zijn die van
+  // de persing, niet van de artiest. Alleen op Gelijk: op Luider (de gsm) blijft alles zoals het was.
+  final gemengd = alsPlaat && stand == Luidheidsstand.normaal && gemengdePlaat(album.tracks.map(_isVinyl));
+  final am = alsPlaat && !gemengd ? _albumMetingVan(album) : null;
   if (am != null) {
     final g = albumVersterking(am, doel);
     final p = perNummerInAlbum(g, meting);
@@ -582,7 +586,8 @@ Bijstelling bijstellingVoorNummer(
         doel: doel,
         meting: meting,
         // Voor het blad: waarom een plaat op volgorde tóch per nummer gaat.
-        verzamelaar: album != null && albumGeheel && opVolgorde && _isVerzamelaar(album));
+        verzamelaar: album != null && albumGeheel && opVolgorde && _isVerzamelaar(album),
+        gemengd: gemengd);
   }
 
   if (uitkomst.db > 0 && bibliotheek != null) {
@@ -596,6 +601,8 @@ Bijstelling bijstellingVoorNummer(
   }
   return uitkomst;
 }
+
+bool _isVinyl(Track t) => soortVoor(t.path)?.soort == Kopiesoort.vinyl;
 
 bool _isVerzamelaar(Album album) =>
     classifyRelease(album: album.title, artist: album.artist, trackCount: album.tracks.length) ==

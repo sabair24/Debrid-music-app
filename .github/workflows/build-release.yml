@@ -281,6 +281,7 @@ jobs:
             test/uitgave_uit_menu_test.dart \
             test/luidheid_test.dart test/luidheid_meting_test.dart test/luidheid_lijn_test.dart \
             test/luidheid_merk_test.dart \
+            test/luidheid_vinyl_test.dart test/gelijk_speaker_test.dart \
             test/nu_speelt_ondoorzichtig_test.dart \
             test/radio_droog_test.dart test/radioladder_test.dart \
             test/radio_nooitstil_test.dart test/radiobijvuller_test.dart \
