@@ -8,21 +8,6 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
 
-namespace {
-
-std::wstring Breed(const std::string& tekst) {
-  if (tekst.empty()) {
-    return std::wstring();
-  }
-  const int bytes = static_cast<int>(tekst.size());
-  const int lengte = ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, nullptr, 0);
-  std::wstring uit(static_cast<size_t>(lengte), L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, uit.data(), lengte);
-  return uit;
-}
-
-}  // namespace
-
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {
   // In de constructor en niet in OnCreate: CreateWindow stuurt zijn eerste WM_SIZE al vóór
@@ -83,6 +68,7 @@ bool FlutterWindow::OnCreate() {
         antwoord->Success(flutter::EncodableValue(geenTransparantie || besparing));
       });
   MaakIcoon();
+  mini_ = std::make_unique<MiniKanaal>(GetHandle(), flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -109,7 +95,7 @@ void FlutterWindow::MaakIcoon() {
     }
   };
   icoon_ = std::make_unique<Icoon>(
-      GetHandle(), [zeg]() { zeg("openen"); }, [zeg]() { zeg("afsluiten"); });
+      GetHandle(), [zeg]() { zeg("openen"); }, [zeg]() { zeg("mini"); }, [zeg]() { zeg("afsluiten"); });
   icoon_->BijGezet([this]() {
     if (wacht_op_icoon_) {
       NaarDeKlokBijStart();
@@ -297,6 +283,7 @@ void FlutterWindow::OnDestroy() {
   tearing_down_ = true;
   // Vóór de controller: de mediabediening praat over zijn kanaal met de engine.
   media_ = nullptr;
+  mini_ = nullptr;
   // Het icoontje weg vóór het venster: anders blijft het bij de klok staan tot je er met de muis over gaat.
   icoon_ = nullptr;
   if (icoon_kanaal_) {
@@ -334,6 +321,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (!tearing_down_ && icoon_) {
     icoon_->Bericht(message);
+  }
+  if (!tearing_down_ && mini_) {
+    mini_->Bericht(message);
   }
   // Opende je het venster terwijl het nog op het icoontje wachtte, dan blijft het open (zie NaKleinStarten).
   if (wacht_op_icoon_ && message == WM_SIZE && wparam != SIZE_MINIMIZED) {

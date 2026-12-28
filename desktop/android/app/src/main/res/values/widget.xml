@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_a">Uit de hoes</string>
+    <string name="widget_b">Zwevende cd</string>
+    <string name="widget_c">Opkomst</string>
+    <string name="widget_d">Balk</string>
+    <string name="widget_e">Discman</string>
+    <string name="widget_a_uitleg">De cd schuift uit de hoes en draait mee</string>
+    <string name="widget_b_uitleg">Een losse draaiende cd op je achtergrond</string>
+    <string name="widget_c_uitleg">Een reuzegrote cd met de titel ervoor</string>
+    <string name="widget_d_uitleg">Een smalle balk die meeloopt met het nummer</string>
+    <string name="widget_e_uitleg">Een draagbare cd-speler uit de jaren 90</string>
+</resources>

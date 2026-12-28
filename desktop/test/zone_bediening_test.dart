@@ -477,6 +477,66 @@ void main() {
       expect(g.opAfstand?.zoneId, 'dev:pc-THUIS');
       g.dispose();
     });
+
+    // De app zonder scherm gestart, door een tik op de widget: de lijn met de zones gaat dan niet open.
+    group('zonder lijn zelf vragen welke zone er gekozen was (widget, 28-12-2026)', () {
+      late ZoneLijst lijst;
+      var gevraagd = 0;
+      GekozenZone maak(String laatste) {
+        lijst = ZoneLijst(hier: 'dev:gsm-1', klok: () => _nu);
+        gevraagd = 0;
+        return GekozenZone(
+          lijst: lijst,
+          laatste: laatste,
+          bewaar: (_) {},
+          maak: (id) => ZoneSpeler(
+              lijst: lijst, zoneId: id, nummer: _t, idVan: (t) => t.title, hoesVan: (_) => null, stuur: (_) async => null),
+        );
+      }
+
+      Future<void> wacht(GekozenZone g, {int lukt = 1}) => g.wachtOpKeuze(() async {
+            if (++gevraagd < lukt) throw StateError('nog geen pc');
+            lijst.zet({
+              'nu': _nu,
+              'zones': [_pc().toJson()]
+            });
+          }, geduld: const Duration(milliseconds: 200), tussen: const Duration(milliseconds: 10));
+
+      test('de pc antwoordt: de zone van laatst', () async {
+        final g = maak('dev:pc-THUIS');
+        await wacht(g, lukt: 3);
+        expect(g.opAfstand?.zoneId, 'dev:pc-THUIS');
+        expect(gevraagd, 3);
+        await wacht(g);
+        expect(gevraagd, 3, reason: 'het staat al vast');
+        g.dispose();
+      });
+
+      test('was het dit toestel, dan is er niets te vragen', () async {
+        for (final laatste in ['', 'dev:gsm-1']) {
+          final g = maak(laatste);
+          await wacht(g);
+          expect(gevraagd, 0);
+          g.dispose();
+        }
+      });
+
+      test('geen pc: na even gewoon dit toestel', () async {
+        final g = maak('dev:pc-THUIS');
+        await wacht(g, lukt: 1000).timeout(const Duration(seconds: 2));
+        expect(g.opAfstand, isNull);
+        g.dispose();
+      });
+
+      test('een pc die blijft zwijgen, houdt de knop niet op', () async {
+        final g = maak('dev:pc-THUIS');
+        await g
+            .wachtOpKeuze(() => Completer<void>().future, geduld: const Duration(milliseconds: 100))
+            .timeout(const Duration(seconds: 2));
+        expect(g.opAfstand, isNull);
+        g.dispose();
+      });
+    });
   });
 
   group('ZoneUitvoerder', () {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+<item android:id="@android:id/secondaryProgress"><shape android:shape="ring" android:innerRadiusRatio="2.448" android:thicknessRatio="68.80"
+    android:useLevel="true"><solid android:color="#73FFFFFF"/></shape></item>
+<item android:id="@android:id/progress"><shape android:shape="ring" android:innerRadiusRatio="2.448" android:thicknessRatio="68.80"
+    android:useLevel="true"><solid android:color="#FFFFFFFF"/></shape></item></layer-list>

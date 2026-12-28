@@ -1983,6 +1983,7 @@ class PlayerStore extends ChangeNotifier
   /// op afspelen drukt ([_hervatDeLijst]). False: er was geen lijst.
   Future<bool> _zetLijstKlaar(Track? Function(String path) resolveTrack) async {
     final l = await _lijsten.lees();
+    if (_ietsOpgezet) return true;
     if (l == null) return false;
     final bekend = resolveTrack(l.pad);
     final t = bekend ?? Track(path: l.pad, title: l.titel, artist: l.artiest, album: l.album);
@@ -4174,7 +4175,7 @@ class PlayerStore extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Hoe vaak er een nummer geopend werd ([_openCurrent]); zie [neemOver].
+  /// Hoe vaak er een nummer geopend werd ([_openCurrent]); zie [neemOver] en [_openGepauzeerd].
   int _openTeller = 0;
 
   /// Open het nummer dat aan de beurt is; met [spelen] onwaar gepauzeerd ([neemOver] bij klaarzetten).
@@ -4522,12 +4523,14 @@ class PlayerStore extends ChangeNotifier
     //
     // [_rebuildOrder] zet het spelende nummer vooraan, dus de speaker hoeft niets opnieuw te openen.
     unawaited(castReorder?.call(_order, _index) ?? Future<void>.value());
+    _rijBewaren.straks();
     notifyListeners();
   }
 
   @override
   void cycleRepeat() {
     repeat = RepeatMode.values[(repeat.index + 1) % RepeatMode.values.length];
+    _rijBewaren.straks();
     notifyListeners();
   }
 
@@ -4541,6 +4544,7 @@ class PlayerStore extends ChangeNotifier
   void zetHerhaal(RepeatMode m) {
     if (repeat == m) return;
     repeat = m;
+    _rijBewaren.straks();
     notifyListeners();
   }
 
@@ -4799,6 +4803,10 @@ class PlayerStore extends ChangeNotifier
     } catch (_) {}
   }
 
+  /// Koos iemand intussen al iets, terwijl de oude wachtrij nog gelezen werd? Een tik op de widget start de app én een
+  /// plaat; die moet dan blijven staan (28-12-2026).
+  bool get _ietsOpgezet => radioMode || current != null;
+
   /// On startup, reopen the last library queue at the saved song + position — PAUSED,
   /// so nothing blasts out; the player bar shows it and the user presses play to resume.
   Future<void> restore(Track? Function(String path) resolveTrack) async {
@@ -4810,20 +4818,21 @@ class PlayerStore extends ChangeNotifier
       final paths = ((q['order'] as List?) ?? const []).cast<String>();
       final tracks = paths.map(resolveTrack).whereType<Track>().toList();
       if (tracks.isEmpty) return;
-      shuffle = q['shuffle'] == true;
-      repeat = RepeatMode.values[((q['repeat'] as int?) ?? 0).clamp(0, RepeatMode.values.length - 1)];
-      _original = List.of(tracks);
-      _order = tracks;
 
       var idx = 0, posMs = 0;
       var overgenomen = false;
       if (await _posFile.exists()) {
         final p = jsonDecode(await _posFile.readAsString()) as Map<String, dynamic>;
-        final byPath = _order.indexWhere((t) => t.path == (p['path'] as String? ?? ''));
+        final byPath = tracks.indexWhere((t) => t.path == (p['path'] as String? ?? ''));
         idx = byPath >= 0 ? byPath : ((p['index'] as int?) ?? 0);
         posMs = (p['positionMs'] as int?) ?? 0;
         overgenomen = byPath >= 0 && p['overgenomen'] == true;
       }
+      if (_ietsOpgezet) return;
+      shuffle = q['shuffle'] == true;
+      repeat = RepeatMode.values[((q['repeat'] as int?) ?? 0).clamp(0, RepeatMode.values.length - 1)];
+      _original = List.of(tracks);
+      _order = tracks;
       _index = idx.clamp(0, _order.length - 1);
       _resumable = true;
       _verlaatRadio();
@@ -4864,17 +4873,23 @@ class PlayerStore extends ChangeNotifier
   /// [t] openen zonder te spelen, op [posMs]: wat er na een herstart klaarstaat.
   Future<void> _openGepauzeerd(Track t, int posMs) async {
     final bron = _bron(t.path);
+    // Iets anders opgezet terwijl dit opende: dan is dat het, en springt het niet naar deze plek. Op het openen en niet op
+    // de rij: die wordt bij het starten ook vervangen door de verse catalogus of door [haalGeopendIn].
+    final mijn = _openTeller, gen = _radioGen;
+    bool nogDit() => _openTeller == mijn && _radioGen == gen;
     _zetLuidheid(t, adres: bron, rij: _order, plek: _index, opVolgorde: !shuffle);
     await _player.open(Media(bron), play: false); // reopen PAUSED
     if (posMs > 0) {
       // The seek only sticks once libmpv has loaded the file (duration known);
       // seeking too early is silently dropped → playback would restart at 0.
-      for (var i = 0; i < 40 && duration <= Duration.zero; i++) {
+      for (var i = 0; i < 40 && duration <= Duration.zero && nogDit(); i++) {
         await Future.delayed(const Duration(milliseconds: 75));
       }
+      if (!nogDit()) return;
       await _player.seek(Duration(milliseconds: posMs));
       position = Duration(milliseconds: posMs);
     }
+    if (!nogDit()) return;
     resumedPaused = true;
     notifyListeners();
   }

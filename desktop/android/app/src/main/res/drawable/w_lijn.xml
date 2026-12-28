@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+<item android:id="@android:id/background"><shape><solid android:color="#4DFFFFFF"/><corners android:radius="4dp"/></shape></item>
+<item android:id="@android:id/progress"><scale android:scaleWidth="100%"><shape><solid android:color="#FFFFFFFF"/>
+<corners android:radius="4dp"/></shape></scale></item></layer-list>

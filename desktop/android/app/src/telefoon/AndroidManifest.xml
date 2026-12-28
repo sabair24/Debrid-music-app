@@ -1,0 +1,79 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Alleen de gsm-versie (smaak "telefoon"): de vijf muziekwidgets voor het startscherm (Saber, 28-12-2026). De Shield
+         heeft geen startscherm met widgets. Zie de map widget/ en android/gereedschap/widget_lagen.py. -->
+
+    <!-- MuziekOnderdelen: sluit de widget ook aan als de muziekdienst zonder scherm begint (Android Auto, een mediaknop). -->
+    <application
+        android:appComponentFactory="com.debridmusic.app.widget.MuziekOnderdelen"
+        tools:replace="android:appComponentFactory">
+        <receiver
+            android:name="com.debridmusic.app.widget.WidgetHoes"
+            android:label="@string/widget_a"
+            android:enabled="@bool/widget_kan"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_a"/>
+        </receiver>
+        <receiver
+            android:name="com.debridmusic.app.widget.WidgetZwevend"
+            android:label="@string/widget_b"
+            android:enabled="@bool/widget_kan"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_b"/>
+        </receiver>
+        <receiver
+            android:name="com.debridmusic.app.widget.WidgetOpkomst"
+            android:label="@string/widget_c"
+            android:enabled="@bool/widget_kan"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_c"/>
+        </receiver>
+        <receiver
+            android:name="com.debridmusic.app.widget.WidgetBalk"
+            android:label="@string/widget_d"
+            android:enabled="@bool/widget_kan"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_d"/>
+        </receiver>
+        <receiver
+            android:name="com.debridmusic.app.widget.WidgetDiscman"
+            android:label="@string/widget_e"
+            android:enabled="@bool/widget_kan"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_e"/>
+        </receiver>
+        <receiver
+            android:name="com.debridmusic.app.widget.WidgetKnop"
+            android:exported="false"/>
+        <!-- De speler starten als je op een widget tikt terwijl de app niet draait. -->
+        <service
+            android:name="com.debridmusic.app.widget.WidgetDienst"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false"/>
+    </application>
+</manifest>

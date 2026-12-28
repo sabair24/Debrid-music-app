@@ -97,5 +97,33 @@ void main() {
       final m = _bron('lib/main.dart');
       expect(m, contains('    await PlayerStore.laatst?.bewaarRijNu();'));
     });
+
+    // Gemeten op 28-12-2026: shuffle aan via de widget, Android sluit de app, en shuffle stond weer uit.
+    test('shuffle en herhalen worden bewaard, niet pas bij het volgende nummer', () {
+      final p = _bron('lib/player.dart');
+      String deel(String van, String tot) => p.substring(p.indexOf(van), p.indexOf(tot, p.indexOf(van)));
+      for (final (van, tot) in [
+        ('  void toggleShuffle() {', '  void cycleRepeat() {'),
+        ('  void cycleRepeat() {', '  void zetShuffle('),
+        ('  void zetHerhaal(RepeatMode m) {\n    if (', '  // ── De wachtrij bijwerken'),
+      ]) {
+        expect(deel(van, tot), contains('    _rijBewaren.straks();\n'), reason: van);
+      }
+    });
+
+    // Gemeten op 28-12-2026: "Shuffle alles" op de widget met de app dicht koos een nummer, en een tel later stond de oude
+    // wachtrij er weer, gepauzeerd.
+    test('wat je bij het starten meteen opzet, wordt niet overschreven door de oude wachtrij', () {
+      final p = _bron('lib/player.dart');
+      final terug = p.substring(p.indexOf('  Future<void> restore('), p.indexOf('  /// [t] openen zonder te spelen'));
+      expect(terug.indexOf('if (_ietsOpgezet) return;'), greaterThan(terug.lastIndexOf('await _posFile.readAsString()')),
+          reason: 'na het laatste wachten en voor er iets gezet wordt');
+      expect(terug.indexOf('if (_ietsOpgezet) return;'), lessThan(terug.indexOf('_original = ')));
+      expect(terug.indexOf('if (_ietsOpgezet) return;'), lessThan(terug.indexOf('shuffle = q[')));
+      expect(p, contains('    final l = await _lijsten.lees();\n    if (_ietsOpgezet) return true;\n'));
+      final open = p.substring(p.indexOf('  Future<void> _openGepauzeerd('), p.indexOf('  @override\n  void dispose()'));
+      expect(open.indexOf('if (!nogDit()) return;'), lessThan(open.indexOf('await _player.seek(')),
+          reason: 'anders springt het nieuwe nummer naar de plek van het oude');
+    });
   });
 }

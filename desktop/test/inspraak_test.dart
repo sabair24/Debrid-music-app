@@ -319,7 +319,8 @@ void main() {
       final k = lees('android/app/src/main/kotlin/com/debridmusic/app/Inspraak.kt');
       expect(k, contains('.setIntent(Intent(context, MainActivity::class.java).setAction(ACTIE))'));
       final a = lees('android/app/src/main/kotlin/com/debridmusic/app/MainActivity.kt');
-      expect(a, contains('if (savedInstanceState == null) bekijkOpdracht(intent)'));
+      expect(a, matches(RegExp(r'if \(savedInstanceState == null\) \{[^}]*bekijkOpdracht\(intent\)')),
+          reason: 'niet weer luisteren als Android een opgeruimd scherm terugzet');
       expect(a, contains('override fun onNewIntent(intent: Intent) {\n        super.onNewIntent(intent)\n'));
       expect(a, contains('FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY'), reason: 'niet weer luisteren uit de recente apps');
       final soort = RegExp(r'static let snelkoppeling = "([^"]+)"').firstMatch(lees('ios/Runner/Inspraak.swift'))!;

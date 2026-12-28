@@ -101,11 +101,13 @@ import 'ui/duim.dart';
 import 'ui/glas.dart';
 import 'ui/menu.dart';
 import 'mediabediening.dart';
+import 'mini/mini_venster.dart';
+import 'ui/mini_speler_knop.dart';
 import 'verder_luisteren.dart';
 import 'zone_lijst.dart';
 import 'zone_speler.dart';
 import 'zone_opdracht.dart';
-import 'volgbron.dart' show Volgbron;
+import 'volgbron.dart' show Volgbron, volumeDatJeHoort;
 import 'samen.dart' show KlokIjk, SamenAnker, SamenVolger;
 import 'speaker_radio.dart';
 import 'lan/zones.dart'
@@ -223,6 +225,8 @@ import 'wikipedia.dart';
 import 'warm_log.dart' show WarmLog;
 import 'wekker.dart';
 import 'warmtemeter.dart';
+import 'widget_brug.dart';
+import 'widget_stand.dart';
 import 'zacht_wiel.dart';
 import 'library.dart';
 import 'metadata.dart';
@@ -2836,6 +2840,217 @@ Future<void> main([List<String> args = const []]) async {
   if (volgbron != null) AppLifecycleListener(onResume: volgbron.herbekijk);
   unawaited(initNowPlaying(volgbron ?? player, cover: library.coverForTrack, lokaal: player));
 
+  // De mini-speler op de pc (Saber, 28-12-2026): een klein los venster met dezelfde widget. Zie mini/mini_venster.dart.
+  final mini = Platform.isWindows
+      ? MiniVenster.actief = MiniVenster(
+          map: '$logDir${Platform.pathSeparator}mini_beelden',
+          lees: () => settings.miniSpeler,
+          bewaar: (keuzes) {
+            settings.miniSpeler = keuzes;
+            unawaited(settings.save());
+          },
+          toonApp: _toonVenster,
+          log: WarmLog('$logDir${Platform.pathSeparator}mini.log').line,
+        )
+      : null;
+  // Het venstertje toont wat de balk van de app toont: de gekozen zone, ook als deze pc zelf speelt.
+  final widgetBron =
+      mini == null ? volgbron : Volgbron(lokaal: player, gekozen: gekozenZone, lokaalVoor: false);
+
+  // De muziekwidgets op het startscherm van de gsm (Saber, 28-12-2026). Zie widget_brug.dart.
+  if (widgetBron != null && !isTv) {
+    // Wacht tot er iets te kiezen valt: een tik op de widget kan de app net gestart hebben.
+    Future<bool> wachtOp(bool Function() klaar) async {
+      for (var i = 0; i < 80 && !klaar(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      return klaar();
+    }
+
+    // Zoals [speelLijst], zonder scherm: zonder pc of op mobiele data alleen wat hier staat, en dan hier.
+    Future<String?> speelVanWidget(List<Track> lijst, {required bool schud}) async {
+      final mobiel = alleenHierNu() && gekozenZone.opAfstand == null;
+      var zonderPc = pcWeg(library, verbinding: session.verbinding);
+      // Stond de app stil op de achtergrond, dan heeft Android haar het internet afgesloten: dat de pc weg is, is dan oud
+      // nieuws. Zoals bij het openen van de app eerst nog eens kijken.
+      if (zonderPc && !mobiel) {
+        try {
+          await session.refreshNow().timeout(const Duration(seconds: 6));
+        } catch (_) {/* dan is hij echt weg */}
+        zonderPc = pcWeg(library, verbinding: session.verbinding);
+      }
+      final alleenHier = zonderPc || mobiel;
+      final nu = alleenHier ? [for (final t in lijst) if (offline.has(t.path)) t] : lijst;
+      // Kort: op een widget is maar plaats voor twee regels ([nietHierZin] is er te lang voor).
+      if (nu.isEmpty) return zonderPc ? kWidgetPcWeg : kWidgetNietHier;
+      final Rijbediening speler = alleenHier ? player : gekozenZone.opAfstand ?? player;
+      unawaited(schud ? speler.shuffleAll(nu) : speler.playQueue(nu, 0));
+      return null;
+    }
+
+    // Eerst wat er al ligt; wie doorklikt, vraagt de pc niets. Nooit de keten langs Discogs: hier kijkt niemand op te
+    // wachten, en zonder scan tekent de widget een cd.
+    Stream<WidgetScans> scansVoorWidget(Track t) {
+      late final StreamController<WidgetScans> uit;
+      uit = StreamController<WidgetScans>(onListen: () async {
+        final al = library.albumForPath(t.path);
+        if (al == null) return;
+        final v = albumArtVooruit(library, al);
+        final dienst = DiscogsService(settings);
+        Future<bool> vanSchijf() async {
+          final a = await dienst.cachedReleaseArt(v.artist, v.album,
+              expectedTracks: v.trackCount,
+              pinned: v.pinned,
+              pinnedMbid: v.pinnedMbid,
+              roles: v.roles,
+              plaat: v.plaat,
+              jaar: v.jaar);
+          if (a == null || !uit.hasListener) return false;
+          uit.add(WidgetScans(schijf: a.disc, achter: a.back, vinyl: isVinylFormaat(a.formaat)));
+          return a.disc != null && a.back != null;
+        }
+
+        try {
+          if (await vanSchijf()) return;
+          await Future<void>.delayed(const Duration(seconds: 2));
+          if (!uit.hasListener) return;
+          if (netStore.net == Netsoort.mobiel) {
+            // In gsm-formaat, en dan slaat hij de keten over (discogs.dart, `zuinig`).
+            await dienst.releaseArt(v.artist, v.album,
+                expectedTracks: v.trackCount,
+                pinned: v.pinned,
+                pinnedMbid: v.pinnedMbid,
+                roles: v.roles,
+                plaat: v.plaat,
+                jaar: v.jaar);
+          } else {
+            await dienst.scansVooraf(v.artist, v.album,
+                expectedTracks: v.trackCount,
+                pinned: v.pinned,
+                pinnedMbid: v.pinnedMbid,
+                roles: v.roles,
+                plaat: v.plaat);
+          }
+          await vanSchijf();
+        } catch (_) {/* dan blijft de getekende cd staan */}
+      });
+      return uit.stream;
+    }
+
+    ({List<StraksRegel> regels, List<Track?> nummers}) straksVoorWidget() {
+      final z = widgetBron.opAfstand;
+      if (z == null && player.radioMode) {
+        final rij = player.radioQueue, nu = player.radioIndex;
+        final hierna = [for (var i = nu + 1; i < rij.length && i <= nu + 3; i++) (i, rij[i])];
+        return (
+          regels: [for (final (i, r) in hierna) StraksRegel(plek: i, titel: r.title, artiest: r.artist)],
+          nummers: [for (final (_, r) in hierna) r.local],
+        );
+      }
+      final rij = z?.queueTracks ?? player.queueTracks;
+      final regels = straksUit(rij, z?.currentIndex ?? player.currentIndex);
+      return (regels: regels, nummers: [for (final r in regels) rij[r.plek]]);
+    }
+
+    final widgetBrug = WidgetBrug(
+      kant: mini ?? const KanaalKant(),
+      bron: widgetBron,
+      bezig: () => toontSpelend.value || widgetBron.klinkt,
+      hoesVan: library.coverForTrack,
+      scansVan: scansVoorWidget,
+      hart: (t) => favorieten.idVanTrack(t) == null ? null : favorieten.isFavorietTrack(t),
+      waar: () => widgetBron.opAfstand?.zone?.naam ?? (speakers.isCasting ? speakers.device?.name : null),
+      fout: () => (widgetBron.opAfstand ?? player).speelFout,
+      // Cast dit toestel zelf naar een speaker, dan gaat het volume over die speaker. De pc regelt anders zijn eigen
+      // volume, behalve als dat vast staat (Speaker & Room DSP); de gsm doet het met zijn eigen knoppen.
+      volume: () => volumeDatJeHoort(
+          zoneGekozen: widgetBron.opAfstand != null,
+          zone: widgetBron.afstandsvolume,
+          cast: speakers.isCasting,
+          speaker: speakers.hasVolume ? speakers.volume : null,
+          hier: mini != null && dsp.standVoor(dsp.uitgangNu) == VolumeStand.normaal ? player.volume.round() : null),
+      zetVolume: (v) {
+        if (widgetBron.opAfstand != null) {
+          widgetBron.zetAfstandsvolume(v);
+        } else if (speakers.isCasting) {
+          unawaited(speakers.setVolume(v));
+        } else if (mini != null) {
+          player.setVolume(v.toDouble());
+        }
+      },
+      druk: widgetBron.druk,
+      zoneKlaar: () {
+        // De pc heeft de zones zelf; deelt hij niets, dan is er geen andere speaker om op te wachten.
+        final eigen = sharing.server;
+        if (mode.owner && eigen == null) return Future.value();
+        return gekozenZone.wachtOpKeuze(() async {
+          if (eigen != null) return zoneLijst.zet(eigen.zones.snapshot());
+          final c = library.remote;
+          if (c != null) zoneLijst.zet(await c.zones());
+        });
+      },
+      // Of dit mag (niet op mobiele data), weet de widget zelf: `moetVragen` in Widgets.kt. [netStore] loopt achter bij
+      // een app die net nog sliep.
+      vraagVers: () async {
+        if (gekozenZone.opAfstand == null) return;
+        // Na het stilstaan is de verbinding in voorraad vaak dood: dan nog eens, op een verse.
+        await stuurMetHerkansing(() async {
+          final c = library.remote;
+          if (c != null) zoneLijst.zet(await c.zones());
+        });
+      },
+      straks: straksVoorWidget,
+      radio: () => (widgetBron.opAfstand ?? player).radioMode,
+      platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),
+      opdracht: (knop, args) async {
+        switch (knop) {
+          case 'hart':
+            final t = widgetBron.current;
+            if (t == null) return 'Er speelt niets';
+            // Net gestart: de bibliotheek kent dit nummer pas even later.
+            await wachtOp(() => favorieten.idVanTrack(t) != null);
+            return await favorieten.wisselTrack(t) ? null : 'Staat niet in je bibliotheek';
+          case 'straks':
+            final plek = (args['plek'] as num?)?.toInt() ?? -1;
+            bool klopt() => straksVoorWidget().regels.any((r) => r.plek == plek && r.titel == args['titel']);
+            if (!await wachtOp(klopt)) return 'De wachtrij is veranderd';
+            await (widgetBron.opAfstand ?? player).springNaar(plek);
+            return null;
+          case 'schud':
+            if (!await wachtOp(() => library.mixTracks.isNotEmpty)) return 'Bibliotheek laadt nog';
+            return speelVanWidget(library.mixTracks, schud: true);
+          case 'plaat':
+            if (!await wachtOp(() => library.mixAlbums.isNotEmpty)) return 'Bibliotheek laadt nog';
+            final al = library.mixAlbums.where((a) => plaatSleutel(a) == args['sleutel']).firstOrNull;
+            return al == null ? 'Deze plaat staat er niet meer' : speelVanWidget(al.tracks, schud: false);
+          case 'radio' || 'zones':
+            // Met een scherm: de radio leest zijn instellingen daar, en het zoneblad opent er. Is er geen, dan opent de
+            // widget de app en komt deze opdracht nog eens langs.
+            await wachtOp(() => args['open'] != true || appNavigator.currentContext != null);
+            final ctx = appNavigator.currentContext;
+            if (ctx == null || !ctx.mounted) return kWidgetWilScherm;
+            if (knop == 'zones') {
+              unawaited(toonZoneBlad(ctx));
+              return null;
+            }
+            if (!await wachtOp(() => widgetBron.current != null)) return 'Er speelt niets';
+            final t = widgetBron.current!;
+            if (ctx.mounted) unawaited(startRadio(ctx, t.artist, titel: t.title, zaad: t));
+            // Het eerste nummer komt er na een paar tellen; de melding in de app ziet nu niemand.
+            return 'Radio starten…';
+        }
+        return 'Onbekende knop';
+      },
+      log: WarmLog('$logDir${Platform.pathSeparator}widget.log').line,
+    );
+    toontSpelend.addListener(widgetBrug.kijk);
+    favorieten.addListener(widgetBrug.kijk);
+    speakers.addListener(widgetBrug.kijk);
+    library.addListener(widgetBrug.kijk);
+    if (mini != null) dsp.addListener(widgetBrug.kijk);
+    unawaited(widgetBrug.start());
+  }
+
   // Samen spelen (groeperen, stap 3.2): de klok van de pc en de volger. Zie samen.dart.
   final samenKlok = KlokIjk(vraag: mode.owner ? null : () async => library.remote?.tijd());
   final samenLog = WarmLog('$logDir${Platform.pathSeparator}samen.log');
@@ -3290,6 +3505,7 @@ Future<void> main([List<String> args = const []]) async {
         verberg: venster.hide,
         toon: _toonVenster,
         sluitAf: _sluiter!.sluitAf,
+        mini: () async => mini?.wissel(),
         alUitgelegd: () => settings.icoonUitgelegd,
         onthoudUitleg: () {
           settings.icoonUitgelegd = true;
@@ -3385,6 +3601,10 @@ Future<void> main([List<String> args = const []]) async {
       // Voor macOS blijft [WindowOptions.titleBarStyle] hierboven staan; daar werkt het wél.
     });
   }
+
+  // Stond de mini-speler open toen de app stopte, dan komt hij terug. Ook als Windows de app startte: dat venster hier
+  // blijft dan dicht, het kleine niet.
+  if (mini != null) unawaited(mini.naStart());
 
   // Ook op de pc een speaker kunnen kiezen.
   //
@@ -14595,7 +14815,10 @@ class PlayerBar extends StatelessWidget {
           // van "Verder op …" (Saber, 18-10-2026): bedekt niets en is altijd te vinden.
           SizedBox(
             width: side,
-            child: const Align(alignment: Alignment.centerRight, child: VerderKnop()),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [Flexible(child: VerderKnop()), MiniSpelerKnop()],
+            ),
           ),
         ],
       ),
@@ -25566,7 +25789,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
     final fotoBreed = ArtiestRondjes.breed(fotoNamen.length, kKopFoto) + _kopFotoGat;
     final bovenHoes = <Widget>[
       // Dwars niet: op 384 punten hoog is er voor een logo boven de hoes geen plaats.
-      if (!dwars && artiestVanPlaat.trim().isNotEmpty) ...[
+      // Op een tv ook niet: de naam staat er al onder de titel, met de foto (Saber, 28-12-2026: "de naam van artiest
+      // staat 2 keer er op, dat is overbodig").
+      if (!dwars && !isTv && artiestVanPlaat.trim().isNotEmpty) ...[
         metDeHoes(kopMetFoto(
           gestapeld,
           fotoNamen,
@@ -25593,7 +25818,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
         const SizedBox(height: 12),
       ],
     ];
-    // Naast elkaar op een tv wél, zoals op pc en Mac: daar is de hoogte er (Saber, 23-10-2026).
+    // Naast elkaar op een tv alleen de plaatnaam eronder (Saber, 23-10 en 28-12-2026).
     final hoesKolom = isTv && !naast
         ? hoesOfStapel
         : Column(
@@ -25700,7 +25925,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           kwaliteit: !gestapeld && !merkenMee && t != null && t.sizeBytes > 0
               ? (isTv ? _qualityBadge(_stroomKwaliteit(p, _klinktAls(context, t))) : _kwaliteitKnop(context, p, t, cast))
               : null,
-          merk: gestapeld || t == null ? null : _luidheidMerk(context, p, t, cast),
+          // Niet op een tv ("Album ±0 dB" mag weg — Saber, 28-12-2026); de keuze staat daar in Instellingen.
+          merk: gestapeld || isTv || t == null ? null : _luidheidMerk(context, p, t, cast),
         ),
       ),
       // Twee regels die hier ontbraken, en allebei om dezelfde reden: dit scherm dekt op een
@@ -25954,6 +26180,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             const _SpeakerButton(iconSize: 24),
             const SizedBox(width: 8),
             const _DspKnop(maat: 24),
+            const MiniSpelerKnop(maat: 24),
           ],
           // Op een tv staat de bovenste rij met ⋯ er niet (48 punten die er niet zijn), en lang OK op de
           // hoes is uitvergroten. Hetzelfde menu dan hier, achteraan, met de keuze voor de stapel

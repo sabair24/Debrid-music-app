@@ -28,7 +28,8 @@
 
 class Icoon {
  public:
-  Icoon(HWND hoofdvenster, std::function<void()> bij_openen, std::function<void()> bij_afsluiten);
+  Icoon(HWND hoofdvenster, std::function<void()> bij_openen, std::function<void()> bij_mini,
+        std::function<void()> bij_afsluiten);
   ~Icoon();
 
   Icoon(const Icoon&) = delete;
@@ -64,6 +65,7 @@ class Icoon {
   NOTIFYICONDATAW Gegevens() const;
 
   std::function<void()> bij_openen_;
+  std::function<void()> bij_mini_;
   std::function<void()> bij_afsluiten_;
   std::function<void()> bij_gezet_;
   HWND venster_ = nullptr;

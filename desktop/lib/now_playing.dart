@@ -180,6 +180,10 @@ enum NaVerlies { wachten, hervatten, opgeven }
 /// (`exitForegroundState` in audio_service laat dat pas los), en dan slaapt de telefoon niet meer.
 bool _onderbroken = false;
 
+/// Of het vergrendelscherm nu "speelt" toont: ook tijdens een wissel of een onderbreking ([NowPlayingHandler]). Voor de
+/// muziekwidget (widget_brug.dart), die dan ook moet blijven draaien.
+final ValueNotifier<bool> toontSpelend = ValueNotifier(false);
+
 /// Laat de handler opnieuw publiceren als [_onderbroken] wisselt. Gezet door [NowPlayingHandler].
 void Function()? _herpubliceer;
 
@@ -761,6 +765,7 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
         _publishedSig = null;
         mediaItem.add(null);
         playbackState.add(PlaybackState(processingState: AudioProcessingState.idle));
+        toontSpelend.value = false;
       }
       return;
     }
@@ -803,6 +808,7 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _publishState() {
+    toontSpelend.value = player.speeltErgens || _wacht || _inOvergang;
     playbackState.add(PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
@@ -830,7 +836,7 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
       // voorgrond, en mag de app straks weer focus vragen. De knop zegt intussen gewoon "speel",
       // want er klinkt niets. Zie [_onderbroken].
       processingState: _wacht || _inOvergang ? AudioProcessingState.buffering : AudioProcessingState.ready,
-      playing: player.speeltErgens || _wacht || _inOvergang,
+      playing: toontSpelend.value,
       updatePosition: player.positieErgens,
       bufferedPosition: player.duurErgens,
       speed: player.speeltErgens ? 1.0 : 0.0,

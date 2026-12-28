@@ -19,6 +19,7 @@ constexpr int kOpnieuwHoogstens = 12;
 
 constexpr UINT kMenuOpenen = 1;
 constexpr UINT kMenuAfsluiten = 2;
+constexpr UINT kMenuMini = 3;
 
 template <size_t N>
 void Vul(wchar_t (&doel)[N], const std::wstring& bron) {
@@ -27,8 +28,9 @@ void Vul(wchar_t (&doel)[N], const std::wstring& bron) {
 
 }  // namespace
 
-Icoon::Icoon(HWND hoofdvenster, std::function<void()> bij_openen, std::function<void()> bij_afsluiten)
-    : bij_openen_(std::move(bij_openen)), bij_afsluiten_(std::move(bij_afsluiten)) {
+Icoon::Icoon(HWND hoofdvenster, std::function<void()> bij_openen, std::function<void()> bij_mini,
+             std::function<void()> bij_afsluiten)
+    : bij_openen_(std::move(bij_openen)), bij_mini_(std::move(bij_mini)), bij_afsluiten_(std::move(bij_afsluiten)) {
   const HINSTANCE programma = ::GetModuleHandleW(nullptr);
   WNDCLASSW klasse = {};
   klasse.lpfnWndProc = Proc;
@@ -146,6 +148,7 @@ void Icoon::Menu(int x, int y) {
     return;
   }
   ::AppendMenuW(menu, MF_STRING, kMenuOpenen, L"DebridMusic openen");
+  ::AppendMenuW(menu, MF_STRING, kMenuMini, L"Mini-speler");
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   ::AppendMenuW(menu, MF_STRING, kMenuAfsluiten, L"DebridMusic helemaal afsluiten");
   ::SetMenuDefaultItem(menu, kMenuOpenen, FALSE);
@@ -160,6 +163,8 @@ void Icoon::Menu(int x, int y) {
   ::DestroyMenu(menu);
   if (keuze == static_cast<BOOL>(kMenuOpenen) && bij_openen_) {
     bij_openen_();
+  } else if (keuze == static_cast<BOOL>(kMenuMini) && bij_mini_) {
+    bij_mini_();
   } else if (keuze == static_cast<BOOL>(kMenuAfsluiten) && bij_afsluiten_) {
     bij_afsluiten_();
   }

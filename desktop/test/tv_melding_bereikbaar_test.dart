@@ -52,8 +52,11 @@ void main() {
       // Niet meer in de halte: die houdt op elke pagina zijn hoogte vrij, en op de Shield duwde de balk
       // een albumpagina 130 punten omlaag (18-10-2026). Saber koos de spelerbalk.
       expect(bron, isNot(contains('child: Center(child: VerderBalk())')));
-      expect(bron, contains('child: const Align(alignment: Alignment.centerRight, child: VerderKnop()),'),
-          reason: 'rechts in de brede spelerbalk (pc, tv)');
+      expect(
+          bron,
+          contains('mainAxisAlignment: MainAxisAlignment.end,\n'
+              '              children: [Flexible(child: VerderKnop()), MiniSpelerKnop()],'),
+          reason: 'rechts in de brede spelerbalk (pc, tv); op Windows met de knop van de mini-speler ernaast');
       expect(bron, contains('const VerderKnop(smal: true),'), reason: 'als icoon in de balk van de telefoon');
     });
   });

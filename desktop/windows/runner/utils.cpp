@@ -23,6 +23,17 @@ void CreateAndAttachConsole() {
   }
 }
 
+std::wstring Breed(const std::string& tekst) {
+  if (tekst.empty()) {
+    return std::wstring();
+  }
+  const int bytes = static_cast<int>(tekst.size());
+  const int lengte = ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, nullptr, 0);
+  std::wstring uit(static_cast<size_t>(lengte), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, tekst.data(), bytes, uit.data(), lengte);
+  return uit;
+}
+
 std::vector<std::string> GetCommandLineArguments() {
   // Convert the UTF-16 command line arguments to UTF-8 for the Engine to use.
   int argc;

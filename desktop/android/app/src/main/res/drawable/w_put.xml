@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item><shape android:shape="oval"><gradient android:type="radial"
+    android:gradientRadius="70%" android:centerX=".34" android:centerY=".24" android:startColor="#FF5B606B"
+    android:endColor="#FF23252B"/><stroke android:width="1dp" android:color="#73FFFFFF"/></shape></item>
+<item android:left="2dp" android:top="2dp" android:right="2dp" android:bottom="2dp"><shape android:shape="oval">
+<stroke android:width="3dp" android:color="#59000000"/></shape></item></layer-list>

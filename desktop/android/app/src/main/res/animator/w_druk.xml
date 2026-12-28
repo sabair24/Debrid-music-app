@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+<item android:state_pressed="true"><set>
+<objectAnimator android:propertyName="scaleX" android:valueTo=".86" android:duration="80"/>
+<objectAnimator android:propertyName="scaleY" android:valueTo=".86" android:duration="80"/></set></item>
+<item><set>
+<objectAnimator android:propertyName="scaleX" android:valueTo="1" android:duration="160"/>
+<objectAnimator android:propertyName="scaleY" android:valueTo="1" android:duration="160"/></set></item>
+</selector>

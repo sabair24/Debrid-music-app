@@ -906,6 +906,30 @@ class GekozenZone extends ChangeNotifier {
     }
   }
 
+  /// Wacht tot vaststaat welke zone er gekozen is ([kiesBijStart]), en [vraag] de lijst intussen zelf aan de pc.
+  ///
+  /// De app die zonder scherm begint (een tik op de widget) opent de lijn met de zones niet (`zoneLijnOpen`): dan bleef
+  /// dit toestel gekozen, en ging "pauze" onder een nummer dat op de speaker speelt naar de gsm (28-12-2026). Komt er geen
+  /// antwoord binnen [geduld], dan blijft het dit toestel; een volgende keer vraagt opnieuw.
+  Future<void> wachtOpKeuze(Future<void> Function() vraag,
+      {Duration geduld = const Duration(seconds: 6), Duration tussen = const Duration(milliseconds: 250)}) {
+    if (_beslist || _laatste.isEmpty || _laatste == lijst.hier) return Future.value();
+    return _wachten ??= () async {
+      final tot = Stopwatch()..start();
+      while (!_beslist && tot.elapsed < geduld) {
+        try {
+          await vraag().timeout(geduld - tot.elapsed);
+        } catch (_) {/* nog geen pc */}
+        if (!_beslist) await Future<void>.delayed(tussen);
+      }
+    }()
+        .whenComplete(() {
+      _wachten = null;
+    });
+  }
+
+  Future<void>? _wachten;
+
   /// Kies [zoneId] (dit toestel = [ZoneLijst.hier]). De muziek verhuist niet.
   void kies(String zoneId) => _zet(zoneId == lijst.hier ? null : zoneId, bewaren: true);
 

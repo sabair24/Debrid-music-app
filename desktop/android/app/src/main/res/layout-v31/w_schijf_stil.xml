@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:clipChildren="false">
+<ImageView android:id="@+id/w_schaduw" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:src="@drawable/w_schaduw" android:scaleType="fitXY"/>
+<FrameLayout android:id="@+id/w_draai" android:layout_width="match_parent" android:layout_height="match_parent">
+<ImageView android:id="@+id/w_schijf" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:scaleType="fitCenter"/>
+</FrameLayout>
+<ImageView android:id="@+id/w_glans" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:scaleType="fitCenter"/>
+</FrameLayout>
