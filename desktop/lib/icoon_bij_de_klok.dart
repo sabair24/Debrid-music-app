@@ -29,6 +29,7 @@ class IcoonBijDeKlok {
     required this.alUitgelegd,
     required this.onthoudUitleg,
     required this.log,
+    this.mini,
     this.kanaal = const MethodChannel('debridmusic/icoon'),
   });
 
@@ -39,6 +40,9 @@ class IcoonBijDeKlok {
   final Future<void> Function() verberg;
   final Future<void> Function() toon;
   final Future<void> Function() sluitAf;
+
+  /// "Mini-speler" in het menu: het venstertje open, of weer dicht (`mini/mini_venster.dart`).
+  final Future<void> Function()? mini;
   final bool Function() alUitgelegd;
   final void Function() onthoudUitleg;
   final void Function(String) log;
@@ -52,6 +56,8 @@ class IcoonBijDeKlok {
       switch (oproep.method) {
         case 'openen':
           await toon();
+        case 'mini':
+          await mini?.call();
         case 'afsluiten':
           log('icoontje: helemaal afsluiten');
           await sluitAf();

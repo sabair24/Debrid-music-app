@@ -101,11 +101,13 @@ import 'ui/duim.dart';
 import 'ui/glas.dart';
 import 'ui/menu.dart';
 import 'mediabediening.dart';
+import 'mini/mini_venster.dart';
+import 'ui/mini_speler_knop.dart';
 import 'verder_luisteren.dart';
 import 'zone_lijst.dart';
 import 'zone_speler.dart';
 import 'zone_opdracht.dart';
-import 'volgbron.dart' show Volgbron;
+import 'volgbron.dart' show Volgbron, volumeDatJeHoort;
 import 'samen.dart' show KlokIjk, SamenAnker, SamenVolger;
 import 'speaker_radio.dart';
 import 'lan/zones.dart'
@@ -2838,8 +2840,25 @@ Future<void> main([List<String> args = const []]) async {
   if (volgbron != null) AppLifecycleListener(onResume: volgbron.herbekijk);
   unawaited(initNowPlaying(volgbron ?? player, cover: library.coverForTrack, lokaal: player));
 
+  // De mini-speler op de pc (Saber, 28-12-2026): een klein los venster met dezelfde widget. Zie mini/mini_venster.dart.
+  final mini = Platform.isWindows
+      ? MiniVenster.actief = MiniVenster(
+          map: '$logDir${Platform.pathSeparator}mini_beelden',
+          lees: () => settings.miniSpeler,
+          bewaar: (keuzes) {
+            settings.miniSpeler = keuzes;
+            unawaited(settings.save());
+          },
+          toonApp: _toonVenster,
+          log: WarmLog('$logDir${Platform.pathSeparator}mini.log').line,
+        )
+      : null;
+  // Het venstertje toont wat de balk van de app toont: de gekozen zone, ook als deze pc zelf speelt.
+  final widgetBron =
+      mini == null ? volgbron : Volgbron(lokaal: player, gekozen: gekozenZone, lokaalVoor: false);
+
   // De muziekwidgets op het startscherm van de gsm (Saber, 28-12-2026). Zie widget_brug.dart.
-  if (volgbron != null && !isTv) {
+  if (widgetBron != null && !isTv) {
     // Wacht tot er iets te kiezen valt: een tik op de widget kan de app net gestart hebben.
     Future<bool> wachtOp(bool Function() klaar) async {
       for (var i = 0; i < 80 && !klaar(); i++) {
@@ -2919,7 +2938,7 @@ Future<void> main([List<String> args = const []]) async {
     }
 
     ({List<StraksRegel> regels, List<Track?> nummers}) straksVoorWidget() {
-      final z = volgbron.opAfstand;
+      final z = widgetBron.opAfstand;
       if (z == null && player.radioMode) {
         final rij = player.radioQueue, nu = player.radioIndex;
         final hierna = [for (var i = nu + 1; i < rij.length && i <= nu + 3; i++) (i, rij[i])];
@@ -2934,32 +2953,43 @@ Future<void> main([List<String> args = const []]) async {
     }
 
     final widgetBrug = WidgetBrug(
-      bron: volgbron,
-      bezig: () => toontSpelend.value || volgbron.klinkt,
+      kant: mini ?? const KanaalKant(),
+      bron: widgetBron,
+      bezig: () => toontSpelend.value || widgetBron.klinkt,
       hoesVan: library.coverForTrack,
       scansVan: scansVoorWidget,
       hart: (t) => favorieten.idVanTrack(t) == null ? null : favorieten.isFavorietTrack(t),
-      waar: () => volgbron.opAfstand?.zone?.naam ?? (speakers.isCasting ? speakers.device?.name : null),
-      fout: () => (volgbron.opAfstand ?? player).speelFout,
-      // Cast dit toestel zelf naar een speaker, dan gaat het volume over die speaker.
-      volume: () =>
-          volgbron.afstandsvolume ??
-          (volgbron.opAfstand == null && speakers.isCasting && speakers.hasVolume ? speakers.volume : null),
-      zetVolume: (v) => unawaited(volgbron.opAfstand == null
-          ? speakers.setVolume(v)
-          : Future.sync(() => volgbron.zetAfstandsvolume(v))),
-      druk: volgbron.druk,
+      waar: () => widgetBron.opAfstand?.zone?.naam ?? (speakers.isCasting ? speakers.device?.name : null),
+      fout: () => (widgetBron.opAfstand ?? player).speelFout,
+      // Cast dit toestel zelf naar een speaker, dan gaat het volume over die speaker. De pc regelt anders zijn eigen
+      // volume, behalve als dat vast staat (Speaker & Room DSP); de gsm doet het met zijn eigen knoppen.
+      volume: () => volumeDatJeHoort(
+          zoneGekozen: widgetBron.opAfstand != null,
+          zone: widgetBron.afstandsvolume,
+          cast: speakers.isCasting,
+          speaker: speakers.hasVolume ? speakers.volume : null,
+          hier: mini != null && dsp.standVoor(dsp.uitgangNu) == VolumeStand.normaal ? player.volume.round() : null),
+      zetVolume: (v) {
+        if (widgetBron.opAfstand != null) {
+          widgetBron.zetAfstandsvolume(v);
+        } else if (speakers.isCasting) {
+          unawaited(speakers.setVolume(v));
+        } else if (mini != null) {
+          player.setVolume(v.toDouble());
+        }
+      },
+      druk: widgetBron.druk,
       zoneKlaar: () => gekozenZone.wachtOpKeuze(() async {
         final c = library.remote;
         if (c != null) zoneLijst.zet(await c.zones());
       }),
       straks: straksVoorWidget,
-      radio: () => (volgbron.opAfstand ?? player).radioMode,
+      radio: () => (widgetBron.opAfstand ?? player).radioMode,
       platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),
       opdracht: (knop, args) async {
         switch (knop) {
           case 'hart':
-            final t = volgbron.current;
+            final t = widgetBron.current;
             if (t == null) return 'Er speelt niets';
             // Net gestart: de bibliotheek kent dit nummer pas even later.
             await wachtOp(() => favorieten.idVanTrack(t) != null);
@@ -2968,7 +2998,7 @@ Future<void> main([List<String> args = const []]) async {
             final plek = (args['plek'] as num?)?.toInt() ?? -1;
             bool klopt() => straksVoorWidget().regels.any((r) => r.plek == plek && r.titel == args['titel']);
             if (!await wachtOp(klopt)) return 'De wachtrij is veranderd';
-            await (volgbron.opAfstand ?? player).springNaar(plek);
+            await (widgetBron.opAfstand ?? player).springNaar(plek);
             return null;
           case 'schud':
             if (!await wachtOp(() => library.mixTracks.isNotEmpty)) return 'Bibliotheek laadt nog';
@@ -2987,8 +3017,8 @@ Future<void> main([List<String> args = const []]) async {
               unawaited(toonZoneBlad(ctx));
               return null;
             }
-            if (!await wachtOp(() => volgbron.current != null)) return 'Er speelt niets';
-            final t = volgbron.current!;
+            if (!await wachtOp(() => widgetBron.current != null)) return 'Er speelt niets';
+            final t = widgetBron.current!;
             if (ctx.mounted) unawaited(startRadio(ctx, t.artist, titel: t.title, zaad: t));
             // Het eerste nummer komt er na een paar tellen; de melding in de app ziet nu niemand.
             return 'Radio starten…';
@@ -3001,6 +3031,7 @@ Future<void> main([List<String> args = const []]) async {
     favorieten.addListener(widgetBrug.kijk);
     speakers.addListener(widgetBrug.kijk);
     library.addListener(widgetBrug.kijk);
+    if (mini != null) dsp.addListener(widgetBrug.kijk);
     unawaited(widgetBrug.start());
   }
 
@@ -3458,6 +3489,7 @@ Future<void> main([List<String> args = const []]) async {
         verberg: venster.hide,
         toon: _toonVenster,
         sluitAf: _sluiter!.sluitAf,
+        mini: () async => mini?.wissel(),
         alUitgelegd: () => settings.icoonUitgelegd,
         onthoudUitleg: () {
           settings.icoonUitgelegd = true;
@@ -3553,6 +3585,10 @@ Future<void> main([List<String> args = const []]) async {
       // Voor macOS blijft [WindowOptions.titleBarStyle] hierboven staan; daar werkt het wél.
     });
   }
+
+  // Stond de mini-speler open toen de app stopte, dan komt hij terug. Ook als Windows de app startte: dat venster hier
+  // blijft dan dicht, het kleine niet.
+  if (mini != null) unawaited(mini.naStart());
 
   // Ook op de pc een speaker kunnen kiezen.
   //
@@ -14763,7 +14799,10 @@ class PlayerBar extends StatelessWidget {
           // van "Verder op …" (Saber, 18-10-2026): bedekt niets en is altijd te vinden.
           SizedBox(
             width: side,
-            child: const Align(alignment: Alignment.centerRight, child: VerderKnop()),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [Flexible(child: VerderKnop()), MiniSpelerKnop()],
+            ),
           ),
         ],
       ),
@@ -26122,6 +26161,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             const _SpeakerButton(iconSize: 24),
             const SizedBox(width: 8),
             const _DspKnop(maat: 24),
+            const MiniSpelerKnop(maat: 24),
           ],
           // Op een tv staat de bovenste rij met ⋯ er niet (48 punten die er niet zijn), en lang OK op de
           // hoes is uitvergroten. Hetzelfde menu dan hier, achteraan, met de keuze voor de stapel

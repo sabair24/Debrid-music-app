@@ -53,7 +53,7 @@ class Bron extends ChangeNotifier implements NowPlayingSource {
   @override
   Future<void> prev() async => gedaan.add('vorige');
   @override
-  void seek(Duration d) {}
+  void seek(Duration d) => gedaan.add('spoel ${d.inMilliseconds}');
   @override
   bool get shuffle => schud;
   @override
@@ -112,8 +112,10 @@ void main() {
 
   Future<void> even([int ms = 30]) => Future<void>.delayed(Duration(milliseconds: ms));
 
-  Future<WidgetBrug> maak({bool Function()? bezig, Duration wacht = const Duration(milliseconds: 200)}) async {
+  Future<WidgetBrug> maak(
+      {bool Function()? bezig, Duration wacht = const Duration(milliseconds: 200), WidgetKant? kant}) async {
     final b = WidgetBrug(
+      kant: kant ?? const KanaalKant(),
       bron: bron,
       bezig: bezig ?? () => false,
       hoesVan: (t) => hoezen[t.title],
@@ -563,4 +565,69 @@ void main() {
       expect(bron.gedaan, isEmpty);
     });
   });
+
+  group('het venstertje op de pc is ook een toestel (Saber, 28-12-2026)', () {
+    late Kant kant;
+    Future<WidgetBrug> metKant() async {
+      kant = Kant(map.path);
+      return maak(kant: kant);
+    }
+
+    test('de stand gaat naar het venstertje, niet over het kanaal van de gsm', () async {
+      bron.zet(() => bron.nu = nr('Mooi'));
+      await metKant();
+      await even(60);
+      expect(kant.standen.last.titel, 'Mooi');
+      expect(standen, isEmpty);
+    });
+
+    test('dicht: geen stand meer; weer open: meteen een verse', () async {
+      bron.zet(() => bron.nu = nr('Mooi'));
+      await metKant();
+      await even(60);
+      await kant.terug('aantal', {'aantal': 0});
+      final toen = kant.standen.length;
+      bron.zet(() => bron.nu = nr('Ander'));
+      await even(260);
+      expect(kant.standen, hasLength(toen));
+      await kant.terug('aantal', {'aantal': 1});
+      await even(260);
+      expect(kant.standen.last.titel, 'Ander');
+    });
+
+    test('een schuif zegt precies hoe hard', () async {
+      bron.zet(() {
+        bron.nu = nr('Mooi');
+        bron.vol = 40;
+      });
+      await metKant();
+      expect(await kant.terug('knop', {'knop': 'volume', 'op': 63}), isNull);
+      expect(bron.vol, 63);
+      await kant.terug('knop', {'knop': 'volume', 'op': 140});
+      expect(bron.vol, 100);
+    });
+
+    test('spoelen op de tijdbalk', () async {
+      bron.zet(() => bron.nu = nr('Mooi'));
+      await metKant();
+      expect(await kant.terug('knop', {'knop': 'spoel', 'ms': 61000}), isNull);
+      expect(bron.gedaan, ['spoel 61000']);
+    });
+  });
+}
+
+class Kant implements WidgetKant {
+  Kant(this.map);
+  final String map;
+  final standen = <WidgetStand>[];
+  late Future<Object?> Function(String wat, Map<String, Object?> args) terug;
+
+  @override
+  Future<Map<String, Object?>?> klaar(Future<Object?> Function(String wat, Map<String, Object?> args) terug) async {
+    this.terug = terug;
+    return {'map': map, 'aantal': 1, 'straks': false};
+  }
+
+  @override
+  Future<void> stand(WidgetStand s) async => standen.add(s);
 }

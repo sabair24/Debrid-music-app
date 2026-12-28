@@ -234,6 +234,9 @@ class AppSettings extends ChangeNotifier {
   /// Heeft Windows al één keer gezegd dat DebridMusic bij de klok blijft draaien? Zie `icoon_bij_de_klok.dart`.
   bool icoonUitgelegd = false;
 
+  /// De mini-speler op deze pc: welke vorm, waar hij stond, en of hij open was. Zie `mini/mini_venster.dart`.
+  Map<String, Object?> miniSpeler = {};
+
   /// Een nieuw nummer van Soulseek al laten klinken terwijl het binnenkomt (zie `groeistroom.dart`).
   /// Alleen op de pc, alleen FLAC. Een proef (20-10-2026): staat standaard aan, en is hier uit te zetten.
   bool vroegLuisteren = true;
@@ -435,6 +438,7 @@ class AppSettings extends ChangeNotifier {
         luidheidAlbum = (m['luidheid_album'] ?? true) as bool;
         luidheidUitgelegd = (m['luidheid_uitgelegd'] ?? false) as bool;
         icoonUitgelegd = (m['icoon_uitgelegd'] ?? false) as bool;
+        if (m['mini_speler'] case final Map mini) miniSpeler = Map<String, Object?>.from(mini);
         vroegLuisteren = (m['vroeg_luisteren'] ?? true) as bool;
     }
   }
@@ -496,6 +500,7 @@ class AppSettings extends ChangeNotifier {
         'luidheid_album': luidheidAlbum,
         'luidheid_uitgelegd': luidheidUitgelegd,
         'icoon_uitgelegd': icoonUitgelegd,
+        'mini_speler': miniSpeler,
         'vroeg_luisteren': vroegLuisteren,
       };
 

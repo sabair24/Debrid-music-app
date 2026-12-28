@@ -11,6 +11,8 @@ add_executable(${BINARY_NAME} WIN32
   "icoon.cpp"
   "main.cpp"
   "mediabediening.cpp"
+  "mini.cpp"
+  "mini_kanaal.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -38,6 +40,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # De mediabediening van Windows (mediatoetsen) en de knoppen in de taakbalk: zie mediabediening.cpp.
 target_link_libraries(${BINARY_NAME} PRIVATE "runtimeobject.lib" "shlwapi.lib" "shcore.lib")
+# De mini-speler laat Windows zelf zijn lagen draaien en schuiven: zie mini.cpp.
+target_link_libraries(${BINARY_NAME} PRIVATE "d3d11.lib" "dxgi.lib" "dcomp.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

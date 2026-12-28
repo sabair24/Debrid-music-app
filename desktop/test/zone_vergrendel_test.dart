@@ -67,6 +67,8 @@ void main() {
     expect(volgAfstand(lokaalSpeelt: false, afstandGekozen: true), isTrue);
     expect(volgAfstand(lokaalSpeelt: true, afstandGekozen: true), isFalse, reason: 'wat de gsm zelf speelt gaat voor');
     expect(volgAfstand(lokaalSpeelt: false, afstandGekozen: false), isFalse);
+    expect(volgAfstand(lokaalSpeelt: true, afstandGekozen: true, lokaalVoor: false), isTrue,
+        reason: 'de mini-speler op de pc toont wat de balk van de app toont: de gekozen zone');
   });
 
   group('Volgbron en de handler', () {

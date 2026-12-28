@@ -61,6 +61,7 @@ void main() {
         verberg: () async => gebeurd.add('verberg'),
         toon: () async => gebeurd.add('toon'),
         sluitAf: () async => gebeurd.add('sluit af'),
+        mini: () async => gebeurd.add('mini'),
         alUitgelegd: () => uitgelegd,
         onthoudUitleg: () => uitgelegd = true,
         log: regels.add,
@@ -119,6 +120,12 @@ void main() {
       await win.kies('afsluiten');
       expect(gebeurd, ['toon', 'sluit af']);
       expect(regels.single, contains('helemaal afsluiten'));
+    });
+
+    test('op het icoontje: de mini-speler open of dicht', () async {
+      await icoon.start();
+      await win.kies('mini');
+      expect(gebeurd, ['mini']);
     });
 
     test('weg bij de klok voor een herstart van de app', () async {

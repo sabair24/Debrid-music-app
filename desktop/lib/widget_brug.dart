@@ -3,6 +3,8 @@
 ///
 /// **Zuinig.** Staat er geen widget, dan gebeurt er niets: geen beelden, geen bestanden, geen bericht. Staat er wel
 /// een, dan gaat alleen een echte wijziging over het kanaal. De lopende tijd telt de widget zelf ([standVeranderd]).
+///
+/// De mini-speler op de pc is ook zo'n widget: dan is [WidgetKant] zijn venstertje (mini/mini_venster.dart).
 library;
 
 import 'dart:async';
@@ -30,6 +32,30 @@ const kWidgetVolumeStap = 5;
 /// Het antwoord van een knop die alleen met de app in beeld kan: dan opent het toestel de app (Kotlin, `WidgetKnop`).
 const kWidgetWilScherm = 'scherm';
 
+/// De andere kant van de brug: wie de stand toont en de knoppen terugstuurt.
+abstract interface class WidgetKant {
+  /// Voortaan komt alles van de andere kant bij [terug]: 'aantal' (hoeveel widgets er staan, en waar hun beelden horen)
+  /// en 'knop' (geeft null, of waarom het niet kon). Geeft wat er nu staat, of null als dat later komt.
+  Future<Map<String, Object?>?> klaar(Future<Object?> Function(String wat, Map<String, Object?> args) terug);
+  Future<void> stand(WidgetStand s);
+}
+
+/// Het startscherm van de gsm (Kotlin).
+class KanaalKant implements WidgetKant {
+  const KanaalKant();
+  static const _kanaal = MethodChannel('debridmusic/widget');
+
+  @override
+  Future<Map<String, Object?>?> klaar(Future<Object?> Function(String wat, Map<String, Object?> args) terug) {
+    _kanaal.setMethodCallHandler((c) =>
+        terug(c.method, c.arguments is Map ? Map<String, Object?>.from(c.arguments as Map) : const {}));
+    return _kanaal.invokeMapMethod<String, Object?>('klaar');
+  }
+
+  @override
+  Future<void> stand(WidgetStand s) => _kanaal.invokeMethod<void>('stand', s.toMap());
+}
+
 class WidgetBrug {
   WidgetBrug({
     required this.bron,
@@ -47,6 +73,7 @@ class WidgetBrug {
     required this.radio,
     required this.platen,
     required this.opdracht,
+    this.kant = const KanaalKant(),
     this.log,
     this.rust = const Duration(milliseconds: 200),
     this.wachtOpNummer = const Duration(seconds: 8),
@@ -85,10 +112,9 @@ class WidgetBrug {
 
   /// Een knop die de app zelf moet doen (`hart`, `radio`, `straks`, `plaat`, `schud`). Null, of waarom het niet kon.
   final Future<String?> Function(String knop, Map<String, Object?> args) opdracht;
+  final WidgetKant kant;
   final void Function(String regel)? log;
   final Duration rust, wachtOpNummer;
-
-  static const _kanaal = MethodChannel('debridmusic/widget');
 
   String? _map;
   int _aantal = 0;
@@ -114,10 +140,9 @@ class WidgetBrug {
   final Map<Uint8List, String> _geschreven = Map.identity();
 
   Future<void> start() async {
-    _kanaal.setMethodCallHandler(_vanToestel);
     bron.addListener(kijk);
     try {
-      _neem(await _kanaal.invokeMapMethod<String, Object?>('klaar'));
+      _neem(await kant.klaar(_vanToestel));
     } on MissingPluginException {
       // Het toestel sluit het kanaal nog aan en meldt zich dan zelf ('aantal').
     } catch (e) {
@@ -175,7 +200,7 @@ class WidgetBrug {
       _dwing = false;
       _laatst = s;
       _vorigeKeer = DateTime.now().millisecondsSinceEpoch;
-      await _kanaal.invokeMethod<void>('stand', s.toMap());
+      await kant.stand(s);
       await _ruimOp(s);
     } on MissingPluginException {
       _laatst = null;
@@ -366,9 +391,8 @@ class WidgetBrug {
 
   // ── Terug: de knoppen ──────────────────────────────────────────────────────
 
-  Future<Object?> _vanToestel(MethodCall c) async {
-    final args = c.arguments is Map ? Map<String, Object?>.from(c.arguments as Map) : const <String, Object?>{};
-    switch (c.method) {
+  Future<Object?> _vanToestel(String wat, Map<String, Object?> args) async {
+    switch (wat) {
       case 'aantal':
         _neem(args);
         return null;
@@ -415,10 +439,16 @@ class WidgetBrug {
           RepeatMode.all => RepeatMode.one,
           RepeatMode.one => RepeatMode.off,
         });
+      case 'spoel':
+        if (!await _nummerKlaar()) return 'Er staat niets klaar';
+        bron.seek(Duration(milliseconds: (args['ms'] as num).toInt()));
       case 'volume' || 'harder' || 'zachter':
         final nu = volume();
         if (nu == null) return 'Dat regelt de gsm zelf';
+        // Een schuif zegt precies hoe hard; een vakje op de widget niet ([volumeNaTik]).
+        final op = args['op'] as num?;
         zetVolume(switch (knop) {
+          'volume' when op != null => op.round(),
           'harder' => nu + kWidgetVolumeStap,
           'zachter' => nu - kWidgetVolumeStap,
           _ => volumeNaTik(nu, (args['vakje'] as num?)?.toInt() ?? 0),

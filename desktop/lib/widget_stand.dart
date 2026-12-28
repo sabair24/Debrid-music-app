@@ -97,6 +97,32 @@ class WidgetStand {
   final List<StraksRegel> straks;
   final List<WidgetPlaat> platen;
 
+  /// Dezelfde stand, met wat een knop net veranderde. De bestandsnamen en de lijsten blijven.
+  WidgetStand met({bool? speelt, bool? shuffle, RepeatMode? herhaal, int? volume, bool? hart, String? fout}) =>
+      WidgetStand(
+        sleutel: sleutel,
+        titel: titel,
+        artiest: artiest,
+        album: album,
+        speelt: speelt ?? this.speelt,
+        positieMs: positieMs,
+        duurMs: duurMs,
+        op: op,
+        shuffle: shuffle ?? this.shuffle,
+        herhaal: herhaal ?? this.herhaal,
+        volume: volume ?? this.volume,
+        hart: hart ?? this.hart,
+        waar: waar,
+        fout: fout ?? this.fout,
+        radio: radio,
+        vinyl: vinyl,
+        hoes: hoes,
+        schijf: schijf,
+        achter: achter,
+        straks: straks,
+        platen: platen,
+      );
+
   Map<String, Object?> toMap() => {
         'sleutel': sleutel,
         'titel': titel,

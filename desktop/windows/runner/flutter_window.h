@@ -8,6 +8,7 @@
 
 #include "icoon.h"
 #include "mediabediening.h"
+#include "mini_kanaal.h"
 #include "win32_window.h"
 
 // Zo lang mag het sluiten duren voor het proces zichzelf hard stopt. Zie OnDestroy in
@@ -45,6 +46,9 @@ class FlutterWindow : public Win32Window {
   // Het icoontje bij de klok, en zijn kanaal. Zie icoon.h en lib/icoon_bij_de_klok.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> icoon_kanaal_;
   std::unique_ptr<Icoon> icoon_;
+
+  // De mini-speler: een klein los venster. Zie mini.h en lib/mini/mini_venster.dart.
+  std::unique_ptr<MiniKanaal> mini_;
 
   // Moet het venster ECHT dicht: een installatie, Windows dat afsluit, Taakbeheer? Dat komt rechtstreeks
   // als WM_QUERYENDSESSION, WM_ENDSESSION of WM_CLOSE. Het kruisje, Alt+F4 en "Venster sluiten" in de
