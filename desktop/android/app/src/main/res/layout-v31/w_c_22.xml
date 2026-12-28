@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:tag="166x176" android:layout_width="match_parent" android:layout_height="match_parent">
+<ImageView android:id="@+id/w_bk" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+<FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="176dp" android:layout_gravity="center_vertical" android:clipChildren="false">
+<FrameLayout android:id="@+id/w_cd" android:layout_width="174dp" android:layout_height="174dp" android:layout_gravity="right|bottom" android:layout_marginRight="-43dp" android:layout_marginBottom="-62dp" android:contentDescription="Cd omdraaien" android:clipChildren="false"/>
+<FrameLayout android:id="@+id/w_kaart" android:layout_width="92dp" android:layout_height="92dp" android:layout_gravity="right|bottom" android:layout_marginRight="8dp" android:layout_marginBottom="8dp" android:contentDescription="Cd omdraaien" android:clipChildren="false"/>
+<LinearLayout android:id="@+id/w_c_22_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="left|top" android:layout_marginLeft="14dp" android:layout_marginTop="14dp" android:layout_marginRight="46dp" android:orientation="vertical">
+<TextView android:id="@+id/w_t" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="20dp" android:textColor="#FFFFFFFF" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false" android:textDirection="locale" android:fontFamily="sans-serif-black" android:letterSpacing="-.02" android:lineSpacingMultiplier=".92" android:shadowColor="#B3000000" android:shadowRadius="10" android:shadowDy="1"/>
+<TextView android:id="@+id/w_a" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13dp" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:singleLine="true" android:includeFontPadding="false" android:textDirection="locale" android:paddingTop="5dp" android:shadowColor="#B3000000" android:shadowRadius="10" android:shadowDy="1"/>
+</LinearLayout>
+<FrameLayout android:id="@+id/w_pp" android:layout_width="50dp" android:layout_height="50dp" android:layout_gravity="left|bottom" android:layout_marginLeft="12dp" android:layout_marginBottom="12dp" android:contentDescription="Afspelen of pauze" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_ppi" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/w_speel" android:background="@drawable/w_wit" android:padding="13.5dp" android:tint="#FF16130F" android:duplicateParentState="true" android:scaleType="fitCenter"/>
+</FrameLayout>
+<ImageView android:id="@+id/w_op" android:layout_width="36dp" android:layout_height="36dp" android:layout_gravity="right|top" android:layout_marginTop="6dp" android:layout_marginRight="6dp" android:src="@drawable/w_open" android:background="@drawable/w_glas" android:padding="10dp" android:tint="#FFFFFFFF" android:contentDescription="App openen" android:stateListAnimator="@animator/w_druk" android:clickable="true" android:scaleType="fitCenter"/>
+</FrameLayout>
+</FrameLayout>

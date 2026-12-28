@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Onder Android 12 kan een widget zijn maten niet zelf zetten; daar staan ze niet in de lijst. -->
+    <bool name="widget_kan">false</bool>
+</resources>

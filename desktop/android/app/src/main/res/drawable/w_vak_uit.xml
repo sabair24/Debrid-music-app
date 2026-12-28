@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#4DFFFFFF"/><corners android:radius="4dp"/><size android:width="4dp" android:height="4dp"/></shape>

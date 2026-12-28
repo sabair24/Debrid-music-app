@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+<path android:pathData="M6.9 4h1.800a1.400 1.400 0 0 1 1.400 1.400v13.200a1.400 1.400 0 0 1-1.400 1.400H6.900a1.400 1.400 0 0 1-1.400-1.400V5.400A1.400 1.400 0 0 1 6.900 4zM15.300 4h1.800a1.400 1.400 0 0 1 1.400 1.400v13.200a1.400 1.400 0 0 1-1.400 1.400h-1.800a1.400 1.400 0 0 1-1.400-1.400V5.400A1.400 1.400 0 0 1 15.300 4z" android:fillColor="#FFFFFFFF"/>
+</vector>

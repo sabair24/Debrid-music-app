@@ -14,7 +14,6 @@ import 'package:flutter/services.dart';
 
 import 'models.dart';
 import 'player.dart' show NowPlayingSource, RepeatMode;
-import 'volgbron.dart' show Afstandsvolume;
 import 'widget_stand.dart';
 
 /// De cd-scan en de achterkant van een plaat, voor zover ze er al zijn. [vinyl]: zonder scan een zwarte plaat tekenen.
@@ -38,6 +37,8 @@ class WidgetBrug {
     required this.scansVan,
     required this.hart,
     required this.waar,
+    required this.volume,
+    required this.zetVolume,
     required this.straks,
     required this.radio,
     required this.platen,
@@ -59,6 +60,10 @@ class WidgetBrug {
   final Stream<WidgetScans> Function(Track t) scansVan;
   final bool? Function(Track t) hart;
   final String? Function() waar;
+
+  /// Het volume van de zone of de speaker die je hoort (0–100), of null: dan regelt de gsm het zelf.
+  final int? Function() volume;
+  final void Function(int v) zetVolume;
 
   /// Wat er straks komt, met de nummers erbij voor hun hoes. Alleen gevraagd als een widget het toont: voor een zone haalt
   /// dit haar wachtrij op.
@@ -194,7 +199,6 @@ class WidgetBrug {
               hoes: i < s.nummers.length && s.nummers[i] != null ? await _schrijf(hoesVan(s.nummers[i]!)) : null),
       ];
     }
-    final b = bron;
     return WidgetStand(
       sleutel: _sleutel,
       titel: t?.title ?? '',
@@ -206,7 +210,7 @@ class WidgetBrug {
       op: DateTime.now().millisecondsSinceEpoch,
       shuffle: bron.shuffle,
       herhaal: bron.repeat,
-      volume: b is Afstandsvolume ? (b as Afstandsvolume).afstandsvolume : null,
+      volume: volume(),
       hart: t == null ? null : hart(t),
       waar: waar(),
       radio: radio(),
@@ -339,10 +343,9 @@ class WidgetBrug {
           RepeatMode.one => RepeatMode.off,
         });
       case 'volume' || 'harder' || 'zachter':
-        final b = bron;
-        final nu = b is Afstandsvolume ? (b as Afstandsvolume).afstandsvolume : null;
+        final nu = volume();
         if (nu == null) return 'Dat regelt de gsm zelf';
-        (b as Afstandsvolume).zetAfstandsvolume(switch (knop) {
+        zetVolume(switch (knop) {
           'harder' => nu + kWidgetVolumeStap,
           'zachter' => nu - kWidgetVolumeStap,
           _ => volumeNaTik(nu, (args['vakje'] as num?)?.toInt() ?? 0),

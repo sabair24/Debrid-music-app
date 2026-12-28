@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:tag="344x372" android:layout_width="match_parent" android:layout_height="match_parent">
+<ImageView android:id="@+id/w_bk" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+<FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="372dp" android:layout_gravity="center_vertical" android:clipChildren="false">
+<TextView android:id="@+id/w_kop" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="left|top" android:layout_marginLeft="20dp" android:layout_marginTop="20dp" android:layout_marginRight="110dp" android:textSize="20dp" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:singleLine="true" android:includeFontPadding="false" android:textDirection="locale" android:text="Verder met" android:fontFamily="sans-serif" android:textStyle="bold"/>
+<ImageView android:id="@+id/w_vd" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="right|top" android:layout_marginTop="8dp" android:layout_marginRight="54dp" android:src="@drawable/w_speel" android:background="@drawable/w_rond_donker" android:padding="10dp" android:tint="#FFFFFFFF" android:contentDescription="Verder" android:stateListAnimator="@animator/w_druk" android:clickable="true" android:scaleType="fitCenter"/>
+<ImageView android:id="@+id/w_op" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="right|top" android:layout_marginTop="8dp" android:layout_marginRight="8dp" android:src="@drawable/w_open" android:background="@drawable/w_rimpel" android:padding="12dp" android:tint="#FFFFFFFF" android:alpha=".8" android:contentDescription="App openen" android:stateListAnimator="@animator/w_druk" android:clickable="true" android:scaleType="fitCenter"/>
+<LinearLayout android:id="@+id/w_leeg_44_3" android:layout_width="match_parent" android:layout_height="244dp" android:layout_gravity="left|top" android:layout_marginLeft="40dp" android:layout_marginTop="58dp" android:layout_marginRight="40dp" android:orientation="vertical">
+<LinearLayout android:id="@+id/w_leeg_44_1" android:layout_width="match_parent" android:layout_height="122dp" android:orientation="horizontal" android:gravity="center_vertical">
+<FrameLayout android:id="@+id/w_pk1" android:layout_width="0dp" android:layout_height="122dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p1" android:layout_width="112dp" android:layout_height="112dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_pk2" android:layout_width="0dp" android:layout_height="122dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p2" android:layout_width="112dp" android:layout_height="112dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+</LinearLayout>
+<LinearLayout android:id="@+id/w_leeg_44_2" android:layout_width="match_parent" android:layout_height="122dp" android:orientation="horizontal" android:gravity="center_vertical">
+<FrameLayout android:id="@+id/w_pk3" android:layout_width="0dp" android:layout_height="122dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p3" android:layout_width="112dp" android:layout_height="112dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_pk4" android:layout_width="0dp" android:layout_height="122dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p4" android:layout_width="112dp" android:layout_height="112dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+</LinearLayout>
+</LinearLayout>
+<LinearLayout android:id="@+id/w_ld" android:layout_width="match_parent" android:layout_height="46dp" android:layout_gravity="left|bottom" android:layout_marginLeft="20dp" android:layout_marginRight="20dp" android:layout_marginBottom="14dp" android:orientation="horizontal" android:gravity="center" android:background="@drawable/w_wit_pil" android:contentDescription="Shuffle alles" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_leeg_44_4" android:layout_width="20dp" android:layout_height="20dp" android:src="@drawable/w_shuffle" android:tint="#FF16130F" android:scaleType="fitCenter"/>
+<TextView android:id="@+id/w_ldt" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="left|center_vertical" android:layout_marginLeft="8dp" android:textSize="15dp" android:textColor="#FF16130F" android:maxLines="1" android:ellipsize="end" android:singleLine="true" android:includeFontPadding="false" android:textDirection="locale" android:text="Shuffle alles" android:fontFamily="sans-serif" android:textStyle="bold"/>
+</LinearLayout>
+</FrameLayout>
+</FrameLayout>

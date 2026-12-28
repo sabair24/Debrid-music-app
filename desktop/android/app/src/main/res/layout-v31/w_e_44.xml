@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/w_hoek" android:clipToOutline="true" android:tag="344x372" android:layout_width="match_parent" android:layout_height="match_parent">
+<ImageView android:id="@+id/w_bk" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+<FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="372dp" android:layout_gravity="center_vertical" android:clipChildren="false">
+<FrameLayout android:id="@+id/w_e_44_1" android:layout_width="344dp" android:layout_height="260dp" android:layout_gravity="center_horizontal|top" android:clipChildren="false">
+<ImageView android:id="@+id/w_put" android:layout_width="242dp" android:layout_height="242dp" android:layout_gravity="left|top" android:layout_marginLeft="51dp" android:layout_marginTop="12dp" android:src="@drawable/w_put" android:scaleType="fitXY"/>
+<FrameLayout android:id="@+id/w_cd" android:layout_width="255.2dp" android:layout_height="255.2dp" android:layout_gravity="left|top" android:layout_marginLeft="44.4dp" android:layout_marginTop="5.4dp" android:contentDescription="Cd omdraaien" android:clipChildren="false"/>
+<FrameLayout android:id="@+id/w_kaart" android:layout_width="164dp" android:layout_height="164dp" android:layout_gravity="left|top" android:layout_marginLeft="90dp" android:layout_marginTop="51dp" android:contentDescription="Cd omdraaien" android:clipChildren="false"/>
+<ImageView android:id="@+id/w_ruit" android:layout_width="236dp" android:layout_height="236dp" android:layout_gravity="left|top" android:layout_marginLeft="54dp" android:layout_marginTop="15dp" android:src="@drawable/w_ruit" android:scaleType="fitXY"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_sh" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="left|top" android:layout_marginLeft="14dp" android:layout_marginTop="14dp" android:contentDescription="Shuffle" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_shi" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_shuffle" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+<ImageView android:id="@+id/w_led_sh" android:layout_width="7dp" android:layout_height="7dp" android:layout_gravity="center" android:translationX="14.5dp" android:translationY="-14.5dp" android:src="@drawable/w_led_uit" android:scaleType="fitXY"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_rp" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="right|top" android:layout_marginTop="14dp" android:layout_marginRight="14dp" android:contentDescription="Herhalen" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_rpi" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_herhaal" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+<ImageView android:id="@+id/w_led_rp" android:layout_width="7dp" android:layout_height="7dp" android:layout_gravity="center" android:translationX="14.5dp" android:translationY="-14.5dp" android:src="@drawable/w_led_uit" android:scaleType="fitXY"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_op" android:layout_width="36dp" android:layout_height="36dp" android:layout_gravity="right|top" android:layout_marginTop="64dp" android:layout_marginRight="18dp" android:contentDescription="App openen" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_opi" android:layout_width="36dp" android:layout_height="36dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_open" android:padding="10.5dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_vm" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="left|top" android:layout_marginLeft="14dp" android:layout_marginTop="208dp" android:contentDescription="Zachter" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_vmi" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_min" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_vp" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="right|top" android:layout_marginTop="208dp" android:layout_marginRight="14dp" android:contentDescription="Harder" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_vpi" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_plus" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_e_44_2" android:layout_width="match_parent" android:layout_height="50dp" android:layout_gravity="left|top" android:layout_marginLeft="20dp" android:layout_marginTop="262dp" android:layout_marginRight="20dp" android:background="@drawable/w_lcd">
+<ImageView android:id="@+id/w_lcd1" android:layout_width="match_parent" android:layout_height="16dp" android:layout_gravity="left|top" android:layout_marginLeft="12dp" android:layout_marginTop="9dp" android:layout_marginRight="72dp" android:scaleType="fitStart"/>
+<ImageView android:id="@+id/w_lcd2" android:layout_width="match_parent" android:layout_height="11dp" android:layout_gravity="left|bottom" android:layout_marginLeft="12dp" android:layout_marginRight="72dp" android:layout_marginBottom="7dp" android:scaleType="fitStart"/>
+<Chronometer android:id="@+id/w_tijd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="right|center_vertical" android:layout_marginRight="11dp" android:textSize="21dp" android:textColor="#FF1D2A14" android:maxLines="1" android:ellipsize="end" android:singleLine="true" android:includeFontPadding="false" android:textDirection="locale" android:fontFamily="monospace" android:textStyle="bold"/>
+</FrameLayout>
+<LinearLayout android:id="@+id/w_e_44_3" android:layout_width="match_parent" android:layout_height="44dp" android:layout_gravity="left|top" android:layout_marginLeft="14dp" android:layout_marginTop="320dp" android:layout_marginRight="14dp" android:orientation="horizontal" android:gravity="center_vertical">
+<FrameLayout android:id="@+id/w_ht" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:contentDescription="Hartje" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_hti" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_hart" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_vo" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:contentDescription="Vorige" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_voi" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_vorige" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_pp" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:contentDescription="Afspelen of pauze" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_ppi" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_speel" android:padding="11dp" android:background="@drawable/w_kunst_donker" android:tint="#FFFFFFFF" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_na" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:contentDescription="Volgende" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_nai" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_volgende" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_zn" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:contentDescription="Speaker kiezen" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_zni" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_horizontal|center_vertical" android:src="@drawable/w_zone" android:padding="11dp" android:background="@drawable/w_kunst" android:tint="#FF22242A" android:scaleType="fitCenter"/>
+</FrameLayout>
+</LinearLayout>
+</FrameLayout>
+</FrameLayout>

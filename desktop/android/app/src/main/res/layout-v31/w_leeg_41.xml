@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gemaakt door android/gereedschap/widget_lagen.py: daar wijzigen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_wortel" android:clipChildren="false" android:tag="344x84" android:layout_width="match_parent" android:layout_height="match_parent">
+<FrameLayout android:id="@+id/w_vak" android:layout_width="match_parent" android:layout_height="84dp" android:layout_gravity="center_vertical" android:clipChildren="false">
+<FrameLayout android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="68dp" android:layout_gravity="left|top" android:layout_marginTop="8dp" android:background="@drawable/w_hoek_34" android:clipToOutline="true">
+<ImageView android:id="@+id/w_bk" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+</FrameLayout>
+<LinearLayout android:id="@+id/w_leeg_41_2" android:layout_width="match_parent" android:layout_height="44dp" android:layout_gravity="left|top" android:layout_marginLeft="18dp" android:layout_marginTop="20dp" android:layout_marginRight="8dp" android:orientation="horizontal" android:gravity="center_vertical">
+<LinearLayout android:id="@+id/w_leeg_41_1" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="4" android:orientation="horizontal" android:gravity="center_vertical">
+<FrameLayout android:id="@+id/w_pk1" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p1" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_pk2" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p2" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_pk3" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p3" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+<FrameLayout android:id="@+id/w_pk4" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:stateListAnimator="@animator/w_druk" android:clickable="true">
+<ImageView android:id="@+id/w_p4" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center_horizontal|center_vertical" android:scaleType="fitXY" android:background="@drawable/w_hoek_9" android:clipToOutline="true"/>
+</FrameLayout>
+</LinearLayout>
+<ImageView android:id="@+id/w_vd" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:src="@drawable/w_speel" android:background="@drawable/w_rimpel" android:paddingTop="11dp" android:paddingBottom="11dp" android:tint="#FFFFFFFF" android:contentDescription="Verder" android:stateListAnimator="@animator/w_druk" android:clickable="true" android:scaleType="fitCenter"/>
+<ImageView android:id="@+id/w_ld" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:src="@drawable/w_shuffle" android:background="@drawable/w_rimpel" android:paddingTop="10dp" android:paddingBottom="10dp" android:tint="#FFFFFFFF" android:contentDescription="Shuffle alles" android:stateListAnimator="@animator/w_druk" android:clickable="true" android:scaleType="fitCenter"/>
+<ImageView android:id="@+id/w_op" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:src="@drawable/w_open" android:background="@drawable/w_rimpel" android:paddingTop="14dp" android:paddingBottom="14dp" android:tint="#FFFFFFFF" android:alpha=".8" android:contentDescription="App openen" android:stateListAnimator="@animator/w_druk" android:clickable="true" android:scaleType="fitCenter"/>
+</LinearLayout>
+</FrameLayout>
+</FrameLayout>

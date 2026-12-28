@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/player.dart' show NowPlayingSource, RepeatMode;
-import 'package:debridmusic/volgbron.dart' show Afstandsvolume;
 import 'package:debridmusic/widget_brug.dart';
 import 'package:debridmusic/widget_stand.dart';
 import 'package:flutter/foundation.dart';
@@ -14,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 Track nr(String titel, {String album = 'Starboy'}) =>
     Track(path: '/m/$album/$titel.flac', title: titel, artist: 'The Weeknd', album: album);
 
-class Bron extends ChangeNotifier implements NowPlayingSource, Afstandsvolume {
+class Bron extends ChangeNotifier implements NowPlayingSource {
   Track? nu;
   bool speel = false, schud = false;
   RepeatMode her = RepeatMode.off;
@@ -65,10 +64,6 @@ class Bron extends ChangeNotifier implements NowPlayingSource, Afstandsvolume {
   void zetHerhaal(RepeatMode m) => zet(() => her = m);
   @override
   void zetDemping(bool aan) {}
-  @override
-  int? get afstandsvolume => vol;
-  @override
-  void zetAfstandsvolume(int v) => zet(() => vol = v);
 }
 
 void main() {
@@ -119,6 +114,8 @@ void main() {
       },
       hart: (t) => t.title == 'Mooi',
       waar: () => bron.vol == null ? null : 'Woonkamer',
+      volume: () => bron.vol,
+      zetVolume: (v) => bron.zet(() => bron.vol = v),
       straks: () => (regels: const [StraksRegel(plek: 1, titel: 'Straks', artiest: 'X')], nummers: [nr('Straks')]),
       radio: () => false,
       platen: () {

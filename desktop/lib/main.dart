@@ -2930,6 +2930,13 @@ Future<void> main([List<String> args = const []]) async {
       scansVan: scansVoorWidget,
       hart: (t) => favorieten.idVanTrack(t) == null ? null : favorieten.isFavorietTrack(t),
       waar: () => volgbron.opAfstand?.zone?.naam ?? (speakers.isCasting ? speakers.device?.name : null),
+      // Cast dit toestel zelf naar een speaker, dan gaat het volume over die speaker.
+      volume: () =>
+          volgbron.afstandsvolume ??
+          (volgbron.opAfstand == null && speakers.isCasting && speakers.hasVolume ? speakers.volume : null),
+      zetVolume: (v) => unawaited(volgbron.opAfstand == null
+          ? speakers.setVolume(v)
+          : Future.sync(() => volgbron.zetAfstandsvolume(v))),
       straks: straksVoorWidget,
       radio: () => (volgbron.opAfstand ?? player).radioMode,
       platen: () => laatstePlaten(library.mixAlbums, speelstanden.geopendOp),

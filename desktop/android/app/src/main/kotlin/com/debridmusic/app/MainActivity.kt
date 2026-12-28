@@ -20,6 +20,7 @@ import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.debridmusic.app.widget.WidgetBrug
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -46,36 +47,6 @@ class MainActivity : AudioServiceActivity() {
      * "SM-G991B"). DEVICE_NAME is a plain string key, so reading it is safe on any API level; it
      * simply comes back null where the setting does not exist.
      */
-    /**
-     * Zit dit toestel op wifi of op mobiele data?
-     *
-     * Waarvoor: de app stuurt op mobiel een kleinere versie van je muziek van de pc naar hier. Zie
-     * `lib/netsoort.dart` en `lib/lan/stroomstand.dart`.
-     *
-     * Een telefoon-hotspot meldt zichzelf als WIFI en is toch iemands databundel — vandaar dat
-     * NOT_METERED meeweegt en niet alleen het soort verbinding. Android zelf gebruikt precies dat
-     * vlaggetje om te beslissen of iets mag wachten tot je thuis bent.
-     *
-     * Bij twijfel "onbekend", nooit een gok. De Dart-kant laat onbekend expres naar de THUIS-stand
-     * vallen: een mislukte meting mag je thuis nooit stilletjes je hi-res kosten.
-     */
-    private fun netsoort(): String {
-        return try {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return "onbekend"
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "onbekend"
-            when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobiel"
-                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) -> "mobiel"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
-                else -> "onbekend"
-            }
-        } catch (e: Exception) {
-            "onbekend"
-        }
-    }
-
     /** Bytes (ontvangen + verzonden) van deze app per soort netwerk, of null als Android het niet zegt. */
     @Suppress("DEPRECATION")
     private fun verbruik(vanaf: Long, tot: Long): Map<String, Long>? {
@@ -125,12 +96,16 @@ class MainActivity : AudioServiceActivity() {
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) bekijkOpdracht(intent)
+        if (savedInstanceState == null) {
+            bekijkOpdracht(intent)
+            WidgetBrug.vanScherm(this, intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         bekijkOpdracht(intent)
+        WidgetBrug.vanScherm(this, intent)
     }
 
     private fun bekijkOpdracht(opdracht: Intent?) {
@@ -178,7 +153,7 @@ class MainActivity : AudioServiceActivity() {
                     "vrijeRuimte" -> result.success(
                         try { StatFs(filesDir.path).availableBytes } catch (e: Exception) { -1L }
                     )
-                    "netsoort" -> result.success(netsoort())
+                    "netsoort" -> result.success(netsoort(this))
                     // Dataverbruik (lib/dataverbruik.dart): wat deze app sinds het opstarten van het toestel ontving en
                     // verstuurde, over elk netwerk.
                     "verkeer" -> result.success(
@@ -215,6 +190,9 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // De muziekwidgets op het startscherm, zie widget/WidgetBrug.kt.
+        WidgetBrug.sluitAan(applicationContext, flutterEngine)
 
         // Netwerkwissels, zie Netwerkwacht.kt.
         Netwerkwacht.sluitAan(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
@@ -392,5 +370,35 @@ class MainActivity : AudioServiceActivity() {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+    }
+}
+
+/**
+ * Zit dit toestel op wifi of op mobiele data?
+ *
+ * Waarvoor: de app stuurt op mobiel een kleinere versie van je muziek van de pc naar hier. Zie
+ * `lib/netsoort.dart` en `lib/lan/stroomstand.dart`.
+ *
+ * Een telefoon-hotspot meldt zichzelf als WIFI en is toch iemands databundel — vandaar dat
+ * NOT_METERED meeweegt en niet alleen het soort verbinding. Android zelf gebruikt precies dat
+ * vlaggetje om te beslissen of iets mag wachten tot je thuis bent.
+ *
+ * Bij twijfel "onbekend", nooit een gok. De Dart-kant laat onbekend expres naar de THUIS-stand
+ * vallen: een mislukte meting mag je thuis nooit stilletjes je hi-res kosten.
+ */
+internal fun netsoort(context: Context): String {
+    return try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "onbekend"
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "onbekend"
+        when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobiel"
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) -> "mobiel"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+            else -> "onbekend"
+        }
+    } catch (e: Exception) {
+        "onbekend"
     }
 }

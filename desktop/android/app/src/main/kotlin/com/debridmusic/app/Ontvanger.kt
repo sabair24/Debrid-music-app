@@ -366,15 +366,16 @@ fun registreerWekker(context: Context, boodschapper: BinaryMessenger) {
 }
 
 /**
- * "debridmusic/device" voor een engine die [OntvangerDienst] zonder scherm startte: alleen wat de app bij het starten
- * vraagt (`isTv`, `deviceName`). Dezelfde antwoorden als in MainActivity; die zet zijn eigen versie erover zodra het
- * scherm er is.
+ * "debridmusic/device" voor een engine die zonder scherm startte ([OntvangerDienst], of de muziekwidget): alleen wat de app
+ * dan vraagt (`isTv`, `deviceName`, `netsoort`). Dezelfde antwoorden als in MainActivity; die zet zijn eigen versie erover
+ * zodra het scherm er is.
  */
-private fun registreerToestelZonderScherm(context: Context, boodschapper: BinaryMessenger) {
+internal fun registreerToestelZonderScherm(context: Context, boodschapper: BinaryMessenger) {
     val app = context.applicationContext
     MethodChannel(boodschapper, "debridmusic/device").setMethodCallHandler { call, result ->
         when (call.method) {
             "isTv" -> result.success(OntvangerDienst.isTv(app))
+            "netsoort" -> result.success(netsoort(app))
             "deviceName" -> {
                 // Zoals MainActivity.deviceName(): eerst de naam uit de instellingen ("Tv in woonkamer"), anders
                 // merk en model. Een andere naam hier zou de zone na elke herstart van de Shield hernoemen.
