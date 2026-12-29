@@ -16,6 +16,7 @@ import 'completeness.dart';
 import 'audioformaten.dart';
 import 'discogs.dart' show isDigitaleHerkomst, persingUitHerkomst;
 import 'dsd_kop.dart';
+import 'dubbel_samen.dart';
 import 'id3v2_kop.dart';
 import 'wavpack_kop.dart';
 import 'editions.dart';
@@ -49,6 +50,7 @@ import 'twijfel.dart' show twijfelMap, twijfelsVanPcGelezen, zetTwijfelVanPc;
 import 'kopiesoort.dart' show Kopiesoort, kopiesoortUit, soortVoor, zetSoortVanPc;
 import 'versies.dart';
 import 'verwijderen.dart';
+import 'zelfde_opname.dart';
 import 'cd_niet_meer.dart' show cdNietMeer, nietMeerVan, vinylNietMeer;
 import 'soortjacht.dart' show zetSoortvraagVanPc;
 import 'paths.dart';
@@ -993,6 +995,37 @@ class LibraryStore extends ChangeNotifier {
   /// The track we already own that matches this artist+title (null if we don't have it).
   Track? ownedTrack(String artist, String title) => _owned[trackIdentity(artist, title)];
 
+  /// Elk eigen nummer per titel: heb je beide "María"'s, dan staan ze er allebei. Voor [eigenOpname].
+  final Map<String, List<Track>> _ownedAlle = {};
+
+  /// Wat er geluisterd is over dezelfde titel met een andere lengte (zelfde_opname.dart). Gezet in `main.dart`.
+  Opnamevergelijker? get opnames => _opnames;
+  Opnamevergelijker? _opnames;
+  set opnames(Opnamevergelijker? v) {
+    _opnames?.removeListener(notifyListeners);
+    _opnames = v?..addListener(notifyListeners);
+  }
+
+  /// Heb ik DEZE opname al: [title] van [artist], [seconden] lang? Voor elke plek die "heb je al" zegt.
+  ///
+  /// Saber, 29-12-2026: "maria van ricky martin bestaat in het engels en spaans e, hoe onderscheiden we dit ?" Klopt de
+  /// lengte ([sameRecordingSlack]), of is ze onbekend, dan ja. Is ze anders, dan zegt de klank het ([opnames]): pas als
+  /// bewezen is dat het een andere opname is, is het antwoord nee.
+  Track? eigenOpname(String artist, String title, {int? seconden}) {
+    final lijst = _ownedAlle[trackIdentity(artist, title)];
+    if (lijst == null || lijst.isEmpty) return null;
+    if (seconden == null || seconden <= 0) return lijst.first;
+    for (final t in lijst) {
+      if (_zelfdeLengte(t, seconden)) return t;
+    }
+    final o = _opnames;
+    if (o == null) return lijst.first;
+    for (final t in lijst) {
+      if (o.oordeel(t, artist, title, seconden) != OpnameOordeel.anders) return t;
+    }
+    return null;
+  }
+
   /// De eigen nummers per titel ZONDER gast ("(feat. …)", "(with …)" — zie [zonderFeat]). Voor [ownedOpPlaat].
   final Map<String, List<Track>> _ownedKaal = {};
 
@@ -1004,7 +1037,7 @@ class LibraryStore extends ChangeNotifier {
   /// verschillende versie's uit elkaar houden". De albumpagina noemde "J'irai où tu iras (with Jean-Jacques
   /// Goldman)", het bestand heet "J'irai où tu iras".
   Track? ownedOpPlaat(String artist, String title, {required Iterable<String> albumTitels, int? seconden}) =>
-      ownedTrack(artist, title) ??
+      eigenOpname(artist, title, seconden: seconden) ??
       eigenOpPlaat(title, _ownedKaal[trackIdentity(artist, zonderFeat(title))] ?? const [],
           albumTitels: albumTitels, seconden: seconden);
 
@@ -1695,7 +1728,8 @@ class LibraryStore extends ChangeNotifier {
       (isRemote
           ? _versieTracksVanPc[path] ?? _versieTracksVanPc[normaliseerPcPad(path)]
           : (_versieTracks.isEmpty ? null : _versieTracks[_padSleutel(path)])) ??
-      _verhuisd(path);
+      _verhuisd(path) ??
+      (_samengevoegd.isEmpty || path.startsWith('http') ? null : samengevoegdNummer(trackIdFor(path, rootPath)));
 
   /// Waar het bestand op [path] nu staat, als het naar een verzameling verhuisde, er weer uit, of van de ene naar de
   /// andere ([naarVerzameling]) — op de pc.
@@ -1861,6 +1895,7 @@ class LibraryStore extends ChangeNotifier {
   File get _hiddenFile => File('$_appDir${Platform.pathSeparator}hidden.json');
 
   Future<void> loadHidden() async {
+    await _laadSamen();
     try {
       final f = _hiddenFile;
       if (!await f.exists()) return;
@@ -1872,6 +1907,69 @@ class LibraryStore extends ChangeNotifier {
   }
 
   Future<void> _saveHidden() => _writeJson(_hiddenFile, _hidden.toList());
+
+  // ── Samengevoegde nummers ─────────────────────────────────────────────────
+  // Een dubbel nummer dat in een ander opging (dubbel_samen.dart). Een rij op de tv of een oude lijst vraagt het nog onder
+  // zijn oude id, ook na een herstart; dan is het antwoord het nummer dat bleef.
+
+  /// Het oude id → de plek (onder de muziekmap) van het nummer dat bleef.
+  final Map<String, String> _samengevoegd = {};
+  File get _samenFile => File('$_appDir${Platform.pathSeparator}samengevoegd.json');
+
+  Future<void> _laadSamen() async {
+    try {
+      final f = _samenFile;
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map) return;
+      _samengevoegd
+        ..clear()
+        ..addAll({for (final e in j.entries) '${e.key}': '${e.value}'});
+    } catch (_) {}
+  }
+
+  /// Het nummer waar het nummer met het oude id [id] in opging, of null.
+  Track? samengevoegdNummer(String id) {
+    final rel = _samengevoegd[id];
+    if (rel == null || isRemote || rootPath.isEmpty) return null;
+    final pad = '$rootPath/$rel'.replaceAll('/', Platform.pathSeparator);
+    return _trackByPath[pad] ?? _verhuisd(pad);
+  }
+
+  /// Dubbele nummers samenvoegen ([voegDubbelSamen]), op de pc: elk paar is het nummer dat blijft en het nummer dat erin
+  /// opgaat. Geeft per paar wat er gebeurde, met de twee id's: de aanroeper zet hartjes, tellingen en lijsten om
+  /// (`LanStateStore.nummersVerhuisd`).
+  Future<List<({bool klaar, List<String> verslag, ({String oud, String nieuw}) ids})>> voegDubbelsSamen(
+      Iterable<({String houden, String weg})> paren,
+      {required String dubbel,
+      bool Function(String pad)? inGebruik,
+      bool droog = false}) async {
+    final uit = <({bool klaar, List<String> verslag, ({String oud, String nieuw}) ids})>[];
+    var iets = false;
+    for (final p in paren) {
+      final ids = (oud: trackIdFor(p.weg, rootPath), nieuw: trackIdFor(p.houden, rootPath));
+      final r = await voegDubbelSamen(
+          houden: p.houden, weg: p.weg, dubbel: dubbel, wortel: rootPath, inGebruik: inGebruik, droog: droog);
+      uit.add((klaar: r.klaar, verslag: r.verslag, ids: ids));
+      if (droog || !r.klaar) continue;
+      iets = true;
+      _corrections.remove(p.weg);
+      if (ids.oud != ids.nieuw) {
+        final rel = relPathOf(p.houden, rootPath);
+        // Wie eerder in dit nummer opging, gaat mee.
+        final was = relPathOf(p.weg, rootPath);
+        _samengevoegd
+          ..updateAll((_, v) => v == was ? rel : v)
+          ..[ids.oud] = rel;
+      }
+    }
+    if (!iets) return uit;
+    await _writeJson(_samenFile, _samengevoegd);
+    await saveCorrectionsNow();
+    _bumpMeta();
+    await scan();
+    return uit;
+  }
 
   /// Number of files currently hidden but still on disk (shown in Settings so it's not a
   /// one-way door — the user can always bring them back).
@@ -5893,9 +5991,12 @@ class LibraryStore extends ChangeNotifier {
   /// client mode, where the paths are stream URLs instead of files.
   void _rebuildTrackIndexes() {
     _owned.clear();
+    _ownedAlle.clear();
     _ownedKaal.clear();
     for (final t in tracks) {
-      _owned.putIfAbsent(trackIdentity(t.artist, t.title), () => t);
+      final sleutel = trackIdentity(t.artist, t.title);
+      _owned.putIfAbsent(sleutel, () => t);
+      _ownedAlle.putIfAbsent(sleutel, () => []).add(t);
       _ownedKaal.putIfAbsent(trackIdentity(t.artist, zonderFeat(t.title)), () => []).add(t);
     }
     _albumByPath.clear();

@@ -298,6 +298,7 @@ import 'twijfel.dart';
 import 'kopie_versie.dart';
 import 'kopiesoort.dart';
 import 'versies.dart';
+import 'zelfde_opname.dart';
 import 'verwijderen.dart';
 import 'versie_acties.dart';
 import 'versie_uitlijner.dart' show VersieUitlijnRonde, meetUitlijning;
@@ -1096,6 +1097,26 @@ Future<void> main([List<String> args = const []]) async {
   // verkeerd loopt"). Vóór de eerste pagina.
   final wieLog = WarmLog('$logDir${Platform.pathSeparator}artiestwie.log');
   final artiestWijzer = await zetArtiestWijzer(library: library, settings: settings, owner: mode.owner, log: wieLog.line);
+  // Dezelfde titel met een andere lengte: luisteren of het dezelfde opname is (zelfde_opname.dart; Saber, 29-12-2026,
+  // "María"). De pc heeft de bestanden; een toestel vraagt het hem.
+  final opnames = Opnamevergelijker(
+    bestand: '$appDir${Platform.pathSeparator}zelfde_opname.json',
+    opnieuwNa: mode.owner ? const Duration(hours: 1) : const Duration(minutes: 2),
+    luister: mode.owner
+        ? (eigen, artiest, titel, seconden) => luisterNaarOpname([
+              (
+                pad: eigen.path,
+                vinyl: (soortVoor(eigen.path)?.soort ?? versies.groep(eigen.path)?.soort) == Kopiesoort.vinyl,
+              ),
+              for (final v in versies.versiesVan(eigen.path)) (pad: v.pad, vinyl: v.soort == Kopiesoort.vinyl),
+            ], Versiecontrole().score, artiest, titel, seconden)
+        : (eigen, artiest, titel, seconden) async {
+            final id = library.gedeeldId(eigen.path);
+            return id == null ? null : library.remote?.zelfdeOpname(id, artiest, titel, seconden);
+          },
+  );
+  await opnames.laad();
+  library.opnames = opnames;
   if (!mode.owner) {
     // Wie de pc vroeger verkeerd koos, koos dit toestel ook verkeerd: één kleine lijst, zodra de pc er is.
     // Antwoordt hij niet (of is hij nog niet bijgewerkt), dan na tien minuten opnieuw.
@@ -27411,7 +27432,8 @@ Widget suggestieKnop(BuildContext context, Suggestie s) {
       if (t == null) return SuggestieKnop.open(tv: isTv);
       final sleutel = zoekSleutelVoor(t.artist, t.title);
       final job = dm.jobByKey(sleutel);
-      final stand = lib.ownedTrack(t.artist, t.title) != null ? HaalStand.klaar : haalStandVan(job?.status);
+      final stand =
+          lib.eigenOpname(t.artist, t.title, seconden: t.seconden) != null ? HaalStand.klaar : haalStandVan(job?.status);
       // Al aangetikt om te luisteren: hetzelfde nummer komt al binnen. Stoppen doe je in de strook.
       if (stand != HaalStand.klaar && stand != HaalStand.bezig && speler.bezigMet(t.artist, t.title)) {
         return SuggestieKnop(stand: HaalStand.bezig, deel: speler.deelVan(t.artist, t.title), tv: isTv);
@@ -30648,7 +30670,7 @@ class NieuwSpeler extends ChangeNotifier {
     }
 
     // Al binnen (eerder opgehaald, of je had hem al): meteen zoals gevraagd.
-    final eigen = lib.ownedTrack(artiest, titel);
+    final eigen = lib.eigenOpname(artiest, titel, seconden: seconden);
     if (eigen != null && (opGsm()?.has(eigen.path) ?? true)) {
       zet(
           eigen,
@@ -32413,7 +32435,7 @@ String zoekSleutelVoor(String artiest, String titel) => 'zoek:${artistKey(arties
 Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t, {required String sleutel}) async {
   final dm = context.read<DownloadManager>();
   final soulseek = context.read<SoulseekService>();
-  if (context.read<LibraryStore>().ownedTrack(t.artist, t.title) != null) {
+  if (context.read<LibraryStore>().eigenOpname(t.artist, t.title, seconden: t.seconden) != null) {
     _srcToast(context, '“${t.title}” heb je al — niet opnieuw gedownload.');
     return;
   }
@@ -36719,7 +36741,13 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
         child: Text('${title.toUpperCase()}  ·  $count', style: kOpschrift),
       );
 
-  Widget _browseTrackRow(int i, CatalogTrackHit t) {
+  /// Wordt intussen bekend dat je een andere opname hebt dan deze (zelfde_opname.dart), dan wisselt het vinkje voor de
+  /// knoppen zonder dat je iets aanraakt.
+  Widget _browseTrackRow(int i, CatalogTrackHit t) => ListenableBuilder(
+      listenable: context.read<LibraryStore>().opnames ?? const AlwaysStoppedAnimation(0),
+      builder: (_, _) => _browseTrackRowNu(i, t));
+
+  Widget _browseTrackRowNu(int i, CatalogTrackHit t) {
     final open = _trackExpanded == i;
     return Column(
       children: [
@@ -36749,7 +36777,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                 // Dezelfde knop als bij elk nummer op een albumpagina: zoekt zelf de beste bron en haalt
                 // hem (Saber, 20-10-2026: "zo kan ik snel een losse song zoeken en downloaden"). Een tik
                 // op de rij opent nog steeds de bronnen om zelf te kiezen.
-                if (context.read<LibraryStore>().ownedTrack(t.artist, t.title) != null)
+                if (context.read<LibraryStore>().eigenOpname(t.artist, t.title, seconden: t.seconden) != null)
                   Tooltip(
                     message: 'Al in je bibliotheek',
                     child: Icon(Icons.library_add_check_rounded, color: _accent2),
