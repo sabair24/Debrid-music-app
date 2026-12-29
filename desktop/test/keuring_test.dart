@@ -340,6 +340,25 @@ void main() {
       expect(bekendKapot(heel.path), isFalse);
     }, skip: ffmpeg == null ? 'geen ffmpeg op deze machine' : false);
 
+    /// Snap!, "Rhythm Is a Dancer", 24-12-2026: van Soulseek, voor de kerstlijst. Achter de gegevens stond nog 3,3 MB van een
+    /// oude hoes vóór het eerste geluid. ffmpeg vond er geen geluid in, gaf code 0 en geen enkele foutregel — en dat heette
+    /// heel. Het bestand bleef vijf dagen als stil nummer in de bibliotheek.
+    test('een bestand waar geen geluid uit komt, is niet heel — ook als ffmpeg geen fout noemt', () async {
+      final f = await maakFlac('stil.flac', 20);
+      final b = f.readAsBytesSync();
+      var p = 4;
+      while (true) {
+        final laatste = b[p] & 0x80 != 0;
+        p += 4 + ((b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]);
+        if (laatste) break;
+      }
+      f.writeAsBytesSync([...b.sublist(0, p), ...List.filled(3328542, 0x55), ...b.sublist(p)]);
+      final k = await controleerHeel(f.path);
+      expect(k!.heel, isFalse);
+      expect(k.reden, contains('geen geluid'));
+      expect(bekendKapot(f.path), isTrue);
+    }, skip: ffmpeg == null ? 'geen ffmpeg op deze machine' : false);
+
     test('de uitslag verhuist mee met het bestand', () async {
       final a = await maakFlac('a.flac', 5);
       final bytes = a.readAsBytesSync();

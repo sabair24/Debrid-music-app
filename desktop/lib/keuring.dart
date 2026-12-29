@@ -333,8 +333,8 @@ const double kToegestaanTekort = 1.0;
 /// Heel. Give Me Some Love haalt óók de volle lengte, maar met 22 mislukte pakketten: rot in het
 /// midden. Kapot.
 ///
-/// Dus: kapot als het niet te openen is, als de decodering duidelijk korter uitvalt dan de kop, als
-/// ffmpeg schade in de frames noemt ([_schade]), of als meer dan één pakket mislukte.
+/// Dus: kapot als het niet te openen is, als er geen geluid uit komt, als de decodering duidelijk korter
+/// uitvalt dan de kop, als ffmpeg schade in de frames noemt ([_schade]), of als meer dan één pakket mislukte.
 Heelheid beoordeelDecode(
     {required int exitCode,
     required List<String> foutregels,
@@ -345,6 +345,8 @@ Heelheid beoordeelDecode(
       return (heel: false, reden: 'niet te openen');
     }
   }
+  // Er kwam niets uit, en ffmpeg noemde geen fout (Snap!, 24-12-2026: 3,3 MB van een oude hoes vóór het eerste geluid).
+  if (exitCode == 0 && gedecodeerdSeconden == 0) return (heel: false, reden: 'er zit geen geluid in dat te lezen is');
   if (kopSeconden != null && kopSeconden > 0 && gedecodeerdSeconden != null) {
     final tekort = kopSeconden - gedecodeerdSeconden;
     if (tekort > kToegestaanTekort) {
