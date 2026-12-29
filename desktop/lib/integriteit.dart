@@ -161,6 +161,7 @@ Future<Heelheid?> controleerHeel(String pad, {Duration limiet = const Duration(m
     final fouten = <String>[];
     double? kop;
     int? uitUs;
+    var klaarGemeld = false;
     final klaarErr = p.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((r) {
       if (r.contains('[error]') || r.contains('[fatal]')) fouten.add(r);
       final m = _duurRegel.firstMatch(r);
@@ -170,6 +171,7 @@ Future<Heelheid?> controleerHeel(String pad, {Duration limiet = const Duration(m
     }).asFuture<void>();
     final klaarOut = p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((r) {
       if (r.startsWith('out_time_us=')) uitUs = int.tryParse(r.substring(12)) ?? uitUs;
+      if (r.trim() == 'progress=end') klaarGemeld = true;
     }).asFuture<void>();
     final code = await p.exitCode.timeout(limiet);
     await Future.wait([klaarErr, klaarOut]).timeout(const Duration(seconds: 5), onTimeout: () => const []);
@@ -177,7 +179,8 @@ Future<Heelheid?> controleerHeel(String pad, {Duration limiet = const Duration(m
       exitCode: code,
       foutregels: fouten,
       kopSeconden: _kopIsExact(pad) ? kop : null,
-      gedecodeerdSeconden: uitUs == null ? null : uitUs! / 1e6,
+      // Klaar, en nooit een tijd genoemd (`out_time_us=N/A`): er kwam geen enkel stukje geluid uit.
+      gedecodeerdSeconden: uitUs == null ? (klaarGemeld ? 0 : null) : uitUs! / 1e6,
     );
     _uitslagen[sleutel] = u;
     if (uitUs != null) _duren[sleutel] = uitUs! / 1e6;

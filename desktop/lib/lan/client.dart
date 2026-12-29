@@ -26,6 +26,7 @@ import '../dataverbruik.dart' show TellendeClient;
 import '../luistergeschiedenis.dart' show Luistergeschiedenis;
 import '../smaak_overzicht.dart' show SmaakOverzicht;
 import '../twijfel.dart' show GenoegStand;
+import '../zelfde_opname.dart' show OpnameOordeel;
 import 'dtos.dart';
 import 'state_store.dart' show rijMerk;
 import 'pin_client.dart';
@@ -645,6 +646,22 @@ class RemoteClient {
           .timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return null;
       return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Is het eigen nummer [id] dezelfde opname als [titel] van [artiest], [seconden] lang? De pc luistert
+  /// (zelfde_opname.dart). Null: geen oordeel, geen antwoord, of een oudere pc.
+  Future<OpnameOordeel?> zelfdeOpname(String id, String artiest, String titel, int seconden) async {
+    try {
+      final res = await _http
+          .get(_api('/api/zelfdeopname', {'id': id, 'artiest': artiest, 'titel': titel, 'sec': '$seconden'}),
+              headers: _headers)
+          .timeout(const Duration(seconds: 45));
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(utf8.decode(res.bodyBytes));
+      return OpnameOordeel.values.where((x) => j is Map && x.name == j['oordeel']).firstOrNull;
     } catch (_) {
       return null;
     }

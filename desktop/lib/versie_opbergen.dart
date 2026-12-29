@@ -702,6 +702,33 @@ File _vrij(File doel) {
   }
 }
 
+/// [src] als versie van [soort] aan het nummer [anker] hangen: in de map van zijn soort naast het album, onder de naam van
+/// het nummer, en in het register. Alleen door hernoemen: zit [src] vast, dan null, en staat alles zoals het stond. Voor
+/// een dubbel nummer dat een soort had die het blijvende nog niet had (dubbel_samen.dart).
+Future<String?> hangVersieAan(File src, String anker, Kopiesoort soort,
+    {String persing = '', String bron = '', Kopiesoort? ankerSoort, DateTime Function()? nu}) async {
+  final map = versieMap(_map(anker), soort);
+  final doel = _vrij(File('$map${Platform.pathSeparator}${_stam(_naam(anker))}${_ext(_naam(src.path))}'));
+  await Directory(map).create(recursive: true);
+  final at = await verplaatsZonderKopie(src, doel);
+  if (at == null) {
+    _ruimLegeMapOp(map);
+    return null;
+  }
+  await _zetVersieAlbum(at, _albumVan(anker), soort);
+  versies.voegToe(
+      anker,
+      Versie(
+          pad: at,
+          soort: soort,
+          persing: persing,
+          bron: bron,
+          sindsMs: (nu ?? DateTime.now)().millisecondsSinceEpoch),
+      ankerSoort: ankerSoort);
+  zetSoort(at, soort);
+  return at;
+}
+
 /// Wat het opbergen als versie deed: het pad waar hij staat, of het nummer werd ([werdAnker]), en of hij verloor van een
 /// betere versie die er al was ([verloor]: dan is hij weg).
 typedef Versieuitslag = ({String pad, bool werdAnker, bool verloor});

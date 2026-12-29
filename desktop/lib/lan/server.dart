@@ -56,6 +56,7 @@ import 'accountkoppeling.dart';
 import 'catalog.dart';
 import 'certificaat.dart';
 import 'dtos.dart';
+import 'ids.dart' show relPathOf;
 import 'lezers.dart';
 import 'net.dart';
 import 'pairing.dart';
@@ -154,6 +155,8 @@ String? weigerVanBuiten(String pad, String methode) {
     // Wie een artiest is (artiestwie.dart): nummers bij Deezer, MusicBrainz en Discogs. Ook onderweg, anders koos de gsm daar
     // weer op de naam (Saber, 20-12-2026, Priscilla: "Ik wil dat zo iets nooit meer verkeerd loopt").
     '/api/artiestwie',
+    // Is dit dezelfde opname als die van jou (zelfde_opname.dart)? Eén woord terug.
+    '/api/zelfdeopname',
     // De bewaarde discografie van een artiest (discography_service.dart): kleiner dan hem bij drie bronnen halen, ook onderweg.
     '/api/discografie',
   };
@@ -1727,6 +1730,17 @@ class LanServer {
           naam.trim().isEmpty
               ? wijzer.vroegerVerkeerd()
               : await wijzer.voorToestel(naam, deezerId: int.tryParse(req.uri.queryParameters['id'] ?? '')));
+    }
+    if (path == '/api/zelfdeopname') {
+      final q = req.uri.queryParameters;
+      final t = catalog.trackNu(q['id'] ?? ''), sec = int.tryParse(q['sec'] ?? '') ?? 0;
+      final artiest = q['artiest'] ?? '', titel = q['titel'] ?? '';
+      final o = library.opnames;
+      if (o == null || t == null || sec <= 0 || titel.isEmpty || artiest.length > 300 || titel.length > 300) {
+        res.statusCode = HttpStatus.notFound;
+        return res.close();
+      }
+      return _json(res, {'oordeel': (await o.wacht(t, artiest, titel, sec))?.name});
     }
     if (path == '/api/discografie') {
       // Wat deze pc al heeft, van een bezoek of van zijn veeg (Saber, 21-12-2026: "kan dit echt niet sneller").
@@ -4184,6 +4198,7 @@ class LanServer {
     // client een 404 op een album dat de client niet meestuurt.
     if (op != 'removeTracks' &&
         op != 'naarVerzameling' &&
+        op != 'dubbelSamen' &&
         op != 'artistArt' &&
         op != 'artistKop' &&
         op != 'artiestVak' &&
@@ -4406,6 +4421,45 @@ class LanServer {
           if (naam.isNotEmpty) state.applyOps([{'type': 'verzameling.maak', 'naam': verzamelMapnaam(naam)}]);
           final r = await library.naarVerzameling(paden, naam.isEmpty ? null : naam);
           return await _json(req.response, {'ok': true, 'verhuisd': r.verhuisd, 'bezet': r.bezet});
+        case 'dubbelSamen':
+          // Dubbele nummers samenvoegen (dubbel_samen.dart), op hun plek onder de muziekmap en niet op id: een kopie in een
+          // verzameling draagt hetzelfde id als het nummer zelf. Verhuist bestanden, dus alleen thuis.
+          final dm = downloads;
+          if (vanBuiten || dm == null) {
+            return await _json(req.response, {'error': 'Dubbele nummers samenvoegen kan alleen thuis.'},
+                status: HttpStatus.forbidden);
+          }
+          final opPlek = {for (final t in library.tracks) relPathOf(t.path, library.rootPath): t.path};
+          final paren = <({String houden, String weg})>[];
+          for (final p in (body['paren'] as List? ?? const [])) {
+            final houden = p is Map ? opPlek['${p['houden']}'] : null, weg = p is Map ? opPlek['${p['weg']}'] : null;
+            if (houden == null || weg == null) {
+              return await _json(req.response, {'error': 'Dat nummer staat hier niet (meer): $p'},
+                  status: HttpStatus.notFound);
+            }
+            paren.add((houden: houden, weg: weg));
+          }
+          final r = await library.voegDubbelsSamen(paren,
+              dubbel: '${dm.downloadsRoot}${Platform.pathSeparator}$parkeerMap',
+              inGebruik: dm.speeltNu,
+              droog: body['droog'] == true);
+          if (body['droog'] != true) {
+            // Hartjes, tellingen en lijsten van het dubbele nummer hangen voortaan aan het nummer dat bleef.
+            state.nummersVerhuisd({
+              for (final x in r)
+                if (x.klaar && x.ids.oud != x.ids.nieuw) x.ids.oud: x.ids.nieuw,
+            });
+            for (final (i, x) in r.indexed) {
+              dm.logRegel('dubbel samengevoegd: ${paren[i].weg} → ${paren[i].houden}: '
+                  '${x.klaar ? 'klaar' : 'NIET'} (${x.verslag.join('; ')})');
+            }
+          }
+          return await _json(req.response, {
+            'ok': true,
+            'paren': [
+              for (final x in r) {'klaar': x.klaar, 'verslag': x.verslag, 'oud': x.ids.oud, 'nieuw': x.ids.nieuw},
+            ],
+          });
         case 'gegevens':
           // Een correctie uit een voorstel (verzamelvoorstellen.dart): genre, jaar of artiest in de bestanden, mét de
           // weg terug ("Tags terugzetten").

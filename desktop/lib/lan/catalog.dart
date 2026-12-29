@@ -178,7 +178,9 @@ class LanCatalog {
   /// (tussendoor beluisteren op een speaker, `CastManager.tussendoor`). Gezet door de server.
   Track? Function(String id)? extraTrack;
 
-  Track? track(String id) => trackNu(id) ?? _vanVersiemap(id);
+  /// Het nummer met dit id. Een dubbel nummer dat in een ander opging, is dat andere
+  /// ([LibraryStore.samengevoegdNummer]; 29-12-2026).
+  Track? track(String id) => trackNu(id) ?? _vanVersiemap(id) ?? library.samengevoegdNummer(id);
 
   /// [track] zonder de oude adressen ([_vanVersiemap]): voor wie iets weggooit. Een toestel dat een versie noemt die al
   /// weg is, bedoelt niet het nummer zelf.

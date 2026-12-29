@@ -19,7 +19,8 @@ void main() {
     expect(rij, contains('_downloadControl(context,'));
     expect(rij, contains('_downloadControl(context, jobKey: _zoekSleutel(t), onDownload: () {'));
     expect(rij, contains('                    _downloadHit(t);'), reason: 'tenzij een lopende voorproef gehouden wordt (23-11-2026)');
-    expect(rij, contains('ownedTrack(t.artist, t.title) != null'), reason: 'wat je al hebt, krijgt het vinkje');
+    expect(rij, contains('eigenOpname(t.artist, t.title, seconden: t.seconden) != null'),
+        reason: 'wat je al hebt, krijgt het vinkje — sinds 29-12-2026 met de lengte erbij (María, zelfde_opname.dart)');
     expect(rij, contains('SourcesView(query: t.query)'), reason: 'een tik op de rij opent nog steeds de bronnen');
   });
 
