@@ -29,7 +29,7 @@ import 'aanbevolen.dart' show goedOmTeOntdekken, recTrackNaarJson, recTrackUitJs
 import 'nieuwe_releases.dart' show EigenArtiest, EigenNummer, eigenArtiesten, hoofdartiest, relevantie;
 import 'ontdekvraag.dart' show OntdekProfiel;
 import 'organize.dart' show artistKey;
-import 'recommend.dart' show RecTrack, recNorm;
+import 'recommend.dart' show RecTrack, nummerSleutel, nummerSleutels, recNorm;
 import 'smaak.dart' show SmaakGegevens, hoekNaam;
 
 export 'smaak.dart' show hoekVan;
@@ -77,8 +77,19 @@ const Duration kArtiestWeg = Duration(days: 90);
 /// Waar een nummer vandaan komt.
 enum Ontdekbron { claude, lastfm, deezer }
 
-/// De sleutel van een nummer in Ontdek: hoofdartiest en titel, zonder versie en gast.
-String ontdekSleutel(String artiest, String titel) => '${artistKey(hoofdartiest(artiest))}|${recNorm(titel)}';
+/// De sleutel van een nummer in Ontdek: hoofdartiest en titel, zonder versie en gast ([nummerSleutel]).
+String ontdekSleutel(String artiest, String titel) => nummerSleutel(artiest, titel);
+
+/// Een bewaarde sleutel van vóór 29-12-2026 ("maroon 5|animals") zoals [ontdekSleutel] hem nu schrijft. Zonder dit was
+/// Ontdek na de update vergeten wat je wegtikte en wat er al getoond werd.
+String _sleutelVanNu(Object? bewaard) => '$bewaard'.replaceAll(' ', '');
+
+/// Wat er al getoond werd (sleutel → ms) uit `ontdek.json`.
+Map<String, int> getoondUitJson(Object? j) => {
+  if (j is Map)
+    for (final e in j.entries)
+      if (e.value is num) _sleutelVanNu(e.key): (e.value as num).toInt(),
+};
 
 /// De sleutel van een artiest in Ontdek.
 String ontdekArtiest(String artiest) => artistKey(hoofdartiest(artiest));
@@ -95,7 +106,7 @@ String? ontdekLied(String titel) {
 
 /// Staat dit in [bezit] ([bezitSleutelsVan]): hetzelfde nummer van dezelfde artiest, of hetzelfde lange lied.
 bool inBezit(Set<String> bezit, String artiest, String titel) {
-  if (bezit.contains(ontdekSleutel(artiest, titel))) return true;
+  if (nummerSleutels(artiest, titel).any(bezit.contains)) return true;
   final l = ontdekLied(titel);
   return l != null && bezit.contains(l);
 }
@@ -324,19 +335,12 @@ typedef OntdekEigen = ({
   bool favoriet,
 });
 
-/// De sleutels waaronder een nummer van jou "al in bezit" telt: de hoofdartiest, en elke artiest in een rij als
-/// "Elton John, Tim Rice, Hans Zimmer" of "Simon & Garfunkel" apart. Anders kwam "Circle Of Life" van Elton John
-/// terug terwijl het al op de Lion King-plaat staat.
+/// De sleutels waaronder een nummer van jou "al in bezit" telt: [nummerSleutels] (de hoofdartiest, en elke artiest in een
+/// rij apart), en bij een lange titel het lied zelf. Zonder die rij kwam "Circle Of Life" van Elton John terug terwijl het
+/// al op de Lion King-plaat staat.
 Iterable<String> bezitSleutelsVan(String artiest, String titel) sync* {
-  yield ontdekSleutel(artiest, titel);
+  yield* nummerSleutels(artiest, titel);
   if (ontdekLied(titel) case final l?) yield l;
-  final delen = hoofdartiest(
-    artiest,
-  ).split(RegExp(r'\s*,\s*|\s+&\s+|\s+x\s+|\s+and\s+|\s+en\s+', caseSensitive: false));
-  if (delen.length < 2) return;
-  for (final d in delen) {
-    if (d.trim().isNotEmpty) yield ontdekSleutel(d, titel);
-  }
 }
 
 /// Je artiesten zoals Ontdek ze weegt ([ontdekGewicht]), met hun hoek ([hoekVan]) en hun beste nummers om bij
@@ -631,7 +635,7 @@ class OntdekWeg {
     return OntdekWeg({
       for (final e in w.entries)
         if (e.value is Map && (e.value as Map)['ms'] is num)
-          '${e.key}': (
+          _sleutelVanNu(e.key): (
             ms: ((e.value as Map)['ms'] as num).toInt(),
             artiest: '${(e.value as Map)['a'] ?? ''}',
             via: '${(e.value as Map)['v'] ?? ''}',
@@ -783,12 +787,7 @@ class OntdekVoorJou {
           _claudeVandaag = (j['claudeVandaag'] as num?)?.toInt() ?? 0;
           _pool = [for (final n in (j['pool'] as List? ?? const [])) ?OntdekNummer.fromJson(n)];
           _voorraad = [for (final n in (j['voorraad'] as List? ?? const [])) ?OntdekNummer.fromJson(n)];
-          final g = j['getoond'];
-          if (g is Map) {
-            for (final e in g.entries) {
-              if (e.value is num) _getoond['${e.key}'] = (e.value as num).toInt();
-            }
-          }
+          _getoond.addAll(getoondUitJson(j['getoond']));
         }
       }
     } catch (_) {

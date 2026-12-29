@@ -20,7 +20,8 @@ import 'radiolijst.dart';
 import 'radiosmaak.dart';
 
 import 'models.dart' show Track;
-import 'organize.dart' show artistKey, isAansprekingVan, kAansprekingWint;
+import 'nieuwe_releases.dart' show hoofdartiest;
+import 'organize.dart' show artistKey, isAansprekingVan, kAansprekingWint, normKey;
 
 /// De sleutel waarop "heb ik dit al?" beantwoord wordt.
 ///
@@ -36,7 +37,31 @@ String recNorm(String s) {
   x = x.replaceAll(RegExp(r'[\(\[].*?[\)\]]'), ' ');
   final f = x.indexOf(' feat');
   if (f > 0) x = x.substring(0, f);
-  return x.replaceAll(RegExp(r'[^a-z0-9]'), '');
+  // Over [normKey], die een accent omzet naar zijn letter. Hier verdween de letter mee: "María" werd "mara", en dan had je
+  // "Maria" niet (Saber, 29-12-2026).
+  return normKey(x).replaceAll(' ', '');
+}
+
+/// De sleutel van een nummer om te weten of je het al hebt: hoofdartiest en titel, zonder versie, gast, accent of spatie.
+/// Ook de artiest zonder spatie: Deezer schrijft "Groove Zone" en "C.M.", in de bibliotheek staan "GrooveZone" en "Cm"
+/// (29-12-2026).
+String nummerSleutel(String artiest, String titel) => '${_artiestDicht(hoofdartiest(artiest))}|${recNorm(titel)}';
+
+String _artiestDicht(String naam) => artistKey(naam).replaceAll(' ', '');
+
+final _artiestenRij = RegExp(r'\s*,\s*|\s+&\s+|\s+x\s+|\s+and\s+|\s+en\s+', caseSensitive: false);
+
+/// Alle sleutels waaronder dit nummer bekend kan staan: [nummerSleutel], en elke artiest in een rij als "Elton John, Tim
+/// Rice, Hans Zimmer" of "Simon & Garfunkel" apart. Aan beide kanten van de vergelijking, want ook het voorstel kan de
+/// langere naam dragen: "Tom Petty And The Heartbreakers" tegen "Tom Petty" in de bibliotheek.
+Iterable<String> nummerSleutels(String artiest, String titel) sync* {
+  yield nummerSleutel(artiest, titel);
+  final delen = hoofdartiest(artiest).split(_artiestenRij);
+  if (delen.length < 2) return;
+  final t = recNorm(titel);
+  for (final d in delen) {
+    if (d.trim().isNotEmpty) yield '${_artiestDicht(d)}|$t';
+  }
 }
 
 /// Woorden die vaak met sterretjes geschreven worden, zonder sterretjes ([ontsensureer]).
@@ -67,7 +92,7 @@ String ontsensureer(String s) {
 
 /// De sleutels van alles wat er al staat, om aanbevelingen tegen te houden.
 Set<String> bezitSleutels(Iterable<Track> eigen) =>
-    {for (final t in eigen) '${recNorm(t.artist)}|${recNorm(t.title)}'};
+    {for (final t in eigen) ...nummerSleutels(t.artist, t.title)};
 
 /// De aanbevelingen die nog níét in de bibliotheek staan.
 ///
@@ -78,7 +103,7 @@ Set<String> bezitSleutels(Iterable<Track> eigen) =>
 /// Alleen op NUMMERS filteren en niet op artiesten: dat je iemand kent betekent niet dat hij nooit meer
 /// langs mag komen.
 List<RecTrack> nogNietInBezit(List<RecTrack> recs, Set<String> bezit) =>
-    [for (final r in recs) if (!bezit.contains('${recNorm(r.artist)}|${recNorm(r.title)}')) r];
+    [for (final r in recs) if (!nummerSleutels(r.artist, r.title).any(bezit.contains)) r];
 
 /// Which of Deezer's artist hits is the artist actually meant.
 ///
