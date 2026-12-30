@@ -102,6 +102,7 @@ import 'ui/glas.dart';
 import 'ui/menu.dart';
 import 'mediabediening.dart';
 import 'mini/mini_venster.dart';
+import 'ui/balk_volume.dart';
 import 'ui/mini_speler_knop.dart';
 import 'verder_luisteren.dart';
 import 'zone_lijst.dart';
@@ -14488,6 +14489,47 @@ class _Transport {
 
   bool get canSeek => duration.inMilliseconds > 0 && (casting || track != null);
 
+  /// Het volume van wat je hoort, voor de spelerbalk: de gekozen zone, anders de speaker, anders deze pc of Mac zelf
+  /// ([volumeDatJeHoort]). Null op een tv en waar er niets te regelen is; een gsm of iPad regelt zijn eigen geluid met
+  /// de knoppen opzij, dus daar alleen voor een ander.
+  VolumeVan? volumeVan(BuildContext context) {
+    if (isTv) return null;
+    final dsp = _isTouch ? null : _misschien<DspWinkel>(context, luister: true) ?? DspWinkel.huidige;
+    final zone = afstand;
+    final v = volumeDatJeHoort(
+        zoneGekozen: zone != null,
+        zone: zone != null && zone.heeftVolume ? zone.volume.round() : null,
+        cast: casting,
+        speaker: speaker.hasVolume ? speaker.volume : null,
+        hier: dsp != null && dsp.standVoor(dsp.uitgangNu) == VolumeStand.normaal ? lokaal.volume.round() : null);
+    if (v == null) return null;
+    if (zone != null) {
+      return (
+        bron: zone.zoneId,
+        naam: zone.zone?.naam,
+        waarde: v,
+        zet: (w) => zone.setVolume(w.toDouble()),
+        tussen: Duration.zero
+      );
+    }
+    if (casting) {
+      return (
+        bron: speaker.device?.id ?? 'speaker',
+        naam: speaker.device?.name,
+        waarde: v,
+        zet: (w) => unawaited(speaker.setVolume(w)),
+        tussen: kSpeakerVolumeTussen
+      );
+    }
+    return (
+      bron: 'hier',
+      naam: null,
+      waarde: v,
+      zet: (w) => lokaal.setVolume(w.toDouble()),
+      tussen: Duration.zero
+    );
+  }
+
   VoidCallback? get playPause => casting
       ? () => unawaited(speaker.playPause())
       : (track == null ? null : player.playPause);
@@ -14539,6 +14581,10 @@ class _Transport {
 /// afspelen, volgende, herhalen, wachtrij, speaker en "Speel op …" — acht van 48 plus de tussenruimte.
 const double kSpelerKnoppen = 8 * 48 + 8;
 
+/// Vanaf deze breedte past in het linkervak ook het kwaliteitslabel naast de titel: 66 voor de hoes, 116 voor het hart
+/// en "FLAC · 24/192", en dan nog een leesbaar stuk titel.
+const double kZijvakMetLabel = 256;
+
 /// Het vak links (het nummer) en rechts ("Verder op …") van de brede spelerbalk; wat overblijft is
 /// voor de knoppen.
 ///
@@ -14550,6 +14596,15 @@ const double kSpelerKnoppen = 8 * 48 + 8;
 @visibleForTesting
 double spelerZijvak(double breedte, {required double rand}) =>
     math.min(280.0, math.max(96.0, (breedte - rand - kSpelerKnoppen) / 2));
+
+/// Hoe breed de volumeschuif rechts naast de knoppen wordt op een balk van [breedte] punten, of null: dan is daar geen
+/// plaats en staat er één icoon in het rechtervak ([BalkVolumeKnop]).
+@visibleForTesting
+double? balkVolumeBreedte(double breedte) {
+  const rand = 36.0;
+  final midden = breedte - rand - 2 * spelerZijvak(breedte, rand: rand);
+  return volumeBreedteBij((midden - kSpelerKnoppen) / 2 - 8);
+}
 
 class PlayerBar extends StatelessWidget {
   const PlayerBar({super.key, this.metSysteeminzet = true, this.opGlas = false});
@@ -14622,6 +14677,8 @@ class PlayerBar extends StatelessWidget {
     if (isCompact(context)) return _compactBar(context, x, bottomInset, opGlas: opGlas);
 
     final side = spelerZijvak(width, rand: 36 + tvOverscan.horizontal);
+    final volume = x.volumeVan(context);
+    final volumeBreed = volume == null ? null : balkVolumeBreedte(width);
     return AnimatedContainer(
       // Overvloeien en niet omslaan: deze balk staat permanent in beeld, en een kleur die per nummer
       // omspringt trekt aandacht op de plek waar je juist niet kijkt.
@@ -14711,7 +14768,9 @@ class PlayerBar extends StatelessWidget {
                           // en label samen pasten daar nooit in (Saber, 22-11-2026, op de Mac: "FLAC · 16/44" afgekapt en
                           // de titel weg). Beschadigd en nep blijven hier.
                           if (t != null && !isTv) _echtheidMerk(_klinktAls(context, t), metVraag: false),
-                          if (t != null && !isTv && t.sizeBytes > 0)
+                          // Ook niet in een smal vak (iPad staand, een gsm die ligt): daar duwde het label de titel
+                          // helemaal weg, precies zoals op de tv (30-12-2026). Het staat voluit in Nu speelt.
+                          if (t != null && !isTv && side >= kZijvakMetLabel && t.sizeBytes > 0)
                             _qualityBadge(_trackQuality(_klinktAls(context, t))),
                         ],
                       ),
@@ -14767,6 +14826,14 @@ class PlayerBar extends StatelessWidget {
           ),
           Expanded(
             child: _BalkMidden(
+              // Boven het eind van de tijdbalk, op één lijn met de knoppen; die blijven in het midden.
+              rechts: volume == null || volumeBreed == null
+                  ? null
+                  : SizedBox(
+                      key: const ValueKey('balk-volume'),
+                      width: volumeBreed,
+                      child: BalkVolume(key: ValueKey('volume-${volume.bron}'), van: volume),
+                    ),
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -14863,9 +14930,14 @@ class PlayerBar extends StatelessWidget {
           // van "Verder op …" (Saber, 18-10-2026): bedekt niets en is altijd te vinden.
           SizedBox(
             width: side,
-            child: const Row(
+            child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
-              children: [Flexible(child: VerderKnop()), MiniSpelerKnop()],
+              children: [
+                // Los van de eindtijd: op een staande iPad vult hij zijn vak helemaal.
+                Flexible(child: Padding(padding: EdgeInsets.only(left: isTv ? 0 : 8), child: const VerderKnop())),
+                if (volume != null && volumeBreed == null) BalkVolumeKnop(van: volume),
+                const MiniSpelerKnop(),
+              ],
             ),
           ),
         ],
@@ -14882,13 +14954,27 @@ class PlayerBar extends StatelessWidget {
 /// plaats vrij voor een onderschrift, en hing de tijdrij 21 punten in die rand; het onderschrift ligt nu over het scherm
 /// (ui/tv_onderschrift.dart). Getoetst in tv_balk_een_lijn_test.dart.
 class _BalkMidden extends StatelessWidget {
-  const _BalkMidden({required this.children});
+  const _BalkMidden({required this.children, this.rechts});
 
   final List<Widget> children;
 
+  /// Rechts op de regel van de knoppen: het volume. Eroverheen gelegd, zodat het niets opzij duwt.
+  final Widget? rechts;
+
   @override
   Widget build(BuildContext context) {
-    if (!isTv) return Column(mainAxisAlignment: MainAxisAlignment.center, children: children);
+    if (!isTv) {
+      return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        if (rechts case final r?)
+          Stack(alignment: Alignment.center, children: [
+            children.first,
+            Positioned(right: 0, top: 0, bottom: 0, child: Center(child: r)),
+          ])
+        else
+          children.first,
+        ...children.skip(1),
+      ]);
+    }
     return LayoutBuilder(
       builder: (_, c) => OverflowBox(
         alignment: Alignment.topCenter,

@@ -343,6 +343,21 @@ void main() {
         expect(geluidsSleutel(kort), isNull, reason: 'een kop zonder geluid: die lijken allemaal op elkaar');
       });
 
+      test('ook een .wv of .aiff: "B1.Joe Le Taxi" kwam van een plaat en ging er niet als vinyl bij (29-12-2026)', () async {
+        Uint8List wv(int x) =>
+            Uint8List.fromList([...'wvpk'.codeUnits, ...List.filled(200000, 0), ...List.filled(200000, x)]);
+        final kandidaat = schrijf('B1.Joe Le Taxi.wv', wv(1));
+        final gemeten = <String>[];
+        final m = meter(gemeten, _plaat);
+        expect((await m.meet(anker, kandidaat))?.soort, Draaisoort.plaat);
+        expect((await m.meet(anker, kandidaat))?.soort, Draaisoort.plaat);
+        expect(gemeten, hasLength(1), reason: 'onthouden, net als een FLAC');
+        expect(m.bekend(schrijf('elders${sep}x.wv', wv(1))), _plaat);
+        expect(m.bekend(schrijf('ander.wv', wv(2))), isNull);
+        expect(m.bekend('${root.path}${sep}bestaat niet.wv'), isNull);
+        expect(m.bekend(schrijf('leeg.wv', Uint8List(0))), isNull);
+      });
+
       test('één tegelijk, en een bekend antwoord wacht niet op een lopende meting', () async {
         final a = schrijf('a.flac', _flac(hz: 48000, bits: 16, md5: 50));
         final b = schrijf('b.flac', _flac(hz: 48000, bits: 16, md5: 80));

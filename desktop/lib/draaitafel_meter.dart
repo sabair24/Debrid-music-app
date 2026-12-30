@@ -96,6 +96,29 @@ String? geluidsSleutel(String pad) {
   }
 }
 
+/// Hetzelfde voor een bestand dat geen FLAC is (.wv, .aiff): zijn lengte, en 64 KB aan het begin en in het midden. Hier
+/// tellen de tags wel mee: na een andere tag wordt er één keer opnieuw gemeten.
+///
+/// Zonder kenmerk was er geen proef: "B1.Joe Le Taxi.wv" kwam van een plaat, en ging er niet als vinyl bij (29-12-2026).
+String? bestandsSleutel(String pad) {
+  RandomAccessFile? f;
+  try {
+    f = File(pad).openSync();
+    final lengte = f.lengthSync();
+    if (lengte <= 0) return null;
+    final uit = BytesBuilder()..add(utf8.encode('$lengte|'));
+    for (final van in [0, lengte ~/ 2]) {
+      f.setPositionSync(van);
+      uit.add(f.readSync(1 << 16));
+    }
+    return 'b${sha256.convert(uit.takeBytes())}';
+  } catch (_) {
+    return null;
+  } finally {
+    f?.closeSync();
+  }
+}
+
 class Draaimeter {
   /// [meting]: de proef zelf; alleen een toets geeft een andere.
   Draaimeter({this.bestand, Future<Draai?> Function(String digitaal, String kandidaat)? meting}) : _meting = meting;
@@ -111,7 +134,7 @@ class Draaimeter {
 
   static String? _sleutel(String pad) {
     final md5 = leesStreaminfo(pad)?.md5;
-    if (md5 == null) return null;
+    if (md5 == null) return pad.toLowerCase().endsWith('.flac') ? null : bestandsSleutel(pad);
     return RegExp(r'^0*$').hasMatch(md5) ? geluidsSleutel(pad) : md5;
   }
 

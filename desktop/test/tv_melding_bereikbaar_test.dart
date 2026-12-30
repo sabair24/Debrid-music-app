@@ -54,8 +54,8 @@ void main() {
       expect(bron, isNot(contains('child: Center(child: VerderBalk())')));
       expect(
           bron,
-          contains('mainAxisAlignment: MainAxisAlignment.end,\n'
-              '              children: [Flexible(child: VerderKnop()), MiniSpelerKnop()],'),
+          // Sinds 30-12-2026 staat het volume ertussen waar naast de knoppen geen plaats is, nooit op een tv.
+          matches(RegExp(r'MainAxisAlignment\.end,\s*children: \[[^\]]*VerderKnop\(\)[^\]]*MiniSpelerKnop\(\),?\s*\]')),
           reason: 'rechts in de brede spelerbalk (pc, tv); op Windows met de knop van de mini-speler ernaast');
       expect(bron, contains('const VerderKnop(smal: true),'), reason: 'als icoon in de balk van de telefoon');
     });
