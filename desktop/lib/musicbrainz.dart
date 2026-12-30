@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
@@ -802,6 +803,49 @@ class MusicBrainzService {
   static int transportErrors = 0;
 
   Future<Map<String, dynamic>?> _ws(String url) => _get(url, lane: 'ws', gap: _wsGap);
+
+  /// Een blad van alle officiële uitgaven op naam van [mbid], met hun tracklijst, vanaf nummer [vanaf]; null als
+  /// MusicBrainz niet antwoordde. Voor het zoeken van een liedje bij een artiest (artiest_liedjes_dienst.dart).
+  ///
+  /// Een blad geeft er vaak minder dan 100, omdat MusicBrainz ook op nummers telt: het volgende begint bij wat er kwam.
+  /// Niet in de buffer van [_get]: die verloopt nooit, en een blad is tot een halve MB. Het lezen gebeurt op een eigen draad.
+  Future<({List<dynamic> uitgaven, int totaal})?> uitgavenMetNummers(String mbid, int vanaf) async {
+    final url = '$_root/release?artist=$mbid&inc=recordings+release-groups+media&status=official'
+        '&fmt=json&limit=100&offset=$vanaf';
+    for (var poging = 1; poging <= kBusyPogingen; poging++) {
+      await laneSlot('ws', _wsGap, sleutel: url);
+      final http.Response r;
+      try {
+        r = await http
+            .get(Uri.parse(url), headers: {'User-Agent': _ua, 'Accept': 'application/json'})
+            .timeout(const Duration(seconds: 30));
+      } catch (e) {
+        laneTrace?.call('  [ws] geen antwoord (${e.runtimeType}) voor de uitgaven van $mbid vanaf $vanaf');
+        return null;
+      }
+      if (r.statusCode == 200) {
+        final j = await _leesOpEigenDraad(r.bodyBytes);
+        final uitgaven = j?['releases'];
+        return uitgaven is! List ? null : (uitgaven: uitgaven, totaal: (j!['release-count'] as num?)?.toInt() ?? 0);
+      }
+      if (r.statusCode != 503 && r.statusCode != 429) return null;
+      if (poging < kBusyPogingen) {
+        final vraagt = int.tryParse(r.headers['retry-after'] ?? '');
+        await busyWacht(Duration(seconds: (vraagt ?? 2 * poging).clamp(1, 10)));
+      }
+    }
+    return null;
+  }
+
+  // Los van dit object: een functie die naar een andere draad gaat, neemt anders alles mee waar ze in staat.
+  static Future<Map<String, dynamic>?> _leesOpEigenDraad(List<int> bytes) => Isolate.run(() {
+        try {
+          final j = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+          return j is Map<String, dynamic> ? j : null;
+        } on FormatException {
+          return null;
+        }
+      });
 
   /// Het Wikidata-nummer van deze artiest, als MusicBrainz er een kent.
   ///

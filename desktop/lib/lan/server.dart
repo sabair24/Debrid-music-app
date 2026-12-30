@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../dsp.dart';
 import '../ai.dart';
 import '../ai_lijst_vraag.dart' show AiLijstTaken;
+import '../artiest_liedjes_dienst.dart' show ArtiestLiedjesDienst;
 import '../artiestwie.dart' show ArtiestWijzer;
 import '../catalog.dart' show CatalogService;
 import '../discography_service.dart' show DiscographyService;
@@ -159,6 +160,8 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/zelfdeopname',
     // De bewaarde discografie van een artiest (discography_service.dart): kleiner dan hem bij drie bronnen halen, ook onderweg.
     '/api/discografie',
+    // Op welke platen van een artiest een liedje staat (artiest_liedjes_dienst.dart; Saber, 30-12-2026), ook onderweg.
+    '/api/artiestliedjes',
   };
   // TIDAL ook (Saber, 23-10-2026: "ik moet ook buitenshuis kunnen zoeken en downloaden"); ophalen telt mee in het
   // quotum voor downloads, zoals Soulseek.
@@ -1754,6 +1757,15 @@ class LanServer {
         return res.close();
       }
       return _json(res, j);
+    }
+    if (path == '/api/artiestliedjes') {
+      final naam = req.uri.queryParameters['naam'] ?? '';
+      final dienst = ArtiestLiedjesDienst.vast;
+      if (dienst == null || naam.trim().isEmpty || naam.length > 300) {
+        res.statusCode = HttpStatus.notFound;
+        return res.close();
+      }
+      return _json(res, await dienst.voorToestel(naam, int.tryParse(req.uri.queryParameters['gezien'] ?? '') ?? 0));
     }
     if (path.startsWith('/waarom/')) return _waarom(req);
 

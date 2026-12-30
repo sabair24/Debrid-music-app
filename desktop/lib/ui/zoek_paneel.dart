@@ -1106,7 +1106,8 @@ class _VliegendBeeldState extends State<_VliegendBeeld> with SingleTickerProvide
 /// van. Ze gaan dan weg: het toetsenbord heeft zijn eigen "Zoeken", en terug sluit het. Uit beeld en niet uit de boom: het
 /// veld moet op zijn plek blijven, anders verliest het de selectie en klapt het toetsenbord dicht.
 class TvZoekVenster extends StatelessWidget {
-  const TvZoekVenster({super.key, required this.kleur, required this.acties, required this.child});
+  const TvZoekVenster({super.key, required this.kleur, required this.acties, required this.child, this.titel = 'Zoeken'});
+  final String titel;
   final Color kleur;
   final List<Widget> acties;
   final Widget child;
@@ -1123,9 +1124,9 @@ class TvZoekVenster extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.fromLTRB(20, toetsenbord ? 6 : 18, 20, toetsenbord ? 6 : 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            enkelZonder(const Padding(
-              padding: EdgeInsets.only(bottom: 6),
-              child: Text('Zoeken', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            enkelZonder(Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(titel, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             )),
             Flexible(child: child),
             enkelZonder(Padding(

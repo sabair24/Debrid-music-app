@@ -53,6 +53,7 @@ import 'ui/kopfoto.dart';
 import 'ui/kopnaam.dart';
 import 'ui/kopwaas.dart';
 import 'ui/tvkop.dart';
+import 'ui/liedje_zoeken.dart';
 import 'ui/zoek_paneel.dart';
 import 'ui/zone_icoon.dart';
 import 'zoek_suggesties.dart';
@@ -208,6 +209,8 @@ import 'luidheid_veger.dart';
 import 'luidheid_winkel.dart';
 import 'pairing_screen.dart';
 import 'artiestwie.dart';
+import 'artiest_liedjes.dart';
+import 'artiest_liedjes_dienst.dart' show ArtiestLiedjesDienst;
 import 'artiestwie_buffers.dart';
 import 'artiestfoto.dart';
 import 'artiestfoto_haler.dart';
@@ -32518,7 +32521,11 @@ String zoekSleutelVoor(String artiest, String titel) => 'zoek:${artistKey(arties
 /// lijst — ook op de telefoon, waar de pc het werk doet. Voor Online zoeken ([_downloadHit]) en Ontdek (Saber,
 /// 04-11-2026: "de automatisch downloaden daar integreren zoals elders in de app"): dezelfde sleutel, dus dezelfde
 /// voortgang in de knop ([zoekSleutelVoor]).
-Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t, {required String sleutel}) async {
+///
+/// [opPlaat]: voor een liedje dat je bij één plaat haalde (Saber, 30-12-2026: "Download je bij een plaat, dan komt het
+/// liedje ook op die plaat te staan"): zijn nummer daar en haar jaar gaan mee, en de melding noemt de plaat.
+Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t,
+    {required String sleutel, ({int nummer, int? jaar})? opPlaat}) async {
   final dm = context.read<DownloadManager>();
   final soulseek = context.read<SoulseekService>();
   if (context.read<LibraryStore>().eigenOpname(t.artist, t.title, seconden: t.seconden) != null) {
@@ -32529,7 +32536,7 @@ Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t, {requ
     _srcToast(context, 'Stel je Soulseek-login in (Instellingen).');
     return;
   }
-  _srcToast(context, 'Bron zoeken voor “${t.title}”…');
+  _srcToast(context, 'Bron zoeken voor “${t.title}”${opPlaat == null ? '' : ', voor “${t.album}”'}…');
   try {
     final uit = await dm.zoekEnHaal(
       naam: t.title,
@@ -32539,7 +32546,8 @@ Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t, {requ
         artist: t.artist,
         album: t.album ?? '',
         albumArtist: t.artist,
-        trackNo: 0,
+        trackNo: opPlaat?.nummer ?? 0,
+        year: opPlaat?.jaar,
         seconds: t.seconden,
       ),
       // Vroeg beginnen als de tussenstand al genoeg zekere kopieën toont — zie [SoulseekService.zoekVroeg].
@@ -39596,6 +39604,17 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   /// De scroller van deze pagina: het glas achter de zwevende balk komt op naarmate je scrolt.
   final _rol = ScrollController();
 
+  /// Een liedje zoeken bij deze artiest (Saber, 30-12-2026): op welk album, welke single en welke eigen verzamelaar staat
+  /// het? Zie ui/liedje_zoeken.dart; de stukken staan onderaan deze klasse ([_liedResultaat]).
+  final _lied = LiedjeZoeker();
+
+  /// De regel met het zoekveld, om ernaartoe te schuiven, en de knoppen van het gevonden liedje, voor de selectie op een tv.
+  final _discoSleutel = GlobalKey();
+  final _liedKnoppen = FocusNode(debugLabel: 'gevonden liedje', canRequestFocus: false, skipTraversal: true);
+
+  /// Voor welke plaat een liedje gehaald wordt: alleen daar draait de ring.
+  final _haalVoor = <String, String>{};
+
   /// De kop, om te meten hoe hoog hij is: zie [_kopInBeeld].
   final _kopSleutel = GlobalKey();
 
@@ -39659,7 +39678,10 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
   void _laadAlles() {
     // Stond er nog iets van een ander onder deze naam? Dan gaat dat weg, en haalt de pagina het opnieuw ([_naamgenoot]).
     unawaited(ArtiestWijzer.vast?.kijkNa(_naam));
-    _load();
+    // Pas na de discografie, en zonder voorrang: alvast de tracklijsten, zodat "Liedje zoeken" meteen antwoordt.
+    unawaited(_load().whenComplete(() {
+      if (mounted) ArtiestLiedjesDienst.vast?.warm(_naam);
+    }));
     _loadBio();
     _loadRelated();
     _laadBekendNietVanJou();
@@ -39676,6 +39698,8 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     _fpsKlok?.cancel();
     _fps.stop();
     _rol.dispose();
+    _lied.dispose();
+    _liedKnoppen.dispose();
     super.dispose();
   }
 
@@ -40674,6 +40698,13 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                       autofocus: isTv,
                       onPressed: () => startRadio(context, widget.artist.name),
                     ),
+                    // Ook op een tv (Saber, 30-12-2026: "ook op shield").
+                    GlasKnop(
+                      key: const ValueKey('liedje-zoeken'),
+                      icoon: Icons.search_rounded,
+                      label: 'Liedje zoeken',
+                      onPressed: () => unawaited(_zoekLiedje(mine)),
+                    ),
                     // Genoeg voor deze artiest: Kiezen vraagt niets meer voor zijn nummers (Saber, 28-11-2026: "vooral
                     // adele, het moet eens stoppen"). Alleen voor wie je hebt.
                     if (mine.isNotEmpty)
@@ -40793,42 +40824,65 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
             SliverToBoxAdapter(child: _sectionTitle('Bekend, nog niet van jou', '${_bekendNietVanJou.length}')),
             SliverToBoxAdapter(child: _BekendNietVanJou(nummers: _bekendNietVanJou, marge: _marge)),
           ],
-          if (_busy)
+          // Alleen dit stuk volgt het zoeken: de kop met de foto hoeft niet per letter opnieuw.
+          ListenableBuilder(
+            listenable: _lied,
+            builder: (context, _) => SliverMainAxisGroup(slivers: [
+          SliverLayoutBuilder(builder: (_, c) {
+            _discoTop = c.precedingScrollExtent;
+            return const SliverToBoxAdapter(child: SizedBox.shrink());
+          }),
+          if (_busy && !_lied.open)
             SliverToBoxAdapter(
                 child: Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator(color: _accent))))
           else ...[
             SliverToBoxAdapter(
-              child: Builder(builder: (context) {
+              child: LayoutBuilder(builder: (context, c) {
                 final kop = _sectionTitle(
                     mine.isEmpty ? 'Discografie' : 'Volledige discografie',
-                    '${rijen.length} in ${blokken.length} blokken');
+                    _busy || _lied.actief ? '' : '${rijen.length} in ${blokken.length} blokken');
                 // Op een telefoon gaat de sorteerpil ONDER de kop staan. Samen vragen ze zo'n 500
                 // punten en een telefoon heeft er 411; naast elkaar bleef er voor de kop te weinig
                 // over en liep hij dwars door de pil heen. Een eigen regel kost 30 punten en is het
-                // enige dat de twee uit elkaar houdt.
-                if (isCompact(context)) {
+                // enige dat de twee uit elkaar houdt. Met het zoekveld erbij (30-12-2026) ook op een iPad en in een
+                // smal venster: de kop zou anders tot de helft krimpen.
+                if (isCompact(context) || (!isTv && c.maxWidth < 1180)) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       kop,
                       Padding(
-                        padding: EdgeInsets.fromLTRB(_marge, 0, _marge, 10),
-                        child: _sorteerPil(),
+                        key: _discoSleutel,
+                        padding: EdgeInsets.fromLTRB(_marge, 0, _marge, 12),
+                        child: Row(children: [
+                          Flexible(
+                              child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 340), child: _liedVeld())),
+                          // Zoekend valt er niets te sorteren, en op een gsm is die plek nodig om te zien wat je typt.
+                          if (!_lied.actief) ...[const SizedBox(width: 10), _sorteerPil()],
+                        ]),
                       ),
                     ],
                   );
                 }
                 return Row(
+                  key: _discoSleutel,
                   children: [
                     Expanded(child: kop),
-                    Padding(
-                      padding: EdgeInsets.only(right: _marge),
-                      child: _sorteerPil(),
-                    ),
+                    // Op een tv typ je in het venster van de knop bovenaan ([_zoekLiedje]).
+                    if (!_lied.actief) _sorteerPil(),
+                    if (!isTv) ...[const SizedBox(width: 10), SizedBox(width: 250, child: _liedVeld())],
+                    SizedBox(width: _marge),
                   ],
                 );
               }),
             ),
+            if (_lied.actief)
+              ..._liedResultaat(lib, mine, disco.samen, rijen)
+            else if (_busy)
+              SliverToBoxAdapter(
+                  child: Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator(color: _accent))))
+            else ...[
             if (_bronRegel() case final regel?)
               SliverToBoxAdapter(
                 child: Padding(
@@ -40930,9 +40984,12 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                 }),
               ),
             ],
+            ],
           ],
           // Vinyl & LP, ná de discografie (Saber, 12-11-2026: "Eigen blok na de discografie").
-          ..._vinylSectie(_eigenVinyl(lib, mine)),
+          if (!_lied.actief) ..._vinylSectie(_eigenVinyl(lib, mine)),
+            ]),
+          ),
           // De biografie ná de platen. Wie deze pagina opent komt voor de muziek; het verhaal is
           // waar je blijft hangen als je gevonden hebt wat je zocht — dezelfde plek als "ABOUT
           // ALBUM" in het ontwerp waar dit op gebaseerd is.
@@ -40999,7 +41056,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
               ),
             ),
           ],
-          SliverToBoxAdapter(child: SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom)),
+          _paginaEinde(context),
             ]),
           ),
         ],
@@ -41029,6 +41086,372 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
             ),
         ],
       ),
+    );
+  }
+
+  // ── Een liedje zoeken bij deze artiest (30-12-2026) ──
+
+  Widget _liedVeld() => LiedZoekVeld(
+        zoeker: _lied,
+        opBegin: () => _lied.begin(_naam),
+        achter: (kruisje) => _metMic(context, _lied.tekst, (q) {
+          _lied.begin(_naam);
+          _lied.typ(q);
+        }, kruisje),
+      );
+
+  /// De knop "Liedje zoeken" in de kop: naar het zoekveld bij de discografie, of op een tv een venster met het toetsenbord.
+  Future<void> _zoekLiedje(List<Album> mine) async {
+    if (!isTv) {
+      _lied
+        ..begin(_naam)
+        ..toon();
+      // Eerst schuiven, dan pas typen: een veld dat de aandacht krijgt trekt zichzelf net in beeld, en breekt het schuiven af.
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await _naarDisco();
+        if (mounted) _lied.veld.requestFocus();
+      });
+      return;
+    }
+    // Een eigen zoeker voor het venster: anders filtert de pagina erachter bij elke letter mee, en dat is op een Shield te
+    // zien.
+    final zoeker = LiedjeZoeker()..begin(_naam);
+    final uit = await showDialog<(String, String)>(
+      context: context,
+      builder: (_) => LiedZoekVenster(
+          zoeker: zoeker,
+          artiest: widget.artist.name,
+          kleur: _panel,
+          keuzes: () => zoeker.keuzes(() => _eigenPlaten(mine), mine)),
+    );
+    // Het venster loopt nog weg met zijn tekstveld erin.
+    unawaited(Future<void>.delayed(const Duration(seconds: 1), zoeker.dispose));
+    if (uit == null || !mounted) return;
+    _lied
+      ..begin(_naam)
+      ..neem(uit.$1, uit.$2);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await _naarDisco();
+      if (!mounted) return;
+      _liedKnoppen.descendants.where((n) => n.canRequestFocus).firstOrNull?.requestFocus();
+    });
+  }
+
+  /// De regel met het zoekveld bovenaan, net onder wat er over de pagina zweeft.
+  Future<void> _naarDisco() async {
+    final vak = _discoSleutel.currentContext?.findRenderObject();
+    if (vak == null || !_rol.hasClients) return;
+    final balk = BalkRuimte.van(context);
+    final boven = balk > 0 ? balk : MediaQuery.paddingOf(context).top;
+    final doel = RenderAbstractViewport.of(vak).getOffsetToReveal(vak, 0).offset - boven - 8;
+    await _rol.animateTo(doel.clamp(0.0, _rol.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic);
+  }
+
+  List<EigenPlaat> _eigenPlaten(List<Album> mine) => [
+        for (final a in mine)
+          (
+            titel: a.title,
+            jaar: a.year,
+            single: a.isSingle,
+            nummers: [
+              for (final t in a.tracks) (titel: t.title, nummer: t.trackNo, seconden: t.duration?.inSeconds ?? 0),
+            ],
+          ),
+      ];
+
+  /// Jouw plaat [p], als dit liedje er bij jou op staat.
+  Album? _eigenMet(List<Album> mine, LiedTreffer p) {
+    final k = discoKey(p.plaat.titel);
+    return mine
+        .where((a) => discoKey(a.title) == k && a.tracks.any((t) => liedSleutel(t.title) == p.lied.sleutel))
+        .firstOrNull;
+  }
+
+  Track? _eigenOpname(LibraryStore lib, LiedOpPlaat l) =>
+      lib.eigenOpname(widget.artist.name, l.titel, seconden: l.seconden > 0 ? l.seconden : null);
+
+  /// Wat er in plaats van de discografie staat zolang je zoekt: het liedje, en de platen van deze artiest waar het op staat.
+  List<Widget> _liedResultaat(LibraryStore lib, List<Album> mine, List<DiscoRelease> alles, List<DiscoRelease> rijen) {
+    final keuzes = _lied.keuzes(() => _eigenPlaten(mine), mine);
+    final k = _lied.gekozenUit(keuzes);
+    final melding = liedMelding(_lied.stand, widget.artist.name, _lied.zoekt, gevonden: k != null);
+    final delen = k == null ? null : verdeelPlaten(k);
+    Widget vak(Widget kind, {double onder = 16}) => SliverToBoxAdapter(
+        child: Padding(padding: EdgeInsets.fromLTRB(_marge, 0, _marge, onder), child: kind));
+
+    // Een plaat die zo heet, zonder dat er een liedje met die naam op staat: wie "down the way" typt, zoekt die plaat.
+    final q = normKey(_lied.zoekt);
+    final getoond = {for (final p in k?.platen ?? const <LiedTreffer>[]) discoKey(p.plaat.titel)};
+    final opTitel = q.length < 3
+        ? const <DiscoRelease>[]
+        : [for (final r in rijen) if (!getoond.contains(r.key) && trefScore(normKey(r.title), q) >= .8) r];
+    final gewoonDicht = delen != null && delen.blokken.isNotEmpty;
+
+    return [
+      if (keuzes.length > 1) vak(LiedKeuzes(keuzes: keuzes, gekozen: k, opKies: (x) => _lied.kies(x.sleutel))),
+      if (k != null) vak(_liedRegel(lib, k), onder: melding == null ? 22 : 10),
+      if (melding != null)
+        vak(
+            Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(melding, style: TextStyle(color: _muted, fontSize: 12.5)),
+              if (_lied.stand.mislukt) LiedLink('Opnieuw proberen', _lied.opnieuw),
+            ]),
+            onder: 22),
+      if (isTv) vak(LiedLink('Alle platen tonen', _lied.wis), onder: 22),
+      if (k != null && delen != null) ...[
+        _liedBlokken([
+          for (final b in delen.blokken)
+            (blokTitel(b.soort), [for (final p in b.platen) () => _liedTegel(lib, mine, alles, k, p)]),
+        ]),
+        if (delen.anders.isNotEmpty) ...[
+          if (gewoonDicht)
+            vak(
+                LiedLink(
+                    _lied.andersOpen ? 'Live en remixen verbergen' : 'Live en remixen tonen (${delen.anders.length})',
+                    _lied.wisselAnders,
+                    key: const ValueKey('liedje-anders')),
+                onder: 14),
+          if (_lied.andersOpen || !gewoonDicht)
+            _liedBlokken([
+              (
+                gewoonDicht ? '' : 'Live en remixen',
+                [for (final p in delen.anders) () => _liedTegel(lib, mine, alles, k, p)],
+              ),
+            ]),
+        ],
+      ],
+      if (opTitel.isNotEmpty)
+        _liedBlokken([
+          (
+            'Platen die zo heten',
+            [for (final r in opTitel) () => _discoCard(r, mine.any((a) => discoKey(a.title) == r.key))],
+          ),
+        ]),
+    ];
+  }
+
+  /// Waar het blok van de discografie begint; elke opmaak opnieuw gemeten.
+  double _discoTop = 0;
+
+  /// De onderkant van de pagina. Wie een liedje zoekt, krijgt er zoveel ruimte bij als nodig is om het zoekveld bovenaan te
+  /// laten staan: met één gevonden plaat, of terwijl de discografie nog laadt, is de pagina korter dan het scherm, en dan
+  /// bleef het veld halverwege hangen en versprong het bij elke letter.
+  Widget _paginaEinde(BuildContext context) {
+    final gewoon = 24 + MediaQuery.paddingOf(context).bottom;
+    return ListenableBuilder(
+      listenable: _lied,
+      builder: (_, __) => !_lied.open && !_lied.actief
+          ? SliverToBoxAdapter(child: SizedBox(height: gewoon))
+          : SliverLayoutBuilder(builder: (_, c) {
+              // Op een gsm staat het veld onder de kop: die mag ook nog van het scherm.
+              final nodig = c.viewportMainAxisExtent + 140 - (c.precedingScrollExtent - _discoTop);
+              return SliverToBoxAdapter(child: SizedBox(height: math.max(gewoon, nodig)));
+            }),
+    );
+  }
+
+  /// Blokken met platen, naast elkaar zolang ze op de breedte passen ([blokRijen]). Een blok zonder naam krijgt geen kop.
+  Widget _liedBlokken(List<(String, List<Widget Function()>)> blokken) => SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: _marge),
+        sliver: SliverLayoutBuilder(builder: (context, c) {
+          final kolommen = kolommenVoor(c.crossAxisExtent);
+          final breed = (c.crossAxisExtent - (kolommen - 1) * 14) / kolommen;
+          final hoog = breed + LiedTegel.onder(context);
+          Widget kop((String, List<Widget Function()>) b) => Padding(
+                // Op een tv groeit de gekozen hoes: die mag de kop niet raken.
+                padding: EdgeInsets.only(bottom: isTv ? 16 : 10),
+                child: Text('${b.$1.toUpperCase()} · ${b.$2.length}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: kOpschrift),
+              );
+          return SliverMainAxisGroup(slivers: [
+            for (final rij in blokRijen(blokken, (b) => b.$2.length, kolommen)) ...[
+              if (rij.first.$2.length > kolommen) ...[
+                if (rij.first.$1.isNotEmpty) SliverToBoxAdapter(child: kop(rij.first)),
+                SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: kolommen, mainAxisSpacing: _discoRijen, crossAxisSpacing: 14, mainAxisExtent: hoog),
+                  delegate: SliverChildBuilderDelegate((_, i) => rij.first.$2[i](), childCount: rij.first.$2.length),
+                ),
+              ] else
+                SliverToBoxAdapter(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final (i, b) in rij.indexed) ...[
+                      if (i > 0) const SizedBox(width: 14),
+                      SizedBox(
+                        width: b.$2.length * breed + (b.$2.length - 1) * 14,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          if (b.$1.isNotEmpty) kop(b),
+                          Row(children: [
+                            for (final (j, tegel) in b.$2.indexed) ...[
+                              if (j > 0) const SizedBox(width: 14),
+                              SizedBox(width: breed, height: hoog, child: tegel()),
+                            ],
+                          ]),
+                        ]),
+                      ),
+                    ],
+                  ]),
+                ),
+              SliverToBoxAdapter(child: SizedBox(height: isTv ? 30 : 26)),
+            ],
+          ]);
+        }),
+      );
+
+  Widget _liedRegel(LibraryStore lib, LiedKeuze k) {
+    final op = hoofdplaat(k);
+    final eigen = _eigenOpname(lib, op.lied) ??
+        [for (final p in k.platen) if (!p.anders) _eigenOpname(lib, p.lied)].nonNulls.firstOrNull;
+    return Focus(
+      focusNode: _liedKnoppen,
+      child: LiedRegel(
+        keuze: k,
+        heb: eigen != null,
+        speel: eigen != null
+            ? TvLabelled(
+                label: 'Nu afspelen',
+                child: IconButton(
+                    key: const ValueKey('liedje-speel'),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 32),
+                    color: _accent,
+                    tooltip: 'Nu afspelen',
+                    onPressed: () => unawaited(speelGetikt(context, [eigen], 0))),
+              )
+            : SpeelNuKnop(
+                key: const ValueKey('liedje-speel'),
+                artiest: widget.artist.name,
+                titel: op.lied.titel,
+                seconden: op.lied.seconden > 0 ? op.lied.seconden : null,
+                grootte: 32,
+                album: op.plaat.titel,
+                hoes: _liedHoes(op)),
+        haal: _liedHaal(op, heb: eigen != null) ?? const SizedBox.shrink(),
+      ),
+    );
+  }
+
+  String _liedHoes(LiedTreffer p, {bool groot = false}) =>
+      'https://coverartarchive.org/release-group/${p.plaat.groep}/${groot ? 'front-1200' : 'front-250'}';
+
+  CatalogTrackHit _liedAlsTreffer(LiedTreffer p) => CatalogTrackHit(p.lied.titel, widget.artist.name, _liedHoes(p),
+      album: p.plaat.titel, seconden: p.lied.seconden > 0 ? p.lied.seconden : null);
+
+  Future<void> _haalLied(LiedTreffer p) {
+    final t = _liedAlsTreffer(p), sleutel = zoekSleutelVoor(t.artist, t.title);
+    _haalVoor[sleutel] = p.plaat.groep;
+    // Op een tweede schijf telt de app door na de eerste; dat getal weten we hier niet, dus dan geen nummer.
+    return haalTrefferBesteBron(context, t,
+        sleutel: sleutel, opPlaat: (nummer: p.lied.schijf > 1 ? 0 : p.lied.nummer, jaar: p.plaat.jaar));
+  }
+
+  /// ⬇ voor dit liedje op deze plaat, met de ring zolang het binnenkomt. [opTegel]: alleen op de plaat waar je hem haalde.
+  Widget? _liedHaal(LiedTreffer p, {required bool heb, bool opTegel = false}) {
+    if (heb) return opTegel ? null : SuggestieKnop(stand: HaalStand.klaar, tv: isTv);
+    if (p.plaat.eigen) return null;
+    final dm = context.read<DownloadManager>();
+    final t = _liedAlsTreffer(p), sleutel = zoekSleutelVoor(t.artist, t.title);
+    return ListenableBuilder(
+      listenable: dm,
+      builder: (context, _) {
+        final job = dm.jobByKey(sleutel);
+        final stand = haalStandVan(job?.status);
+        if (opTegel && stand == HaalStand.bezig && _haalVoor[sleutel] != p.plaat.groep) return const SizedBox.shrink();
+        final knop = SuggestieKnop(
+            stand: stand,
+            deel: job?.progress,
+            tv: isTv,
+            opHaal: () => unawaited(_haalLied(p)),
+            opStop: job == null ? null : () => dm.cancelJob(job));
+        if (!opTegel) return knop;
+        return Stack(alignment: Alignment.center, children: [
+          Container(
+              width: 32, height: 32, decoration: BoxDecoration(color: _bg.withValues(alpha: .8), shape: BoxShape.circle)),
+          knop,
+        ]);
+      },
+    );
+  }
+
+  Widget _liedTegel(LibraryStore lib, List<Album> mine, List<DiscoRelease> alles, LiedKeuze k, LiedTreffer p) {
+    final eigen = _eigenMet(mine, p);
+    final opname = _eigenOpname(lib, p.lied);
+    // De regel van de discografie, voor zijn hoes en de plek waar hij opent: op zijn nummer bij MusicBrainz, anders op titel.
+    final sleutel = discoKey(p.plaat.titel);
+    final rij = alles.where((r) => r.refs[DiscoSource.musicbrainz]?.id == p.plaat.groep).firstOrNull ??
+        alles.where((r) => r.key == sleutel).firstOrNull;
+    final hoes = rij?.cover ?? _liedHoes(p);
+    final al = rij != null && p.overal
+        ? rij.toCatalogAlbum()
+        : CatalogAlbum(0, p.plaat.titel, rij?.cover ?? _liedHoes(p, groot: true), p.plaat.datum, 0,
+            switch (p.plaat.soort) { RecordKind.ep => 'ep', RecordKind.single => 'single', RecordKind.compilation => 'compile', _ => 'album' },
+            // Niet op elke uitgave: dan die ene openen, anders sta je op een album waar het liedje niet op staat.
+            origin: p.overal ? CatalogRef.musicbrainzGroup(p.plaat.groep) : CatalogRef.musicbrainz(p.lied.uitgave));
+    void open() => openPagina(
+        context,
+        (_) => p.plaat.eigen && eigen != null
+            ? AlbumDetailPage(album: eigen)
+            : AlbumBrowsePage(widget.artist.name, al, lied: p.lied.titel));
+    return LiedTegel(
+      key: ValueKey('liedje-plaat-${p.plaat.groep}'),
+      titel: p.plaat.titel,
+      regels: tegelRegels(k, p),
+      speciaal: !p.overal,
+      heb: eigen != null,
+      haal: isTv ? null : _liedHaal(p, heb: opname != null, opTegel: true),
+      hoes: (m) {
+        final eigenHoes = p.plaat.eigen && eigen != null ? lib.hoesVan(eigen) : null;
+        return TegelLicht(
+          maat: m,
+          spiegel: eigenHoes == null ? spiegelVanUrl(hoes) : null,
+          child: eigenHoes != null
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.memory(eigenHoes, width: m, height: m, fit: BoxFit.cover, gaplessPlayback: true))
+              : _netCover(hoes,
+                  size: m,
+                  // Het jaar staat linksonder, waar "Speciale uitgave" komt; het staat ook onder de tegel.
+                  zonder: PlaatTegel(titel: p.plaat.titel, jaar: p.overal ? p.plaat.jaar?.toString() : null, maat: m)),
+        );
+      },
+      opTik: open,
+      opMenu: (bij) => unawaited(_toonItemMenu(
+          context,
+          ItemMenu(titel: p.lied.titel, ondertitel: p.plaat.titel, blokken: [
+            [
+              MenuRegel(Icons.album_rounded, 'Album openen', open),
+              MenuRegel(Icons.play_arrow_rounded, 'Nu afspelen', () {
+                if (opname != null) {
+                  unawaited(speelGetikt(context, [opname], 0));
+                } else {
+                  unawaited(speelGetiktNieuw(context,
+                      artiest: widget.artist.name,
+                      titel: p.lied.titel,
+                      seconden: p.lied.seconden > 0 ? p.lied.seconden : null,
+                      album: p.plaat.titel,
+                      hoes: hoes));
+                }
+              }),
+              if (opname == null && !p.plaat.eigen)
+                MenuRegel(Icons.download_rounded, 'Download voor deze plaat', () => unawaited(_haalLied(p))),
+              if (opname != null && eigen == null && !p.plaat.eigen)
+                MenuRegel(
+                    Icons.drive_file_rename_outline_rounded,
+                    'Dit nummer op deze plaat zetten',
+                    () => unawaited(zetNummerOpPlaat(
+                        context,
+                        opname,
+                        Plaatregel(
+                            titel: p.plaat.titel,
+                            soort: blokTitel(p.plaat.soort),
+                            jaar: p.plaat.jaar,
+                            groep: p.plaat.groep,
+                            uitgave: p.lied.uitgave)))),
+            ],
+          ]),
+          bij: bij)),
     );
   }
 
@@ -41388,7 +41811,11 @@ class AlbumBrowsePage extends StatefulWidget implements OnderDeBalk {
 
   /// Meteen met "Bronnen voor album" open: "Plaat ophalen" in "Staat ook op…" (23-10-2026). Daar kies je de bron.
   final bool bronnenOpen;
-  const AlbumBrowsePage(this.artistName, this.album, {super.key, this.heroTag, this.bronnenOpen = false});
+
+  /// Het liedje waarvoor je hier komt, uit "Liedje zoeken" op de artiestenpagina (30-12-2026): de lijst schuift ernaartoe
+  /// en de regel licht op.
+  final String? lied;
+  const AlbumBrowsePage(this.artistName, this.album, {super.key, this.heroTag, this.bronnenOpen = false, this.lied});
   @override
   State<AlbumBrowsePage> createState() => _AlbumBrowsePageState();
 }
@@ -41421,6 +41848,40 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
 
   /// De bekendste nummers van dit album (hun plaats in [_tracks]) — zie [hitsVanAlbum].
   Set<int> _hits = const {};
+
+  /// De regel van [AlbumBrowsePage.lied], en of de lijst er al naartoe schoof (één keer: daarna is het jouw lijst).
+  final _liedSleutel = GlobalKey();
+  final _liedFocus = FocusNode(debugLabel: 'gezocht liedje');
+  bool _liedGetoond = false;
+
+  int? _liedRij() {
+    final l = widget.lied;
+    if (l == null) return null;
+    final precies = normKey(l), sleutel = liedSleutel(l);
+    var i = _tracks.indexWhere((t) => normKey(t.title) == precies);
+    if (i < 0) i = _tracks.indexWhere((t) => liedSleutel(t.title) == sleutel);
+    return i < 0 ? null : i;
+  }
+
+  void _toonLied() {
+    if (_liedGetoond || !mounted || _liedRij() == null) return;
+    _liedGetoond = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _schuifNaarLied(0));
+  }
+
+  /// De lijst bouwt alleen wat bijna in beeld is, dus een nummer verderop bestaat nog niet: per scherm verder tot het er is.
+  void _schuifNaarLied(int stap) {
+    if (!mounted || !_rol.hasClients) return;
+    final plek = _liedSleutel.currentContext, pos = _rol.position;
+    if (plek != null) {
+      unawaited(Scrollable.ensureVisible(plek, alignment: .4, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic));
+      if (isTv) _liedFocus.requestFocus();
+      return;
+    }
+    if (stap > 60 || pos.pixels >= pos.maxScrollExtent) return;
+    _rol.jumpTo(math.min(pos.pixels + pos.viewportDimension, pos.maxScrollExtent));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _schuifNaarLied(stap + 1));
+  }
 
   @override
   void initState() {
@@ -41455,6 +41916,7 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
   void dispose() {
     _rol.dispose();
     _draai.dispose();
+    _liedFocus.dispose();
     super.dispose();
   }
 
@@ -41486,6 +41948,7 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
       _tracks = lijst;
       _busy = false;
     });
+    _toonLied();
     if (bronnen[plaats].source == CatalogSource.deezer) {
       await _preferOfficialTracklist();
     } else if (widget.album.vinyl) {
@@ -42266,14 +42729,18 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
     final open = _expanded == i;
     final soulseekReady = context.read<SoulseekService>().available;
     final srcCount = soulseekReady ? _slskForTitle(t).length : 0;
+    final gezocht = widget.lied != null && i == _liedRij();
     return Column(
+      key: gezocht ? _liedSleutel : null,
       children: [
         InkWell(
+          focusNode: gezocht ? _liedFocus : null,
           onTap: () => _toggle(i),
           child: TvMarkering(hoek: 0, aan: open, child: Container(
             // Op een tv zijn de knoppen al 48 hoog: met nog elf erboven en eronder pasten er vier nummers op het scherm.
+            key: gezocht ? const ValueKey('gezocht-liedje') : null,
             padding: EdgeInsets.symmetric(horizontal: 24, vertical: isTv ? 2 : 11),
-            color: open ? _panel : Colors.transparent,
+            color: open ? _panel : (gezocht ? _accent.withValues(alpha: .16) : Colors.transparent),
             child: Row(
               children: [
                 SizedBox(

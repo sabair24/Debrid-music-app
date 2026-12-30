@@ -681,6 +681,21 @@ class RemoteClient {
     }
   }
 
+  /// Alle liedjes van [naam] en op welke van zijn platen ze staan (artiest_liedjes_dienst.dart), of null als deze pc het niet
+  /// kan of niet antwoordt. [gezien]: hoeveel uitgaven dit toestel al heeft; -1 laat de pc alleen alvast beginnen.
+  Future<Map<String, dynamic>?> artiestLiedjes(String naam, int gezien) async {
+    try {
+      final res = await _http
+          .get(_api('/api/artiestliedjes', {'naam': naam, 'gezien': '$gezien'}), headers: _headers)
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(utf8.decode(res.bodyBytes));
+      return j is Map<String, dynamic> ? j : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Een foto naar de pc sturen, zodat elk toestel hem daar vandaan krijgt.
   Future<void> stuurArtiestFoto(String hash, Uint8List bytes) async {
     final http.Response res;
