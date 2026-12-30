@@ -409,8 +409,10 @@ void main() {
     expect(ds, contains('    final id = await _svc.discogsIdVoor(artiest, bekendeMbid: _mbid);'));
     final m = _bron('lib/main.dart');
     expect(m, contains('    unawaited(_laadVinyl(svc, mbid));\n'));
-    expect(m, contains('          ..._vinylSectie(_eigenVinyl(lib, mine)),\n'));
-    final na = m.indexOf('          ..._vinylSectie(_eigenVinyl(lib, mine)),');
+    // Zoek je een liedje bij deze artiest, dan maakt ook het vinyl even plaats (30-12-2026).
+    const regel = '          if (!_lied.actief) ..._vinylSectie(_eigenVinyl(lib, mine)),\n';
+    expect(m, contains(regel));
+    final na = m.indexOf(regel);
     expect(na, greaterThan(m.indexOf('            for (final blok in blokken) ...[')), reason: 'ná de discografie');
     expect(na, lessThan(m.indexOf("child: _sectionTitle('Over \${widget.artist.name}',")), reason: 'vóór de biografie');
   });

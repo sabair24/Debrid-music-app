@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'artiest_liedjes_dienst.dart';
 import 'artiestwie.dart';
 import 'cachesleutel.dart';
 import 'discography_service.dart';
@@ -68,6 +69,13 @@ Future<ArtiestWijzer> zetArtiestWijzer(
   await wijzer.laad();
   // Op een toestel ook de discografie eerst aan de pc (Saber, 21-12-2026).
   DiscographyService.vanDePc = owner ? null : (naam) async => library.remote?.discografie(naam);
+  // En in welke van zijn platen een liedje staat (Saber, 30-12-2026).
+  ArtiestLiedjesDienst.vast = ArtiestLiedjesDienst(
+    blad: MusicBrainzService().uitgavenMetNummers,
+    wie: (naam) async => (await wijzer.wie(naam)).mbid,
+    map: () => appDir,
+    vanDePc: owner ? null : (naam, gezien) async => library.remote?.artiestLiedjes(naam, gezien),
+  );
   return ArtiestWijzer.vast = wijzer;
 }
 

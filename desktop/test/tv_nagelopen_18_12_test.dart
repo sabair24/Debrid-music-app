@@ -111,7 +111,8 @@ void main() {
   test('discografie op een tv: een gegroeide hoes raakt de kop niet, zijn jaartal de rij eronder en "Toon alle" niet', () {
     final bron = _bron('lib/main.dart');
     expect(bron, contains('double get _discoRijen => isTv ? 26 : 14;'));
-    expect('mainAxisSpacing: _discoRijen,'.allMatches(bron), hasLength(2), reason: 'de platen en het vinyl');
+    expect('mainAxisSpacing: _discoRijen,'.allMatches(bron), hasLength(3),
+        reason: 'de platen, het vinyl en de platen met een gezocht liedje');
     expect('EdgeInsets.only(top: isTv ? 24 : 12)'.allMatches(bron), hasLength(2));
     expect('EdgeInsets.fromLTRB(_marge, isTv ? 8 : 0, _marge, 24)'.allMatches(bron), hasLength(2));
   });

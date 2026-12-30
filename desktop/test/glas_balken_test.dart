@@ -135,7 +135,9 @@ void main() {
     // Twintig lijsten en pagina's onder de schil (geteld op 16-10-2026): zestien met onderOp, drie
     // met een laatste SizedBox, en de afspeellijst die zijn marge zelf uitrekent.
     expect('onderOp(context,'.allMatches(main).length, greaterThanOrEqualTo(16));
-    expect('SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom)'.allMatches(main).length, 3);
+    // Sinds 30-12-2026 rekent de artiestpagina het zelf uit: wie een liedje zoekt, krijgt er ruimte bij ([_paginaEinde]).
+    expect('SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom)'.allMatches(main).length, 2);
+    expect(main, contains('final gewoon = 24 + MediaQuery.paddingOf(context).bottom;'));
     expect(main, contains('20, 12 + MediaQuery.paddingOf(context).bottom),'));
     // Het radioblad opent over de balken heen.
     final r = main.indexOf('Future<void> toonRadioUitZin(BuildContext context, {bool inspreken = false}) async {');
