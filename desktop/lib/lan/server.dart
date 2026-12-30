@@ -700,7 +700,7 @@ class LanServer {
     if (zone.isEmpty || cmd.isEmpty) return (status: 400, antwoord: {'error': 'Geen zone of geen opdracht.'});
     final metVan = opdrachtMetAfzender(op, van);
     String naam() => zones.lijst().where((z) => z.id == zone).map((z) => z.naam).firstOrNull ?? 'Die zone';
-    _zoneLog.line('opdracht $cmd → $zone  (van $van)');
+    _zoneLog.line('opdracht $cmd${cmd == 'volume' ? ' ${op['waarde']}' : ''} → $zone  (van $van)');
     final groepSpeakers = [
       for (final x in (op['leden'] as List? ?? const []))
         if ('$x'.startsWith('spk:') && '$x' != zone) '$x'.substring(4),
