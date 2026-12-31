@@ -1,6 +1,6 @@
 # Boekjes die echt bladeren: ontwerp
 
-Datum: 31-12-2026. Status: wacht op goedkeuring van Saber.
+Datum: 31-12-2026. Status: goedgekeurd door Saber op 31-12-2026 (ophalen zolang de pc aan staat; eigen persing eerst).
 
 ## Waarom
 Het boekje van een album laadt minutenlang en slaat zelden echt om. Het moet snel openen en voelen als papier: buigen, licht,
