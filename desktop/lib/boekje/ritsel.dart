@@ -12,43 +12,36 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-const _tempo = 22050;
+const _tempo = 44100;
 
 /// In dB onder het luidste wat kan.
-const _sterkte = -40.0;
+const _sterkte = -45.0;
 
 /// Zoveel verschillende geluiden: drie voor één blad, het laatste voor een stapeltje.
 const kRitsels = 4;
 
-/// Laat van ruis alleen een streek door, en die mag onderweg verschuiven.
+/// Een vlakke zeef: alles boven [toon] zakt langzaam weg. Een smalle zou borrelen, en dan klinkt papier zwaar.
 class _Zeef {
-  double laag = 0, band = 0;
-
-  void door(double x, double toon, double demp) {
-    final g = 2 * math.sin(math.pi * math.min(toon, _tempo / 6) / _tempo);
-    band += g * (x - laag - demp * band);
-    laag += g * band;
-  }
+  double _y = 0;
+  double door(double x, double toon) => _y += (1 - math.exp(-2 * math.pi * toon / _tempo)) * (x - _y);
 }
 
-/// Zacht op van [van] tot [top], en zacht af tot [tot].
-double _heuvel(double t, double van, double top, double tot) => t <= van || t >= tot
-    ? 0
-    : .5 - .5 * math.cos(math.pi * (t < top ? (t - van) / (top - van) : (tot - t) / (tot - top)));
+/// Rond op van [van] tot [top], en rond af tot [tot]: nergens een knik.
+double _heuvel(double t, double van, double top, double tot) {
+  if (t <= van || t >= tot) return 0;
+  final s = math.sin(math.pi / 2 * (t < top ? (t - van) / (top - van) : (tot - t) / (tot - top)));
+  return s * s;
+}
 
 /// Een wav van papier. [nr] onder drie: één blad dat omslaat. Drie: meer bladen na elkaar.
 ///
-/// Het papier van een cd-boekje is glad en stevig. Het knispert niet, zoals een krant: het zucht door de lucht, schuift even
-/// over het blad eronder, en komt met een plofje neer (Saber, 31-12-2026: "te hard, subtiel maar hoorbaar").
+/// Een blaadje van een cd-boekje weegt bijna niets: één kort, dun veegje, zonder laag en zonder plof als het neerkomt. Saber
+/// koos dit op 31-12-2026 uit vijf ("flinter, maar iets langer"), na "zoals een krant" en "te zwaar, het is geen boek".
 Uint8List maakRitsel(int nr) {
-  final stapel = nr == kRitsels - 1, bladen = stapel ? 4 : 1;
-  final n = ((.50 + (stapel ? .24 : nr * .025)) * _tempo).round(), uit = Float64List(n);
-  for (var b = 0; b < bladen; b++) {
-    _blad(uit, math.Random(101 + nr * 13 + b * 29), begin: b * .075, val: stapel ? .4 : 1);
-  }
-  // Rustig in, en op nul uit: anders tikt de luidspreker.
-  for (var i = 0; i < n; i++) {
-    uit[i] *= math.min(1.0, math.min(i / 400, (n - 1 - i) / 1500));
+  final stapel = nr == kRitsels - 1, rek = stapel ? 1.0 : 1 + .07 * (nr - 1);
+  final n = ((_blad * rek + (stapel ? .20 : .02)) * _tempo).round(), uit = Float64List(n);
+  for (var b = 0; b < (stapel ? 4 : 1); b++) {
+    _veeg(uit, math.Random(701 + nr * 19 + b * 29), begin: b * .055, rek: rek);
   }
   // Even sterk voor elk geluid. Je hoort het naast je muziek, niet erboven.
   final maat = math.pow(10, _sterkte / 20) / math.sqrt(uit.fold(0.0, (a, x) => a + x * x) / n);
@@ -79,35 +72,24 @@ Uint8List maakRitsel(int nr) {
   return wav.buffer.asUint8List();
 }
 
+/// Zo lang duurt één blad, in seconden.
+const _blad = .35;
+
 /// Eén blad, bij wat er al in [uit] staat.
-void _blad(Float64List uit, math.Random r, {required double begin, double val = 1}) {
-  final lucht = _Zeef(), glij = _Zeef(), plof = _Zeef(), buig = _Zeef(), dak = _Zeef(), dak2 = _Zeef();
-  final neer = .40 + r.nextDouble() * .03;
-  // Twee zachte buigjes, geen kreukjes: ze komen op in vijf tot tien milliseconden.
-  final buigjes = [
-    for (var i = 0; i < 2; i++)
-      (op: .08 + .13 * (i + r.nextDouble()), hard: .10 + .10 * r.nextDouble(), lang: .005 + .006 * r.nextDouble()),
-  ];
-  var golf = 0.0, golfje = 0.0;
+void _veeg(Float64List uit, math.Random r, {required double begin, required double rek}) {
+  final hoog = [_Zeef(), _Zeef()], laag = [_Zeef(), _Zeef(), _Zeef()];
   for (var i = (begin * _tempo).round(); i < uit.length; i++) {
-    final t = i / _tempo - begin, ruis = r.nextDouble() * 2 - 1;
-    // De lucht staat nooit helemaal stil, en dan klinkt het niet als een sissende kraan.
-    golf += .003 * (r.nextDouble() * 2 - 1 - golf);
-    golfje += .01 * (golf - golfje);
-    lucht.door(ruis, 1200 * (.65 + .75 * _heuvel(t, .01, .19, .46)), 1.1);
-    glij.door(ruis, 2400, 1.2);
-    plof.door(ruis, 330, 1);
-    buig.door(ruis, 1900, 1);
-    var x = lucht.band * _heuvel(t, 0, .17, .46) * math.max(.3, 1 + 14 * golfje) + glij.band * .18 * _heuvel(t, .02, .09, .26);
-    final op = t - neer;
-    if (op > -.010) x += plof.laag * 1.36 * val * (op < 0 ? .5 + .5 * math.cos(math.pi * op / .010) : math.exp(-op / .030));
-    for (final b in buigjes) {
-      final w = t - b.op;
-      if (w > -b.lang) x += buig.band * b.hard * (w < 0 ? .5 + .5 * math.cos(math.pi * w / b.lang) : math.exp(-w / b.lang));
+    final t = (i / _tempo - begin) / rek;
+    // De toon gaat even mee omhoog: fwip.
+    final toon = 6500 * (.5 + .5 * _heuvel(t, -.02, .14, _blad + .05));
+    var x = r.nextDouble() * 2 - 1;
+    for (final z in hoog) {
+      x = z.door(x, toon);
     }
-    dak.door(x, 2300, 1.4);
-    dak2.door(dak.laag, 2700, 1.2);
-    uit[i] += dak2.laag;
+    for (final (z, bas) in [(laag[0], 1700.0), (laag[1], 1700.0), (laag[2], 1200.0)]) {
+      x -= z.door(x, bas);
+    }
+    uit[i] += x * _heuvel(t, 0, .12, _blad);
   }
 }
 
@@ -128,7 +110,7 @@ class Ritsel {
   final Future<void> Function() _tril;
 
   static const _kanaal = MethodChannel('debridmusic/ritsel');
-  static const _uitgave = 2;
+  static const _uitgave = 3;
   List<String>? _paden;
   Future<void>? _bezig;
   int _beurt = 0;
