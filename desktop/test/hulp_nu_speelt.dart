@@ -17,6 +17,7 @@ import 'package:debridmusic/lan/client.dart';
 import 'package:debridmusic/lan/zones.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/models.dart';
+import 'package:debridmusic/musicbrainz.dart';
 import 'package:debridmusic/online.dart';
 import 'package:debridmusic/oordelen.dart';
 import 'package:debridmusic/paths.dart';
@@ -27,6 +28,7 @@ import 'package:debridmusic/settings.dart';
 import 'package:debridmusic/speakers.dart';
 import 'package:debridmusic/tv.dart';
 import 'package:debridmusic/ui/kleuren.dart';
+import 'package:debridmusic/ui/paginawas.dart';
 import 'package:debridmusic/ui/typografie.dart';
 import 'package:debridmusic/verder_luisteren.dart';
 import 'package:debridmusic/zone_lijst.dart';
@@ -165,6 +167,18 @@ class _NepDm extends ChangeNotifier implements DownloadManager {
   dynamic noSuchMethod(Invocation i) => null;
 }
 
+/// Voor een pagina die ook opzoekt (de albumpagina): niemand weet iets, en er gaat niets naar het internet.
+class _NepMb implements MusicBrainzService {
+  @override
+  dynamic noSuchMethod(Invocation i) => throw const SocketException('toets: geen internet');
+}
+
+class _NepSlsk extends SoulseekService {
+  _NepSlsk() : super(AppSettings());
+  @override
+  bool get available => false;
+}
+
 class _NepBib extends LibraryStore {
   Album? plaat;
   @override
@@ -260,6 +274,9 @@ Track nummer(
 ///
 /// [opZone]: die zone is gekozen ("Speelt op …"), en alles gaat dus over wat daar speelt.
 ///
+/// [hier]: wat dit toestel zelf nog heeft staan, als dat iets anders is dan [track] (de pc onthoudt zijn eigen nummer
+/// terwijl de KEF speelt).
+///
 /// [rondes]: elke ronde is één stap van de echte schijf of de beelddecoder. Een logo heeft er een stuk of tien nodig.
 Future<void> toonOp(
   WidgetTester t,
@@ -271,6 +288,7 @@ Future<void> toonOp(
   NepDoel? doel,
   NepRadio? radio,
   ZoneStaat? opZone,
+  Track? hier,
   int rondes = 8,
 }) async {
   for (final k in ['method', 'accelerometer', 'user_accel', 'gyroscope', 'magnetometer', 'barometer']) {
@@ -287,7 +305,7 @@ Future<void> toonOp(
   final spelend = track ?? nummer();
   final r = radio ?? NepRadio();
   final sp = (speler ?? NepSpeler())
-    ..current = spelend
+    ..current = hier ?? spelend
     ..radioMode = r.aan;
   final bib = _NepBib()..plaat = Album(spelend.album, plaatArtiest ?? spelend.artist, [spelend]);
   DspWinkel.huidige = DspWinkel(bestand: File('$appDir/dsp.json'));
@@ -324,6 +342,9 @@ Future<void> toonOp(
       ChangeNotifierProvider<ZoneLijst>.value(value: zones),
       ChangeNotifierProvider<GekozenZone>(create: (_) => gekozen),
       ChangeNotifierProvider<ZonePaneel>(create: (_) => ZonePaneel()),
+      ChangeNotifierProvider<PaginaWas>(create: (_) => PaginaWas()),
+      Provider<MusicBrainzService>(create: (_) => _NepMb()),
+      Provider<SoulseekService>(create: (_) => _NepSlsk()),
       ChangeNotifierProvider<WachtrijPaneel>(create: (_) => WachtrijPaneel()),
       ChangeNotifierProvider<DownloadManager>(create: (_) => _NepDm()),
       ChangeNotifierProvider<VerderLuisteren>(create: (_) => _NepVerder()),

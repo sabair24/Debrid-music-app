@@ -11629,11 +11629,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
   /// select re-runs the little function below on each notify and only rebuilds when its ANSWER
   /// differs. Walking a fourteen-track list ten times a second costs nothing; rebuilding the page
   /// did.
-  bool _albumIsPlaying(BuildContext context) => context.select<PlayerStore, bool>((p) {
-    if (!p.playing) return false;
-    final now = p.current?.path;
-    return now != null && album.tracks.any((t) => t.path == now);
-  });
+  bool _albumIsPlaying(BuildContext context) =>
+      nuTeHoren(context, (pad) => album.tracks.any((t) => t.path == pad)).klinkt;
 
   /// De kop van de albumpagina, op de ruimte die hij KRIJGT en niet op die van het scherm.
   ///
@@ -12634,8 +12631,7 @@ class _TrackRowState extends State<TrackRow> with LichtBijMuisOfFocus {
     // watching it rebuilt every visible row of the album, each one re-running _trackQuality with
     // its two regexes. All this row actually needs to know is whether it is the one playing, and
     // that answer changes twice per record instead of dozens of times per second.
-    final isCurrent =
-        context.select<PlayerStore, bool>((p) => p.current?.path == t.path);
+    final isCurrent = nuTeHoren(context, (pad) => pad == t.path).op;
     // De kwaliteit, de meting en de soort van wat er speelt als je tikt: de standaardversie (versies.dart). Saber,
     // 26-10-2026, bij All Saints: "ik heb studio als standaard maar zie de minder goed cd kwaliteit?". `select`: deze
     // rij tekent alleen opnieuw als een andere keuze iets aan HAAR verandert.
@@ -16789,10 +16785,7 @@ class _AfspeellijstPaginaState extends State<AfspeellijstPagina> {
                 key: ValueKey('${nummers[i].path}#$i'),
                 contentPadding: rijRand,
                 leading: cover(lib.coverForTrack(nummers[i]), size: 40, radius: 6),
-                title: Text(nummers[i].title,
-                    maxLines: titelRegels(context),
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                title: NuTitel(nummers[i]),
                 subtitle: Text(lib.displayArtist(nummers[i].artist),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -16909,6 +16902,22 @@ class FavorietenView extends StatelessWidget {
   }
 }
 
+/// De titel in een lijst die verder niets van de speler weet (Favorieten, Afspeellijsten): in de kleur van "dit speelt
+/// nu" zodra [track] te horen is ([nuTeHoren]). Een eigen widget, zodat alleen deze tekst opnieuw tekent.
+class NuTitel extends StatelessWidget {
+  const NuTitel(this.track, {super.key});
+  final Track track;
+
+  @override
+  Widget build(BuildContext context) => Text(track.title,
+      maxLines: titelRegels(context),
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: nuTeHoren(context, (pad) => pad == track.path).op ? _accent2 : null));
+}
+
 class _FavorietRij extends StatelessWidget {
   const _FavorietRij({required this.track, required this.alles, required this.plek});
   final Track track;
@@ -16937,10 +16946,7 @@ class _FavorietRij extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(track.title,
-                      maxLines: titelRegels(context),
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  NuTitel(track),
                   Text(lib.displayArtist(track.artist),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -17898,6 +17904,32 @@ Future<String?> tussendoorStart(BuildContext context, Track t) async {
 bool speeltNuVoor(BuildContext context, Track t) {
   final zone = context.read<GekozenZone>().opAfstand;
   return (zone == null ? context.read<PlayerStore>().current : zone.current)?.path == t.path;
+}
+
+/// Staat er een nummer op waarvoor [isHet] geldt, en klinkt het ook? Dezelfde regel als de spelerbalk: de gekozen zone,
+/// anders dit toestel, en cast dit toestel naar een speaker, dan zegt die speaker of het klinkt.
+///
+/// **Waarom (Saber, 30-12-2026, Ronan Keating op de KEF: "dit liedje is effectief aan het afspelen, maar als ik naar de
+/// album navigeer, dan staat de cd stil, en zie ik geen indicatie").** De albumpagina, de nummerrijen en Tracks vroegen
+/// het elk zelf aan de speler van dit toestel. Die had nog een ander nummer staan, op pauze.
+///
+/// `select`, niet `watch`: de speler meldt zich vier keer per seconde, en alleen een ander ANTWOORD tekent opnieuw.
+/// Zonder [inRadio] telt een nummer uit een radio niet mee.
+({bool op, bool klinkt}) nuTeHoren(BuildContext context, bool Function(String pad) isHet, {bool inRadio = true}) {
+  ({bool op, bool klinkt}) stand(Speelbron b) {
+    final t = b.current;
+    final op = t != null && (inRadio || !b.radioMode) && isHet(t.path);
+    return (op: op, klinkt: op && b.playing);
+  }
+
+  final zone = context.select<GekozenZone?, ({bool op, bool klinkt})?>((g) {
+    final z = g?.opAfstand;
+    return z == null ? null : stand(z);
+  });
+  if (zone != null) return zone;
+  final hier = context.select<PlayerStore, ({bool op, bool klinkt})>(stand);
+  final speaker = context.select<SpeakerTarget?, bool?>((s) => s != null && s.isCasting ? s.isPlaying : null);
+  return speaker == null ? hier : (op: hier.op, klinkt: hier.op && speaker);
 }
 
 /// Het pad van wat er voor [t] klinkt, waar de muziek nu is: op dit toestel zegt de speler het, op een zone of speaker
@@ -29152,10 +29184,7 @@ class TracksView extends StatelessWidget {
                 // Allebei in één `select`: een record heeft structurele gelijkheid, dus deze rij
                 // tekent alleen opnieuw als er werkelijk iets aan HAAR veranderd is. `playing` moet
                 // mee omdat het luidsprekertje op pauze in een pijltje verandert.
-                final (isCurrent, speeltHier) = rij.select<PlayerStore, (bool, bool)>((p) {
-                  final ik = !p.radioMode && p.current?.path == t.path;
-                  return (ik, ik && p.playing);
-                });
+                final (op: isCurrent, klinkt: speeltHier) = nuTeHoren(rij, (pad) => pad == t.path, inRadio: false);
                 return InkWell(
                 onTap: () => nummerKeuze.actief ? nummerKeuze.wissel(t) : speelGetikt(context, tracks, i),
                 // Op een tv de selectie op een vaste plek, zoals elke andere lijst (16-10-2026). Een
