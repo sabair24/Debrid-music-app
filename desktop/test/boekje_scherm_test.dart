@@ -206,6 +206,17 @@ void main() {
     expect((stijl.value.statusBarIconBrightness, stijl.value.statusBarBrightness), (Brightness.light, Brightness.dark));
   });
 
+  // Op tabletformaat stak het opstaande blad boven zijn vak uit en werd het onder de titel recht afgesneden (31-12-2026).
+  testWidgets('een opstaand blad wordt niet afgesneden, een ingezoomde bladzijde wel', (t) async {
+    dienst.notifier.value = BoekjeStand(boekje: boekje());
+    await toon(t, const Size(1180, 820));
+    Clip knip() => t.widget<InteractiveViewer>(find.byType(InteractiveViewer)).clipBehavior;
+    expect(knip(), Clip.none);
+    st(t).zoom();
+    await laat(t);
+    expect(knip(), Clip.hardEdge);
+  });
+
   testWidgets('het wiel zoomt op de pc', (t) async {
     dienst.notifier.value = BoekjeStand(boekje: boekje());
     await toon(t, const Size(1920, 1080));

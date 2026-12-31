@@ -416,6 +416,8 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
                                     minScale: 1,
                                     maxScale: 5,
                                     panEnabled: _groter,
+                                  // Een opstaand blad steekt boven zijn vak uit, over de titel. Ingezoomd blijft het erbinnen.
+                                  clipBehavior: _groter ? Clip.hardEdge : Clip.none,
                                     child: IgnorePointer(
                                       ignoring: _groter || b == null,
                                       child: Bladerboek(
