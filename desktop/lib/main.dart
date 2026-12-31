@@ -373,6 +373,7 @@ import 'ui/typografie.dart';
 import 'ui/vlak.dart';
 import 'discografie_veeg.dart';
 import 'verbeter_naam.dart';
+import 'vervangen_id.dart';
 import 'voorrang.dart';
 
 /// What a focused Material button looks like: the same ring the rest of the app draws.
@@ -2653,6 +2654,8 @@ Future<void> main([List<String> args = const []]) async {
       '${library.scanning ? ' SCANT' : ''}${library.enriching ? ' VERRIJKT' : ''}');
   if (mode.owner) lijsten.winkel = sharing.state;
   if (mode.owner) verzamelingen.winkel = sharing.state;
+  // Wordt een nummer vervangen door een beter bestand, dan gaan je lijsten, hartjes en tellingen mee (31-12-2026).
+  if (mode.owner) volgVervangen(versies, library, sharing.state);
 
   // Signing in. Restoring a saved session is deliberately NOT awaited before the first frame: a
   // slow network would otherwise hold the whole app on a blank screen, and on the PC it would delay
