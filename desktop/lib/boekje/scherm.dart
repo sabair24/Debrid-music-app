@@ -258,14 +258,18 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
 
   void _anderePlek(int _) {
     _mislukt.clear();
-    // Grote bladzijden kosten elk een paar MB: alleen die in de buurt blijven.
-    for (var i = 0; i < _groot.length; i++) {
-      if (_ver(i) <= (isTv ? 2 : 3) || _klein[i] == null || _groot[i] == null) continue;
-      _weg([_groot[i]]);
-      _groot[i] = null;
-      _hoe[i] = (hoog: 0, scherp: false);
-    }
-    _stel();
+    // Met setState: het boek moet de nieuwe lijst hebben vóór de oude beelden weg zijn, anders tekent het een beeld dat er
+    // niet meer is.
+    setState(() {
+      // Grote bladzijden kosten elk een paar MB: alleen die in de buurt blijven.
+      for (var i = 0; i < _groot.length; i++) {
+        if (_ver(i) <= (isTv ? 2 : 3) || _klein[i] == null || _groot[i] == null) continue;
+        _weg([_groot[i]]);
+        _groot[i] = null;
+        _hoe[i] = (hoog: 0, scherp: false);
+      }
+      _stel();
+    });
     _laad();
   }
 
@@ -416,8 +420,8 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
                                     minScale: 1,
                                     maxScale: 5,
                                     panEnabled: _groter,
-                                  // Een opstaand blad steekt boven zijn vak uit, over de titel. Ingezoomd blijft het erbinnen.
-                                  clipBehavior: _groter ? Clip.hardEdge : Clip.none,
+                                    // Een opstaand blad steekt boven zijn vak uit, over de titel. Ingezoomd blijft het erbinnen.
+                                    clipBehavior: _groter ? Clip.hardEdge : Clip.none,
                                     child: IgnorePointer(
                                       ignoring: _groter || b == null,
                                       child: Bladerboek(
@@ -509,8 +513,9 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
         ),
       ],
     );
-    return SizedBox(
-      height: isTv ? 44 : 56,
+    // Minstens zo hoog, en hoger als de letters groot staan: op de tv op 1,35, op een gsm wat je zelf koos.
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: isTv ? 44 : 56),
       child: Row(
         children: [
           SizedBox(

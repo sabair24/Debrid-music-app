@@ -217,6 +217,41 @@ void main() {
     expect(knip(), Clip.hardEdge);
   });
 
+  // Grote bladzijden ver weg worden opgeruimd. Het tekenen kreeg daar niets van te horen: bij de achterkant van Dangerous brak
+  // het af op een opgeruimde bladzijde, en bleef alleen de schaduw over (simulator, 31-12-2026).
+  for (final tv in [true, false]) {
+    testWidgets('helemaal tot achteraan en terug: nooit een opgeruimde bladzijde, ${tv ? 'tv' : 'pc'}', (t) async {
+      setTvModeForTest(tv);
+      dienst.notifier.value = BoekjeStand(boekje: boekje(n: 24));
+      await toon(t, const Size(960, 540));
+      for (final k in [
+        for (var i = 0; i < 12; i++) LogicalKeyboardKey.arrowRight,
+        for (var i = 0; i < 12; i++) LogicalKeyboardKey.arrowLeft,
+      ]) {
+        await t.sendKeyEvent(k);
+        await laat(t);
+        expect(t.takeException(), isNull, reason: waar(t));
+        final weg = [for (final (i, b) in boek(t).beelden.indexed) if (b == null || b.debugDisposed) i];
+        expect(weg, isEmpty, reason: waar(t));
+      }
+    });
+  }
+
+  // Op de tv staan alle letters op 1,35: "Bladzijde 6 en 7" viel onder zijn balk (simulator, 31-12-2026). Het toetslettertype is
+  // lager dan het echte, dus hier een grotere maat.
+  for (final tv in [true, false]) {
+    testWidgets('grote letters passen in de balk, ${tv ? 'tv' : 'gsm'}', (t) async {
+      setTvModeForTest(tv);
+      t.platformDispatcher.textScaleFactorTestValue = 2.6;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      dienst.notifier.value = BoekjeStand(boekje: boekje());
+      await toon(t, tv ? const Size(960, 540) : const Size(412, 915));
+      expect(t.takeException(), isNull);
+      final regel = t.getRect(find.byKey(const ValueKey('boekje-waar')));
+      expect(regel.bottom, lessThanOrEqualTo(t.getRect(find.byType(InteractiveViewer)).top));
+    });
+  }
+
   testWidgets('het wiel zoomt op de pc', (t) async {
     dienst.notifier.value = BoekjeStand(boekje: boekje());
     await toon(t, const Size(1920, 1080));
