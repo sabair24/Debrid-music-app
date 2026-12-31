@@ -116,4 +116,38 @@ void main() {
     expect(z, containsAll([13, 14, 15]));
     expect(z.last, 14);
   });
+
+  group('waar het blad omkrult', () {
+    // Donker papier aan twee kanten: elke lichte lijn valt op.
+    Future<({int lichtst, bool dekkend})> langs(double t, List<ui.Offset> punten) async {
+      final donker = await effen(const ui.Color(0xff102040));
+      final r = ui.PictureRecorder(), c = ui.Canvas(r);
+      BoekSchilder(
+        t: [1, t, 0],
+        beelden: List.filled(6, donker),
+        wring: .22,
+        kant: 1,
+      ).paint(c, const ui.Size(780, 1400));
+      final d = (await (await r.endRecording().toImage(780, 1400)).toByteData())!;
+      var lichtst = 0, dekkend = true;
+      for (final p in punten) {
+        final o = 4 * (p.dy.toInt() * 780 + p.dx.toInt());
+        if (d.getUint8(o) > lichtst) lichtst = d.getUint8(o);
+        if (d.getUint8(o + 3) < 250) dekkend = false;
+      }
+      return (lichtst: lichtst, dekkend: dekkend);
+    }
+
+    test('schijnt de rand van de onderkant niet door de bovenkant heen', () async {
+      final m = await langs(.48, [for (var y = 215.0; y < 330; y++) ui.Offset(94, y)]);
+      expect(m.dekkend, isTrue, reason: 'we kijken op het papier');
+      expect(m.lichtst, lessThan(40));
+    });
+
+    test('blijft een bocht die eronder zit onzichtbaar', () async {
+      final m = await langs(.36, [for (var x = 10.0; x < 30; x++) ui.Offset(x, 1030)]);
+      expect(m.dekkend, isTrue);
+      expect(m.lichtst, lessThan(40));
+    });
+  });
 }

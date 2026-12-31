@@ -65,7 +65,33 @@ void main() {
     final m = meet(blad(0), boven: [blad(.35)]);
     for (var j = 0; j <= 10; j++) {
       for (var k = 5; k < 40; k++) {
-        expect((m.licht[op(j, k)] - m.licht[op(j, k + 1)]).abs(), lessThan(.14), reason: 'j=$j k=$k');
+        expect((m.licht[op(j, k)] - m.licht[op(j, k + 1)]).abs(), lessThan(.06), reason: 'j=$j k=$k');
+      }
+    }
+  });
+
+  test('de schaduw loopt gelijkmatig uit, opzij en naar boven: geen trapjes', () {
+    for (final t in [.2, .4, .6]) {
+      final s = BoekLicht().schaduwVan([blad(t)]);
+      for (final (naam, op) in [('opzij', (double p) => s.op(p, -.3)), ('naar boven', (double p) => s.op(.25, p))]) {
+        final rij = [for (var p = -.3; p <= 1.2; p += .01) op(p)];
+        final top = rij.reduce((a, b) => a > b ? a : b);
+        expect(top, greaterThan(.4), reason: '$naam t=$t');
+        var i = rij.lastIndexWhere((d) => d > .85 * top);
+        final eind = rij.lastIndexWhere((d) => d > .15 * top), helling = .7 * top / (eind - i);
+        expect(eind - i, greaterThan(8), reason: 'een zachte rand, $naam t=$t');
+        for (; i + 6 <= eind; i++) {
+          expect(rij[i] - rij[i + 6], greaterThan(6 * helling * .3), reason: '$naam t=$t bij $i van $eind');
+        }
+      }
+    }
+  });
+
+  test('wit papier blijft wit genoeg om te lezen in de schaduw', () {
+    for (final t in [.1, .3, .5]) {
+      final m = meet(blad(0), boven: [blad(t)]);
+      for (var k = 8; k <= 40; k++) {
+        expect(m.licht[op(4, k)], greaterThan(.55), reason: 't=$t k=$k');
       }
     }
   });

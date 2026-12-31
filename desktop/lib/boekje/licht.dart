@@ -19,53 +19,97 @@ class Verf {
   Verf(int punten) : licht = Int32List(punten), glans = Int32List(punten);
 }
 
-/// De omtrek van bladen die omgaan, voor elke lamp op het vlak van de tafel geworpen.
+/// De schaduw van de bladen die omgaan, als een fijn raster over de tafel.
+///
+/// Elke lamp werpt het blad op tafel; samen geven ze een halfschaduw. Daarna wordt het raster uitgesmeerd, verder naarmate het
+/// blad hoger staat: vlak op het papier is een schaduw scherp, van hoog af niet.
 class Schaduw {
-  final List<List<Float64List>> _perLamp;
+  static const _stap = .05, _rijen = 40, _fijn = 3;
+  final double _links;
+  final int _kolommen;
+  final Float64List _veld;
 
-  /// Per blad hoe zwaar zijn schaduw telt. Een blad dat ligt raakt het papier eronder en werpt niets; die overgang loopt
-  /// geleidelijk, anders springt de schaduw aan zodra je een hoek optilt.
-  final List<double> _zwaarte;
-  Schaduw._(this._perLamp, this._zwaarte);
+  Schaduw._(this._links, this._kolommen, this._veld);
+  Schaduw.geen() : this._(0, 0, Float64List(0));
 
-  bool get leeg => _zwaarte.every((z) => z == 0);
-
-  /// Waar een rij op hoogte [y] in de schaduw ligt: per lamp telkens begin, eind en zwaarte.
-  List<List<double>> rij(double y) {
-    final uit = <List<double>>[];
-    for (final vormen in _perLamp) {
-      final paren = <double>[];
-      for (final (b, p) in vormen.indexed) {
-        final kruis = <double>[];
-        final n = p.length ~/ 2;
-        for (var i = 0; i < n; i++) {
-          final q = i + 1 == n ? 0 : i + 1, y0 = p[2 * i + 1], y1 = p[2 * q + 1];
-          if ((y0 <= y) == (y1 <= y)) continue;
-          kruis.add(p[2 * i] + (y - y0) / (y1 - y0) * (p[2 * q] - p[2 * i]));
+  factory Schaduw._van(List<List<Float64List>> perLamp, List<double> zwaarte, double breed, double hoog) {
+    final kolommen = (3.2 * breed / _stap).ceil(), links = -kolommen * _stap / 2;
+    final veld = Float64List(_rijen * kolommen), lamp = Float64List(veld.length), blad = Float64List(veld.length);
+    final van = Float64List(_rijen * _fijn), tot = Float64List(_rijen * _fijn);
+    const fijn = _stap / _fijn;
+    for (final vormen in perLamp) {
+      lamp.fillRange(0, lamp.length, 0);
+      for (final (nr, p) in vormen.indexed) {
+        van.fillRange(0, van.length, double.infinity);
+        tot.fillRange(0, tot.length, double.negativeInfinity);
+        // Per fijne rij waar het blad begint en eindigt. Ook waar het omkrult en zichzelf bedekt is dat gewoon één stuk.
+        for (var i = 0, n = p.length ~/ 2; i < n; i++) {
+          final q = i + 1 == n ? 0 : i + 1, x0 = p[2 * i], x1 = p[2 * q];
+          final a = (p[2 * i + 1] + 1) / fijn - .5, b = (p[2 * q + 1] + 1) / fijn - .5;
+          final eerst = math.max(0, math.min(a, b).ceil()), laatst = math.min(van.length - 1, math.max(a, b).floor());
+          for (var r = eerst; r <= laatst; r++) {
+            final x = a == b ? x0 : x0 + (r - a) / (b - a) * (x1 - x0);
+            if (x < van[r]) van[r] = x;
+            if (x > tot[r]) tot[r] = x;
+          }
         }
-        kruis.sort();
-        for (var i = 0; i + 1 < kruis.length; i += 2) {
-          paren.addAll([kruis[i], kruis[i + 1], _zwaarte[b]]);
+        blad.fillRange(0, blad.length, 0);
+        for (var r = 0; r < van.length; r++) {
+          if (van[r] >= tot[r]) continue;
+          final a = (van[r] - links) / _stap, b = (tot[r] - links) / _stap, o = (r ~/ _fijn) * kolommen;
+          for (var k = math.max(0, a.floor()), e = math.min(kolommen - 1, b.floor()); k <= e; k++) {
+            blad[o + k] += (math.min(b, k + 1.0) - math.max(a, k.toDouble())) * zwaarte[nr] / _fijn;
+          }
+        }
+        for (var i = 0; i < lamp.length; i++) {
+          if (blad[i] > lamp[i]) lamp[i] = blad[i];
         }
       }
-      uit.add(paren);
+      for (var i = 0; i < veld.length; i++) {
+        veld[i] += lamp[i] / perLamp.length;
+      }
     }
-    return uit;
+    final wijd = .4 + 1.5 * hoog;
+    for (var keer = 0; keer < 2; keer++) {
+      for (var r = 0; r < _rijen; r++) {
+        _smeer(veld, lamp, r * kolommen, 1, kolommen, wijd);
+      }
+      for (var k = 0; k < kolommen; k++) {
+        _smeer(veld, lamp, k, kolommen, _rijen, wijd);
+      }
+    }
+    return Schaduw._(links, kolommen, veld);
   }
 
-  /// Hoe donker het op [x] is in een [rij]: 0 = vol licht, 1 = geen enkele lamp.
-  static double op(List<List<double>> rij, double x, double rand) {
-    if (rij.isEmpty) return 0;
+  /// Het gemiddelde over [wijd] vakjes aan elke kant. Een deel van een vakje telt voor dat deel, zodat de schaduw vloeiend
+  /// zachter wordt en niet in sprongetjes.
+  static void _smeer(Float64List v, Float64List hulp, int begin, int stap, int n, double wijd) {
+    final heel = wijd.floor(), deel = wijd - heel;
+    double bij(int i) => i < 0 || i >= n ? 0 : v[begin + i * stap];
     var som = 0.0;
-    for (final paren in rij) {
-      var hier = 0.0;
-      for (var i = 0; i < paren.length; i += 3) {
-        final d = klem((x - paren[i]) / rand + .5) * klem((paren[i + 1] - x) / rand + .5) * paren[i + 2];
-        if (d > hier) hier = d;
-      }
-      som += hier;
+    for (var i = -heel; i <= heel; i++) {
+      som += bij(i);
     }
-    return som / rij.length;
+    for (var i = 0; i < n; i++) {
+      hulp[i] = (som + deel * (bij(i - heel - 1) + bij(i + heel + 1))) / (2 * wijd + 1);
+      som += bij(i + heel + 1) - bij(i - heel);
+    }
+    for (var i = 0; i < n; i++) {
+      v[begin + i * stap] = hulp[i];
+    }
+  }
+
+  bool get leeg => _kolommen == 0;
+
+  /// Hoe donker het hier is: 0 = vol licht, 1 = geen enkele lamp.
+  double op(double x, double y) {
+    if (_kolommen == 0) return 0;
+    final a = (x - _links) / _stap - .5, b = (y + 1) / _stap - .5;
+    final k = a.floor(), r = b.floor();
+    if (k < 0 || r < 0 || k + 1 >= _kolommen || r + 1 >= _rijen) return 0;
+    final u = a - k, w = b - r, o = r * _kolommen + k;
+    return (_veld[o] * (1 - u) + _veld[o + 1] * u) * (1 - w) +
+        (_veld[o + _kolommen] * (1 - u) + _veld[o + _kolommen + 1] * u) * w;
   }
 }
 
@@ -73,7 +117,7 @@ class BoekLicht {
   static const _lampen = 7;
 
   /// Zoveel van het licht komt van overal. De rest komt van de lampen en valt weg in de schaduw.
-  static const _rondom = .46;
+  static const _rondom = .6;
 
   /// Zijdeglans.
   static const _glans = .3;
@@ -103,13 +147,18 @@ class BoekLicht {
     return (x / l, z / l);
   }
 
+  /// Een blad dat ligt raakt het papier eronder en werpt niets. Die overgang loopt geleidelijk, anders springt de schaduw aan
+  /// zodra je een hoek optilt.
   Schaduw schaduwVan(List<BladVorm> bladen, {double schuif = 0}) {
-    if (bladen.isEmpty) return Schaduw._(const [], const []);
-    return Schaduw._(
+    final hoog = [for (final b in bladen) math.sin(math.pi * klem(b.om))];
+    if (hoog.every((h) => h < 1e-6)) return Schaduw.geen();
+    return Schaduw._van(
       [
         for (var i = 0; i < _lampen; i++) [for (final b in bladen) _omtrek(b, _lx[i], _ly[i], schuif)],
       ],
-      [for (final b in bladen) zacht(math.sin(math.pi * b.om) * 1.8)],
+      [for (final h in hoog) zacht(h * 1.8)],
+      bladen.first.breed,
+      hoog.reduce(math.max),
     );
   }
 
@@ -172,9 +221,8 @@ class BoekLicht {
         continue;
       }
       if (!b.ligt) rij0(j);
-      final rij = zonder ? null : schaduw.rij(b.plek[3 * j * w + 1]);
       for (var k = 0; k < w; k++) {
-        final i = j * w + k, donker = rij == null ? 0.0 : Schaduw.op(rij, b.plek[3 * i] + schuif, .06);
+        final i = j * w + k, donker = zonder ? 0.0 : schaduw.op(b.plek[3 * i] + schuif, b.plek[3 * i + 1]);
         final h = van0[k] + recht0[k] * (1 - donker);
         final g = glans0[k] * (1 - .7 * donker) + (h > 1 ? (h - 1) * .28 : 0);
         final grijs = (klem(h) * 255).round(), a = (klem(g, 0, .6) * 255).round();
@@ -211,8 +259,7 @@ class BoekLicht {
   /// Hoe donker de tafel is op [x], [y]: de schaduw van het boekje zelf, en die van de bladen die omgaan.
   double opTafel(double x, double y, {required BoekStand stand, required double breed, Schaduw? schaduw}) {
     final kolom = tafelKolommen([x], stand, breed), rij = tafelRij(y);
-    final om = schaduw == null || schaduw.leeg ? 0.0 : Schaduw.op(schaduw.rij(y), x, .12);
-    return tafel(kolom.dicht[0], kolom.wijd[0], rij.dicht, rij.wijd, om);
+    return tafel(kolom.dicht[0], kolom.wijd[0], rij.dicht, rij.wijd, schaduw?.op(x, y) ?? 0);
   }
 
   static double _rand(double van, double tot, double p, double zachtheid) =>

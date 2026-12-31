@@ -85,7 +85,7 @@ class BoekSchilder extends CustomPainter {
 
     // Eerst de vorm van alles, want de bladen die omgaan werpen schaduw op wat eronder ligt.
     final vormen = <int, BladVorm>{};
-    final los = <BladVorm>[];
+    final los = <BladVorm>[], valtSchaduw = t.any((x) => x > 0 && x < 1);
     int? bovenLinks, bovenRechts;
     for (final i in volgorde) {
       if (t[i] >= 1) bovenLinks = i;
@@ -96,7 +96,7 @@ class BoekSchilder extends CustomPainter {
       final v = BladVorm(
         breed: breed,
         nx: !beweegt && !bovenop ? 16 : (licht ? 24 : 40),
-        ny: beweegt ? (licht ? 6 : 10) : (bovenop ? 10 : 1),
+        ny: beweegt ? (licht ? 6 : 10) : (bovenop ? (valtSchaduw && !licht ? 20 : 10) : 1),
       );
       v.bereken(t[i], dR: stand.opRechts(i), dL: stand.opLinks(i), open: open, wring: wring);
       vormen[i] = v;
@@ -117,10 +117,9 @@ class BoekSchilder extends CustomPainter {
     final plek = Float32List((nx + 1) * (ny + 1) * 2), kleur = Int32List((nx + 1) * (ny + 1));
     final xs = [for (var k = 0; k <= nx; k++) -bx + 2 * bx * k / nx], kolom = BoekLicht.tafelKolommen(xs, stand, breed);
     for (var j = 1; j < ny; j++) {
-      final y = -by + 2 * by * j / ny, rij = schaduw.leeg ? null : schaduw.rij(y), vast = BoekLicht.tafelRij(y);
+      final y = -by + 2 * by * j / ny, vast = BoekLicht.tafelRij(y);
       for (var k = 1; k < nx; k++) {
-        final om = rij == null ? 0.0 : Schaduw.op(rij, xs[k], .12);
-        final donker = BoekLicht.tafel(kolom.dicht[k], kolom.wijd[k], vast.dicht, vast.wijd, om);
+        final donker = BoekLicht.tafel(kolom.dicht[k], kolom.wijd[k], vast.dicht, vast.wijd, schaduw.op(xs[k], y));
         kleur[j * (nx + 1) + k] = (donker * 224).round() << 24 | 0x0a0608;
       }
     }
@@ -163,8 +162,10 @@ class BoekSchilder extends CustomPainter {
     // Welke kant van het papier je per vakje ziet. Een blad dat ligt toont er één; een blad dat scheef omgaat allebei tegelijk.
     Uint16List? voor, achter;
     var voorEerst = true;
+    final omgekeerd = Uint8List(v.nx * v.ny);
     if (v.ligt) {
       v.om <= 0 ? voor = _net(v.nx, v.ny) : achter = _net(v.nx, v.ny);
+      if (v.om > 0) omgekeerd.fillRange(0, omgekeerd.length, 1);
     } else {
       final a6 = Uint16List(v.nx * v.ny * 6), b6 = Uint16List(v.nx * v.ny * 6);
       var na = 0, nb = 0, somVoor = 0, somAchter = 0;
@@ -185,6 +186,7 @@ class BoekSchilder extends CustomPainter {
             na += 6;
             somVoor += k;
           } else {
+            omgekeerd[j * v.nx + k] = 1;
             nb += 6;
             somAchter += k;
           }
@@ -195,7 +197,53 @@ class BoekSchilder extends CustomPainter {
       // Binnen één blad ligt wat dichter bij de rug zit onder.
       voorEerst = nb == 0 || (na > 0 && somVoor * nb <= somAchter * na);
     }
-    void kantje(bool isAchter, Uint16List? index) {
+    // De snijrand: een dun lichtje, dat meteen de kartels van het net wegwerkt. Per kant, zodat de rand van wat onder ligt
+    // niet door het papier erboven schijnt.
+    void rand(bool isAchter, {required bool boven}) {
+      final lijn = Path(), welke = isAchter ? 1 : 0;
+      var vorige = -1;
+      void stuk(int a, int b) {
+        if (a != vorige) lijn.moveTo(plek[2 * a], plek[2 * a + 1]);
+        lijn.lineTo(plek[2 * b], plek[2 * b + 1]);
+        vorige = b;
+      }
+
+      for (var k = 0; k < v.nx; k++) {
+        if (omgekeerd[k] == welke) stuk(k, k + 1);
+      }
+      for (var j = 0; j < v.ny; j++) {
+        if (omgekeerd[(j + 1) * v.nx - 1] == welke) stuk(j * w + v.nx, (j + 1) * w + v.nx);
+      }
+      for (var k = v.nx - 1; k >= 0; k--) {
+        if (omgekeerd[(v.ny - 1) * v.nx + k] == welke) stuk(v.ny * w + k + 1, v.ny * w + k);
+      }
+      final verf = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(.7, maat * .0016)
+        ..color = const Color(0x8ce9e4da);
+      canvas.drawPath(lijn, verf);
+      if (!boven || voor == null || achter == null) return;
+      // Waar het papier wegdraait. Alleen de buitenste bocht: wat dichter bij de rug zit, ligt eronder.
+      lijn.reset();
+      vorige = -1;
+      int? bocht;
+      for (var j = 0; j < v.ny; j++) {
+        var k = v.nx - 1;
+        while (k > 0 && omgekeerd[j * v.nx + k] == omgekeerd[j * v.nx + k - 1]) {
+          k--;
+        }
+        if (k == 0) {
+          bocht = null;
+          continue;
+        }
+        if (bocht != null && bocht != k) stuk(j * w + bocht, j * w + k);
+        stuk(j * w + k, (j + 1) * w + k);
+        bocht = k;
+      }
+      canvas.drawPath(lijn, verf..color = const Color(0x4ce9e4da));
+    }
+
+    void kantje(bool isAchter, Uint16List? index, {required bool boven}) {
       if (index == null) return;
       final verf = Verf(v.aantal);
       bol.belicht(v, verf, achter: isAchter, open: open, camera: camera, schuif: stand.schuif, schaduw: schaduw);
@@ -233,36 +281,16 @@ class BoekSchilder extends CustomPainter {
           Paint(),
         );
       }
+      rand(isAchter, boven: boven);
     }
 
     if (voorEerst) {
-      kantje(false, voor);
-      kantje(true, achter);
+      kantje(false, voor, boven: false);
+      kantje(true, achter, boven: true);
     } else {
-      kantje(true, achter);
-      kantje(false, voor);
+      kantje(true, achter, boven: false);
+      kantje(false, voor, boven: true);
     }
-
-    // De snijrand: een dun lichtje, dat meteen de kartels van het net wegwerkt.
-    final rand = Path();
-    void naar(int p) => rand.lineTo(plek[2 * p], plek[2 * p + 1]);
-    rand.moveTo(plek[0], plek[1]);
-    for (var k = 1; k <= v.nx; k++) {
-      naar(k);
-    }
-    for (var j = 1; j <= v.ny; j++) {
-      naar(j * w + v.nx);
-    }
-    for (var k = v.nx - 1; k >= 0; k--) {
-      naar(v.ny * w + k);
-    }
-    canvas.drawPath(
-      rand,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(.7, maat * .0016)
-        ..color = const Color(0x8ce9e4da),
-    );
   }
 
   static final _recht = Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
