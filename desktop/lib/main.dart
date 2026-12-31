@@ -26259,6 +26259,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
         alignment: zij ? Alignment.centerLeft : Alignment.center,
         child: FittedBox(
         fit: BoxFit.scaleDown,
+        // Op een tv elf knoppen naast elkaar in 380 punten: zonder lucht ertussen (elke knop heeft al een rand van 12) staan
+        // ze op 70 % in plaats van 60 %. En altijd even breed gerekend, zodat de rij niet krimpt zodra er een boekje blijkt
+        // te zijn (simulator, 31-12-2026).
+        child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: isTv ? 540 : 0),
         child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -26272,14 +26277,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
               maintainState: true,
               child: _WachtrijKnop(maat: 24),
             ),
-            const SizedBox(width: 8),
+            SizedBox(width: isTv ? 0 : 8),
           ],
           IconButton(
               icon: ShuffleIcoon(aan: p.shuffle, maat: 24),
               iconSize: 24,
               color: p.shuffle ? _accent : _muted,
               onPressed: p.toggleShuffle),
-          const SizedBox(width: 8),
+          SizedBox(width: isTv ? 0 : 8),
           // Geen ±10-knoppen op een tv meer (16-10-2026, "te druk"): links en rechts ingedrukt
           // houden op de hoes spoelt (zie [_pijlAlsNummerknop]).
           DuwKnop(
@@ -26294,7 +26299,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
               // spelerbalk het wél deed. `x.previous` valt terug op de eigen wachtrij; dat
               // is precies waar die helper voor gemaakt is.
               onPressed: x.previous),
-          const SizedBox(width: 8),
+          SizedBox(width: isTv ? 0 : 8),
           Container(
             decoration: BoxDecoration(color: kFel, shape: BoxShape.circle),
             child: IconButton(
@@ -26310,9 +26315,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
               onPressed: casting ? cast.playPause : (t == null ? null : p.playPause),
             ),
           ),
-          const SizedBox(width: 8),
+          SizedBox(width: isTv ? 0 : 8),
           DuwKnop(icoon: Icons.skip_next_rounded, maat: 34, kleur: _text, onPressed: x.next),
-          const SizedBox(width: 8),
+          SizedBox(width: isTv ? 0 : 8),
           // Shuffle and repeat stay local on purpose: the speaker plays the queue the PC
           // hands it one track at a time, so changing the order here would take effect on
           // whatever is sent NEXT and look like it did nothing now.
@@ -26329,7 +26334,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           // Niet op een tv: het paneel nam daar 360 van de 864 punten. Daar de knop hieronder, met een paneel van
           // rechts dat over Nu speelt schuift ([toonWachtrijPaneelTv]).
           if (naast && !isTv) ...[
-            const SizedBox(width: 8),
+            SizedBox(width: isTv ? 0 : 8),
             IconButton(
               key: const ValueKey('np-wachtrij'),
               tooltip: _wachtrij ? 'Wachtrij sluiten' : 'Wachtrij',
@@ -26347,14 +26352,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
             // zoals vanuit de minispeler. Daarvoor stond er in Nu speelt geen wachtrijknop
             // (S26, 18-10-2026; Saber: "die moet ook in de now playing screen staan").
             // Op een tv een paneel van rechts (Saber, 25-10-2026: "is niet te zien in de now playing screen").
-            const SizedBox(width: 8),
+            SizedBox(width: isTv ? 0 : 8),
             const _WachtrijKnop(maat: 24),
           ],
           // Gestapeld staat de streamknop naast de kwaliteit (zie [KwaliteitsRegel]).
           if (!gestapeld) ...[
-            const SizedBox(width: 12),
+            SizedBox(width: isTv ? 0 : 12),
             const _SpeakerButton(iconSize: 24),
-            const SizedBox(width: 8),
+            SizedBox(width: isTv ? 0 : 8),
             const _DspKnop(maat: 24),
             const MiniSpelerKnop(maat: 24),
           ],
@@ -26364,38 +26369,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           if (isTv)
             BoekjeKnop(
               album: al,
-              bouw: (context, open) => Padding(
-                padding: const EdgeInsets.only(left: 12),
-                child: TvLabelled(
-                  label: 'Boekje',
-                  child: IconButton(
-                    key: const ValueKey('np-boekje-tv'),
-                    icon: const Icon(Icons.auto_stories_outlined, size: 24),
-                    tooltip: 'Boekje doorbladeren',
-                    color: _muted,
-                    onPressed: open,
-                  ),
+              bouw: (context, open) => TvLabelled(
+                label: 'Boekje',
+                child: IconButton(
+                  key: const ValueKey('np-boekje-tv'),
+                  icon: const Icon(Icons.auto_stories_outlined, size: 24),
+                  tooltip: 'Boekje doorbladeren',
+                  color: _muted,
+                  onPressed: open,
                 ),
               ),
             ),
           if (isTv)
             AlsInspraakKan(
-              bouw: (context) => Padding(
-                padding: const EdgeInsets.only(left: 12),
-                child: TvLabelled(
-                  label: 'Inspreken',
-                  child: IconButton(
-                    key: const ValueKey('np-microfoon-tv'),
-                    icon: const Icon(Icons.mic_none_rounded, size: 24),
-                    tooltip: 'Inspreken',
-                    color: _muted,
-                    onPressed: () => toonRadioUitZin(context, inspreken: true),
-                  ),
+              bouw: (context) => TvLabelled(
+                label: 'Inspreken',
+                child: IconButton(
+                  key: const ValueKey('np-microfoon-tv'),
+                  icon: const Icon(Icons.mic_none_rounded, size: 24),
+                  tooltip: 'Inspreken',
+                  color: _muted,
+                  onPressed: () => toonRadioUitZin(context, inspreken: true),
                 ),
               ),
             ),
-          if (isTv && t != null) ...[
-            const SizedBox(width: 12),
+          if (isTv && t != null)
             Builder(
               builder: (knopContext) => TvLabelled(
                 label: 'Meer',
@@ -26408,8 +26406,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                 ),
               ),
             ),
-          ],
         ],
+      ),
       ),
       ),
       ),
