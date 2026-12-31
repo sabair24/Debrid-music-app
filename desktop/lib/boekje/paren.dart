@@ -84,6 +84,14 @@ double lijkt(List<int> a, List<int> b) {
   return sa == 0 || sb == 0 ? 0 : s / math.sqrt(sa * sb);
 }
 
+/// Als [lijkt], voor twee voorkanten uit `hoesStukken`. De ene scan is vaak iets krapper dan de andere, en dan vallen de lijnen
+/// niet meer op elkaar: "Legend" van Bob Marley leek maar .65 op zichzelf, en met een uitsnede .93 (31-12-2026). Van 86.736
+/// paren verschillende hoezen komen er zo 31 boven .75, bijna allemaal egaal.
+double lijktHoes(List<List<int>> a, List<List<int>> b) {
+  if (a.isEmpty || b.isEmpty) return 0;
+  return [lijkt(a[0], b[0]), for (final x in a.skip(1)) lijkt(x, b[0]), for (final x in b.skip(1)) lijkt(a[0], x)].reduce(math.max);
+}
+
 /// Welke van deze dubbele scans er al eens staan, en waarom.
 ///
 /// Soms scande iemand een boekje twee keer. Zo'n tweede scan lijkt vaak niet sterker op de eerste dan twee tekstbladzijden

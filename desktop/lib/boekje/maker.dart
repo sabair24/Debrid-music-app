@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../voorrang.dart';
 import 'boekje.dart';
 import 'knippen.dart';
 import 'paren.dart';
@@ -36,8 +37,29 @@ const _anderePersingen = 4;
 /// Bij Discogs staat niet bij wat een scan is. Vanaf zoveel losse vierkante scans is het vrijwel zeker een boekje.
 const _minstensBijDiscogs = 6;
 
+/// Van zo lang geleden mag een lijst met scans zijn als er niets in stond.
+const _oudeLijst = Duration(days: 30);
+
 /// De voorkant van dezelfde plaat bij twee persingen.
 const _zelfdeHoes = .75;
+
+/// Hoe hard er op een boekje gewacht wordt. Kan onderweg alleen meer worden.
+class Haast {
+  Haast({this.kijkt = false, bool leest = false}) {
+    if (leest) this.leest();
+  }
+
+  /// Er staat een knop in beeld: eerst alles in het klein, dan ligt er iets als je erop drukt.
+  final bool kijkt;
+  final _open = Completer<void>();
+
+  /// Iemand heeft het boekje open.
+  bool get nu => _open.isCompleted;
+  Future<void> get straks => _open.future;
+  void leest() {
+    if (!nu) _open.complete();
+  }
+}
 
 class BoekjeMaker {
   BoekjeMaker({required this.bron, required this.knip, this.origineel = true, this.hoog = 1400, this.log});
@@ -54,8 +76,8 @@ class BoekjeMaker {
   final void Function(String)? log;
 
   /// Maakt het boekje in [map], of gaat verder waar een vorige keer ophield. [opStand] krijgt elke nieuwe stand: eerst hoeveel
-  /// bladzijden het er worden, dan telkens als er een bij komt. [snel]: iemand wacht erop.
-  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, bool snel = false}) async {
+  /// bladzijden het er worden, dan telkens als er een bij komt. Zonder [haast] wacht er niemand op.
+  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
     var b = await Boekje.lees(map);
     if (b != null && b.klaar && !b.verlopen(DateTime.now())) return b;
     if (b == null || b.klaar) {
@@ -67,10 +89,24 @@ class BoekjeMaker {
       );
     }
     opStand?.call(b);
-    return b.klaar ? b : _haal(b, v, map, opStand, snel);
+    return b.klaar ? b : _haal(b, v, map, opStand, haast ?? Haast());
   }
 
+  /// Zoekt met wat er al bewaard is. Vindt dat geen heel boekje en leunde het op een oud antwoord, dan één keer vers.
   Future<Boekje> _kies(BoekjeVraag v) async {
+    final eerst = Versheid(_oudeLijst);
+    final b = await eerst.run(() => _zoek(v));
+    if (!eerst.oud || b.bladen.length >= _heelBoekje) return b;
+    try {
+      final vers = await Versheid(_oudeLijst, vers: true).run(() => _zoek(v));
+      return vers.bladen.length > b.bladen.length ? vers : b;
+    } on BoekjeStoring {
+      if (b.bestaat) return b;
+      rethrow;
+    }
+  }
+
+  Future<Boekje> _zoek(BoekjeVraag v) async {
     final nu = DateTime.now();
     final hoes = v.hoes == null ? null : (await bekijkScans([v.hoes])).single;
     final persingen = await bron.persingen(v);
@@ -91,10 +127,14 @@ class BoekjeMaker {
       if (k != null && (beste == null || k.s.echt > beste.s.echt)) beste = k;
     }
     if (beste == null || beste.s.echt < _heelBoekje) {
-      final maat = beste?.voor ?? hoes?.heel ?? const <int>[];
+      // De voorkant bij je eigen persing kan een andere zijn dan je hoes: een sticker, een kartonnen huls.
+      final maten = [?beste?.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
       for (final p in persingen.where((p) => !p.eigen && p.aantal >= 3).take(_anderePersingen)) {
         final k = await weeg(p);
-        if (k == null || (maat.isNotEmpty && lijkt(k.voor, maat) < _zelfdeHoes)) continue;
+        if (k == null) continue;
+        // Zonder voorkant bij de scans is er niets te vergelijken.
+        final anders = k.voor.isNotEmpty && maten.isNotEmpty && maten.every((m) => lijktHoes(k.voor, m) < _zelfdeHoes);
+        if (anders) continue;
         if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
       }
     }
@@ -159,38 +199,58 @@ class BoekjeMaker {
       naam: naam,
       scans: scans,
       s: s,
-      voor: voor == null ? (hoes?.heel ?? const []) : (voor.dubbel ? voor.rechts : voor.heel),
+      voor: voor == null ? const <List<int>>[] : await hoesStukken(kopieen[voor.nr]!, rechts: voor.dubbel),
       breed: maten.isEmpty ? 1.0 : maten[maten.length ~/ 2],
     );
   }
 
-  /// Haalt wat er nog niet is. Met [snel] eerst van alles de kopie van 1200, zodat je kunt bladeren, en dan de originelen.
-  Future<Boekje> _haal(Boekje begin, BoekjeVraag v, Directory map, void Function(Boekje)? opStand, bool snel) async {
+  /// Haalt wat er nog niet is. Wacht er iemand, dan eerst van alles de kopie van 1200, zodat je kunt bladeren, en dan de
+  /// originelen. Gaat het boekje pas onderweg open, dan komen die kopieën er alsnog tussendoor: een origineel is soms 23 MB, en
+  /// het archief deed daar meer dan een minuut over.
+  Future<Boekje> _haal(Boekje begin, BoekjeVraag v, Directory map, void Function(Boekje)? opStand, Haast haast) async {
     var b = begin;
     final leeg = <int>{};
     BoekjeStoring? storing;
 
-    Future<bool> uit(String url, List<int> nrs) async {
+    // Per bladzijde: het knippen dat er nu aan schrijft. De kopie en het origineel komen allebei in hetzelfde bestand.
+    final schrijft = <int, Future<void>>{};
+
+    Future<bool> uit(String url, List<int> nrs, {required bool kopie}) async {
       final data = url.isEmpty ? v.hoes : await bron.haal(url);
-      // Twee keer dezelfde helft van één scan bestaat niet; een scan geeft hoogstens links en rechts.
-      return data != null &&
-          await knip(data, {for (final i in nrs) b.bladen[i]!.helft: Boekje.blad(map, i)}, hoog) != null;
+      if (data == null) return false;
+      final voor = [for (final i in nrs) ?schrijft[i]], af = Completer<void>();
+      for (final i in nrs) {
+        schrijft[i] = af.future;
+      }
+      try {
+        await Future.wait(voor);
+        // Het origineel was er eerder dan de kopie.
+        if (kopie && nrs.every(b.scherp.contains)) return true;
+        // Twee keer dezelfde helft van één scan bestaat niet; een scan geeft hoogstens links en rechts.
+        if (await knip(data, {for (final i in nrs) b.bladen[i]!.helft: Boekje.blad(map, i)}, hoog) == null) return false;
+        // Meteen, vóór een wachtende kopie aan de beurt is.
+        b = b.met(er: {...b.er, ...nrs}, scherp: kopie ? null : {...b.scherp, ...nrs});
+        return true;
+      } finally {
+        af.complete();
+      }
     }
 
-    Future<void> ronde({required bool vol, required bool Function(int nr) nodig}) async {
+    Future<void> ronde({required bool vol, required int tegelijk, required bool Function(int nr) nodig}) async {
       final perScan = <String, List<int>>{};
       for (final (i, h) in b.bladen.indexed) {
         if (h != null && nodig(i)) (perScan[vol ? h.vol : h.gewoon] ??= []).add(i);
       }
-      await _samen(snel ? _snel : _rustig, [
+      await _samen(tegelijk, [
         for (final MapEntry(key: url, value: nrs) in perScan.entries)
           () async {
             final h = b.bladen[nrs.first]!;
             try {
-              var gelukt = await uit(url, nrs);
-              if (!gelukt && !b.er.contains(nrs.first) && url != h.gewoon) gelukt = await uit(h.gewoon, nrs);
+              final kopie = !vol && h.vol != h.gewoon;
+              var gelukt = await uit(url, nrs, kopie: kopie);
+              if (!gelukt && !b.er.contains(nrs.first) && url != h.gewoon) gelukt = await uit(h.gewoon, nrs, kopie: kopie);
               if (gelukt) {
-                b = b.met(er: {...b.er, ...nrs}, scherp: vol || h.vol == h.gewoon ? {...b.scherp, ...nrs} : null);
+                leeg.removeAll(nrs);
               } else if (b.er.contains(nrs.first)) {
                 b = b.met(scherp: {...b.scherp, ...nrs});
               } else {
@@ -205,8 +265,20 @@ class BoekjeMaker {
       ]);
     }
 
-    if (snel) await ronde(vol: false, nodig: (i) => !b.er.contains(i));
-    if (storing == null) await ronde(vol: true, nodig: (i) => !b.scherp.contains(i) && !leeg.contains(i));
+    Future<void> kopieen() => ronde(vol: false, tegelijk: _snel, nodig: (i) => !b.er.contains(i));
+    if (haast.kijkt || haast.nu) await kopieen();
+    if (storing == null) {
+      var af = false;
+      Future<void>? alsnog;
+      if (!haast.kijkt && !haast.nu) {
+        unawaited(haast.straks.then((_) {
+          if (!af) alsnog = kopieen();
+        }));
+      }
+      await ronde(vol: true, tegelijk: haast.nu ? _snel : _rustig, nodig: (i) => !b.scherp.contains(i) && !leeg.contains(i));
+      af = true;
+      await alsnog;
+    }
     if (storing != null) {
       await b.schrijf(map);
       throw storing!;
@@ -244,4 +316,4 @@ class BoekjeMaker {
   }
 }
 
-typedef _Keuze = ({String naam, List<ScanAdres> scans, Samenstelling s, List<int> voor, double breed});
+typedef _Keuze = ({String naam, List<ScanAdres> scans, Samenstelling s, List<List<int>> voor, double breed});

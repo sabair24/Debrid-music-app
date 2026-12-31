@@ -73,7 +73,7 @@ Map<String, dynamic> vertaalBody(String tekst) => {
       'max_tokens': 2000,
       'system': 'Je vertaalt beschrijvingen van muziekalbums en artiesten naar vlot, natuurlijk '
           'Nederlands. Laat namen van artiesten, albums, nummers, labels en plaatsen staan zoals ze zijn, '
-          'en ook jaartallen en hitlijstposities. Geef alleen de vertaling, zonder inleiding of uitleg.',
+          'en ook jaartallen en hitlijstposities. Geef alleen de vertaling als platte tekst, zonder opmaak, inleiding of uitleg.',
       'messages': [
         {'role': 'user', 'content': tekst}
       ],

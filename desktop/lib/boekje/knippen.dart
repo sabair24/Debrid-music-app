@@ -195,18 +195,38 @@ typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts
 /// Maat en grijswaarden van kleine kopieën, genoeg voor `stelSamen`. Null waar er geen beeld was.
 Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [for (final b in kopieen) b == null ? null : _bekijk(b)]);
 
+/// Een voorkant voor `lijktHoes`: eerst helemaal, dan negen uitsneden van 92 % en negen van 83 %. Leeg als er geen beeld was.
+/// Met [rechts] is het een dubbele scan, en zit de voorkant rechts.
+Future<List<List<int>>> hoesStukken(Uint8List b, {bool rechts = false}) => Isolate.run(() {
+      try {
+        var im = img.decodeImage(b);
+        if (im == null || im.width < 48 || im.height < 48) return const [];
+        if (rechts) im = img.copyCrop(im, x: im.width - im.width ~/ 2, y: 0, width: im.width ~/ 2, height: im.height);
+        final h = img.copyResize(im, width: 96, height: 96, interpolation: img.Interpolation.average);
+        return [
+          _vak(h),
+          for (final maat in const [88, 80])
+            for (final y in [0, (96 - maat) ~/ 2, 96 - maat])
+              for (final x in [0, (96 - maat) ~/ 2, 96 - maat]) _vak(img.copyCrop(h, x: x, y: y, width: maat, height: maat)),
+        ];
+      } catch (_) {
+        return const [];
+      }
+    });
+
+List<int> _vak(img.Image x) => _grijs(img.copyResize(x, width: 24, height: 24, interpolation: img.Interpolation.average));
+
 Kijk? _bekijk(Uint8List b) {
   try {
     final im = img.decodeImage(b);
     if (im == null || im.width < 8 || im.height < 8) return null;
-    List<int> vak(img.Image x) => _grijs(img.copyResize(x, width: 24, height: 24, interpolation: img.Interpolation.average));
     final half = im.width ~/ 2;
     return (
       w: im.width,
       h: im.height,
-      heel: vak(im),
-      links: vak(img.copyCrop(im, x: 0, y: 0, width: half, height: im.height)),
-      rechts: vak(img.copyCrop(im, x: im.width - half, y: 0, width: half, height: im.height)),
+      heel: _vak(im),
+      links: _vak(img.copyCrop(im, x: 0, y: 0, width: half, height: im.height)),
+      rechts: _vak(img.copyCrop(im, x: im.width - half, y: 0, width: half, height: im.height)),
     );
   } catch (_) {
     return null;

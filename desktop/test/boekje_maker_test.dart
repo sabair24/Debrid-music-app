@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -5,6 +7,7 @@ import 'package:debridmusic/boekje/boekje.dart';
 import 'package:debridmusic/boekje/knippen.dart';
 import 'package:debridmusic/boekje/maker.dart';
 import 'package:debridmusic/boekje/paren.dart';
+import 'package:debridmusic/voorrang.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
@@ -32,11 +35,24 @@ class NepBron implements BoekjeBron {
   final Map<String, Uint8List?> data;
   List<ScanAdres> bijDiscogs = const [];
   final Set<String> stuk = {};
+
+  /// Deze scans komen pas binnen als de toets het zegt.
+  final traag = <String, Completer<void>>{};
   final gevraagd = <String>[], bekeken = <String>[];
-  var tegelijk = 0, hoogst = 0;
+  var tegelijk = 0, hoogst = 0, _vol = 0, hoogstVol = 0;
 
   @override
-  Future<List<Persing>> persingen(BoekjeVraag v) async => stuk.contains('persingen') ? throw const BoekjeStoring('mb') : lijst;
+  Future<List<Persing>> persingen(BoekjeVraag v) async {
+    rondes++;
+    if (stuk.contains('persingen')) throw const BoekjeStoring('mb');
+    if (!verouderd) return lijst;
+    Versheid.nu!.oud = true;
+    return Versheid.nu!.vers ? lijst : const [];
+  }
+
+  /// Zolang er niet vers gevraagd wordt, komt er een leeg antwoord van lang geleden.
+  bool verouderd = false;
+  int rondes = 0;
   @override
   Future<List<ScanAdres>> scans(String id) async {
     bekeken.add(id);
@@ -50,8 +66,11 @@ class NepBron implements BoekjeBron {
   Future<Uint8List?> haal(String url) async {
     gevraagd.add(url);
     hoogst = ++tegelijk > hoogst ? tegelijk : hoogst;
+    if (url.endsWith('.v')) hoogstVol = ++_vol > hoogstVol ? _vol : hoogstVol;
     await Future<void>.delayed(const Duration(milliseconds: 2));
+    await traag[url]?.future;
     tegelijk--;
+    if (url.endsWith('.v')) _vol--;
     if (stuk.contains(url)) throw BoekjeStoring(url);
     return data[url];
   }
@@ -85,6 +104,13 @@ void main() {
   }
 
   final vraag = BoekjeVraag(artiest: 'Iemand', album: 'Iets', mbid: 'eigen', hoes: plaat(1));
+  Future<void> tot(bool Function() klaar) async {
+    for (var i = 0; i < 250 && !klaar(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(klaar(), isTrue, reason: 'zover kwam het niet');
+  }
+
   BoekjeMaker maker(BoekjeBron b, {bool origineel = true}) => BoekjeMaker(bron: b, knip: knipHier, origineel: origineel);
 
   test('je eigen persing met een heel boekje: elke scan één keer, zes tegelijk', () async {
@@ -109,16 +135,100 @@ void main() {
   test('wie erop wacht krijgt eerst alles in het klein, dan de originelen', () async {
     final bron = metBoekje();
     final standen = <(int, int)>[];
-    final b = await maker(bron).maak(vraag, map, snel: true, opStand: (b) => standen.add((b.er.length, b.scherp.length)));
+    final b = await maker(bron).maak(vraag, map, haast: Haast(leest: true), opStand: (b) => standen.add((b.er.length, b.scherp.length)));
     expect(bron.gevraagd.where((u) => u.endsWith('.g')).length, 9);
     expect(bron.gevraagd.lastIndexWhere((u) => u.endsWith('.g')), lessThan(bron.gevraagd.indexWhere((u) => u.endsWith('.v'))));
     expect(standen, contains((16, 1)), reason: 'je kunt al bladeren');
     expect((b.er.length, b.scherp.length), (16, 16));
   });
 
+  // Saber, 31-12-2026: "21" van Adele bleef wit. Twee originelen van 23 MB hielden de rustige stand meer dan een minuut bezet,
+  // en openen veranderde daar niets aan. De lichte kopie van dezelfde bladzijde was er in 1,7 s.
+  test('je opent het terwijl het stil klaargezet wordt: meteen alles in het klein', () async {
+    final bron = metBoekje();
+    for (var i = 0; i < 7; i++) {
+      bron.traag['d$i.v'] = Completer();
+    }
+    final haast = Haast();
+    var stand = 0;
+    final klaar = maker(bron).maak(vraag, map, haast: haast, opStand: (b) => stand = b.er.length);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(stand, lessThan(16), reason: 'de originelen hangen');
+    haast.leest();
+    for (var i = 0; i < 100 && stand < 16; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(stand, 16, reason: 'je kunt bladeren terwijl de originelen nog onderweg zijn');
+    for (final c in bron.traag.values) {
+      c.complete();
+    }
+    final b = await klaar;
+    expect((b.klaar, b.er.length, b.scherp.length), (true, 16, 16));
+  });
+
+  // Twee originelen hangen, het boekje gaat open, en van d3 komen de kopie en het origineel allebei binnen.
+  Future<int> hoogteVanD3(NepBron bron, Future<void> Function() tussendoor, {Knipper knip = knipHier}) async {
+    bron.data['d3.g'] = plaat(77, w: 120, rechts: 78, h: 60);
+    bron.traag['d0.v'] = Completer();
+    bron.traag['d1.v'] = Completer();
+    final haast = Haast();
+    final klaar = BoekjeMaker(bron: bron, knip: knip, origineel: true).maak(vraag, map, haast: haast);
+    await tot(() => bron.gevraagd.contains('d0.v') && bron.gevraagd.contains('d1.v'));
+    haast.leest();
+    await tot(() => bron.gevraagd.contains('d3.g'));
+    await tussendoor();
+    final b = await klaar;
+    final nr = [for (final (i, h) in b.bladen.indexed) if (h!.vol == 'd3.v') i].first;
+    return img.decodeJpg(Boekje.blad(map, nr).readAsBytesSync())!.height;
+  }
+
+  void verder(NepBron bron) {
+    bron.traag['d0.v']!.complete();
+    bron.traag['d1.v']!.complete();
+  }
+
+  test('een kopie die later binnenkomt dan het origineel gaat er niet meer overheen', () async {
+    final bron = metBoekje();
+    bron.traag['d3.g'] = Completer();
+    final hoog = await hoogteVanD3(bron, () async {
+      verder(bron);
+      await tot(() => bron.gevraagd.contains('d6.v'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      bron.traag['d3.g']!.complete();
+    });
+    expect(hoog, greaterThan(100), reason: 'het origineel is 120 hoog, de kopie 60');
+  });
+
+  test('een kopie die nog geknipt wordt als het origineel komt, schrijft niet als laatste', () async {
+    final bron = metBoekje(), mes = Completer<void>();
+    var bezig = false;
+    final hoog = await hoogteVanD3(bron, () async {
+      await tot(() => bezig);
+      verder(bron);
+      await tot(() => bron.gevraagd.contains('d6.v'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      mes.complete();
+    }, knip: (scan, naar, hoog) async {
+      if (identical(scan, bron.data['d3.g'])) {
+        bezig = true;
+        await mes.future;
+      }
+      return knipHier(scan, naar, hoog);
+    });
+    expect(hoog, greaterThan(100), reason: 'het origineel is 120 hoog, de kopie 60');
+  });
+
+  test('wie alleen naar de knop kijkt: ook eerst alles in het klein, maar de originelen rustig', () async {
+    final bron = metBoekje();
+    final standen = <(int, int)>[];
+    await maker(bron).maak(vraag, map, haast: Haast(kijkt: true), opStand: (b) => standen.add((b.er.length, b.scherp.length)));
+    expect(standen, contains((16, 1)));
+    expect(bron.hoogstVol, 2);
+  });
+
   test('een origineel dat te groot of kapot is: de kopie blijft, en het houdt op', () async {
     final bron = metBoekje()..data['d1.v'] = null;
-    final b = await maker(bron).maak(vraag, map, snel: true);
+    final b = await maker(bron).maak(vraag, map, haast: Haast(leest: true));
     expect((b.klaar, b.er.length, b.scherp.length), (true, 16, 16));
   });
 
@@ -153,6 +263,64 @@ void main() {
     final b = await maker(bron).maak(vraag, map);
     expect(b.bron, 'mb:groot');
     expect(b.bladen.length, 14);
+  });
+
+  // Gemeten op 31-12-2026: van Hélène Ségara leek de voorkant bij je eigen persing niet op je hoes (.42), en die van de persing
+  // met het boekje wel (.99). De app keek alleen naar de eerste.
+  test('je eigen persing heeft een vreemde voorkant: je hoes telt ook', () async {
+    final bron = metBoekje(dubbel: 4);
+    bron.data['raar.k'] = plaat(5);
+    bron.perPersing['b'] = bron.perPersing['eigen']!;
+    bron.perPersing['eigen'] = [scan('raar', ScanSoort.voor)];
+    bron.lijst = [(id: 'eigen', eigen: true, aantal: 7), (id: 'b', eigen: false, aantal: 8)];
+    expect((await maker(bron).maak(vraag, map)).bron, 'mb:b');
+  });
+
+  // "Legend" van Bob Marley, 31-12-2026: dezelfde hoes, iets krapper gescand. Zonder speling leek die maar .65, met .93.
+  test('dezelfde hoes met een andere uitsnede telt ook, een andere hoes niet', () async {
+    final groot = img.decodeJpg(plaat(1, w: 240, h: 240))!;
+    final krap = img.encodeJpg(img.copyCrop(groot, x: 38, y: 2, width: 200, height: 200), quality: 95);
+    for (final (voorkant, bladen) in [(krap, 16), (plaat(5), 0)]) {
+      final bron = metBoekje();
+      bron.data['ander.k'] = bron.data['ander.g'] = bron.data['ander.v'] = voorkant;
+      bron.perPersing['b'] = [scan('ander', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2)];
+      bron.lijst = [(id: 'b', eigen: false, aantal: 9)];
+      final b = await maker(bron).maak(vraag, Directory('${map.path}/$bladen')..createSync());
+      expect(b.bladen.length, bladen);
+    }
+  });
+
+  test('is de voorkant een dubbele scan, dan telt de rechterhelft', () async {
+    for (final (rechts, bladen) in [(1, 16), (5, 0)]) {
+      final bron = metBoekje();
+      bron.data['open.k'] = bron.data['open.g'] = bron.data['open.v'] = plaat(2, w: 240, rechts: rechts);
+      bron.perPersing['b'] = [scan('open', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2)];
+      bron.lijst = [(id: 'b', eigen: false, aantal: 8)];
+      final b = await maker(bron).maak(vraag, Directory('${map.path}/$bladen')..createSync());
+      expect(b.bladen.length, bladen);
+    }
+  });
+
+  // Gala en HIStory, 31-12-2026: de bewaarde lijst van augustus noemde één scan, ondertussen staan er zeven en dertig.
+  test('niets gevonden met een oud antwoord: één keer vers vragen', () async {
+    final bron = metBoekje()..verouderd = true;
+    final b = await maker(bron).maak(vraag, map);
+    expect((b.bron, b.bladen.length), ('mb:eigen', 16));
+    expect(bron.rondes, 2);
+  });
+
+  test('niets gevonden met een vers antwoord: niet nog eens', () async {
+    final bron = metBoekje()..lijst = [];
+    expect((await maker(bron).maak(vraag, map)).bestaat, isFalse);
+    expect(bron.rondes, 1);
+  });
+
+  test('"geen boekje" van vóór deze regels telt niet meer', () async {
+    await Boekje.geen(DateTime.now()).schrijf(map);
+    final f = File('${map.path}${Platform.pathSeparator}boekje.json');
+    expect(await Boekje.lees(map), isNotNull);
+    f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..remove('regel')));
+    expect(await Boekje.lees(map), isNull);
   });
 
   test('een klein eigen boekje wint van een even groot van een ander', () async {

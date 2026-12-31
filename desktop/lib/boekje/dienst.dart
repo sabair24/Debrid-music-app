@@ -59,6 +59,9 @@ class BoekjeDienst {
 
   final _standen = <String, ValueNotifier<BoekjeStand>>{};
   final _bezig = <String, Future<void>>{};
+
+  /// Van alles wat loopt: wacht er iemand op?
+  final _haast = <String, Haast>{};
   final _storingOp = <String, DateTime>{};
   final _bladen = <String, Future<Uint8List?>>{};
 
@@ -77,15 +80,21 @@ class BoekjeDienst {
     return s.value.boekje;
   }
 
-  /// Zorgt dat het boekje er komt. Loopt er al een, dan wacht dit daarop. [openen]: iemand wil het nu lezen.
-  Future<void> zorg(BoekjeVraag v, String albumId, {bool openen = false}) {
+  /// Zorgt dat het boekje er komt. Loopt er al een, dan wacht dit daarop. [openen]: iemand wil het nu lezen, en dan gaat wat al
+  /// loopt ook harder. [stil]: er kijkt niemand naar, dit is voor straks.
+  Future<void> zorg(BoekjeVraag v, String albumId, {bool openen = false, bool stil = false}) {
     final loopt = _bezig[v.sleutel];
-    if (loopt != null) return loopt;
+    if (loopt != null) {
+      if (openen) _haast[v.sleutel]?.leest();
+      return loopt;
+    }
     if (!openen && zweeg(v)) return Future.value();
-    final f = _zorg(v, albumId, openen);
+    final haast = _haast[v.sleutel] = Haast(kijkt: !stil, leest: openen);
+    final f = _zorg(v, albumId, haast);
     _bezig[v.sleutel] = f;
     return f.whenComplete(() {
       _bezig.remove(v.sleutel);
+      _haast.remove(v.sleutel);
     });
   }
 
@@ -95,16 +104,21 @@ class BoekjeDienst {
     return sinds != null && !_bezig.containsKey(v.sleutel) && DateTime.now().difference(sinds) < _naStoring;
   }
 
-  Future<void> _zorg(BoekjeVraag v, String albumId, bool openen) async {
+  Future<void> _zorg(BoekjeVraag v, String albumId, Haast haast) async {
     final s = stand(v);
     await kijk(v);
     s.value = BoekjeStand(boekje: s.value.boekje, bezig: true);
     try {
-      final hier = pc == null || !await _vanPc(v, albumId, openen, s);
+      final hier = pc == null || !await _vanPc(v, albumId, haast, s);
       // Zonder pc op mobiele data: alleen als je het zelf opent, want dan zoekt en haalt dit toestel alles.
-      if (hier && (pc == null || openen || !zuinig())) {
-        Future<Boekje> maak() => maker.maak(v, _plek(v), snel: openen, opStand: (b) => s.value = BoekjeStand(boekje: b, bezig: true));
-        final b = await (openen ? opnieuwVragen(() => metVoorrang(maak)) : maak());
+      if (hier && (pc == null || haast.nu || !zuinig())) {
+        Future<Boekje> maak() =>
+            maker.maak(v, _plek(v), haast: haast, opStand: (b) => s.value = BoekjeStand(boekje: b, bezig: true));
+        final b = await (haast.nu
+            ? opnieuwVragen(() => metVoorrang(maak))
+            : haast.kijkt
+                ? metVoorrang(maak)
+                : maak());
         s.value = BoekjeStand(boekje: b, bezig: true);
       }
       _storingOp.remove(v.sleutel);
@@ -116,14 +130,17 @@ class BoekjeDienst {
   }
 
   /// Vraagt het aan de pc. False als die er niet is of het album niet kent.
-  Future<bool> _vanPc(BoekjeVraag v, String albumId, bool openen, ValueNotifier<BoekjeStand> s) async {
+  Future<bool> _vanPc(BoekjeVraag v, String albumId, Haast haast, ValueNotifier<BoekjeStand> s) async {
     final p = pc!();
     if (p == null || albumId.isEmpty) return false;
     // Wie het boekje openheeft, wacht tot het af is. Een knop vraagt het een paar keer en laat het dan aan de pc.
-    for (var keer = 0; keer < (openen ? 120 : 6); keer++) {
+    var gezegd = false;
+    for (var keer = 0; keer < (haast.nu ? 120 : 6); keer++) {
+      final open = haast.nu;
       final Map<String, dynamic>? j;
       try {
-        j = await p.boekje(albumId, openen: openen, opnieuw: openen && keer == 0);
+        j = await p.boekje(albumId, openen: open, opnieuw: open && !gezegd);
+        gezegd |= open;
       } catch (_) {
         // Wat er al stond, blijft bruikbaar.
         if (s.value.bestaat) return true;
@@ -141,7 +158,10 @@ class BoekjeDienst {
         s.value = BoekjeStand(boekje: b, bezig: true);
         if (b.klaar || j['storing'] == true) return true;
       }
-      await Future<void>.delayed(openen ? vraagPauze : vraagPauze * (4 + 4 * keer));
+      // Gaat het boekje open terwijl de knop nog rustig vroeg, dan hoort de pc dat meteen.
+      await (open
+          ? Future<void>.delayed(vraagPauze)
+          : Future.any([Future<void>.delayed(vraagPauze * (4 + 4 * keer)), haast.straks]));
     }
     return true;
   }
@@ -246,7 +266,7 @@ class BoekjeVeeg {
           over += await _nogOver(lijst.skip(i));
           break;
         }
-        await zonderVoorrang(() => dienst.zorg(v, ''));
+        await zonderVoorrang(() => dienst.zorg(v, '', stil: true));
         final s = dienst.stand(v).value;
         if (s.storing || s.boekje == null) {
           storing++;

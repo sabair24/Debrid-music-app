@@ -29,7 +29,7 @@ class NepDienst extends BoekjeDienst {
   @override
   Future<Boekje?> kijk(BoekjeVraag v) async => notifier.value.boekje;
   @override
-  Future<void> zorg(BoekjeVraag v, String albumId, {bool openen = false}) async => gezorgd++;
+  Future<void> zorg(BoekjeVraag v, String albumId, {bool openen = false, bool stil = false}) async => gezorgd++;
   @override
   Future<Uint8List?> blad(BoekjeVraag v, String albumId, int nr, {bool? klein}) async {
     gevraagd.add(nr);

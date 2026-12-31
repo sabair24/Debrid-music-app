@@ -53,7 +53,7 @@ class Vertaler {
     try {
       if (bestand != null && await bestand.exists()) {
         final op = await bestand.readAsString();
-        if (op.trim().isNotEmpty) return _geheugen[k] = op;
+        if (op.trim().isNotEmpty) return _geheugen[k] = zonderOpmaak(op);
       }
     } catch (_) {/* dan opnieuw vragen */}
     final v = vraag;
@@ -65,6 +65,7 @@ class Vertaler {
       return null;
     }
     if (uit == null || uit.isEmpty) return null;
+    uit = zonderOpmaak(uit);
     _geheugen[k] = uit;
     if (bestand != null) {
       try {
@@ -75,6 +76,12 @@ class Vertaler {
     return uit;
   }
 }
+
+/// Zonder de opmaak die het vertaalmodel er soms zelf bij zet: "**30** is het vierde album" (31-12-2026). Een sterretje dat
+/// bij een naam hoort (*NSYNC, M*A*S*H, F**k) blijft staan.
+String zonderOpmaak(String t) => t
+    .replaceAllMapped(RegExp(r'(?<![\w*])(\*\*?)(?=[^\s*])([^*\n]+?)(?<=\S)\1(?![\w*])'), (m) => m[2]!)
+    .replaceAll(RegExp(r'^#{1,6} +', multiLine: true), '');
 
 /// De sleutel waaronder een vertaling bewaard wordt: FNV-1a over de tekst, 64 bits in hex.
 String vertaalSleutel(String tekst) {
