@@ -1,0 +1,132 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:debridmusic/boekje/knippen.dart';
+import 'package:debridmusic/boekje/paren.dart';
+import 'package:debridmusic/ffmpeg.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+/// Een scan van [w] bij [h]: links rood, rechts blauw met streepjes, en [bed] punten witte scannerplaat rondom.
+Uint8List scan(int w, int h, {int bed = 0, int kleurBed = 250}) {
+  final im = img.Image(width: w, height: h);
+  img.fill(im, color: img.ColorRgb8(kleurBed, kleurBed, kleurBed));
+  for (var y = bed; y < h - bed; y++) {
+    for (var x = bed; x < w - bed; x++) {
+      final streep = (x ~/ 7 + y ~/ 9).isEven ? 40 : 0;
+      im.setPixelRgb(x, y, x < w / 2 ? 170 + streep : 20, 20, x < w / 2 ? 20 : 150 + streep);
+    }
+  }
+  return img.encodeJpg(im, quality: 92);
+}
+
+({Uint8List grijs, int w, int h}) grijs(Uint8List jpg) {
+  final im = img.decodeJpg(jpg)!;
+  final uit = Uint8List(im.width * im.height);
+  for (final p in im) {
+    uit[p.y * im.width + p.x] = p.luminance.round();
+  }
+  return (grijs: uit, w: im.width, h: im.height);
+}
+
+void main() {
+  late Directory map;
+  setUp(() => map = Directory.systemTemp.createTempSync('boekje_knip'));
+  tearDown(() => map.deleteSync(recursive: true));
+
+  group('randen van de scannerplaat', () {
+    test('witte rand rondom gaat eraf', () {
+      final g = grijs(scan(600, 300, bed: 9));
+      final r = randen(g.grijs, g.w, g.h);
+      expect(r.links, closeTo(9 / 600, .005));
+      expect(r.rechts, closeTo(9 / 600, .005));
+      expect(r.boven, closeTo(9 / 300, .01));
+      expect(r.onder, closeTo(9 / 300, .01));
+    });
+
+    test('zwarte rand ook', () {
+      final g = grijs(scan(600, 300, bed: 6, kleurBed: 3));
+      expect(randen(g.grijs, g.w, g.h).links, closeTo(6 / 600, .005));
+    });
+
+    test('een scan zonder rand blijft heel', () {
+      final g = grijs(scan(600, 300));
+      expect(randen(g.grijs, g.w, g.h), geenRanden);
+    });
+
+    test('een witte bladzijde met tekst houdt zijn marge', () {
+      final im = img.Image(width: 600, height: 300);
+      img.fill(im, color: img.ColorRgb8(252, 252, 252));
+      for (var y = 14; y < 290; y += 8) {
+        for (var x = 20; x < 580; x++) {
+          if (x % 5 != 0) im.setPixelRgb(x, y, 20, 20, 20);
+        }
+      }
+      final g = grijs(img.encodeJpg(im, quality: 95));
+      expect(randen(g.grijs, g.w, g.h), geenRanden);
+    });
+
+    test('een brede witte rand is geen scannerplaat maar het ontwerp', () {
+      final g = grijs(scan(600, 300, bed: 60));
+      expect(randen(g.grijs, g.w, g.h).links, 0);
+    });
+  });
+
+  void zelfdeVoorElk(String naam, Knipper knip, {Object? skip}) {
+    group(naam, () {
+      test('een dubbele scan wordt twee bladzijden, zonder de rand', () async {
+        final l = File('${map.path}/01.jpg'), r = File('${map.path}/02.jpg');
+        final maten = await knip(scan(1600, 800, bed: 20), {Helft.links: l, Helft.rechts: r}, 500);
+        expect(maten, isNotNull);
+        final li = img.decodeJpg(l.readAsBytesSync())!, re = img.decodeJpg(r.readAsBytesSync())!;
+        expect(li.height, 500);
+        expect(li.width, closeTo(513, 12));
+        expect((maten![Helft.links]!.w, maten[Helft.links]!.h), (li.width, li.height));
+        expect(li.getPixel(3, 250).r, greaterThan(120));
+        expect(li.getPixel(li.width - 4, 250).r, greaterThan(120));
+        expect(re.getPixel(4, 250).b, greaterThan(110));
+        expect(re.getPixel(4, 250).r, lessThan(80));
+      });
+
+      test('links blijft links en boven blijft boven', () async {
+        final im = img.fill(img.Image(width: 400, height: 200), color: img.ColorRgb8(128, 128, 128));
+        img.fillRect(im, x1: 0, y1: 0, x2: 99, y2: 99, color: img.ColorRgb8(255, 0, 0));
+        img.fillRect(im, x1: 300, y1: 100, x2: 399, y2: 199, color: img.ColorRgb8(0, 0, 255));
+        final l = File('${map.path}/l.jpg'), r = File('${map.path}/r.jpg');
+        await knip(img.encodeJpg(im, quality: 95), {Helft.links: l, Helft.rechts: r}, 200);
+        final li = img.decodeJpg(l.readAsBytesSync())!, re = img.decodeJpg(r.readAsBytesSync())!;
+        expect(li.getPixel(li.width ~/ 4, li.height ~/ 4).r, greaterThan(200));
+        expect(li.getPixel(li.width * 3 ~/ 4, li.height * 3 ~/ 4).r, closeTo(128, 12));
+        expect(re.getPixel(re.width * 3 ~/ 4, re.height * 3 ~/ 4).b, greaterThan(200));
+        expect(re.getPixel(re.width ~/ 4, re.height ~/ 4).b, closeTo(128, 12));
+      });
+
+      test('nooit groter dan de scan zelf', () async {
+        final f = File('${map.path}/heel.jpg');
+        await knip(scan(300, 300), {Helft.heel: f}, 1400);
+        final im = img.decodeJpg(f.readAsBytesSync())!;
+        expect((im.width, im.height), (300, 300));
+      });
+
+      test('iets dat geen beeld is geeft null en laat niets achter', () async {
+        final f = File('${map.path}/fout.jpg');
+        expect(await knip(Uint8List.fromList('%PDF-1.4 geen beeld'.codeUnits), {Helft.heel: f}, 1400), isNull);
+        expect(map.listSync(), isEmpty);
+      });
+    }, skip: skip);
+  }
+
+  zelfdeVoorElk('hier', knipHier);
+  final ff = Ffmpeg().pad;
+  zelfdeVoorElk('met ffmpeg', knipMetFfmpeg(ff ?? 'ffmpeg'), skip: ff == null ? 'geen ffmpeg op deze machine' : null);
+
+  test('kijken geeft maat en grijswaarden, en null bij een kapotte', () async {
+    final uit = await bekijkScans([scan(250, 125), null, Uint8List.fromList(List.filled(900, 7))]);
+    expect((uit[0]!.w, uit[0]!.h), (250, 125));
+    expect(uit[0]!.heel.length, 576);
+    expect(uit[0]!.links.length, 576);
+    expect(lijkt(uit[0]!.links, uit[0]!.heel), isNot(1));
+    expect(uit[1], isNull);
+    expect(uit[2], isNull);
+  });
+}

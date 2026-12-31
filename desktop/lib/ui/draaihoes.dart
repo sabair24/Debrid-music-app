@@ -21,7 +21,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
-import '../booklet.dart' show imageSize;
+import '../beeldmaat.dart' show imageSize;
 
 /// Hoe lang er na een tik op een tweede gewacht wordt (van loslaten tot opnieuw neerdrukken).
 const kTweedeTik = Duration(milliseconds: 200);

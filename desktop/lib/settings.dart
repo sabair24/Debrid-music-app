@@ -182,6 +182,9 @@ class AppSettings extends ChangeNotifier {
   /// (`scans_vooraf_alle`): de oude stond daar al bewaard als uit.
   bool scansVooraf = true;
 
+  /// Het geluid en de trilling van papier als je in een boekje bladert (boekje/ritsel.dart; Saber, 31-12-2026).
+  bool boekjeGeluid = true;
+
   /// Mag de app zelf wisselen op grond van wifi of mobiel?
   ///
   /// Staat dit uit, dan geldt [stroomThuis] altijd en is er één stand en verder niets.
@@ -426,6 +429,7 @@ class AppSettings extends ChangeNotifier {
         nieuwOpToestel = (m['nieuw_op_toestel'] ?? Platform.isAndroid) as bool;
         nieuwOpToestelGB = ((m['nieuw_op_toestel_gb'] as num?) ?? 150).toInt().clamp(1, 4000);
         scansVooraf = (m['scans_vooraf_alle'] ?? true) as bool;
+        boekjeGeluid = (m['boekje_geluid'] ?? true) as bool;
         laatsteWeg = (m['laatste_weg'] ?? '') as String;
         tikKeuze = (m['tik_keuze'] ?? 'vragen') as String;
         inspraakTaal = (m['inspraak_taal'] ?? 'nl') as String;
@@ -492,6 +496,7 @@ class AppSettings extends ChangeNotifier {
         'nieuw_op_toestel': nieuwOpToestel,
         'nieuw_op_toestel_gb': nieuwOpToestelGB,
         'scans_vooraf_alle': scansVooraf,
+        'boekje_geluid': boekjeGeluid,
         'laatste_weg': laatsteWeg,
         'tik_keuze': tikKeuze,
         'inspraak_taal': inspraakTaal,

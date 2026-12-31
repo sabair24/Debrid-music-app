@@ -309,7 +309,12 @@ jobs:
             test/audiodb_art_test.dart test/auto_bladeren_test.dart \
             test/auto_hoezen_test.dart test/beeldmedia_test.dart \
             test/betrapt_opnieuw_proberen_test.dart test/betrapt_telt_niet_test.dart \
-            test/booklet_test.dart \
+            test/android_tekenmanier_test.dart test/bladerboek_test.dart \
+            test/boekje_licht_test.dart test/boekje_schilder_test.dart test/boekje_vorm_test.dart \
+            test/beeldmaat_test.dart test/boekje_dienst_test.dart test/boekje_knippen_test.dart \
+            test/boekje_maker_test.dart test/boekje_paren_test.dart test/boekje_ritsel_test.dart \
+            test/boekje_bron_test.dart test/boekje_scherm_test.dart test/boekje_server_test.dart \
+            test/opnieuw_vragen_test.dart \
             test/botsing_na_afmelden_test.dart test/busy_line_test.dart \
             test/cast_discovery_test.dart test/cast_omzetten_test.dart \
             test/cast_receiver_test.dart \

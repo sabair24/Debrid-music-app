@@ -63,6 +63,7 @@ final class NetwerkWacht: NSObject, FlutterStreamHandler {
   private var ruimteKanaal: FlutterMethodChannel?
   private let netwerkWacht = NetwerkWacht()
   private var inspraak: Inspraak?
+  private var ritsel: Ritsel?
 
   override func application(
     _ application: UIApplication,
@@ -129,6 +130,11 @@ final class NetwerkWacht: NSObject, FlutterStreamHandler {
         }
       }
       ruimteKanaal = kanaal
+    }
+
+    // Papier dat omgaat in een boekje, zie Ritsel.swift.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DebridMusicRitsel") {
+      ritsel = Ritsel(boodschapper: registrar.messenger())
     }
 
     // Inspreken bij "Zeg wat je wil horen", zie Inspraak.swift.

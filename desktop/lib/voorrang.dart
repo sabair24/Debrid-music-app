@@ -18,7 +18,7 @@ import 'dart:collection';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-const _sleutel = #debridMusicVoorrang;
+const _sleutel = #debridMusicVoorrang, _opnieuw = #debridMusicOpnieuw;
 
 /// [werk] met voorrang: elke vraag die het onderweg aan een bron stelt, ook later en ook na het verlaten van het scherm.
 R metVoorrang<R>(R Function() werk) => runZoned(werk, zoneValues: {_sleutel: true});
@@ -26,6 +26,13 @@ R metVoorrang<R>(R Function() werk) => runZoned(werk, zoneValues: {_sleutel: tru
 /// [werk] uitdrukkelijk zonder voorrang, ook als wie het start er een had. Voor achtergrondwerk dat van een scherm uit
 /// begint.
 R zonderVoorrang<R>(R Function() werk) => runZoned(werk, zoneValues: {_sleutel: false});
+
+/// [werk], en een storing die de bron net gaf telt niet: vraag het nog eens. Voor "Probeer opnieuw", en voor wie iets opent dat
+/// op de achtergrond mislukte. Een echt "bestaat niet" blijft gewoon onthouden.
+R opnieuwVragen<R>(R Function() werk) => runZoned(werk, zoneValues: {_opnieuw: true});
+
+/// Mag een onthouden storing overgeslagen worden?
+bool get vraagtOpnieuw => Zone.current[_opnieuw] == true;
 
 /// Loopt de code die dit vraagt met voorrang?
 bool get heeftVoorrang => Zone.current[_sleutel] == true;

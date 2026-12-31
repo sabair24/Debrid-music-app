@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'artwork.dart';
-import 'booklet.dart' show imageSize;
+import 'beeldmaat.dart' show imageSize;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;

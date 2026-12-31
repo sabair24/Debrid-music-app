@@ -1,0 +1,188 @@
+/// Een boekje zoals het op schijf staat, en de vraag naar een boekje.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'paren.dart';
+
+/// Waar een bladzijde vandaan komt. Zonder [vol] is het de hoes van het album zelf.
+typedef Herkomst = ({String vol, String gewoon, Helft helft});
+
+/// Vanaf zoveel bladzijden is het een boekje; daaronder is het een vouwblad of een losse hoes.
+const kMinsteBladzijden = 4;
+
+/// Geen boekje gevonden: zo lang niet opnieuw zoeken.
+const kGeenBoekjeBlijft = Duration(days: 30);
+
+/// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
+class BoekjeStoring implements Exception {
+  const BoekjeStoring(this.waar);
+  final String waar;
+  @override
+  String toString() => 'BoekjeStoring: $waar';
+}
+
+class BoekjeVraag {
+  const BoekjeVraag({
+    required this.artiest,
+    required this.album,
+    this.plaat,
+    this.nummers = 0,
+    this.mbid,
+    this.discogs,
+    this.vast = '',
+    this.hoes,
+  });
+
+  final String artiest, album;
+
+  /// Welke van twee platen met dezelfde naam.
+  final String? plaat;
+  final int nummers;
+
+  /// De persing die bij dit album hoort: door jou vastgezet, of door de app uitgezocht.
+  final String? mbid;
+  final int? discogs;
+
+  /// Wat jij vastzette. Alleen dat hoort bij de sleutel: zoekt de app later een andere persing uit, dan blijft het boekje staan.
+  final String vast;
+  final Uint8List? hoes;
+
+  String get sleutel => sha1.convert(utf8.encode('boekje|$artiest|$album|${plaat ?? ''}|$vast')).toString();
+}
+
+class Boekje {
+  const Boekje({
+    required this.bladen,
+    required this.breed,
+    required this.bron,
+    required this.klaar,
+    required this.gekeken,
+    required this.versie,
+    this.er = const {},
+    this.scherp = const {},
+  });
+
+  /// Niets gevonden, op [gekeken].
+  Boekje.geen(this.gekeken)
+      : bladen = const [],
+        breed = 1,
+        bron = '',
+        klaar = true,
+        er = const {},
+        scherp = const {},
+        versie = 0;
+
+  /// Twee per blad. Null is een lege bladzijde.
+  final List<Herkomst?> bladen;
+
+  /// Breedte van een bladzijde, gedeeld door de hoogte.
+  final double breed;
+
+  /// `mb:<persing>` of `discogs:<uitgave>`.
+  final String bron;
+
+  /// Alles geprobeerd: wat er nu niet is, komt niet meer.
+  final bool klaar;
+  final DateTime gekeken;
+
+  /// Een ander getal bij elk nieuw gemaakt boekje, zodat een toestel zijn oude bladzijden weggooit.
+  final int versie;
+
+  /// Welke bladzijden er al staan.
+  final Set<int> er;
+
+  /// Welke daarvan niet meer beter worden. Van een dubbele scan staat er eerst een kleine kopie, en dan het origineel.
+  final Set<int> scherp;
+
+  bool get bestaat => bladen.isNotEmpty;
+  bool verlopen(DateTime nu) => !bestaat && nu.difference(gekeken) > kGeenBoekjeBlijft;
+
+  Boekje met({double? breed, bool? klaar, Set<int>? er, Set<int>? scherp, List<Herkomst?>? bladen}) => Boekje(
+      bladen: bladen ?? this.bladen,
+      breed: breed ?? this.breed,
+      bron: bron,
+      klaar: klaar ?? this.klaar,
+      gekeken: gekeken,
+      versie: versie,
+      er: er ?? this.er,
+      scherp: scherp ?? this.scherp);
+
+  static File blad(Directory map, int nr) => File('${map.path}${Platform.pathSeparator}${nr.toString().padLeft(2, '0')}.jpg');
+  static File _lijst(Directory map) => File('${map.path}${Platform.pathSeparator}boekje.json');
+
+  Map<String, dynamic> toJson() => {
+        'v': 1,
+        'breed': breed,
+        'bron': bron,
+        'klaar': klaar,
+        'versie': versie,
+        'gekeken': gekeken.millisecondsSinceEpoch,
+        'scherp': [...scherp],
+        'bladen': [
+          for (final b in bladen) b == null ? null : {'vol': b.vol, 'gewoon': b.gewoon, 'helft': b.helft.name},
+        ],
+      };
+
+  /// Wat een toestel ervan moet weten: welke bladzijden leeg zijn en welke er al staan, geen adressen.
+  Map<String, dynamic> voorToestel() => {
+        'breed': breed,
+        'klaar': klaar,
+        'versie': versie,
+        'bladen': [for (final (i, b) in bladen.indexed) b == null ? 0 : !er.contains(i) ? 1 : scherp.contains(i) ? 3 : 2],
+      };
+
+  static Boekje? vanToestel(Map<String, dynamic> j) {
+    final l = j['bladen'], breed = j['breed'];
+    if (l is! List || breed is! num || l.length.isOdd || l.length > 400) return null;
+    return Boekje(
+      bladen: [for (final b in l) b == 0 ? null : (vol: '', gewoon: '', helft: Helft.heel)],
+      breed: breed.toDouble().clamp(.4, 2.5),
+      bron: 'pc',
+      klaar: j['klaar'] == true,
+      gekeken: DateTime.now(),
+      versie: (j['versie'] as num?)?.toInt() ?? 0,
+      er: {for (final (i, b) in l.indexed) if (b == 2 || b == 3) i},
+      scherp: {for (final (i, b) in l.indexed) if (b == 3) i},
+    );
+  }
+
+  static Future<Boekje?> lees(Directory map) async {
+    try {
+      final f = _lijst(map);
+      if (!await f.exists()) return null;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map<String, dynamic> || j['v'] != 1) return null;
+      final bladen = <Herkomst?>[
+        for (final b in j['bladen'] as List)
+          b == null
+              ? null
+              : (vol: b['vol'] as String, gewoon: b['gewoon'] as String, helft: Helft.values.byName(b['helft'] as String)),
+      ];
+      if (bladen.length.isOdd) return null;
+      return Boekje(
+        bladen: bladen,
+        breed: (j['breed'] as num).toDouble(),
+        bron: j['bron'] as String,
+        klaar: j['klaar'] == true,
+        gekeken: DateTime.fromMillisecondsSinceEpoch((j['gekeken'] as num).toInt()),
+        versie: (j['versie'] as num?)?.toInt() ?? 0,
+        er: {for (var i = 0; i < bladen.length; i++) if (bladen[i] != null && await blad(map, i).exists()) i},
+        scherp: {for (final i in (j['scherp'] as List? ?? const [])) (i as num).toInt()},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> schrijf(Directory map) async {
+    await map.create(recursive: true);
+    final f = _lijst(map), deel = File('${f.path}.deel');
+    await deel.writeAsString(jsonEncode(toJson()));
+    await deel.rename(f.path);
+  }
+}

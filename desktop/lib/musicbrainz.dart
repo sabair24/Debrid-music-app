@@ -708,8 +708,12 @@ class MusicBrainzService {
         // Een onthouden WANKELE nee (een time-out, een 503) is nog altijd een storing en geen "bestaat niet": tellen,
         // anders lezen de vergelijkingen met [transportErrors] een uur lang "geen fout" en dus "niets gevonden"
         // (controle 06-12-2026).
-        if (!_isNotFound(cached)) transportErrors++;
-        return null;
+        if (_isNotFound(cached)) return null;
+        // Wie zelf op "Probeer opnieuw" drukt, wil voorbij die onthouden storing ([opnieuwVragen]).
+        if (!vraagtOpnieuw) {
+          transportErrors++;
+          return null;
+        }
       }
       // A remembered "no" that has had its chance to change — fall through and ask again.
     }
@@ -1590,6 +1594,36 @@ class MusicBrainzService {
       if (b != null) return b;
     }
     return fetchImage(i.full);
+  }
+
+  /// Een scan voor het boekje. Anders dan bij [fetchImage] is "de bron antwoordt niet" hier iets anders dan "die is er niet":
+  /// bij het eerste komt het boekje later nog eens aan de beurt, bij het tweede niet. Eén herkansing: van dertien scans kwam er
+  /// ooit een niet aan, en de tweede keer wel.
+  Future<({Uint8List? data, bool storing})> haalScan(String url, {int maxBytes = 40 * 1024 * 1024}) async {
+    for (var poging = 0; poging < 2; poging++) {
+      if (poging > 0) await busyWacht(const Duration(milliseconds: 800));
+      final c = http.Client();
+      final klok = Stopwatch()..start();
+      try {
+        final r = await c
+            .send(http.Request('GET', Uri.parse(url))..headers['User-Agent'] = _ua)
+            .timeout(const Duration(seconds: 20));
+        if (r.statusCode >= 500 || r.statusCode == 429) continue;
+        if (r.statusCode != 200 || (r.contentLength ?? 0) > maxBytes) return (data: null, storing: false);
+        final b = BytesBuilder(copy: false);
+        await for (final stuk in r.stream.timeout(const Duration(seconds: 20))) {
+          b.add(stuk);
+          if (klok.elapsed > const Duration(minutes: 2)) throw TimeoutException('te traag');
+          if (b.length > maxBytes) return (data: null, storing: false);
+        }
+        return (data: b.length > 500 ? b.takeBytes() : null, storing: false);
+      } catch (_) {
+        // Time-out, geen netwerk, halverwege afgebroken: nog één keer.
+      } finally {
+        c.close();
+      }
+    }
+    return (data: null, storing: true);
   }
 
   Future<Uint8List?> _haalTot(String url, int maxBytes) async {

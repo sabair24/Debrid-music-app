@@ -1,0 +1,214 @@
+/// Van een scan naar bladzijden: de rand van de scannerplaat eraf, in tweeën als het boekje open lag, en verkleinen.
+///
+/// Twee manieren met dezelfde uitkomst. De pc gebruikt ffmpeg: een origineel van 5700 punten breed kost daar een tiende van een
+/// seconde. Een toestel dat het zelf moet doen, doet het in Dart op een eigen draad. Nooit via dart:ui: dat zet het beeld eerst
+/// op de videokaart, en op de achtergrond van de pc liep het stuurprogramma daarop vast.
+library;
+
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:image/image.dart' as img;
+
+import 'paren.dart';
+
+typedef Maat = ({int w, int h});
+
+/// Welk deel van de scan aan elke kant geen papier is, als deel van de breedte of de hoogte.
+typedef Randen = ({double links, double boven, double rechts, double onder});
+
+const Randen geenRanden = (links: 0, boven: 0, rechts: 0, onder: 0);
+
+/// Knipt [scan] in de bladzijden van [naar], hoogstens [hoog] punten hoog. Null als de scan niet te lezen is; dan staat er niets.
+typedef Knipper = Future<Map<Helft, Maat>?> Function(Uint8List scan, Map<Helft, File> naar, int hoog);
+
+/// Breder dan dit is het geen scannerplaat meer maar een witte rand die bij het ontwerp hoort.
+const _hoogstens = .05;
+
+/// De breedte waarop naar de randen gekeken wordt.
+const _kijkBreed = 600;
+
+/// Zoekt aan elke kant een strook van één kleur die ophoudt bij een rechte lijn. Een marge met tekst erachter telt niet: daar
+/// verandert maar een klein deel van de lijn.
+Randen randen(Uint8List grijs, int w, int h) {
+  if (w < 40 || h < 40 || grijs.length < w * h) return geenRanden;
+  double kant(int lang, int diep, int Function(int i, int d) punt) {
+    ({double midden, double spreiding}) lijn(int d) {
+      var s = 0.0, k = 0.0;
+      for (var i = 0; i < lang; i++) {
+        final v = grijs[punt(i, d)];
+        s += v;
+        k += v * v;
+      }
+      final m = s / lang;
+      return (midden: m, spreiding: math.sqrt(math.max(0, k / lang - m * m)));
+    }
+
+    final buiten = lijn(0);
+    if (buiten.spreiding > 7) return 0;
+    final grens = (diep * _hoogstens).floor();
+    var d = 1;
+    while (d <= grens) {
+      final l = lijn(d);
+      if (l.spreiding > 7 || (l.midden - buiten.midden).abs() > 8) break;
+      d++;
+    }
+    if (d > grens || d + 2 >= diep) return 0;
+    var anders = 0;
+    for (var i = 0; i < lang; i++) {
+      if ((grijs[punt(i, d + 2)] - buiten.midden).abs() > 12) anders++;
+    }
+    return anders > lang * .6 ? (d + 1) / diep : 0;
+  }
+
+  return (
+    links: kant(h, w, (i, d) => i * w + d),
+    boven: kant(w, h, (i, d) => d * w + i),
+    rechts: kant(h, w, (i, d) => i * w + (w - 1 - d)),
+    onder: kant(w, h, (i, d) => (h - 1 - d) * w + i),
+  );
+}
+
+/// Waar [helft] ligt, als deel van de scan. De vouw ligt in het midden van het papier, niet van de scan.
+({double x, double y, double w, double h}) _deel(Helft helft, Randen r) {
+  final w = 1 - r.links - r.rechts, h = 1 - r.boven - r.onder;
+  return switch (helft) {
+    Helft.heel => (x: r.links, y: r.boven, w: w, h: h),
+    Helft.links => (x: r.links, y: r.boven, w: w / 2, h: h),
+    Helft.rechts => (x: r.links + w / 2, y: r.boven, w: w / 2, h: h),
+  };
+}
+
+Knipper knipMetFfmpeg(String ffmpeg) => (scan, naar, hoog) async {
+      if (naar.isEmpty) return const {};
+      final basis = naar.values.first.path;
+      final bron = File('$basis.scan');
+      final delen = {for (final e in naar.entries) e.key: File('${e.value.path}.deel')};
+      try {
+        await bron.parent.create(recursive: true);
+        await bron.writeAsBytes(scan);
+        final kijk = await Process.run(
+            ffmpeg,
+            ['-v', 'error', '-i', bron.path, '-frames:v', '1', '-vf', 'scale=$_kijkBreed:-2:flags=area,format=gray', '-f', 'rawvideo', '-'],
+            stdoutEncoding: null);
+        final grijs = kijk.stdout as List<int>;
+        if (kijk.exitCode != 0 || grijs.length < _kijkBreed * 40) return null;
+        final r = randen(Uint8List.fromList(grijs), _kijkBreed, grijs.length ~/ _kijkBreed);
+        String f(double v) => v.toStringAsFixed(5);
+        final uit = await Process.run(ffmpeg, [
+          '-v', 'error', '-y', '-i', bron.path, //
+          for (final e in delen.entries) ...[
+            '-frames:v', '1', '-vf',
+            () {
+              final d = _deel(e.key, r);
+              return "crop=iw*${f(d.w)}:ih*${f(d.h)}:iw*${f(d.x)}:ih*${f(d.y)}:exact=1,scale=-2:'min($hoog,ih)':flags=lanczos";
+            }(),
+            '-q:v', '4', '-pix_fmt', 'yuvj420p', '-c:v', 'mjpeg', '-f', 'image2', '-update', '1', e.value.path,
+          ],
+        ]);
+        if (uit.exitCode != 0) return null;
+        final maten = <Helft, Maat>{};
+        for (final e in delen.entries) {
+          final m = _maatVanJpeg(await e.value.readAsBytes());
+          if (m == null) return null;
+          maten[e.key] = m;
+        }
+        for (final e in delen.entries) {
+          await e.value.rename(naar[e.key]!.path);
+        }
+        return maten;
+      } on Exception {
+        return null;
+      } finally {
+        for (final x in [bron, ...delen.values]) {
+          try {
+            if (await x.exists()) await x.delete();
+          } on Exception {
+            // Een achtergebleven tijdelijk bestand ruimt de volgende poging op.
+          }
+        }
+      }
+    };
+
+Maat? _maatVanJpeg(Uint8List b) {
+  final d = img.JpegDecoder().startDecode(b);
+  return d == null || d.width == 0 || d.height == 0 ? null : (w: d.width, h: d.height);
+}
+
+Future<Map<Helft, Maat>?> knipHier(Uint8List scan, Map<Helft, File> naar, int hoog) async {
+  final delen = await _apart(scan, naar.keys.toList(), hoog);
+  if (delen == null) return null;
+  try {
+    for (final (:helft, :jpg, maat: _) in delen) {
+      final f = naar[helft]!;
+      await f.parent.create(recursive: true);
+      final deel = File('${f.path}.deel');
+      await deel.writeAsBytes(jpg);
+      await deel.rename(f.path);
+    }
+  } on FileSystemException {
+    return null;
+  }
+  return {for (final d in delen) d.helft: d.maat};
+}
+
+/// Los van alles eromheen: een functie die naar een andere draad gaat, neemt mee waar ze in staat.
+Future<List<({Helft helft, Uint8List jpg, Maat maat})>?> _apart(Uint8List scan, List<Helft> helften, int hoog) =>
+    Isolate.run(() {
+      try {
+        var im = img.decodeImage(scan);
+        if (im == null || im.width < 40 || im.height < 40) return null;
+        im = img.bakeOrientation(im);
+        final klein = im.width > _kijkBreed ? img.copyResize(im, width: _kijkBreed, interpolation: img.Interpolation.average) : im;
+        final r = randen(_grijs(klein), klein.width, klein.height);
+        return [
+          for (final helft in helften)
+            () {
+              final d = _deel(helft, r);
+              var p = img.copyCrop(im!,
+                  x: (im.width * d.x).round(),
+                  y: (im.height * d.y).round(),
+                  width: (im.width * d.w).floor(),
+                  height: (im.height * d.h).floor());
+              if (p.height > hoog) p = img.copyResize(p, height: hoog, interpolation: img.Interpolation.average);
+              return (helft: helft, jpg: img.encodeJpg(p, quality: 85, chroma: img.JpegChroma.yuv420), maat: (w: p.width, h: p.height));
+            }(),
+        ];
+      } catch (_) {
+        return null;
+      }
+    });
+
+Uint8List _grijs(img.Image im) {
+  final uit = Uint8List(im.width * im.height);
+  var i = 0;
+  for (final p in im) {
+    uit[i++] = p.luminanceNormalized * 255 ~/ 1;
+  }
+  return uit;
+}
+
+typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts});
+
+/// Maat en grijswaarden van kleine kopieën, genoeg voor `stelSamen`. Null waar er geen beeld was.
+Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [for (final b in kopieen) b == null ? null : _bekijk(b)]);
+
+Kijk? _bekijk(Uint8List b) {
+  try {
+    final im = img.decodeImage(b);
+    if (im == null || im.width < 8 || im.height < 8) return null;
+    List<int> vak(img.Image x) => _grijs(img.copyResize(x, width: 24, height: 24, interpolation: img.Interpolation.average));
+    final half = im.width ~/ 2;
+    return (
+      w: im.width,
+      h: im.height,
+      heel: vak(im),
+      links: vak(img.copyCrop(im, x: 0, y: 0, width: half, height: im.height)),
+      rechts: vak(img.copyCrop(im, x: im.width - half, y: 0, width: half, height: im.height)),
+    );
+  } catch (_) {
+    return null;
+  }
+}

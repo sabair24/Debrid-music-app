@@ -19,7 +19,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:debridmusic/booklet.dart';
+import 'package:debridmusic/beeldmaat.dart';
 
 /// `GIF87a`, dan de logische schermmaat als twee little-endian shorts.
 Uint8List gif(int w, int h) => Uint8List.fromList([

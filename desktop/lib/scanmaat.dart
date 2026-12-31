@@ -7,7 +7,7 @@
 ///
 /// Discogs geeft de afmetingen zelf mee (zie [ChoiceImage.breedte]); de Cover Art Archive van
 /// MusicBrainz niet. Daarvoor haalt dit de eerste 64 kB van het bestand op en leest de maat uit de kop
-/// ([imageSize] in booklet.dart). Staat de maat daar niet in — een JPEG met een groot ingesloten
+/// ([imageSize] in beeldmaat.dart). Staat de maat daar niet in — een JPEG met een groot ingesloten
 /// voorbeeldje vooraan — dan nog één keer tot een megabyte. Nooit het hele bestand op hoop van zegen.
 ///
 /// **En waarom hij soms ontbrak.** Saber op 12-10-2026: *"resolutie staat ook niet altijd vermeld"*.
@@ -29,7 +29,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
-import 'booklet.dart' show imageSize;
+import 'beeldmaat.dart' show imageSize;
 import 'editions.dart' show ChoiceImage;
 
 typedef Maat = ({int w, int h});

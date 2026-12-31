@@ -191,6 +191,9 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
 
+        // Papier dat omgaat in een boekje, zie Ritsel.kt.
+        Ritsel.sluitAan(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+
         // De muziekwidgets op het startscherm, zie widget/WidgetBrug.kt.
         WidgetBrug.sluitAan(applicationContext, flutterEngine)
 

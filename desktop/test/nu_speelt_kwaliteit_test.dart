@@ -140,7 +140,7 @@ void main() {
     test('DE KERN: gestapeld staat de afspeelknop in het midden en de streamknop niet in de rij', () {
       expect(bron, contains('          if (gestapeld) ...[\n            const Visibility(\n              visible: false,'));
       expect(bron, contains('              child: _WachtrijKnop(maat: 24),'));
-      expect(bron, contains('          if (!gestapeld) ...[\n            const SizedBox(width: 12),\n            const _SpeakerButton(iconSize: 24),'));
+      expect(bron, contains('          if (!gestapeld) ...[\n            SizedBox(width: isTv ? 0 : 12),\n            const _SpeakerButton(iconSize: 24),'));
     });
   });
 }

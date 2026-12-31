@@ -22,6 +22,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../album_facts.dart';
+import '../boekje/dienst.dart' show BoekjePc;
 import '../dataverbruik.dart' show TellendeClient;
 import '../luistergeschiedenis.dart' show Luistergeschiedenis;
 import '../smaak_overzicht.dart' show SmaakOverzicht;
@@ -413,7 +414,7 @@ class RijGeheugen {
 /// Eén geheugen voor alles wat met de pc praat: de zonestroom, de speelstand en de gedeelde staat.
 final rijGeheugen = RijGeheugen();
 
-class RemoteClient {
+class RemoteClient implements BoekjePc {
   final RemoteEndpoint endpoint;
   final http.Client _http;
 
@@ -664,6 +665,33 @@ class RemoteClient {
       return OpnameOordeel.values.where((x) => j is Map && x.name == j['oordeel']).firstOrNull;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Hoe het boekje van een album eruitziet (boekje/dienst.dart). Een pc van vóór de boekjes kent het adres niet en geeft ook
+  /// 404: dan zoekt dit toestel zelf.
+  @override
+  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen, bool opnieuw = false}) async {
+    final http.Response res;
+    try {
+      res = await _get('/api/boekje', query: {'albumId': albumId, if (openen) 'open': '1', if (opnieuw) 'opnieuw': '1'});
+    } on RemoteException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+    final j = jsonDecode(utf8.decode(res.bodyBytes));
+    return j is Map<String, dynamic> ? j : null;
+  }
+
+  /// Eén bladzijde, als jpeg.
+  @override
+  Future<Uint8List?> boekjeBlad(String albumId, int nr, {required bool klein}) async {
+    try {
+      final res = await _get('/api/boekje/blad', query: {'albumId': albumId, 'nr': '$nr', if (klein) 'klein': '1'});
+      return res.bodyBytes;
+    } on RemoteException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
     }
   }
 

@@ -5,7 +5,7 @@ import 'package:debridmusic/artiestfoto.dart';
 import 'package:debridmusic/artiestfoto_haler.dart';
 import 'package:debridmusic/artiestfoto_kast.dart';
 import 'package:debridmusic/beeldvorm.dart';
-import 'package:debridmusic/booklet.dart' show imageSize;
+import 'package:debridmusic/beeldmaat.dart' show imageSize;
 import 'package:debridmusic/lan/client.dart';
 import 'package:debridmusic/lan/pairing.dart';
 import 'package:debridmusic/lan/server.dart';

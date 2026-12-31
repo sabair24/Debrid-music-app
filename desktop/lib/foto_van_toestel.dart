@@ -16,7 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'artiestfoto.dart';
 import 'artiestfoto_kast.dart';
 import 'artwork.dart' show verkleindeFotoBuitenDeTekendraad;
-import 'booklet.dart' show imageSize;
+import 'beeldmaat.dart' show imageSize;
 
 /// Waarom een bestand niet gaat, in gewone taal.
 class FotoFout implements Exception {
