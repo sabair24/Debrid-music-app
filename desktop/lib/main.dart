@@ -3417,7 +3417,8 @@ Future<void> main([List<String> args = const []]) async {
       );
       // AI-afspeellijsten voor een toestel (ai_lijst_vraag.dart; Saber, 23-11-2026): de sleutel staat hier.
       s.aiLijsten = AiLijstTaken(haalAlles: (id) => unawaited(haalAiLijstHelemaal(id)), (vraag) async {
-        final ai = AiService(() => settings.anthropicKey, werkruimteVan: () => settings.anthropicWorkspace);
+        final ai = AiService(() => settings.anthropicKey, werkruimteVan: () => settings.anthropicWorkspace)
+          ..bijGebruik = (soort, inT, uitT) => radioLog.line('radio-model: $soort, $inT in / $uitT uit tokens');
         final zin = '${vraag['zin'] ?? ''}';
         if (vraag['op'] == 'bijsturen') {
           final v = AiLijstVoorstel.fromJson(vraag['voorstel']);
@@ -3425,6 +3426,7 @@ Future<void> main([List<String> args = const []]) async {
           return {'bijsturing': (await ai.stuurAiLijstBij(v, zin)).toJson()};
         }
         return {'voorstel': (await ai.maakAiLijst(zin,
+                  spoor: radioLog.line,
                   smaak: smaakZin(_smaakOpPc?.call()),
                   eigen: aiLijstEigen([for (final t in library.tracks) '${t.artist} — ${t.title}'])))
               .toJson()};
