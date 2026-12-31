@@ -43,7 +43,6 @@ import 'radiokeuze.dart';
 import 'radioladder.dart' show kOpruimNa;
 import 'radiobestand.dart' show kRadioSpeling;
 import 'scanmaat.dart';
-import 'booklet.dart' show imageSize;
 import 'ui/berichten_scherm.dart';
 import 'per_nummer_zoeker.dart';
 import 'ui/artiest_portret.dart';
@@ -131,10 +130,12 @@ import 'lan/pc_radiobron.dart';
 import 'auto_hoezen.dart';
 import 'bestandsbeheer.dart';
 import 'adb_wekker.dart';
+import 'beeldmaat.dart' show imageSize;
+import 'boekje/aansluiten.dart';
+import 'boekje/knop.dart';
 import 'cache_snoei.dart';
 import 'album_facts.dart';
 import 'album_facts_resolver.dart';
-import 'booklet_view.dart';
 import 'catalog.dart';
 import 'completeness.dart';
 import 'credits.dart';
@@ -1100,6 +1101,17 @@ Future<void> main([List<String> args = const []]) async {
   // Wie elke artiest is, voor alle bronnen samen (artiestwie.dart; Saber, 20-12-2026, Priscilla: "Ik wil dat zo iets nooit meer
   // verkeerd loopt"). Vóór de eerste pagina.
   final wieLog = WarmLog('$logDir${Platform.pathSeparator}artiestwie.log');
+  // De boekjes van je albums (boekje/dienst.dart; Saber, 31-12-2026): de pc haalt en bewaart ze, een toestel vraagt ze hem.
+  final boekjeLog = WarmLog('$logDir${Platform.pathSeparator}boekjes.log');
+  final boekjes = zetBoekjes(
+    library: library,
+    settings: settings,
+    owner: mode.owner,
+    zuinig: () => netStore.net == Netsoort.mobiel,
+    log: boekjeLog.line,
+  );
+  // Rustig op de achtergrond, zolang de pc aan staat.
+  if (mode.owner) veegBoekjes(library, boekjes, log: boekjeLog.line);
   final artiestWijzer = await zetArtiestWijzer(library: library, settings: settings, owner: mode.owner, log: wieLog.line);
   // Dezelfde titel met een andere lengte: luisteren of het dezelfde opname is (zelfde_opname.dart; Saber, 29-12-2026,
   // "María"). De pc heeft de bestanden; een toestel vraagt het hem.
@@ -2228,6 +2240,8 @@ Future<void> main([List<String> args = const []]) async {
           maxBytes: settings.scansVooraf ? kReleaseartVooraf : kReleaseartToestel,
           perMap: true,
           houd: (map) => gezienVoor(map, hier));
+      // Van de boekjes blijft wat je het laatst bekeek; de pc heeft ze allemaal.
+      await snoeiMap(Directory('$appDir${Platform.pathSeparator}boekjes'), maxBytes: kBoekjesToestel, perMap: true);
     }
 
     Timer(const Duration(minutes: 2), () => unawaited(snoeiScansHier()));
@@ -11171,31 +11185,23 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
                     onPressed: () => Navigator.of(context).pop(),
                   )),
                   actions: [
+                    // Alleen als er een boekje is (Saber, 31-12-2026). Hij tekent zijn eigen glas: zonder boekje bleef er anders een
+                    // lege cirkel staan.
+                    BoekjeKnop(
+                      album: album,
+                      bouw: (context, open) => glasInBalk(
+                        plat: isCompact(context),
+                        TvLabelled(
+                          label: 'Boekje doorbladeren',
+                          child: IconButton(
+                            icon: const Icon(Icons.auto_stories_outlined),
+                            tooltip: 'Boekje doorbladeren',
+                            onPressed: open,
+                          ),
+                        ),
+                      ),
+                    ),
                     for (final actie in <Widget>[
-                    if (!album.isSingle)
-                      TvLabelled(
-                        label: 'Boekje doorbladeren',
-                        child: IconButton(
-                        icon: const Icon(Icons.auto_stories_outlined),
-                        tooltip: 'Boekje doorbladeren',
-                        onPressed: () {
-                          // Read the pinned pressing here, not inside the route: a booklet is
-                          // only worth reading if it is the one that came with this record.
-                          final pinned = context.read<LibraryStore>().pinnedRelease(album);
-                          // Op de HOOFDnavigator, met opzet: een boekje lees je over de volle
-                          // breedte, net als "nu speelt". Het heeft daarom ook nu al geen
-                          // spelerbalk.
-                          Navigator.of(context, rootNavigator: true).push(volleRoute<void>(
-                            (_) => BookletScreen(
-                              artist: album.artist,
-                              album: album.title,
-                              pinned: pinned,
-                              expectedTracks: album.tracks.length,
-                            ),
-                          ));
-                        },
-                      ),
-                      ),
                     // Terug, boekje en ⋯ — de rest in een menu (Saber, 16-10-2026). Er stonden tot negen
                     // ronde knoppen over de hoes; op een gsm zag je de hoes zelf nauwelijks nog.
                     // Dezelfde acties met dezelfde voorwaarden, alleen een tik verder.
@@ -26355,6 +26361,23 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
           // hoes is uitvergroten. Hetzelfde menu dan hier, achteraan, met de keuze voor de stapel
           // (Shield, 19-10-2026: de stapel was op de tv niet aan te zetten; Saber: "ook op tv").
           if (isTv)
+            BoekjeKnop(
+              album: al,
+              bouw: (context, open) => Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: TvLabelled(
+                  label: 'Boekje',
+                  child: IconButton(
+                    key: const ValueKey('np-boekje-tv'),
+                    icon: const Icon(Icons.auto_stories_outlined, size: 24),
+                    tooltip: 'Boekje doorbladeren',
+                    color: _muted,
+                    onPressed: open,
+                  ),
+                ),
+              ),
+            ),
+          if (isTv)
             AlsInspraakKan(
               bouw: (context) => Padding(
                 padding: const EdgeInsets.only(left: 12),
@@ -26585,6 +26608,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> with SingleTickerPr
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          // Het boekje van wat je hoort, als er een is (Saber, 31-12-2026).
+                          BoekjeKnop(
+                            album: al,
+                            bouw: (context, open) => IconButton(
+                              key: const ValueKey('np-boekje'),
+                              icon: const Icon(Icons.auto_stories_outlined, size: 23),
+                              tooltip: 'Boekje doorbladeren',
+                              onPressed: open,
+                            ),
+                          ),
                           // Inspreken, ook hier (Saber, 16-12-2026).
                           AlsInspraakKan(
                             bouw: (context) => IconButton(
@@ -44538,6 +44571,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     // Alleen waar het kruisje de app laat draaien (Saber, 20-12-2026).
                     if (IcoonBijDeKlok.actief case final icoon?) AfsluitRegel(sluitAf: icoon.sluitAf),
                     if (!isTv) const WazigeFotosRegel(),
+                    if (!isTv) const BoekjeRegel(),
                     const SizedBox(height: 12),
                     _field('TorBox API-sleutel', _torbox, obscure: true),
                     // Alleen op de pc: daar draait aria2c. Op een gsm stond hier "Deze pc kan zelf geen

@@ -60,6 +60,7 @@ class MainFlutterWindow: NSWindow {
   private var systeemKanaal: FlutterMethodChannel?
   private var ruimteKanaal: FlutterMethodChannel?
   private var inspraak: Inspraak?
+  private var ritsel: Ritsel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -68,6 +69,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    // Papier dat omgaat in een boekje, zie Ritsel.swift.
+    ritsel = Ritsel(boodschapper: flutterViewController.engine.binaryMessenger)
 
     // Inspreken bij "Zeg wat je wil horen", zie Inspraak.swift.
     inspraak = Inspraak(boodschapper: flutterViewController.engine.binaryMessenger)

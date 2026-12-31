@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'artiestfoto_kast.dart';
-import 'booklet.dart' show imageSize;
+import 'beeldmaat.dart' show imageSize;
 
 class FotoOpPagina {
   const FotoOpPagina({required this.adres, required this.breedte, required this.hoogte, this.groter = const [], this.pagina = ''});

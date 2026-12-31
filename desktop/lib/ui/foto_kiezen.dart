@@ -19,7 +19,7 @@ import '../artiestfoto_haler.dart';
 import '../artiestwie.dart';
 import '../artwork.dart' show decodeWidth;
 import '../beeldvorm.dart';
-import '../booklet.dart' show imageSize;
+import '../beeldmaat.dart' show imageSize;
 import '../eigen_foto.dart';
 import '../foto_van_toestel.dart';
 import '../fotomaat.dart';

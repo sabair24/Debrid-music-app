@@ -14,7 +14,7 @@ import 'package:http/http.dart' as http;
 
 import 'artiestfoto.dart';
 import 'artwork.dart' show verkleindeFotoBuitenDeTekendraad;
-import 'booklet.dart' show imageSize;
+import 'beeldmaat.dart' show imageSize;
 
 /// Groter dan dit is geen foto voor een scherm, en de pc laadt hem niet in zijn geheugen.
 const int kFotoHoogstensBytes = 24 * 1024 * 1024, kFotoHoogstensPixels = 12000;

@@ -6,6 +6,9 @@ import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 
+import '../boekje/aansluiten.dart' show boekjeVraag, magBoekje;
+import '../boekje/boekje.dart' show Boekje;
+import '../boekje/dienst.dart' show BoekjeDienst;
 import '../dsp.dart';
 import '../ai.dart';
 import '../ai_lijst_vraag.dart' show AiLijstTaken;
@@ -137,6 +140,8 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/versie',
     '/api/soort/stop',
     '/api/releaseart',
+    // Het boekje van een album (boekje/dienst.dart): alleen plaatjes. Onderweg blader je er ook in (Saber, 31-12-2026).
+    '/api/boekje', '/api/boekje/blad',
     // Wat een radio op proef haalde (alleen id's): onderweg komt er ook vanzelf op je gsm wat de pc binnenhaalt
     // (nieuw_op_toestel.dart; Saber, 02-11-2026: "ook buitenshuis").
     '/api/radio/opproef',
@@ -1673,6 +1678,10 @@ class LanServer {
         return _tidal(req, 'haal');
       case '/api/releaseart':
         return _releaseArt(req);
+      case '/api/boekje':
+        return _boekje(req);
+      case '/api/boekje/blad':
+        return _boekjeBlad(req);
       case '/api/jobs':
         return _json(res, {'jobs': jobsSnapshot()});
       case '/api/jobs/cancel':
@@ -3734,6 +3743,43 @@ class LanServer {
     _zoneLog.line('TIDAL $doel voor een toestel: '
         '${uitslag.fout == null ? 'binnen${uitslag.kwaliteit == null ? '' : ' (${uitslag.kwaliteit})'}' : 'mislukt — ${uitslag.fout!.split('\n').first}'}'
         '${r == null || r.keuringZin.isEmpty ? '' : ' · ${r.keuringZin}'}');
+  }
+
+  /// Hoe het boekje van een album eruitziet. Weet de pc het nog niet, dan begint hij te zoeken en zegt hij dat.
+  Future<void> _boekje(HttpRequest req) async {
+    final dienst = BoekjeDienst.vast;
+    final al = catalog.album(req.uri.queryParameters['albumId'] ?? '');
+    if (dienst == null || al == null) {
+      req.response.statusCode = HttpStatus.notFound;
+      return req.response.close();
+    }
+    if (!magBoekje(al)) return _json(req.response, Boekje.geen(DateTime.now()).voorToestel());
+    final v = boekjeVraag(library, al);
+    final b = await dienst.kijk(v);
+    final openen = req.uri.queryParameters['open'] == '1';
+    if (b == null || !b.klaar) unawaited(dienst.zorg(v, '', openen: openen));
+    return _json(req.response, b == null ? {'zoekt': true} : b.voorToestel());
+  }
+
+  Future<void> _boekjeBlad(HttpRequest req) async {
+    final q = req.uri.queryParameters, res = req.response;
+    final dienst = BoekjeDienst.vast;
+    final al = catalog.album(q['albumId'] ?? '');
+    final bytes = dienst == null || al == null
+        ? null
+        : await dienst.blad(boekjeVraag(library, al), '', int.tryParse(q['nr'] ?? '') ?? -1, klein: q['klein'] == '1');
+    if (bytes == null) {
+      res.statusCode = HttpStatus.notFound;
+      return res.close();
+    }
+    res.headers
+      ..contentType = ContentType('image', 'jpeg')
+      ..contentLength = bytes.length;
+    if (req.method != 'HEAD') {
+      res.add(bytes);
+      _telVerzonden(res, Verkeerssoort.hoezen, bytes.length);
+    }
+    return res.close();
   }
 
   /// De scans van een album zoals deze pc ze al heeft — voor een toestel, zodat de cd en de achterkant er

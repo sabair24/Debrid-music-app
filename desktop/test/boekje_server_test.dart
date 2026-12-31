@@ -1,0 +1,206 @@
+import 'dart:io';
+
+import 'package:debridmusic/boekje/aansluiten.dart';
+import 'package:debridmusic/boekje/boekje.dart';
+import 'package:debridmusic/boekje/dienst.dart';
+import 'package:debridmusic/boekje/knop.dart';
+import 'package:debridmusic/boekje/maker.dart';
+import 'package:debridmusic/boekje/paren.dart';
+import 'package:debridmusic/dataverbruik.dart';
+import 'package:debridmusic/lan/client.dart';
+import 'package:debridmusic/lan/pairing.dart';
+import 'package:debridmusic/lan/server.dart';
+import 'package:debridmusic/lan/state_store.dart';
+import 'package:debridmusic/library.dart';
+import 'package:debridmusic/models.dart';
+import 'package:debridmusic/settings.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+final jpg = img.encodeJpg(img.fill(img.Image(width: 1400, height: 1400), color: img.ColorRgb8(120, 60, 20)));
+
+class NepMaker implements BoekjeMaker {
+  final gemaakt = <BoekjeVraag>[];
+  bool leeg = false;
+
+  @override
+  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, bool snel = false}) async {
+    gemaakt.add(v);
+    if (leeg) return Boekje.geen(DateTime.now())..schrijf(map);
+    final b = Boekje(
+        bladen: [for (var i = 0; i < 4; i++) i == 2 ? null : (vol: 'v$i', gewoon: 'g$i', helft: Helft.heel)],
+        breed: 1.02,
+        bron: 'mb:geheim',
+        klaar: true,
+        gekeken: DateTime.now(),
+        versie: 42,
+        er: const {0, 1, 3},
+        scherp: const {0, 1, 3});
+    await b.schrijf(map);
+    for (final i in b.er) {
+      await Boekje.blad(map, i).writeAsBytes(jpg);
+    }
+    opStand?.call(b);
+    return b;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+Track nummer(String root, String titel, String album, {int nr = 1, int seconden = 200}) => Track(
+    path: '$root/$album/$titel.flac',
+    title: titel,
+    artist: 'Portishead',
+    album: album,
+    trackNo: nr,
+    trackTotal: 11,
+    duration: Duration(seconds: seconden),
+    isFlac: true,
+    sizeBytes: 4096,
+    addedMs: 1700000000000 + nr);
+
+void main() {
+  late Directory map;
+  late LibraryStore library;
+  late NepMaker maker;
+
+  setUp(() {
+    map = Directory.systemTemp.createTempSync('boekje_server');
+    library = LibraryStore()
+      ..rootPath = map.path
+      ..configDirOverride = map.path;
+    library.tracks.addAll([
+      nummer(map.path, 'Mysterons', 'Dummy'),
+      nummer(map.path, 'Sour Times', 'Dummy', nr: 2),
+      nummer(map.path, 'Teardrop', ''),
+    ]);
+    library.rebuildAlbums();
+    maker = NepMaker();
+    BoekjeDienst.vast = BoekjeDienst(map: () => Directory('${map.path}/pc'), maker: maker);
+  });
+  tearDown(() {
+    BoekjeDienst.vast = null;
+    try {
+      map.deleteSync(recursive: true);
+    } on FileSystemException {/* Windows houdt hem even vast */}
+  });
+  Album dummy() => library.albums.firstWhere((a) => a.title == 'Dummy');
+
+  group('van de pc naar een toestel', () {
+    late LanServer server;
+    late RemoteClient client;
+    late LibraryStore mac;
+    setUp(() async {
+      // De toetsen van de knop zetten er een nep-client tussen die overal 400 op zegt.
+      HttpOverrides.global = null;
+      server = LanServer(
+          library: library,
+          token: 'geheim',
+          port: 0,
+          pairing: PairingStore(),
+          settings: AppSettings(),
+          state: LanStateStore(File('${map.path}/state.json')));
+      expect(await server.start(), isNull);
+      client = RemoteClient(RemoteEndpoint(baseUrl: Uri.parse('http://127.0.0.1:${server.boundPort}'), token: 'geheim'));
+      mac = LibraryStore()..remote = client;
+      await mac.loadRemote();
+    });
+    tearDown(() => server.dispose());
+    Album opMac() => mac.albums.firstWhere((a) => a.title == 'Dummy');
+
+    test('eerst "zoekt", dan het boekje, dan elke bladzijde in twee maten', () async {
+      final id = mac.uidOf(opMac());
+      expect(await client.boekje(id, openen: true), {'zoekt': true});
+      Map<String, dynamic>? j;
+      for (var i = 0; i < 100 && j?['bladen'] == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        j = await client.boekje(id, openen: true);
+      }
+      expect(j!['bladen'], [3, 3, 0, 3]);
+      expect((j['versie'], j['klaar']), (42, true));
+      expect('$j', isNot(contains('geheim')), reason: 'waar het vandaan komt gaat niet mee');
+      expect(maker.gemaakt.length, 1);
+      final groot = await client.boekjeBlad(id, 1, klein: false), klein = await client.boekjeBlad(id, 1, klein: true);
+      expect(img.decodeJpg(groot!)!.height, 1400);
+      expect(img.decodeJpg(klein!)!.height, kKleinBlad);
+      expect(await client.boekjeBlad(id, 2, klein: false), isNull, reason: 'die bladzijde is leeg');
+      expect(await client.boekjeBlad(id, 99, klein: false), isNull);
+    });
+
+    test('een toestel met deze pc: het hele pad, en daarna zonder pc', () async {
+      final d = BoekjeDienst(map: () => Directory('${map.path}/gsm'), maker: maker, pc: () => client)
+        ..vraagPauze = const Duration(milliseconds: 20);
+      final v = boekjeVraag(mac, opMac()), id = mac.uidOf(opMac());
+      expect(v.sleutel, boekjeVraag(library, dummy()).sleutel);
+      await d.zorg(v, id, openen: true);
+      expect(d.stand(v).value.boekje!.er, {0, 1, 3});
+      expect(img.decodeJpg((await d.blad(v, id, 3))!)!.height, 1400);
+      await server.dispose();
+      final later = BoekjeDienst(map: () => Directory('${map.path}/gsm'), maker: maker, pc: () => client);
+      expect((await later.kijk(v))!.bestaat, isTrue);
+      expect(await later.blad(v, id, 3), isNotNull);
+      expect(await later.blad(v, id, 1), isNull);
+      expect(maker.gemaakt.length, 1, reason: 'alleen de pc maakte er een');
+    });
+
+    test('een onbekend album is geen boekje van iets anders', () async {
+      expect(await client.boekje('bestaat-niet', openen: false), isNull);
+      expect(await client.boekjeBlad('bestaat-niet', 0, klein: false), isNull);
+    });
+
+    test('ook van buitenshuis, en het telt bij de hoezen', () {
+      expect(weigerVanBuiten('/api/boekje', 'GET'), isNull);
+      expect(weigerVanBuiten('/api/boekje/blad', 'GET'), isNull);
+      expect(soortVanPad('/api/boekje/blad', vanDePc: true), Verkeerssoort.hoezen);
+    });
+  });
+
+  test('een single vraagt niets, en de platen waar je veel van hebt gaan voor', () {
+    library.tracks.addAll([for (var i = 1; i <= 6; i++) nummer(map.path, 'Nummer $i', 'Third', nr: i)]);
+    library.rebuildAlbums();
+    expect([for (final a in boekjesVolgorde(library.albums)) a.title], ['Third', 'Dummy']);
+  });
+
+  group('de knop', () {
+    Future<void> toon(WidgetTester t, Album? a) => t.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<LibraryStore>.value(value: library),
+          ChangeNotifierProvider<AppSettings>(create: (_) => AppSettings()),
+        ],
+        child: MaterialApp(
+            home: Row(children: [
+          BoekjeKnop(album: a, bouw: (c, open) => IconButton(icon: const Icon(Icons.book), tooltip: 'Boekje', onPressed: open)),
+        ]))));
+    Future<void> laat(WidgetTester t) async {
+      await t.pump(const Duration(milliseconds: 500));
+      for (var i = 0; i < 25; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await t.pump(const Duration(milliseconds: 60));
+      }
+    }
+
+    testWidgets('komt er pas als er een boekje is', (t) async {
+      await toon(t, dummy());
+      expect(find.byTooltip('Boekje'), findsNothing);
+      await laat(t);
+      expect(find.byTooltip('Boekje'), findsOneWidget);
+    });
+
+    testWidgets('blijft weg zonder boekje, zonder album en bij een single', (t) async {
+      maker.leeg = true;
+      await toon(t, dummy());
+      await laat(t);
+      expect(maker.gemaakt.length, 1);
+      expect(find.byTooltip('Boekje'), findsNothing);
+      await toon(t, null);
+      await laat(t);
+      await toon(t, library.albums.firstWhere((a) => a.isSingle));
+      await laat(t);
+      expect(maker.gemaakt.length, 1);
+      expect(t.getSize(find.byType(BoekjeKnop)), Size.zero);
+    });
+  });
+}

@@ -142,8 +142,9 @@ const cacheGrenzen = <String, int>{
   // telefoon halverwege in zit, en andersom net zo. Ruimer dan cast, want dit is een hele plaat die
   // iemand aan het luisteren is en niet één nummer op een speaker.
   'stream_cache': 400 * 1024 * 1024,
-  // Scans van boekjes bij een album. Groeit met wat je opent, niet met wat je hebt.
-  'booklets': 100 * 1024 * 1024,
+  // De boekjes van vóór 31-12-2026. De nieuwe staan in `boekjes` (boekje/dienst.dart), en die blijven op de pc allemaal staan:
+  // Saber koos ze vooraf klaar te hebben. Geschat 1 tot 8 GB.
+  'booklets': 0,
 };
 
 /// De grens voor `releaseart` op een TOESTEL (gsm, iPad, Mac, Shield) — op de pc is het [cacheGrenzen].
@@ -154,6 +155,9 @@ const cacheGrenzen = <String, int>{
 /// altijd op volle grootte). Wat weg gaat is wat het langst niet getoond is ([gezienMerk]); wat op dit toestel bewaard
 /// is, blijft ([gezienVoor]). ~1,1 MB per album, dus zo'n 270 albums blijven hier staan.
 const kReleaseartToestel = 300 * 1024 * 1024;
+
+/// De grens voor `boekjes` op een toestel: 50 tot 100 boekjes.
+const kBoekjesToestel = 500 * 1024 * 1024;
 
 /// En op een toestel dat de hele bibliotheek vooraf haalt (scans_vooraf.dart): de grens van de pc. De hele bibliotheek is
 /// ~0,9 GB; snoeien op 300 MB zou elke dag weggooien wat de nacht ervoor gehaald werd.

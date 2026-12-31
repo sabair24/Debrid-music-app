@@ -54,7 +54,9 @@ enum Verkeerssoort {
 Verkeerssoort soortVanPad(String pad, {required bool vanDePc}) {
   if (!vanDePc) return Verkeerssoort.buiten;
   if (pad.startsWith('/stream/') || pad.startsWith('/groei/')) return Verkeerssoort.muziek;
-  if (pad.startsWith('/art') || pad.startsWith('/api/artist-art') || pad.contains('/foto')) return Verkeerssoort.hoezen;
+  if (pad.startsWith('/art') || pad.startsWith('/api/artist-art') || pad.contains('/foto') || pad.startsWith('/api/boekje')) {
+    return Verkeerssoort.hoezen;
+  }
   if (pad.startsWith('/api/catalog')) return Verkeerssoort.catalogus;
   if (pad.startsWith('/api/zones') || pad.startsWith('/api/state')) return Verkeerssoort.zones;
   return Verkeerssoort.pc;

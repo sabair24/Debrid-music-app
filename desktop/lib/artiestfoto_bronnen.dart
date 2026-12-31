@@ -4,7 +4,7 @@ library;
 import 'dart:async';
 
 import 'artiestwie.dart';
-import 'booklet.dart' show imageSize;
+import 'beeldmaat.dart' show imageSize;
 import 'catalog.dart';
 import 'discogs.dart';
 import 'discography_service.dart';

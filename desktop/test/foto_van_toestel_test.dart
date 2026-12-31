@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:debridmusic/artiestfoto.dart';
-import 'package:debridmusic/booklet.dart' show imageSize;
+import 'package:debridmusic/beeldmaat.dart' show imageSize;
 import 'package:debridmusic/foto_van_toestel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;

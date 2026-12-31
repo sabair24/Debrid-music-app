@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../artiestfoto_haler.dart';
 import '../beeldvorm.dart';
-import '../booklet.dart' show imageSize;
+import '../beeldmaat.dart' show imageSize;
 import 'kleuren.dart';
 import 'kopfoto.dart';
 

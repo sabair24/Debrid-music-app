@@ -1,0 +1,133 @@
+/// De scans van een boekje bij MusicBrainz en het archief met hoezen, en als laatste bij Discogs.
+library;
+
+import 'dart:typed_data';
+
+import '../album_facts_resolver.dart' show zoekTitelsVoorFeiten;
+import '../artwork.dart' show rollenBuitenDeTekendraad;
+import '../discogs.dart';
+import '../musicbrainz.dart';
+import '../release_format.dart' show zonderJapansePersingen;
+import '../editions.dart' show ScanBron, scanBronVan;
+import 'boekje.dart';
+import 'maker.dart';
+import 'paren.dart';
+
+class ArchiefBron implements BoekjeBron {
+  ArchiefBron(this.mb, this.discogsDienst);
+
+  final MusicBrainzService mb;
+  final DiscogsService Function() discogsDienst;
+
+  /// De kleine kopieën van Discogs: ze waren al nodig om te zien wat de cd is.
+  final _klein = <String, Uint8List>{};
+
+  /// [werk], en een storing als het leeg terugkwam terwijl MusicBrainz niet antwoordde.
+  Future<T> _of<T>(String waar, Future<T> Function() werk, bool Function(T) leeg) async {
+    final voor = MusicBrainzService.transportErrors;
+    final uit = await werk();
+    if (leeg(uit) && MusicBrainzService.transportErrors != voor) throw BoekjeStoring(waar);
+    return uit;
+  }
+
+  @override
+  Future<List<Persing>> persingen(BoekjeVraag v) async {
+    final eigen = (v.mbid ?? '').isEmpty ? null : await _of('persing', () => mb.release(v.mbid!), (r) => r == null);
+    var groep = eigen?.releaseGroupId ?? '';
+    String streep = '', catno = '';
+    if (groep.isEmpty) {
+      final d = discogsDienst();
+      if (v.discogs != null && d.available) {
+        final u = await d.edition(v.artiest, v.album, expectedTracks: v.nummers, pinned: v.discogs);
+        streep = kaal(u?.barcode);
+        catno = kaal(u?.catno);
+      }
+      for (final titel in zoekTitelsVoorFeiten(v.album)) {
+        final groepen = await _of('groepen', () => mb.searchReleaseGroups(titel, artist: v.artiest), (l) => l.isEmpty);
+        if (groepen.isEmpty) continue;
+        groep = MusicBrainzService.pickReleaseGroup(groepen, single: false)?.mbid ?? '';
+        break;
+      }
+      if (groep.isEmpty) return const [];
+    }
+    final alle = await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty);
+    bool isEigen(MbRelease r) =>
+        r.mbid == v.mbid || (streep.isNotEmpty && kaal(r.barcode) == streep) || (streep.isEmpty && catno.isNotEmpty && kaal(r.catno) == catno);
+    return rangschik([
+      for (final r in zonderJapansePersingen(alle, (r) => r.country))
+        if (isCd(r.format)) (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0),
+    ]);
+  }
+
+  @override
+  Future<List<ScanAdres>> scans(String persing) async => [
+        for (final i in await _of('scans', () => mb.art(persing), (l) => l.isEmpty))
+          if (!i.url.toLowerCase().endsWith('.pdf')) (klein: i.thumb, gewoon: i.full, vol: i.url, soort: soortVan(i)),
+      ];
+
+  @override
+  Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v) async {
+    final d = discogsDienst();
+    if (!d.available) return null;
+    final voor = DiscogsService.transportErrors;
+    final u = await d.edition(v.artiest, v.album, expectedTracks: v.nummers, pinned: v.discogs);
+    if (u == null) return DiscogsService.transportErrors != voor ? throw const BoekjeStoring('discogs') : null;
+    if (!isCd(u.format) || u.images.length < 4) return null;
+    final kopieen = <Uint8List?>[];
+    for (final i in u.images) {
+      final b = await d.fetchImage(i.thumb);
+      if (b != null) _klein[i.thumb] = b;
+      kopieen.add(b);
+    }
+    if (kopieen.every((b) => b == null)) throw const BoekjeStoring('discogs');
+    final verhouding = [for (final i in u.images) i.height == 0 ? 0.0 : i.width / i.height];
+    final rol = await rollenBuitenDeTekendraad([for (final i in u.images) i.primary], verhouding, kopieen);
+    return (
+      id: '${u.releaseId}',
+      scans: [
+        for (final (n, i) in u.images.indexed)
+          (
+            klein: i.thumb,
+            gewoon: i.uri,
+            vol: i.uri,
+            soort: n == rol.front
+                ? ScanSoort.voor
+                : n == rol.disc
+                    ? ScanSoort.cd
+                    : n == rol.back
+                        ? ScanSoort.achter
+                        // Een bladzijde is vierkant; de achterkant van het doosje is 1,28 en de lade eronder 1,2.
+                        : (verhouding[n] - 1).abs() < .08 && i.width >= 500
+                            ? ScanSoort.boekje
+                            : ScanSoort.anders
+          ),
+      ]
+    );
+  }
+
+  @override
+  Future<Uint8List?> haal(String url) async {
+    final al = _klein.remove(url);
+    if (al != null) return al;
+    if (scanBronVan(url) == ScanBron.discogs) return discogsDienst().fetchImage(url);
+    final r = await mb.haalScan(url);
+    if (r.storing) throw BoekjeStoring(url);
+    return r.data;
+  }
+
+  static String kaal(String? s) => (s ?? '').replaceAll(RegExp('[^0-9a-zA-Z]'), '').toLowerCase();
+
+  /// Cd, ook als sacd, hdcd of "enhanced". Geen lp, geen bestand.
+  static bool isCd(String formaat) => RegExp(r'\b(CD|HDCD|SACD|SHM-CD|CD-R|Hybrid SACD)\b', caseSensitive: false).hasMatch(formaat);
+
+  static List<Persing> rangschik(List<Persing> l) =>
+      [...l]..sort((a, b) => a.eigen != b.eigen ? (a.eigen ? -1 : 1) : b.aantal.compareTo(a.aantal));
+
+  static ScanSoort soortVan(MbImage i) {
+    final t = {for (final x in i.types) x.toLowerCase()};
+    if (i.isFront) return ScanSoort.voor;
+    if (t.contains('booklet') && !t.contains('tray') && !t.contains('medium')) return ScanSoort.boekje;
+    if (i.isBack) return ScanSoort.achter;
+    return i.isDisc ? ScanSoort.cd : ScanSoort.anders;
+  }
+}

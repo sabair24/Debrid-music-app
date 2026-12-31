@@ -4,7 +4,7 @@ library;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
 
@@ -71,6 +71,24 @@ class Bladerboek extends StatefulWidget {
 
   @override
   State<Bladerboek> createState() => _BladerboekState();
+}
+
+/// Bladeren doe je met één vinger. Met twee knijp je, en dat is voor wie het boekje laat inzoomen.
+class _EenVinger extends HorizontalDragGestureRecognizer {
+  int _vingers = 0;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _vingers++;
+    super.addAllowedPointer(event);
+    if (_vingers > 1) resolve(GestureDisposition.rejected);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _vingers = 0;
+    super.didStopTrackingLastPointer(pointer);
+  }
 }
 
 /// Het blad dat je vast hebt, of het schuiven naar de bladzijde ernaast.
@@ -319,14 +337,25 @@ class _BladerboekState extends State<Bladerboek> with SingleTickerProviderStateM
             _zijDoel = klem((e.localPosition.dx / _maat.width - .5) * 1.4, -1, 1);
             if ((_zijDoel - _zij).abs() > .02) _start();
           },
-          child: GestureDetector(
+          child: RawGestureDetector(
             behavior: HitTestBehavior.opaque,
-            dragStartBehavior: DragStartBehavior.down,
             excludeFromSemantics: true,
-            onTapUp: _tikOp,
-            onHorizontalDragStart: _pak,
-            onHorizontalDragUpdate: _sleep,
-            onHorizontalDragEnd: (d) => _laatLos(d.primaryVelocity ?? 0),
+            gestures: {
+              TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                TapGestureRecognizer.new,
+                (r) => r.onTapUp = _tikOp,
+              ),
+              _EenVinger: GestureRecognizerFactoryWithHandlers<_EenVinger>(
+                _EenVinger.new,
+                (r) => r
+                  ..dragStartBehavior = DragStartBehavior.down
+                  ..onStart = _pak
+                  ..onUpdate = _sleep
+                  ..onEnd = (d) {
+                    _laatLos(d.primaryVelocity ?? 0);
+                  },
+              ),
+            },
             child: ValueListenableBuilder(
               valueListenable: _beweging,
               builder: (_, _, _) => CustomPaint(
