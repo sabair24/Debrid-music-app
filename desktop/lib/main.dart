@@ -30,6 +30,7 @@ import 'voorproef.dart';
 import 'ui/smaak_scherm.dart';
 import 'ui/voorproef_knop.dart';
 import 'ui/opdracht_kaart.dart';
+import 'eigen_zoeken.dart' show eigenVersie;
 import 'versie_zeef.dart';
 import 'versie_zoeker.dart';
 import 'ui/ai_lijst_scherm.dart';
@@ -371,6 +372,7 @@ import 'ui/wachtrij_eiland.dart';
 import 'ui/typografie.dart';
 import 'ui/vlak.dart';
 import 'discografie_veeg.dart';
+import 'verbeter_naam.dart';
 import 'voorrang.dart';
 
 /// What a focused Material button looks like: the same ring the rest of the app draws.
@@ -22989,6 +22991,38 @@ Future<Opdracht> _vraagOpdracht(BuildContext context, String zin, {required bool
       getypt: getypt ? zin : '');
 }
 
+/// Wat de winkels op een vraag gaven, even onthouden: eerst kijkt de app of je een naam verkeerd had
+/// ([BedieningDiensten.bedoeld]), en daarna zoekt het halen precies hetzelfde.
+({String vraag, DateTime op, Future<VersieVondst> uit})? _laatsteVondst;
+
+Future<VersieVondst> _vindVersies(VersieZoeker z, OpdrachtItem i) {
+  final vraag = '$i|${i.gok}', nu = DateTime.now();
+  if (_laatsteVondst case final l? when l.vraag == vraag && nu.difference(l.op) < const Duration(minutes: 2)) return l.uit;
+  final uit = z.vind(i);
+  _laatsteVondst = (vraag: vraag, op: nu, uit: uit);
+  // Geen net: de volgende keer gewoon opnieuw vragen.
+  void weg() {
+    if (identical(_laatsteVondst?.uit, uit)) _laatsteVondst = null;
+  }
+
+  unawaited(uit.then((v) {
+    if (v.soort == VondstSoort.geenNet) weg();
+  }, onError: (_) => weg()));
+  return uit;
+}
+
+VersieZoeker _nieuweVersieZoeker() =>
+    VersieZoeker(deezer: CatalogService().zoekVersies, itunes: (q) => _itunes.zoek(q, aantal: 100));
+
+/// Het nummer dat je al hebt in deze versie, ook als het bij jou anders heet ([eigenVersie]).
+Track? _eigenVersie(LibraryStore lib, String artiest, String titel, int seconden) {
+  final t = lib.ownedTrack(artiest, titel);
+  if (t == null) return eigenVersie(lib.tracks, artiest, titel, seconden: seconden);
+  // Dezelfde naam, maar duidelijk een andere lengte: een andere opname.
+  final s = t.duration?.inSeconds ?? 0;
+  return s <= 0 || seconden <= 0 || (s - seconden).abs() <= kVersieMarge ? t : null;
+}
+
 /// Wat [OpdrachtWerk] van de app nodig heeft. Alles wordt hier vastgepakt: het werk loopt door als het venster dicht
 /// is.
 OpdrachtDiensten _opdrachtDiensten(BuildContext context) {
@@ -22996,22 +23030,17 @@ OpdrachtDiensten _opdrachtDiensten(BuildContext context) {
   final soulseek = context.read<SoulseekService>();
   final lib = context.read<LibraryStore>();
   final catalogus = CatalogService();
-  final zoeker =
-      VersieZoeker(deezer: catalogus.zoekVersies, itunes: (q) => _itunes.zoek(q, aantal: 100));
+  final zoeker = _nieuweVersieZoeker();
   void moetKunnen() {
     if (!soulseek.available) throw 'Stel je Soulseek-login in (Instellingen).';
   }
 
   return OpdrachtDiensten(
-    vind: zoeker.vind,
+    vind: (i) => _vindVersies(zoeker, i),
     zoekAlbums: catalogus.searchAlbums,
     albumNummers: catalogus.albumTracks,
     heb: (artiest, titel, seconden) {
-      final t = lib.ownedTrack(artiest, titel);
-      if (t == null) return false;
-      // Dezelfde naam, maar duidelijk een andere lengte: een andere opname.
-      final s = t.duration?.inSeconds ?? 0;
-      return s <= 0 || seconden <= 0 || (s - seconden).abs() <= kVersieMarge;
+      return _eigenVersie(lib, artiest, titel, seconden) != null;
     },
     zoekBron: (v, alle) async {
       moetKunnen();
@@ -23151,6 +23180,13 @@ BedieningDiensten _bedieningDiensten(BuildContext context) {
     },
     buiten: buiten,
     stond: MuziekZachter.stond,
+    bedoeld: (i) async {
+      try {
+        return vermoedenUit(i, await _vindVersies(_nieuweVersieZoeker(), i).timeout(const Duration(seconds: 6)));
+      } catch (_) {
+        return const Vermoeden(); // geen net of te traag: dan zoals je het zei
+      }
+    },
     speelbaar: (zone, l) {
       final offline = _misschien<OfflineStore>(context);
       if (offline == null) return (nu: l, waarom: '');
@@ -23232,7 +23268,7 @@ OpdrachtWerk _haalWerk(BuildContext context, Halen h) {
     Opdracht(OpdrachtActie.download, items: h.items),
     bijVersie: (r, v, {required inHuis}) {
       if (inHuis) {
-        if (lib.ownedTrack(v.artiest, titelVanVersie(v)) case final t?) unawaited(dan(r, t));
+        if (_eigenVersie(lib, v.artiest, titelVanVersie(v), v.seconden) case final t?) unawaited(dan(r, t));
         return;
       }
       wachtOpLanding(
@@ -23277,7 +23313,7 @@ OpdrachtWerk _downloadWerk(BuildContext context, Opdracht o) {
   final dm = lib.remote == null ? context.read<DownloadManager>() : null;
   return OpdrachtWerk(_opdrachtDiensten(context), o, bijVersie: (r, v, {required inHuis}) {
     if (!inHuis) return;
-    final t = lib.ownedTrack(v.artiest, titelVanVersie(v));
+    final t = _eigenVersie(lib, v.artiest, titelVanVersie(v), v.seconden);
     if (t != null && radio.inNotitie(t.path)) unawaited(radioHoudenVast(oordelen, lib, dm, t));
   });
 }

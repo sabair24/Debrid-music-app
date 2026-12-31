@@ -64,6 +64,26 @@ void main() {
     expect(v.lijkt.first.artist, startsWith('Robin S'));
   });
 
+  test('een titel die niet helemaal klopt: het nummer van die artiest staat vooraan, niet achter acht anderen', () async {
+    final anderen = [for (var i = 0; i < 9; i++) _t('Naam$i', 'Free from Desire', 500000 - i, 200)];
+    final gala = _t('Gala', 'Freed From Desire', 900000, 213);
+    final z = zoeker((q) => q.contains('Gala') ? [gala, ...anderen] : anderen);
+    final v = await z.vind(const OpdrachtItem(artiest: 'Gala', titel: 'Free From Desire'));
+    expect(v.soort, VondstSoort.bedoelJe);
+    expect('${v.lijkt.first.artist} — ${v.lijkt.first.title}', 'Gala — Freed From Desire');
+  });
+
+  test('van deze artiest alleen live: dan ook wie de gewone heeft (Jimmy Somerville en The Communards)', () async {
+    final z = zoeker((_) => [
+          _t('The Communards', "Don't Leave Me This Way (with Sarah Jane Morris)", 700000, 271),
+          _t('Jimmy Somerville', "Don't Leave Me This Way (Live)", 300000, 308),
+          _t('Jimmy Somerville', "Don't Leave Me This Way (Live - Remastered 2026)", 100000, 412),
+        ]);
+    final v = await z.vind(const OpdrachtItem(artiest: 'Jimmy Somerville', titel: "Don't Leave Me This Way"));
+    expect(v.soort, VondstSoort.kiesVersie);
+    expect(v.lijkt.first.artist, 'The Communards');
+  });
+
   test('het model twijfelde aan de naam: eerst vragen, ook al bestaat het', () async {
     final v = await opgenomen().vind(const OpdrachtItem(artiest: 'Wes', titel: 'Alane', zeker: false));
     expect(v.soort, VondstSoort.bedoelJe);
