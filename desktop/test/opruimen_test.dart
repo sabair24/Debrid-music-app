@@ -90,7 +90,10 @@ void main() {
     test('de grenzen zijn echte getallen en geen nul', () {
       // Een grens van 0 zou de map elke start leegvegen.
       expect(cacheGrenzen, isNotEmpty);
-      for (final e in cacheGrenzen.entries) {
+      // De oude boekjeskast mag juist leeg: de nieuwe staat in `boekjes` en heeft op de pc geen grens (31-12-2026).
+      expect(cacheGrenzen['booklets'], 0);
+      expect(cacheGrenzen.containsKey('boekjes'), isFalse);
+      for (final e in cacheGrenzen.entries.where((e) => e.key != 'booklets')) {
         expect(e.value, greaterThan(10 * 1024 * 1024), reason: '${e.key} staat te krap');
       }
       expect(cacheGrenzen.containsKey('discogs'), isFalse,
