@@ -39,6 +39,17 @@ int aiLijstReserve(int aantal) => (aantal / 2).round().clamp(15, 100);
 /// Ruimte voor het antwoord: een regel kost ~30 tokens; 300 nummers + 100 reserve passen ruim.
 const int kAiLijstMaxTokens = 32000;
 
+/// Hetzelfde voor één stuk van een grote lijst: 40 regels, en het denken.
+const int kAiLijstStukTokens = 16000;
+
+/// Tot zoveel nummers in één antwoord; daarboven in stukken van [kAiLijstPerStuk], [kAiLijstTegelijk] tegelijk.
+///
+/// Saber, 31-12-2026, vroeg 300 nummers voor oudejaarsavond: na 8 minuten was dat ene antwoord nog niet af, en brak de app
+/// het af. Een stuk is er na een halve minuut.
+const int kAiLijstInEenKeer = 60;
+const int kAiLijstPerStuk = 30;
+const int kAiLijstTegelijk = 5;
+
 /// Waar een nummer gevonden werd.
 enum LijstBron {
   /// Nog niet nagetrokken.
@@ -284,6 +295,200 @@ List<String> aiLijstEigen(List<String> regels, {int hoeveel = 40}) {
 /// "Zeg wat je wil horen" Afspeellijst al aan in plaats van Radio.
 bool zinVraagtLijst(String zin) =>
     RegExp(r'\b(afspeel)?lijst(je)?\b|\bplaylist', caseSensitive: false).hasMatch(zin);
+
+/// Eén stuk van een grote lijst: welke hoek, wat er precies in hoort, en hoeveel.
+typedef LijstStuk = ({String hoek, String wat, int aantal, int reserve});
+
+/// Hoe een lijst eruit gaat zien, vóór er één nummer gekozen is.
+class AiLijstPlan {
+  const AiLijstPlan(
+      {required this.naam, required this.aantal, required this.minuten, required this.hoeken, required this.stukken});
+  final String naam;
+  final int aantal;
+  final int minuten;
+  final List<LijstHoek> hoeken;
+  final List<LijstStuk> stukken;
+}
+
+/// De vraag naar het plan: hoeveel nummers, welke hoeken, en hoe het werk te verdelen is.
+String aiLijstPlanPrompt(String zin) => '''
+Iemand gebruikt een muziekapp en vraagt om een afspeellijst: "$zin"
+
+Maak alleen het PLAN voor die lijst, nog geen nummers.
+
+1. Hoeveel: zoveel als hij vraagt; zegt hij niets, $kAiLijstStandaard. Nooit meer dan $kAiLijstHoogstens. Zet dat getal in "aantal".
+   Vraagt hij een speelduur ("een feest van 7 uur"), dan telt die: zet hem in "minuten" en deel hem door 3,5 voor het
+   aantal, naar boven afgerond (7 uur = 120 nummers). Noemt hij geen duur: "minuten" is 0. Een decennium ("jaren 90",
+   "80, 90, 2000") is geen aantal.
+2. Verdeel de lijst in 2 tot 5 hoeken die bij de vraag passen, met een aandeel in procenten dat optelt tot 100. Alles wat
+   hij noemt, krijgt een plek.
+3. "stukken": verdeel het werk in stukken van hoogstens $kAiLijstPerStuk nummers, samen "aantal". Elk stuk hoort bij één hoek
+   (letterlijk dezelfde naam) en wordt door iemand anders ingevuld, die de andere stukken niet ziet. Zorg dus dat ze
+   elkaar niet overlappen: een ander genre, tijdvak of land. Zeg in "wat" precies wat erin hoort.
+4. Een korte naam voor de lijst, in het Nederlands.
+''';
+
+/// Het schema voor [aiLijstPlanPrompt].
+Map<String, dynamic> aiLijstPlanSchema() {
+  Map<String, dynamic> dingen(Map<String, String> velden) => {
+        'type': 'array',
+        'items': {
+          'type': 'object',
+          'properties': {for (final e in velden.entries) e.key: {'type': e.value}},
+          'required': [...velden.keys],
+          'additionalProperties': false,
+        },
+      };
+  return {
+    'type': 'object',
+    'properties': {
+      'naam': {'type': 'string'},
+      'aantal': {'type': 'integer', 'description': 'Hoeveel nummers de luisteraar vroeg.'},
+      'minuten': {'type': 'integer', 'description': 'De gevraagde speelduur in minuten; 0 als hij geen duur noemde.'},
+      'hoeken': dingen({'naam': 'string', 'aandeel': 'integer'}),
+      'stukken': dingen({'hoek': 'string', 'wat': 'string', 'aantal': 'integer'}),
+    },
+    'required': ['naam', 'aantal', 'minuten', 'hoeken', 'stukken'],
+    'additionalProperties': false,
+  };
+}
+
+/// Leest het antwoord van [aiLijstPlanPrompt]. De stukken tellen altijd op tot minstens het aantal, wat de AI er ook van
+/// maakte, en geen enkel is groter dan [kAiLijstPerStuk]: een te groot stuk wordt verdeeld op de beginletter van de
+/// artiest, zodat de delen elkaar niet overlappen. Null als er geen plan in staat.
+AiLijstPlan? leesAiLijstPlan(Object? j) {
+  if (j is! Map) return null;
+  final aantal = ((j['aantal'] as num?)?.toInt() ?? 0).clamp(0, kAiLijstHoogstens);
+  if (aantal == 0) return null;
+  final hoeken = <LijstHoek>[
+    for (final h in (j['hoeken'] is List ? j['hoeken'] as List : const []))
+      if (h is Map && '${h['naam'] ?? ''}'.trim().isNotEmpty)
+        (naam: '${h['naam']}'.trim(), aandeel: ((h['aandeel'] as num?)?.toInt() ?? 0).clamp(0, 100)),
+  ];
+  var ruw = [
+    for (final x in (j['stukken'] is List ? j['stukken'] as List : const []))
+      if (x is Map && ((x['aantal'] as num?)?.toInt() ?? 0) > 0)
+        (hoek: '${x['hoek'] ?? ''}'.trim(), wat: '${x['wat'] ?? ''}'.trim(), aantal: (x['aantal'] as num).toInt()),
+  ].take(20).toList();
+  // Geen stukken gekregen: de hoeken zelf.
+  if (ruw.isEmpty) {
+    ruw = [for (final h in hoeken) if (h.aandeel > 0) (hoek: h.naam, wat: '', aantal: h.aandeel)];
+  }
+  if (ruw.isEmpty) return null;
+  final som = ruw.fold<int>(0, (a, x) => a + x.aantal);
+  final reserve = aiLijstReserve(aantal);
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  final stukken = <LijstStuk>[];
+  for (final x in ruw) {
+    final n = (x.aantal * aantal / som).ceil(), delen = (n / kAiLijstPerStuk).ceil();
+    for (var d = 0; d < delen; d++) {
+      final deel = n ~/ delen + (d < n % delen ? 1 : 0);
+      final van = letters[26 * d ~/ delen], tot = letters[26 * (d + 1) ~/ delen - 1];
+      stukken.add((
+        hoek: x.hoek,
+        wat: delen == 1
+            ? x.wat
+            : '${x.wat}${x.wat.isEmpty ? '' : ' — '}alleen artiesten die met $van tot en met $tot beginnen (zonder "The")',
+        aantal: deel,
+        reserve: (deel * reserve / aantal).ceil(),
+      ));
+    }
+  }
+  return AiLijstPlan(
+    naam: '${j['naam'] ?? ''}'.trim(),
+    aantal: aantal,
+    minuten: ((j['minuten'] as num?)?.toInt() ?? 0).clamp(0, 24 * 60),
+    hoeken: hoeken,
+    stukken: stukken,
+  );
+}
+
+/// De vraag voor stuk [i] van [plan].
+String aiLijstStukPrompt(String zin, AiLijstPlan plan, int i, {List<String> eigen = const []}) {
+  String noem(LijstStuk s) => s.wat.isEmpty ? s.hoek : '${s.hoek}: ${s.wat}';
+  final s = plan.stukken[i];
+  return '''
+Iemand gebruikt een muziekapp en vraagt om een afspeellijst: "$zin"
+
+Die lijst van ${plan.aantal} nummers wordt in stukken gemaakt. Jij doet alleen dit stuk:
+${noem(s)}
+
+De andere stukken doet iemand anders; kies daar niets uit:
+${[for (var k = 0; k < plan.stukken.length; k++) if (k != i) '- ${noem(plan.stukken[k])}'].join('\n')}
+
+1. "nummers": ${s.aantal} nummers. "reserve": nog ${s.reserve} andere in dezelfde geest, om te vervangen wat hij weghaalt.
+2. Alleen nummers die BESTAAN, met de artiest en de titel zoals op de plaat. Elk nummer wordt opgezocht in een
+   muziekcatalogus; een verzonnen titel of een nummer bij de verkeerde artiest verdwijnt.
+3. Hoogstens $kAiLijstPerArtiest nummers per artiest, in "nummers" en "reserve" samen.
+4. Vooral nummers die hij nog niet heeft. Wat hij al heeft (een greep): ${eigen.isEmpty ? '(onbekend)' : eigen.take(80).join('; ')}
+5. De volgorde van "nummers" is een opbouw van begin tot einde; de andere stukken worden ertussen geweven.
+6. Geen covers van karaoke- of "tribute"-artiesten, geen live-, remix- of kinderversies tenzij hij daarom vraagt.
+''';
+}
+
+/// Het schema voor [aiLijstStukPrompt].
+Map<String, dynamic> aiLijstStukSchema() {
+  final nummers = {
+    'type': 'array',
+    'items': {
+      'type': 'object',
+      'properties': {
+        'artiest': {'type': 'string', 'description': 'De naam zoals op de plaat.'},
+        'titel': {'type': 'string', 'description': 'De titel zoals op de plaat, zonder "Remix", "Live" of "Remastered".'},
+        'jaar': {'type': 'integer', 'description': 'Het jaar van de oorspronkelijke opname.'},
+      },
+      'required': ['artiest', 'titel', 'jaar'],
+      'additionalProperties': false,
+    },
+  };
+  return {
+    'type': 'object',
+    'properties': {'nummers': nummers, 'reserve': nummers},
+    'required': ['nummers', 'reserve'],
+    'additionalProperties': false,
+  };
+}
+
+/// Maakt één lijst van de antwoorden op [plan]; null is een stuk dat niet kwam. De stukken worden dooreen geweven: het
+/// begin van elk stuk komt vooraan, het einde achteraan, en nooit twee keer dezelfde artiest na elkaar als het anders kan.
+/// Wat er door dubbels ontbreekt, komt uit de reserve. Null als er niets bruikbaars bij is.
+AiLijstVoorstel? weefStukken(AiLijstPlan plan, List<Object?> antwoorden, {required String zin}) {
+  List<Map<String, dynamic>> weef(String veld) {
+    final uit = <({double plek, int stuk, Map<String, dynamic> n})>[];
+    for (var i = 0; i < antwoorden.length; i++) {
+      final a = antwoorden[i];
+      final l = a is Map && a[veld] is List ? [for (final x in a[veld] as List) if (x is Map) x] : const <Map>[];
+      for (var k = 0; k < l.length; k++) {
+        uit.add((plek: (k + .5) / l.length, stuk: i, n: {...l[k].cast<String, dynamic>(), 'hoek': plan.stukken[i].hoek}));
+      }
+    }
+    uit.sort((a, b) => a.plek != b.plek ? a.plek.compareTo(b.plek) : a.stuk.compareTo(b.stuk));
+    return [for (final x in uit) x.n];
+  }
+
+  final v = leesAiLijst({
+    'naam': plan.naam,
+    'aantal': plan.aantal,
+    'minuten': plan.minuten,
+    'hoeken': [for (final h in plan.hoeken) {'naam': h.naam, 'aandeel': h.aandeel}],
+    'nummers': weef('nummers'),
+    'reserve': weef('reserve'),
+  }, zin: zin);
+  if (v == null) return null;
+  while (v.nummers.length < v.aantal) {
+    final n = _volgendeUitReserve(v);
+    if (n == null) break;
+    v.nummers.add(n);
+  }
+  final l = v.nummers;
+  for (var i = 1; i < l.length; i++) {
+    final vorige = artiestSleutel(l[i - 1].artiest);
+    if (artiestSleutel(l[i].artiest) != vorige) continue;
+    final j = l.indexWhere((n) => artiestSleutel(n.artiest) != vorige, i + 1);
+    if (j > 0) l.insert(i, l.removeAt(j));
+  }
+  return v;
+}
 
 /// Leest het antwoord van [aiLijstPrompt]: dubbels weg, hoogstens [kAiLijstPerArtiest] per artiest (wat erover gaat,
 /// schuift naar de reserve), het aantal begrensd. Null als er niets bruikbaars in staat.

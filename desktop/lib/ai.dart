@@ -141,8 +141,12 @@ class AiFout implements Exception {
 /// De vraag stellen.
 class AiService {
   AiService(this.sleutelVan,
-      {String Function()? werkruimteVan, http.Client? client, this.stilHoogstens = const Duration(minutes: 5)})
-      : werkruimteVan = werkruimteVan ?? _geen,
+      {String Function()? werkruimteVan,
+      http.Client? client,
+      this.stilHoogstens = const Duration(minutes: 5),
+      Future<void> Function(Duration)? rust})
+      : _rust = rust ?? Future<void>.delayed,
+        werkruimteVan = werkruimteVan ?? _geen,
         _http = client ?? http.Client();
 
   static String _geen() => '';
@@ -154,6 +158,9 @@ class AiService {
   final String Function() werkruimteVan;
 
   final http.Client _http;
+
+  /// Even wachten als het taalmodel het te druk heeft; een toets wacht niet echt.
+  final Future<void> Function(Duration) _rust;
 
   /// Zo lang mag een binnenstromend antwoord ([_verstuurStroom]) zwijgen voor de verbinding dood heet.
   final Duration stilHoogstens;
@@ -423,19 +430,68 @@ class AiService {
   /// het model al weet; elk nummer wordt daarna nagetrokken. Ruim de tijd en de ruimte: 200 nummers en een reserve van
   /// honderd is een lang antwoord. [eigen]: een greep uit je bibliotheek, zodat hij vooral iets anders kiest. Gooit
   /// [AiFout] met een leesbare reden.
-  Future<AiLijstVoorstel> maakAiLijst(String zin, {List<String> eigen = const [], String smaak = ''}) async {
-    final sleutel = sleutelVan().trim();
+  ///
+  /// Eerst een kort plan, dan pas nummers: een grote lijst gaat in stukken tegelijk (zie [kAiLijstInEenKeer]).
+  Future<AiLijstVoorstel> maakAiLijst(String zin,
+      {List<String> eigen = const [], String smaak = '', void Function(String)? spoor}) async {
+    final sleutel = sleutelVan().trim(), werkruimte = werkruimteVan().trim();
     if (sleutel.isEmpty) throw const AiFout('Er staat geen AI-sleutel in Instellingen.');
     if (zin.trim().isEmpty) throw const AiFout('Typ eerst wat voor lijst je wil.');
-    final body = await _verstuur(_aiLijstVraag('${aiLijstPrompt(zin, eigen: eigen)}$smaak', aiLijstSchema()), sleutel, werkruimteVan().trim(),
-        wacht: const Duration(minutes: 8));
-    _meldGebruik('ai-lijst', body);
-    _nietAfgebroken(body);
-    final v = leesAiLijst(jsonUitAntwoord(body), zin: zin);
+    final klok = Stopwatch()..start();
+    Future<Object?> vraag(String prompt, Map<String, dynamic> schema, int hoogstens, Duration wacht) async {
+      final body = await _verstuur(_aiLijstVraag('$prompt$smaak', schema, hoogstens: hoogstens), sleutel, werkruimte, wacht: wacht);
+      _meldGebruik('ai-lijst', body);
+      _nietAfgebroken(body);
+      return jsonUitAntwoord(body);
+    }
+
+    final plan = leesAiLijstPlan(
+        await vraag(aiLijstPlanPrompt(zin), aiLijstPlanSchema(), kRadioMaxTokens, const Duration(minutes: 2)));
+    final groot = plan != null && plan.aantal > kAiLijstInEenKeer;
+    final v = groot
+        ? await _lijstInStukken(zin, plan, vraag, eigen, klok)
+        : leesAiLijst(
+            await vraag(aiLijstPrompt(zin, eigen: eigen), aiLijstSchema(), kAiLijstMaxTokens, const Duration(minutes: 5)),
+            zin: zin);
     if (v == null) {
       throw const AiFout('Ik kreeg geen nummers terug. Probeer het wat concreter — bijvoorbeeld "60 kerstliedjes, '
           'klassiek en modern".');
     }
+    spoor?.call('ai-lijst "${v.naam}": ${v.nummers.length} van ${v.aantal} nummers en ${v.reserve.length} in reserve, '
+        '${groot ? '${plan.stukken.length} stukken' : 'één antwoord'}, ${klok.elapsed.inSeconds} s');
+    return v;
+  }
+
+  /// Een grote lijst, in stukken tegelijk ([kAiLijstTegelijk]). Een stuk dat mislukt, krijgt nog een kans; is het model te
+  /// druk, dan na even wachten. Is er na acht minuten of door fouten maar een deel, dan telt wat er is, als dat minstens de
+  /// helft is: het is betaald, en onder Bijsturen kan er meer bij.
+  Future<AiLijstVoorstel?> _lijstInStukken(String zin, AiLijstPlan plan,
+      Future<Object?> Function(String, Map<String, dynamic>, int, Duration) vraag, List<String> eigen, Stopwatch klok) async {
+    const alles = Duration(minutes: 8), eenStuk = Duration(minutes: 3);
+    final uit = List<Object?>.filled(plan.stukken.length, null);
+    Object? fout;
+    var volgende = 0;
+    Future<void> werker() async {
+      while (volgende < uit.length) {
+        final i = volgende++;
+        for (var poging = 1; poging <= 4 && uit[i] == null; poging++) {
+          final nog = alles - klok.elapsed;
+          if (nog <= Duration.zero) return;
+          try {
+            uit[i] = await vraag(aiLijstStukPrompt(zin, plan, i, eigen: eigen), aiLijstStukSchema(), kAiLijstStukTokens,
+                nog < eenStuk ? nog : eenStuk);
+          } on AiFout catch (e) {
+            fout = e;
+            if (e.uitleg != _teDruk && poging > 1) break;
+            if (e.uitleg == _teDruk) await _rust(Duration(seconds: 10 * poging));
+          }
+        }
+      }
+    }
+
+    await Future.wait([for (var k = 0; k < kAiLijstTegelijk; k++) werker()]);
+    final v = weefStukken(plan, uit, zin: zin);
+    if ((v?.nummers.length ?? 0) * 2 < plan.aantal && fout != null) throw fout!;
     return v;
   }
 
@@ -451,9 +507,9 @@ class AiService {
     return leesBijsturing(jsonUitAntwoord(body), v);
   }
 
-  Map<String, dynamic> _aiLijstVraag(String prompt, Map<String, dynamic> schema) => {
+  Map<String, dynamic> _aiLijstVraag(String prompt, Map<String, dynamic> schema, {int hoogstens = kAiLijstMaxTokens}) => {
         'model': kRadioModel,
-        'max_tokens': kAiLijstMaxTokens,
+        'max_tokens': hoogstens,
         'output_config': {
           'effort': 'low',
           'format': {'type': 'json_schema', 'schema': schema},
