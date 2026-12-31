@@ -15059,7 +15059,8 @@ class ZoneKiesKnop extends StatelessWidget {
           ]),
           const SizedBox(width: 6),
           Flexible(
-            child: Text('Speelt op: $naam',
+            // Op een smal toestel past de zin er niet meer bij; de naam is wat telt.
+            child: Text(MediaQuery.sizeOf(context).width < 370 ? naam : 'Speelt op: $naam',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: kleur, fontSize: 12.5, fontWeight: FontWeight.w600)),

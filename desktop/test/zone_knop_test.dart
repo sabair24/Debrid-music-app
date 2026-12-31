@@ -120,6 +120,16 @@ void main() {
     await t.pump(const Duration(seconds: 1));
   });
 
+  // Met de knop van het boekje erbij bleef op een smalle gsm "Speelt o…" over (31-12-2026): dan liever de naam.
+  testWidgets('op een smal toestel staat er alleen waar het speelt', (t) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(_app(ZoneLijst(hier: 'dev:gsm-1', klok: () => _nu)..zet(_lijst()), VerderLuisteren(_Bron(), klok: () => _nu)));
+    expect(find.text('Galaxy'), findsOneWidget);
+    expect(find.textContaining('Speelt op'), findsNothing);
+  });
+
   testWidgets('"Hierheen" op de kaart van een groep waar dit toestel in meespeelt: via de pc, niet zelf overnemen',
       (t) async {
     // 12-12-2026, de proef op 3.9.798: zelf overnemen telt niet zolang dit toestel volgt (VerderLuisteren.meldNu, inGroep),
