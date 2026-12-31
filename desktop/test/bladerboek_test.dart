@@ -128,6 +128,37 @@ void main() {
     expect(stand(t), everyElement(anyOf(0, 1)));
   });
 
+  testWidgets('slepen voor de voorkant en na de achterkant doet niets', (t) async {
+    scherm(t, const Size(1200, 700));
+    for (final (begin, dx) in [(0, 300.0), (8, -300.0)]) {
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(boek(begin: begin));
+      await t.timedDragFrom(Offset(600 - dx / 2, 350), Offset(dx, 0), const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(regelaar.opening, begin);
+      expect(stand(t), everyElement(begin == 0 ? 0 : 1));
+    }
+  });
+
+  testWidgets('een tweede vinger tijdens het slepen maakt niets kapot', (t) async {
+    scherm(t, const Size(1200, 700));
+    await t.pumpWidget(boek(begin: 3));
+    final a = await t.startGesture(const Offset(1000, 400), pointer: 5);
+    await a.moveBy(const Offset(-200, 0));
+    await beelden(t, 5);
+    final b = await t.startGesture(const Offset(300, 400), pointer: 6);
+    await b.moveBy(const Offset(150, 0));
+    await beelden(t, 5);
+    await a.up();
+    await beelden(t, 5);
+    await b.moveBy(const Offset(-40, 0));
+    await b.up();
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(stand(t), everyElement(anyOf(0, 1)));
+  });
+
   testWidgets('snel tikken telt elke tik, en springen legt alle bladen goed', (t) async {
     scherm(t, const Size(1200, 700));
     await t.pumpWidget(boek());

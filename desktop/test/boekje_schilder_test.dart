@@ -142,6 +142,9 @@ void main() {
       final m = await langs(.48, [for (var y = 215.0; y < 330; y++) ui.Offset(94, y)]);
       expect(m.dekkend, isTrue, reason: 'we kijken op het papier');
       expect(m.lichtst, lessThan(40));
+      final onder = await langs(.3, [for (var y = 1060.0; y < 1112; y++) ui.Offset(103, y)]);
+      expect(onder.dekkend, isTrue);
+      expect(onder.lichtst, lessThan(40));
     });
 
     test('blijft een bocht die eronder zit onzichtbaar', () async {

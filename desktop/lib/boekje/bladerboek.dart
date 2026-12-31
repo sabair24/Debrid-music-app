@@ -327,7 +327,6 @@ class _BladerboekState extends State<Bladerboek> with SingleTickerProviderStateM
             onHorizontalDragStart: _pak,
             onHorizontalDragUpdate: _sleep,
             onHorizontalDragEnd: (d) => _laatLos(d.primaryVelocity ?? 0),
-            onHorizontalDragCancel: () => _laatLos(0),
             child: ValueListenableBuilder(
               valueListenable: _beweging,
               builder: (_, _, _) => CustomPaint(
