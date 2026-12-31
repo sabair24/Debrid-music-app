@@ -33,30 +33,42 @@ class ArchiefBron implements BoekjeBron {
   @override
   Future<List<Persing>> persingen(BoekjeVraag v) async {
     final eigen = (v.mbid ?? '').isEmpty ? null : await _of('persing', () => mb.release(v.mbid!), (r) => r == null);
-    var groep = eigen?.releaseGroupId ?? '';
     String streep = '', catno = '';
-    if (groep.isEmpty) {
+    bool isEigen(MbRelease r) =>
+        r.mbid == v.mbid || (streep.isNotEmpty && kaal(r.barcode) == streep) || (streep.isEmpty && catno.isNotEmpty && kaal(r.catno) == catno);
+    Future<List<Persing>> uit(String groep) async => [
+      for (final r in zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty), (r) => r.country))
+        if (isCd(r.format)) (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0),
+    ];
+
+    final groep = eigen?.releaseGroupId ?? '';
+    final alle = groep.isEmpty ? <Persing>[] : await uit(groep);
+    // Hangt je album aan een plaat zonder scans, dan kan die koppeling fout zijn: HIStory hing aan een bootleg uit Manila
+    // (31-12-2026). De maker vergelijkt de hoes, dus een andere plaat met dezelfde naam komt er niet door.
+    if (alle.every((p) => p.aantal < _minsteScans) && (groep.isEmpty || v.hoes != null)) {
       final d = discogsDienst();
       if (v.discogs != null && d.available) {
         final u = await d.edition(v.artiest, v.album, expectedTracks: v.nummers, pinned: v.discogs);
         streep = kaal(u?.barcode);
         catno = kaal(u?.catno);
       }
-      for (final titel in zoekTitelsVoorFeiten(v.album)) {
-        final groepen = await _of('groepen', () => mb.searchReleaseGroups(titel, artist: v.artiest), (l) => l.isEmpty);
-        if (groepen.isEmpty) continue;
-        groep = MusicBrainzService.pickReleaseGroup(groepen, single: false)?.mbid ?? '';
-        break;
-      }
-      if (groep.isEmpty) return const [];
+      final ander = await _opTitel(v);
+      if (ander.isNotEmpty && ander != groep) alle.addAll(await uit(ander));
     }
-    final alle = await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty);
-    bool isEigen(MbRelease r) =>
-        r.mbid == v.mbid || (streep.isNotEmpty && kaal(r.barcode) == streep) || (streep.isEmpty && catno.isNotEmpty && kaal(r.catno) == catno);
-    return rangschik([
-      for (final r in zonderJapansePersingen(alle, (r) => r.country))
-        if (isCd(r.format)) (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0),
-    ]);
+    return rangschik(alle);
+  }
+
+  /// Met minder scans is er zeker geen boekje.
+  static const _minsteScans = 3;
+
+  Future<String> _opTitel(BoekjeVraag v) async {
+    for (final titel in zoekTitelsVoorFeiten(v.album)) {
+      final l = await _of('groepen', () => mb.searchReleaseGroups(titel, artist: v.artiest), (l) => l.isEmpty);
+      if (l.isEmpty) continue;
+      final zelfde = [for (final g in l) if (kaal(g.title) == kaal(titel)) g];
+      return MusicBrainzService.pickReleaseGroup(zelfde.isEmpty ? l : zelfde, single: false)?.mbid ?? '';
+    }
+    return '';
   }
 
   @override

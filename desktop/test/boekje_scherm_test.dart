@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:debridmusic/boekje/bladerboek.dart';
 import 'package:debridmusic/boekje/boekje.dart';
@@ -167,6 +168,30 @@ void main() {
     await t.fling(find.byType(Bladerboek), const Offset(-250, 0), 1500);
     await laat(t);
     expect(st(t).regelaar.opening, 1);
+  });
+
+  // Op de simulator gemeten: Android geeft een kleinere drempel dan een toets. Het inzoomen nam die over en het omslaan niet,
+  // zodat elke veeg naar het zoomen ging en er niets gebeurde.
+  testWidgets('vegen slaat ook om met de drempel van een echt toestel', (t) async {
+    t.view.gestureSettings = const ui.GestureSettings(physicalTouchSlop: 8);
+    await toon(t, const Size(412, 915));
+    dienst.notifier.value = BoekjeStand(boekje: boekje());
+    await laat(t);
+    final g = await t.startGesture(const Offset(340, 450));
+    for (var i = 0; i < 40; i++) {
+      await g.moveBy(const Offset(-6, 0));
+      await t.pump(const Duration(milliseconds: 8));
+    }
+    await g.up();
+    await laat(t);
+    expect(waar(t), 'Bladzijde 2 van 16');
+  });
+
+  testWidgets('de klok en de batterij zijn leesbaar op de donkere achtergrond', (t) async {
+    await toon(t, const Size(412, 915));
+    final stijl = t.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find.descendant(of: find.byType(BoekjeScherm), matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>)));
+    expect((stijl.value.statusBarIconBrightness, stijl.value.statusBarBrightness), (Brightness.light, Brightness.dark));
   });
 
   testWidgets('het wiel zoomt op de pc', (t) async {

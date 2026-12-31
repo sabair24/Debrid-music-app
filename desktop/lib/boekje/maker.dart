@@ -62,7 +62,9 @@ class BoekjeMaker {
       b = await _kies(v);
       if (b.bestaat) await _ruim(map);
       await b.schrijf(map);
-      log?.call('${v.artiest} – ${v.album}: ${b.bestaat ? '${b.bladen.length} bladzijden van ${b.bron}' : 'geen boekje'}');
+      log?.call(
+        '${v.artiest} – ${v.album}: ${b.bestaat ? '${b.bladen.length} bladzijden van ${b.bron}' : 'geen boekje'}',
+      );
     }
     opStand?.call(b);
     return b.klaar ? b : _haal(b, v, map, opStand, snel);
@@ -73,14 +75,25 @@ class BoekjeMaker {
     final hoes = v.hoes == null ? null : (await bekijkScans([v.hoes])).single;
     final persingen = await bron.persingen(v);
     _Keuze? beste;
+    // Eén persing die niet antwoordt houdt de andere niet tegen. Is er dan toch niets, dan is het geen "geen boekje".
+    BoekjeStoring? storing;
+    Future<_Keuze?> weeg(Persing p) async {
+      try {
+        return await _weeg('mb:${p.id}', await bron.scans(p.id), hoes);
+      } on BoekjeStoring catch (e) {
+        storing = e;
+        return null;
+      }
+    }
+
     for (final p in persingen.where((p) => p.eigen)) {
-      final k = await _weeg('mb:${p.id}', await bron.scans(p.id), hoes);
+      final k = await weeg(p);
       if (k != null && (beste == null || k.s.echt > beste.s.echt)) beste = k;
     }
     if (beste == null || beste.s.echt < _heelBoekje) {
       final maat = beste?.voor ?? hoes?.heel ?? const <int>[];
       for (final p in persingen.where((p) => !p.eigen && p.aantal >= 3).take(_anderePersingen)) {
-        final k = await _weeg('mb:${p.id}', await bron.scans(p.id), hoes);
+        final k = await weeg(p);
         if (k == null || (maat.isNotEmpty && lijkt(k.voor, maat) < _zelfdeHoes)) continue;
         if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
       }
@@ -90,6 +103,7 @@ class BoekjeMaker {
       final k = d == null ? null : await _weeg('discogs:${d.id}', d.scans, hoes, alleenLos: true);
       beste = k != null && k.s.echt >= _minstensBijDiscogs ? k : null;
     }
+    if (beste == null && storing != null) throw storing!;
     if (beste == null) return Boekje.geen(nu);
     final scans = beste.scans;
     return Boekje(
@@ -103,7 +117,7 @@ class BoekjeMaker {
             (
               vol: origineel && p.helft != Helft.heel ? scans[p.scan].vol : scans[p.scan].gewoon,
               gewoon: scans[p.scan].gewoon,
-              helft: p.helft
+              helft: p.helft,
             ),
       ],
       breed: beste.breed,
@@ -117,7 +131,10 @@ class BoekjeMaker {
   /// Hoeveel bladzijden er in deze scans zitten. Null zonder scans die op een boekje lijken.
   Future<_Keuze?> _weeg(String naam, List<ScanAdres> scans, Kijk? hoes, {bool alleenLos = false}) async {
     if (!scans.any((s) => s.soort == ScanSoort.boekje || s.soort == ScanSoort.voor)) return null;
-    final kijken = [for (final (i, s) in scans.indexed) if (s.soort == ScanSoort.boekje || s.soort == ScanSoort.voor) i];
+    final kijken = [
+      for (final (i, s) in scans.indexed)
+        if (s.soort == ScanSoort.boekje || s.soort == ScanSoort.voor) i,
+    ];
     final kopieen = List<Uint8List?>.filled(scans.length, null);
     await _samen(_snel, [for (final i in kijken) () async => kopieen[i] = await bron.haal(scans[i].klein)]);
     final gezien = await bekijkScans([for (final i in kijken) kopieen[i]]);
@@ -156,7 +173,8 @@ class BoekjeMaker {
     Future<bool> uit(String url, List<int> nrs) async {
       final data = url.isEmpty ? v.hoes : await bron.haal(url);
       // Twee keer dezelfde helft van één scan bestaat niet; een scan geeft hoogstens links en rechts.
-      return data != null && await knip(data, {for (final i in nrs) b.bladen[i]!.helft: Boekje.blad(map, i)}, hoog) != null;
+      return data != null &&
+          await knip(data, {for (final i in nrs) b.bladen[i]!.helft: Boekje.blad(map, i)}, hoog) != null;
     }
 
     Future<void> ronde({required bool vol, required bool Function(int nr) nodig}) async {

@@ -178,6 +178,14 @@ void main() {
     }
   });
 
+  test('één persing die niet antwoordt houdt de andere niet tegen', () async {
+    final bron = metBoekje();
+    bron.lijst = [(id: 'zwijgt', eigen: true, aantal: 9), (id: 'eigen', eigen: false, aantal: 9)];
+    bron.stuk.add('zwijgt');
+    final b = await maker(bron).maak(vraag, map);
+    expect((b.bestaat, b.bron), (true, 'mb:eigen'));
+  });
+
   test('halverwege geen lijn meer: later verder waar het bleef', () async {
     final bron = metBoekje()..stuk.addAll(['d5.v', 'd6.v']);
     await expectLater(maker(bron).maak(vraag, map), throwsA(isA<BoekjeStoring>()));

@@ -17,6 +17,14 @@ import 'boekje.dart';
 import 'dienst.dart';
 import 'ritsel.dart';
 
+/// De achtergrond is hier altijd donker, ook in het lichte thema: de klok en de batterij van het toestel dus licht.
+const _opDonker = SystemUiOverlayStyle(
+  statusBarColor: Color(0x00000000),
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarIconBrightness: Brightness.light,
+);
+
 class BoekjeScherm extends StatefulWidget {
   const BoekjeScherm({
     super.key,
@@ -91,7 +99,11 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
     unawaited(widget.ritsel?.klaar());
     unawaited(widget.dienst.zorg(widget.vraag, widget.albumId, openen: true));
     if (widget.zwaartekracht != null || (!isTv && (Platform.isAndroid || Platform.isIOS))) {
-      _zwaarte = (widget.zwaartekracht ?? toestelZwaartekracht()).listen(_kanteling, onError: (_) {}, cancelOnError: true);
+      _zwaarte = (widget.zwaartekracht ?? toestelZwaartekracht()).listen(
+        _kanteling,
+        onError: (_) {},
+        cancelOnError: true,
+      );
     }
     _nieuweStand();
   }
@@ -203,7 +215,9 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
         return (nr: i, groot: false);
       }
       final h = _hoe[i], wil = _ver(i) == 0 ? hoog : _pixels.ceil();
-      if (_groot[i] == null || h.hoog < math.min(wil, _vol) || (!h.scherp && b.scherp.contains(i))) return (nr: i, groot: true);
+      if (_groot[i] == null || h.hoog < math.min(wil, _vol) || (!h.scherp && b.scherp.contains(i))) {
+        return (nr: i, groot: true);
+      }
     }
     return null;
   }
@@ -218,7 +232,8 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   }
 
   Future<void> _haal(int nr, bool groot, int versie) async {
-    final scherp = _boekje!.scherp.contains(nr), hoog = groot ? math.min(_vol, _groter && _ver(nr) == 0 ? _vol : _pixels.ceil()) : _kleinHoog;
+    final scherp = _boekje!.scherp.contains(nr),
+        hoog = groot ? math.min(_vol, _groter && _ver(nr) == 0 ? _vol : _pixels.ceil()) : _kleinHoog;
     final bytes = await widget.dienst.blad(widget.vraag, widget.albumId, nr);
     final beeld = bytes == null ? null : await _lees(bytes, hoog);
     _bezig.remove(nr);
@@ -268,18 +283,25 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
     final maat = _focus.context?.size;
     if (maat == null || _boekje?.bestaat != true) return;
     final p = punt ?? Offset(maat.width * (regelaar.opening == 0 ? .5 : .3), maat.height * .3);
-    final doel = _groter ? Matrix4.identity() : _binnen(Matrix4.translationValues(-p.dx * 1.2, -p.dy * 1.2, 0)..scaleByDouble(2.2, 2.2, 1, 1), maat);
-    _zoomPad = Matrix4Tween(begin: kijker.value, end: doel).animate(CurvedAnimation(parent: _zoomt, curve: Curves.easeOutCubic));
+    final doel = _groter
+        ? Matrix4.identity()
+        : _binnen(Matrix4.translationValues(-p.dx * 1.2, -p.dy * 1.2, 0)..scaleByDouble(2.2, 2.2, 1, 1), maat);
+    _zoomPad = Matrix4Tween(
+      begin: kijker.value,
+      end: doel,
+    ).animate(CurvedAnimation(parent: _zoomt, curve: Curves.easeOutCubic));
     unawaited(_zoomt.forward(from: 0));
   }
 
   Matrix4 _binnen(Matrix4 m, Size maat) {
     final s = m.getMaxScaleOnAxis(), t = m.getTranslation();
-    return Matrix4.translationValues(t.x.clamp(-maat.width * (s - 1), 0), t.y.clamp(-maat.height * (s - 1), 0), 0)..scaleByDouble(s, s, 1, 1);
+    return Matrix4.translationValues(t.x.clamp(-maat.width * (s - 1), 0), t.y.clamp(-maat.height * (s - 1), 0), 0)
+      ..scaleByDouble(s, s, 1, 1);
   }
 
   void _schuif(Offset d) {
-    final m = kijker.value.clone()..setTranslationRaw(kijker.value.getTranslation().x + d.dx, kijker.value.getTranslation().y + d.dy, 0);
+    final m = kijker.value.clone()
+      ..setTranslationRaw(kijker.value.getTranslation().x + d.dx, kijker.value.getTranslation().y + d.dy, 0);
     kijker.value = _binnen(m, _focus.context!.size!);
   }
 
@@ -338,7 +360,12 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
     final kleur = HSLColor.fromColor(_kleur);
     Color toon(double licht) => kleur.withLightness(licht).withSaturation(math.min(kleur.saturation, .42)).toColor();
     final een = maat.width < 560 && maat.height > maat.width;
-    final onderweg = b == null ? 0 : [for (var i = 0; i < b.bladen.length; i++) if (b.bladen[i] != null && !b.er.contains(i)) i].length;
+    final onderweg = b == null
+        ? 0
+        : [
+            for (var i = 0; i < b.bladen.length; i++)
+              if (b.bladen[i] != null && !b.er.contains(i)) i,
+          ].length;
     final melding = b != null && !b.bestaat && !s.bezig
         ? 'Van dit album is geen boekje gevonden.'
         : b == null && s.storing
@@ -350,84 +377,98 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
       onPopInvokedWithResult: (weg, _) {
         if (!weg) zoom();
       },
-      child: Material(
-        color: toon(.07),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(center: const Alignment(-.25, -.45), radius: 1.15, colors: [toon(.27), toon(.07)]),
-          ),
-          child: SafeArea(
-            minimum: isTv ? tvOverscan : EdgeInsets.zero,
-            child: Column(
-              children: [
-                _balk(s, een, onderweg),
-                Expanded(
-                  child: Focus(
-                    focusNode: _focus,
-                    autofocus: true,
-                    onKeyEvent: _toets,
-                    child: LayoutBuilder(
-                      builder: (context, ruimte) {
-                        final p = ruimte.maxHeight * MediaQuery.devicePixelRatioOf(context);
-                        if ((p - _pixels).abs() > 40) {
-                          _pixels = p.clamp(400, _vol.toDouble());
-                          scheduleMicrotask(_laad);
-                        }
-                        return Stack(
-                          children: [
-                            Positioned.fill(
-                              child: GestureDetector(
-                                onLongPressStart: isTv ? null : (d) => zoom(d.localPosition),
-                                child: InteractiveViewer(
-                                  transformationController: kijker,
-                                  minScale: 1,
-                                  maxScale: 5,
-                                  panEnabled: _groter,
-                                  child: IgnorePointer(
-                                    ignoring: _groter || b == null,
-                                    child: Bladerboek(
-                                      beelden: _beelden,
-                                      versie: _versie,
-                                      breed: b?.breed ?? 1,
-                                      regelaar: regelaar,
-                                      eenBladzijde: een,
-                                      kanteling: _kantel,
-                                      licht: isTv,
-                                      opWissel: _anderePlek,
-                                      opRitsel: widget.ritsel?.blad,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: _opDonker,
+        child: Material(
+          color: toon(.07),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(-.25, -.45),
+                radius: 1.15,
+                colors: [toon(.27), toon(.07)],
+              ),
+            ),
+            child: SafeArea(
+              minimum: isTv ? tvOverscan : EdgeInsets.zero,
+              child: Column(
+                children: [
+                  _balk(s, een, onderweg),
+                  Expanded(
+                    child: Focus(
+                      focusNode: _focus,
+                      autofocus: true,
+                      onKeyEvent: _toets,
+                      child: LayoutBuilder(
+                        builder: (context, ruimte) {
+                          final p = ruimte.maxHeight * MediaQuery.devicePixelRatioOf(context);
+                          if ((p - _pixels).abs() > 40) {
+                            _pixels = p.clamp(400, _vol.toDouble());
+                            scheduleMicrotask(_laad);
+                          }
+                          return Stack(
+                            children: [
+                              Positioned.fill(
+                                child: GestureDetector(
+                                  onLongPressStart: isTv ? null : (d) => zoom(d.localPosition),
+                                  child: InteractiveViewer(
+                                    transformationController: kijker,
+                                    minScale: 1,
+                                    maxScale: 5,
+                                    panEnabled: _groter,
+                                    child: IgnorePointer(
+                                      ignoring: _groter || b == null,
+                                      child: Bladerboek(
+                                        beelden: _beelden,
+                                        versie: _versie,
+                                        breed: b?.breed ?? 1,
+                                        regelaar: regelaar,
+                                        eenBladzijde: een,
+                                        kanteling: _kantel,
+                                        licht: isTv,
+                                        opWissel: _anderePlek,
+                                        opRitsel: widget.ritsel?.blad,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                            if (melding != null)
-                              Align(
-                                alignment: Alignment.bottomCenter,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(child: Text(melding, style: const TextStyle(color: Colors.white, fontSize: 14))),
-                                      if (s.storing) ...[
-                                        const SizedBox(width: 12),
-                                        TextButton(
-                                          autofocus: isTv,
-                                          onPressed: () => unawaited(widget.dienst.zorg(widget.vraag, widget.albumId, openen: true)),
-                                          child: const Text('Probeer opnieuw', style: TextStyle(color: Colors.white)),
+                              if (melding != null)
+                                Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(20),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            melding,
+                                            style: const TextStyle(color: Colors.white, fontSize: 14),
+                                          ),
                                         ),
+                                        if (s.storing) ...[
+                                          const SizedBox(width: 12),
+                                          TextButton(
+                                            autofocus: isTv,
+                                            onPressed: () => unawaited(
+                                              widget.dienst.zorg(widget.vraag, widget.albumId, openen: true),
+                                            ),
+                                            child: const Text('Probeer opnieuw', style: TextStyle(color: Colors.white)),
+                                          ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        );
-                      },
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -455,7 +496,13 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
                 : onderweg > 0
                 ? '$waar, nog $onderweg onderweg'
                 : waar;
-            return Text(wat, key: const ValueKey('boekje-waar'), maxLines: 1, overflow: TextOverflow.ellipsis, style: zacht);
+            return Text(
+              wat,
+              key: const ValueKey('boekje-waar'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: zacht,
+            );
           },
         ),
       ],

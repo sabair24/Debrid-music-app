@@ -119,4 +119,92 @@ void main() {
     expect(lijkt(List.filled(576, 9), a), 0);
     expect(lijkt(a, const []), 0);
   });
+
+  // Gemeten op 31-12-2026 bij 13 echte boekjes: Dangerous stond er twee keer in, een keer gescand en een keer met de hand
+  // gefotografeerd. Per spread leek dat .4 tot .7, evenveel als gewone tekstbladzijden onderling (.74). De reeks verraadt het.
+  group('dezelfde scan twee keer', () {
+    /// [a], voor een deel overtekend met iets anders: zo lijkt een slordige foto op de nette scan.
+    List<int> foto(List<int> a, int zaad) {
+      final b = patroon(zaad);
+      return [for (var i = 0; i < a.length; i++) (a[i] + b[i]) ~/ 2];
+    }
+
+    List<Scan> reeks(int van, int n, {int? kopieVan}) => [
+          for (var i = 0; i < n; i++)
+            Scan(
+                nr: van + i,
+                soort: ScanSoort.boekje,
+                w: 200,
+                h: 100,
+                links: kopieVan == null ? patroon(300 + van + i) : foto(patroon(300 + kopieVan + i), 1500 + i),
+                rechts: kopieVan == null ? patroon(500 + van + i) : foto(patroon(500 + kopieVan + i), 1700 + i)),
+        ];
+
+    test('een heel boekje dat er nog eens achter staat, valt weg', () {
+      final s = stelSamen([voor(0, 100, 100), ...reeks(1, 8), ...reeks(9, 8, kopieVan: 1)]);
+      expect(s.echt, 17);
+      expect(s.weg.keys, [for (var i = 9; i <= 16; i++) i]);
+      expect(s.weg[9], 'tweede reeks');
+    });
+
+    test('ook als de bladzijden van één reeks meer op elkaar lijken dan op hun dubbel', () {
+      List<int> meng(List<int> a, List<int> b, double deel) =>
+          [for (var i = 0; i < a.length; i++) (a[i] * deel + b[i] * (1 - deel)).round()];
+      final papier = patroon(2000);
+      final eerste = [
+        for (var i = 0; i < 11; i++)
+          Scan(
+              nr: i + 1,
+              soort: ScanSoort.boekje,
+              w: 200,
+              h: 100,
+              links: meng(papier, patroon(2100 + i), .6),
+              rechts: meng(papier, patroon(2200 + i), .6)),
+      ];
+      final tweede = [
+        for (var i = 0; i < 11; i++)
+          Scan(
+              nr: i + 12,
+              soort: ScanSoort.boekje,
+              w: 200,
+              h: 100,
+              links: meng(patroon(2100 + i), patroon(2300 + i), .5),
+              rechts: meng(patroon(2200 + i), patroon(2400 + i), .5)),
+      ];
+      expect(lijkt(eerste[0].links, eerste[1].links), greaterThan(lijkt(eerste[0].links, tweede[0].links)));
+      final s = stelSamen([voor(0, 100, 100), ...eerste, ...tweede]);
+      expect(s.weg.keys, [for (var i = 12; i <= 22; i++) i]);
+    });
+
+    test('ook als er in de tweede reeks een ontbreekt aan het einde', () {
+      final s = stelSamen([voor(0, 100, 100), ...reeks(1, 8), ...reeks(9, 6, kopieVan: 1)]);
+      expect(s.echt, 17);
+    });
+
+    test('een paar spreads die op elkaar lijken is geen tweede reeks', () {
+      final s = stelSamen([voor(0, 100, 100), ...reeks(1, 8), ...reeks(9, 2, kopieVan: 1)]);
+      expect(s.echt, 21);
+    });
+
+    test('precies dezelfde spread nog eens: één keer', () {
+      final s = stelSamen([
+        voor(0, 100, 100),
+        ...reeks(1, 6),
+        Scan(nr: 7, soort: ScanSoort.boekje, w: 200, h: 100, links: patroon(303), rechts: patroon(503)),
+      ]);
+      expect(s.weg, {7: 'zelfde spread'});
+      expect(s.echt, 13);
+    });
+
+    test('de achterkant los en nog eens op de omslag: één keer', () {
+      final s = stelSamen([
+        voor(0, 100, 100),
+        ...reeks(1, 3),
+        boek(4, 100, 100, heel: patroon(42)),
+        Scan(nr: 5, soort: ScanSoort.boekje, w: 200, h: 100, links: patroon(42, ruis: 7), rechts: patroon(1, ruis: 9)),
+      ]);
+      expect(regel(s), '1:0 2:1L 3:1R 4:2L 5:2R 6:3L 7:3R 8:5L');
+      expect(s.weg, {4: 'zelfde achterkant'});
+    });
+  });
 }

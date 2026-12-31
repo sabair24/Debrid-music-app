@@ -22,6 +22,12 @@ const _losVan = .75, _losTot = 1.35;
 /// .69; een tweede voorkant mag strenger, want die weglaten kost een bladzijde.
 const _omslag = .8, _zelfdeVoorkant = .92;
 
+/// Twee verschillende spreads haalden bij dertien boekjes hoogstens .74, dezelfde scan nog eens 1.00.
+const _precies = .97;
+
+/// Een tweede reeks telt minstens zoveel spreads.
+const _reeks = 5;
+
 class Scan {
   const Scan({
     required this.nr,
@@ -78,6 +84,44 @@ double lijkt(List<int> a, List<int> b) {
   return sa == 0 || sb == 0 ? 0 : s / math.sqrt(sa * sb);
 }
 
+/// Welke van deze dubbele scans er al eens staan, en waarom.
+///
+/// Soms scande iemand een boekje twee keer. Zo'n tweede scan lijkt vaak niet sterker op de eerste dan twee tekstbladzijden
+/// op elkaar. Maar de hele reeks komt terug, in dezelfde volgorde: dan is het zeker.
+Map<int, String> _nogEens(List<Scan> spreads) {
+  final n = spreads.length, weg = <int, String>{};
+  final gelijk = [
+    for (final a in spreads)
+      [for (final b in spreads) identical(a, b) ? -1.0 : (lijkt(a.links, b.links) + lijkt(a.rechts, b.rechts)) / 2],
+  ];
+  for (var o = _reeks; o <= n - _reeks; o++) {
+    final samen = n - o;
+    // De tweede reeks begint waar de eerste ophoudt, en mag aan het einde iets korter zijn.
+    if (samen > o || samen < o * .7) continue;
+    var som = 0.0, raak = 0;
+    for (var i = 0; i < samen; i++) {
+      som += gelijk[i][i + o];
+      // Alleen tegen de tweede helft: binnen één reeks lijken bladzijden op hetzelfde papier soms meer op elkaar.
+      if (gelijk[i][i + o] >= gelijk[i].skip(o).reduce(math.max)) raak++;
+    }
+    // Dangerous: tien van de elf, gemiddeld .39. Bij toeval is het er een op de elf.
+    if (raak < samen * .7 || som / samen < .25) continue;
+    for (var i = o; i < n; i++) {
+      weg[spreads[i].nr] = 'tweede reeks';
+    }
+    return weg;
+  }
+  for (var j = 1; j < n; j++) {
+    for (var i = 0; i < j; i++) {
+      if (lijkt(spreads[i].links, spreads[j].links) > _precies &&
+          lijkt(spreads[i].rechts, spreads[j].rechts) > _precies) {
+        weg[spreads[j].nr] = 'zelfde spread';
+      }
+    }
+  }
+  return weg;
+}
+
 /// [hoes]: de hoes van het album, 24 bij 24 grijs, voor een persing zonder scan van de voorkant.
 Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const []}) {
   final weg = <int, String>{};
@@ -85,7 +129,9 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const []}) {
   if (voor == null && (hoes.isEmpty || !scans.any((s) => s.soort == ScanSoort.boekje))) {
     return const Samenstelling([], {}, 0);
   }
-  final uit = <Bladzijde?>[(scan: voor?.nr ?? kHoesScan, helft: voor != null && voor.dubbel ? Helft.rechts : Helft.heel)];
+  final uit = <Bladzijde?>[
+    (scan: voor?.nr ?? kHoesScan, helft: voor != null && voor.dubbel ? Helft.rechts : Helft.heel),
+  ];
   final voorkant = voor == null ? hoes : (voor.dubbel ? voor.rechts : voor.heel);
   Bladzijde? achter = voor != null && voor.dubbel ? (scan: voor.nr, helft: Helft.links) : null;
   var gaten = 0;
@@ -96,15 +142,24 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const []}) {
     gaten++;
   }
 
+  // De omslag eerst: staat de achterkant er ook los tussen, dan is dat dezelfde.
+  final omslag = achter == null
+      ? scans.where((s) => s.soort == ScanSoort.boekje && s.dubbel && lijkt(s.rechts, voorkant) > _omslag).firstOrNull
+      : null;
+  if (omslag != null) achter = (scan: omslag.nr, helft: Helft.links);
+  final achterkant = omslag?.links ?? (achter != null ? voor!.links : const <int>[]);
+  weg.addAll(
+    _nogEens([
+      for (final s in scans)
+        if (s.soort == ScanSoort.boekje && s.dubbel && !identical(s, omslag) && !identical(s, voor)) s,
+    ]),
+  );
+
   for (final s in scans) {
-    if (identical(s, voor)) continue;
+    if (identical(s, voor) || identical(s, omslag) || weg.containsKey(s.nr)) continue;
     if (s.soort != ScanSoort.boekje) {
       weg[s.nr] = s.soort.name;
     } else if (s.dubbel) {
-      if (achter == null && lijkt(s.rechts, voorkant) > _omslag) {
-        achter = (scan: s.nr, helft: Helft.links);
-        continue;
-      }
       // Een dubbele scan ligt altijd open op een linkerbladzijde. Komt dat niet uit, dan is er een niet gescand.
       if (uit.length.isEven) {
         uit.add(null);
@@ -116,6 +171,8 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const []}) {
     } else if (s.los) {
       if (lijkt(s.heel, voorkant) > _zelfdeVoorkant) {
         weg[s.nr] = 'zelfde voorkant';
+      } else if (lijkt(s.heel, achterkant) > _zelfdeVoorkant) {
+        weg[s.nr] = 'zelfde achterkant';
       } else {
         uit.add((scan: s.nr, helft: Helft.heel));
       }

@@ -324,6 +324,7 @@ class _BladerboekState extends State<Bladerboek> with SingleTickerProviderStateM
     builder: (context, ruimte) {
       _maat = ruimte.biggest;
       _een = widget.eenBladzijde ?? (_maat.width < 560 && _maat.height > _maat.width);
+      final drempel = MediaQuery.maybeGestureSettingsOf(context);
       return Semantics(
         label: 'Boekje',
         value: _label,
@@ -343,11 +344,15 @@ class _BladerboekState extends State<Bladerboek> with SingleTickerProviderStateM
             gestures: {
               TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
                 TapGestureRecognizer.new,
-                (r) => r.onTapUp = _tikOp,
+                (r) => r
+                  ..gestureSettings = drempel
+                  ..onTapUp = _tikOp,
               ),
               _EenVinger: GestureRecognizerFactoryWithHandlers<_EenVinger>(
                 _EenVinger.new,
                 (r) => r
+                  // Zonder de drempel van het toestel is het inzoomen eromheen eerder, en gaat elke veeg daarheen.
+                  ..gestureSettings = drempel
                   ..dragStartBehavior = DragStartBehavior.down
                   ..onStart = _pak
                   ..onUpdate = _sleep
