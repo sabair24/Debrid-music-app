@@ -10,7 +10,7 @@ import 'opdracht.dart' show OpdrachtItem;
 import 'organize.dart' show artistKey, normKey;
 import 'radiokeuze.dart' show zelfdeArtiest;
 import 'versie_woorden.dart';
-import 'versie_zeef.dart' show basisTekst;
+import 'versie_zeef.dart' show basisTekst, kVersieMarge;
 
 class EigenVondst {
   const EigenVondst({this.keuze, this.mogelijk = const []});
@@ -137,6 +137,15 @@ EigenVondst zoekEigenNummer(Iterable<Track> nummers, OpdrachtItem item) {
   if (perArtiest.length == 1) return EigenVondst(keuze: beste(raak));
   return EigenVondst(mogelijk: [for (final l in perArtiest.values) beste(l)]);
 }
+
+/// Heb je deze versie al, ook als ze bij jou anders heet? "Don't Leave Me This Way (with Sarah Jane Morris)" van The
+/// Communards stond in de bibliotheek als "Communards* With Sarah Jane Morris feat. …" (Saber, 31-12-2026), en zou
+/// opnieuw gedownload zijn. Een andere lengte is een andere opname.
+Track? eigenVersie(Iterable<Track> nummers, String artiest, String titel, {int seconden = 0}) => zoekEigenNummer([
+      for (final t in nummers)
+        if (seconden <= 0 || t.duration == null || (t.duration!.inSeconds - seconden).abs() <= kVersieMarge) t
+    ], OpdrachtItem(artiest: artiest, titel: titel, versie: versieUitTitel(titel).merk))
+    .keuze;
 
 /// De nummers van de plaat die [item] noemt, in volgorde, of leeg als je haar niet hebt. Van twee persingen de volste.
 /// Zonder titel ("het laatste album van Stromae"): je nieuwste van die artiest.

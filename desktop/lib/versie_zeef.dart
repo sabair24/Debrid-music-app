@@ -15,7 +15,7 @@ import 'dart:isolate';
 
 import 'kandidatenzeef.dart' show zeefKandidatenNu;
 import 'nummer_versies.dart';
-import 'organize.dart' show baseName, fileWords, soulseekQuery;
+import 'organize.dart' show baseName, fileWords, normKey, soulseekQuery;
 import 'radiokeuze.dart' show artiestDelenTekst, basisTitel, vouw;
 import 'soulseek.dart' show SoulseekFile;
 import 'versie_woorden.dart';
@@ -142,4 +142,26 @@ class VersieHerkenner {
 String basisTekst(String titel) {
   final kaal = titel.replaceAll(RegExp(r'[\(\[].*$'), '').replaceAll(RegExp(r'\s+-\s+.*$'), '').trim();
   return kaal.isEmpty ? basisTitel(titel) : kaal;
+}
+
+/// Zoveel van de woorden van de langste titel moeten kloppen: vier van de zes bij "Never leave me this way" tegenover
+/// "Don't leave me this way" ("don't" telt als twee).
+const double kTitelLijkt = 0.6;
+
+/// De woorden van een sleutel ([normKey], `artistKey`).
+List<String> sleutelWoorden(String s) => [for (final w in s.split(' ')) if (w.isNotEmpty) w];
+
+/// Lijken deze titels op elkaar? Woord voor woord, los van de volgorde.
+bool titelLijkt(String a, String b) {
+  final x = sleutelWoorden(normKey(basisTekst(a))), y = sleutelWoorden(normKey(basisTekst(b)));
+  if (x.isEmpty || y.isEmpty) return false;
+  final over = [...y];
+  var zelfde = 0;
+  for (final w in x) {
+    final i = over.indexWhere((v) => bijnaZelfdeWoord(w, v));
+    if (i < 0) continue;
+    over.removeAt(i);
+    zelfde++;
+  }
+  return zelfde / (x.length > y.length ? x.length : y.length) >= kTitelLijkt;
 }

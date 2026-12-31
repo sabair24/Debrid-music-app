@@ -7,11 +7,13 @@ library;
 import 'dart:io';
 
 import 'package:debridmusic/bediening.dart';
+import 'package:debridmusic/catalog.dart' show CatalogTrackHit;
 import 'package:debridmusic/lan/zones.dart';
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/opdracht.dart';
 import 'package:debridmusic/player.dart' show RepeatMode, Rijbediening, Speelbron;
 import 'package:debridmusic/vaste_opdracht.dart';
+import 'package:debridmusic/verbeter_naam.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Track _t(String artiest, String titel, {String album = 'Plaat', String? genre, int? jaar, String? verz}) => Track(
@@ -174,7 +176,14 @@ class _Huis {
       return null;
     },
     wacht: Duration.zero,
+    bedoeld: (i) async {
+      gevraagd++;
+      return bedoeld;
+    },
   ));
+
+  Vermoeden bedoeld = const Vermoeden();
+  int gevraagd = 0;
 
   Future<String> zeg(String zin) async {
     final a = bediening.probeer(zin);
@@ -434,6 +443,67 @@ void main() {
       expect(h.log, isEmpty);
       await a.keuzes.last.doe();
       expect(h.log, ['gsm: nu Halo']);
+    });
+
+    // Saber, 31-12-2026: "oh ja steek er jimmy summerfield tussen, never leave me this way" — "dan moet de app me kunnen
+    // corrigeren".
+    group('een naam die niet klopt', () {
+      final fout = Opdracht(OpdrachtActie.spelen, items: [_nr('Jimmy Summerfield', 'Never Leave Me This Way')]);
+      const zin = 'oh ja steek er jimmy summerfield tussen, never leave me this way';
+      const hit = CatalogTrackHit("Don't Leave Me This Way (with Sarah Jane Morris)", 'The Communards', null);
+      final mijn = _t('Communards* With Sarah Jane Morris', "Don't Leave Me This Way");
+
+      test('je hebt het: hierna, en de app zegt wat ze verbeterde', () async {
+        final h = _huis(speelt: {'gsm'})..nummers.add(mijn);
+        h.bedoeld = const Vermoeden(zeker: [hit]);
+        final a = (await h.bediening.voer(fout, zin: zin))!;
+        expect(h.log, ["gsm: hierna Don't Leave Me This Way"], reason: 'wat nu speelt, speelt uit');
+        expect(a.halen, isNull);
+        expect(
+            a.tekst,
+            "Hierna op dit toestel: Don't Leave Me This Way van The Communards.\n"
+            'Je vroeg “Never Leave Me This Way” van Jimmy Summerfield; ik denk dat je dit bedoelt.');
+      });
+
+      test('je hebt het niet: vragen of je dat bedoelt, en dan halen', () async {
+        final h = _huis(speelt: {'gsm'});
+        h.bedoeld = const Vermoeden(zeker: [hit]);
+        final a = (await h.bediening.voer(fout, zin: zin))!;
+        expect(h.log, isEmpty);
+        expect(a.halen!.doel, HaalDoel.hierna);
+        expect(
+            a.tekst,
+            '“Never Leave Me This Way” van Jimmy Summerfield vind ik niet. Bedoel je een van deze? '
+            'Dat nummer komt dan hierna op dit toestel.');
+      });
+
+      test('geen vermoeden: zoals het was', () async {
+        final h = _huis(speelt: {'gsm'})..nummers.add(mijn);
+        final a = (await h.bediening.voer(fout, zin: zin))!;
+        expect(a.halen!.items.single.artiest, 'Jimmy Summerfield');
+        expect(a.tekst, startsWith('Dat nummer heb je nog niet'));
+      });
+
+      test('de zanger klopt, maar hij zong het bij zijn groep: eerst vragen', () async {
+        final h = _huis(speelt: {'gsm'})..nummers.add(mijn);
+        h.bedoeld = const Vermoeden(misschien: [hit]);
+        final a = await doe(h, Opdracht(OpdrachtActie.hierna, items: [_nr('Jimmy Somerville', "Don't Leave Me This Way")]));
+        expect(h.log, isEmpty);
+        expect(a.tekst,
+            'De gewone “Don\'t Leave Me This Way” vind ik niet bij Jimmy Somerville. Bedoel je die van The Communards? Die heb je.');
+        expect([for (final k in a.keuzes) k.naam], ['Ja, die van The Communards', 'Nee, zoek bij Jimmy Somerville']);
+        final nee = await a.keuzes.last.doe();
+        expect(nee.halen!.items.single.artiest, 'Jimmy Somerville');
+        await a.keuzes.first.doe();
+        expect(h.log, ["gsm: hierna Don't Leave Me This Way"]);
+      });
+
+      test('wat je hebt en juist noemt, vraagt nergens iets', () async {
+        final h = _huis(speelt: {'gsm'});
+        h.bedoeld = const Vermoeden(zeker: [hit]);
+        await doe(h, Opdracht(OpdrachtActie.spelen, items: [_nr('Wes', 'Alane')]));
+        expect(h.gevraagd, 0);
+      });
     });
 
     test('wat je niet hebt komt terug als te halen; van een artiest een radio', () async {

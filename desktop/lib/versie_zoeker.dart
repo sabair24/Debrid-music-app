@@ -11,6 +11,7 @@ import 'opdracht.dart';
 import 'radiokeuze.dart' show artiestDelen, basisTitel, vouw, zelfdeArtiest;
 import 'recommend.dart' show RecTrack;
 import 'versie_woorden.dart';
+import 'versie_zeef.dart' show titelLijkt;
 
 /// Zoveel bekender moet de eerste artiest zijn om te kiezen als je geen artiest noemde.
 ///
@@ -49,7 +50,8 @@ class VersieVondst {
   final NummerVersie? keuze;
   final List<NummerVersie> mogelijk;
 
-  /// Nummers om uit te kiezen, per artiest één.
+  /// Nummers om uit te kiezen, per artiest één. Bij [VondstSoort.kiesVersie]: wie het nog meer heeft, als deze artiest de
+  /// gewone versie niet heeft.
   final List<CatalogTrackHit> lijkt;
 }
 
@@ -78,13 +80,25 @@ class VersieZoeker {
       if (versies.alle.isNotEmpty) {
         // Het model twijfelde aan wat je zei: dan eerst vragen, ook al bestaat het.
         if (!item.zeker) return VersieVondst(VondstSoort.bedoelJe, versies: versies, lijkt: [versies.alle.first.treffer]);
-        return _kies(item, artiest, versies, eerst);
+        final v = await _kies(item, artiest, versies, eerst);
+        // Van hem bestaat het alleen live of als remix: wie heeft dan de gewone? "Don't Leave Me This Way" van Jimmy
+        // Somerville is bij beide winkels alleen live; de gewone is van zijn groep (verbeter_naam.dart).
+        if (v.soort != VondstSoort.kiesVersie || versies.alle.any((x) => x.gewoon)) return v;
+        return VersieVondst(v.soort, versies: v.versies, mogelijk: v.mogelijk, lijkt: _perArtiest(eerst, titel));
       }
       // Niet van deze artiest, of anders geschreven.
       final los = await _haal([titel]);
       final samen = los == null ? eerst : _samen(eerst, los);
       final wie = _perArtiest(samen, titel);
-      final lijkt = [...wie, for (final t in _eersteTreffers(eerst)) if (!wie.any((w) => _zelfdeNummer(w, t))) t];
+      final eerste = _eersteTreffers(eerst);
+      // Van de genoemde artiest, met een titel die erop lijkt: die eerst. "Free from desire" van Gala heet zo bij acht
+      // anderen, en dan viel haar "Freed from Desire" buiten de lijst (31-12-2026).
+      final van = [for (final t in eerste) if (zelfdeArtiest(t.artist, artiest) && titelLijkt(titel, t.title)) t];
+      final lijkt = [
+        ...van,
+        for (final t in wie) if (!van.any((w) => _zelfdeNummer(w, t))) t,
+        for (final t in eerste) if (!van.contains(t) && !wie.any((w) => _zelfdeNummer(w, t))) t,
+      ];
       return lijkt.isEmpty
           ? const VersieVondst(VondstSoort.niets)
           : VersieVondst(VondstSoort.bedoelJe, lijkt: lijkt.take(8).toList());

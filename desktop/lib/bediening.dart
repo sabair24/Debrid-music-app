@@ -6,12 +6,14 @@
 /// ([Antwoord.halen], `opdracht_werk.dart`). Antwoorden alleen in tekst. Wissen en instellingen kunnen hier niet.
 library;
 
+import 'catalog.dart' show CatalogTrackHit;
 import 'eigen_zoeken.dart';
 import 'lan/zones.dart' show ZoneStaat;
 import 'models.dart';
 import 'opdracht.dart';
 import 'player.dart' show RepeatMode, Rijbediening, Speelbron;
 import 'vaste_opdracht.dart';
+import 'verbeter_naam.dart';
 
 /// Wat een gehaald nummer moet doen zodra het er is.
 enum HaalDoel {
@@ -124,7 +126,12 @@ class BedieningDiensten {
     this.stond,
     this.buiten = false,
     this.wacht = const Duration(milliseconds: 500),
+    this.bedoeld,
   });
+
+  /// Wat je bedoeld kunt hebben met een nummer dat je niet hebt en dat onder die naam niet bestaat. Null, of niets
+  /// gevonden: gewoon halen wat je zei.
+  final Future<Vermoeden> Function(OpdrachtItem item)? bedoeld;
 
   /// Alle zones die de pc kent; leeg zonder pc.
   final List<ZoneStaat> Function() zones;
@@ -168,6 +175,9 @@ class BedieningDiensten {
 /// Een gewone stap van het volume, en een "flinke".
 const int kVolumeStap = 10, kVolumeFlink = 25;
 
+/// Zoveel onbekende nummers in één zin zoekt de app na; meer is een lijst, en dat worden te veel vragen aan de winkels.
+const int kVerbeterHoogstens = 3;
+
 class Bediening {
   const Bediening(this.d);
   final BedieningDiensten d;
@@ -207,6 +217,7 @@ class Bediening {
   /// [zin]: wat je zei. Is dat enkel een naam ("usher"), dan kan het je eigen nummers of een radio zijn: vragen.
   Future<Antwoord?> voer(Opdracht o, {String zin = ''}) async {
     if (!kanDoen(o.actie)) return null;
+    o = metErtussen(o, zin);
     final waar = <Plek>[];
     for (final w in [if (o.van.isNotEmpty) o.van, ...o.waar]) {
       final p = _plekVan(w);
@@ -690,7 +701,9 @@ class Bediening {
   /// Alles wat je laat spelen gaat naar de gekozen zone, zoals een tik in de app: dan kijk je ook naar waar het speelt.
   ///
   /// [samen]: alle plekken die je noemde, als het er meer zijn. Het begint in [zone], de andere komen erbij ([_ookIn]).
-  Future<Antwoord> _speelIn(Opdracht o, String zone, {List<String> samen = const []}) async {
+  ///
+  /// [verbeter]: klopt een naam niet, kijk dan wat je bedoelde (`verbeter_naam.dart`).
+  Future<Antwoord> _speelIn(Opdracht o, String zone, {List<String> samen = const [], bool verbeter = true}) async {
     void kies() {
       if (d.gekozen() != zone) d.kies(zone);
     }
@@ -752,6 +765,44 @@ class Bediening {
       }
     }
 
+    // Een naam die niet klopt (Saber, 31-12-2026: "dan moet de app me kunnen corrigeren"): heb je wat je bedoelde, dan is
+    // dat het, met erbij wat er verbeterd is.
+    final verbeterd = <String>[];
+    final naamVan = <String, String>{};
+    var bedoelJe = false;
+    final zoekNa = [for (final i in mist) if (i.wat == OpdrachtWat.nummer && i.artiest.isNotEmpty) i];
+    if (d.bedoeld case final f? when verbeter && zoekNa.length <= kVerbeterHoogstens) {
+      final vermoedens = await Future.wait([for (final i in zoekNa) f(i)]);
+      for (final (n, i) in zoekNa.indexed) {
+        final v = vermoedens[n];
+        ({Track t, String artiest})? eigen(List<CatalogTrackHit> l) {
+          for (final h in l) {
+            final t = zoekEigenNummer(d.nummers(), OpdrachtItem(artiest: h.artist, titel: h.title, versie: i.versie)).keuze;
+            if (t != null) return (t: t, artiest: h.artist);
+          }
+          return null;
+        }
+
+        if (eigen(v.zeker) case final e?) {
+          mist.remove(i);
+          alles.add(e.t);
+          naamVan[e.t.path] = e.artiest;
+          verbeterd.add('Je vroeg “${i.titel}” van ${i.artiest}; ik denk dat je dit bedoelt.');
+        } else if (v.zeker.isNotEmpty) {
+          bedoelJe = o.items.length == 1;
+        } else if (o.items.length == 1) {
+          if (eigen(v.misschien) case final e?) {
+            return Antwoord(
+                'De gewone “${i.titel}” vind ik niet bij ${i.artiest}. Bedoel je die van ${e.artiest}? Die heb je.',
+                keuzes: [
+                  Keuze('Ja, die van ${e.artiest}', () => _speelIn(_vervang(o, i, e.t), zone, samen: samen, verbeter: false)),
+                  Keuze('Nee, zoek bij ${i.artiest}', () => _speelIn(o, zone, samen: samen, verbeter: false)),
+                ]);
+          }
+        }
+      }
+    }
+
     final halen = [for (final i in mist) if (i.wat == OpdrachtWat.nummer) i];
     final platen = [for (final i in mist) if (i.wat == OpdrachtWat.album) i];
     if (alles.isEmpty) {
@@ -765,7 +816,10 @@ class Bediening {
           return s.mis.isEmpty ? null : s.mis.join(' ');
         }
 
-        return Antwoord([_haalTekst(halen, _doel(o.actie), ' ${m.waar}'), ...m.mis].join('\n'),
+        final wat = bedoelJe
+            ? _bedoelTekst(halen.single, _doel(o.actie), ' ${m.waar}')
+            : _haalTekst(halen, _doel(o.actie), ' ${m.waar}');
+        return Antwoord([wat, ...m.mis].join('\n'),
             halen: Halen(halen, _doel(o.actie), zone: zone, daarna: m.erbij.isEmpty ? null : daarna),
             keuzes: _haalPlaten(platen));
       }
@@ -791,7 +845,7 @@ class Bediening {
         ? null
         : Halen(halen, o.actie == OpdrachtActie.achteraan ? HaalDoel.achteraan : HaalDoel.hierna, zone: zone);
     final wat = bib == null
-        ? _wat(alles, plaat: plaat, artiest: artiest, o: o)
+        ? _wat(alles, plaat: plaat, artiest: artiest, o: o, naamVan: naamVan)
         : opDag
             ? 'je ${alles.length == 1 ? 'nieuwste nummer' : '${alles.length} nieuwste nummers'}'
             : _watUitBib(alles.length, bib.titel, heel: alles.length == gevraagd);
@@ -822,6 +876,7 @@ class Bediening {
       return Antwoord(
           [
             tekst(s.waar),
+            ...verbeterd,
             if (erbij != null) _haalTekst(erbij.items, erbij.doel, ' ${s.waar}'),
             for (final i in platen) '${_plaatNaam(i)} heb je niet.',
             ...s.mis,
@@ -848,6 +903,15 @@ class Bediening {
       HaalDoel.bewaar => begin,
     };
   }
+
+  /// Wat je zei vindt de app niet, maar iets wat erop lijkt wel: de keuzes staan eronder (`OpdrachtWerk`).
+  static String _bedoelTekst(OpdrachtItem i, HaalDoel doel, String waar) =>
+      '“${i.titel}” van ${i.artiest} vind ik niet. Bedoel je een van deze? '
+      '${switch (doel) {
+        HaalDoel.hierna => 'Dat nummer komt dan hierna$waar.',
+        HaalDoel.achteraan => 'Dat nummer komt dan achteraan$waar.',
+        _ => 'Dat nummer speelt dan$waar zodra het er is.',
+      }}';
 
   static String _plaatNaam(OpdrachtItem i) => [
         i.titel.isEmpty ? 'De nieuwste plaat' : '“${i.titel}”',
@@ -886,12 +950,15 @@ class Bediening {
       lijst: o.lijst,
       schud: o.schud);
 
-  static String _wat(List<Track> l, {required bool plaat, required bool artiest, required Opdracht o}) {
+  static String _wat(List<Track> l,
+      {required bool plaat, required bool artiest, required Opdracht o, Map<String, String> naamVan = const {}}) {
     if (o.items.length == 1 && plaat) return '${l.first.album} van ${l.first.artist}';
     if (o.items.length == 1 && artiest) {
       return '${l.length} ${l.length == 1 ? 'nummer' : 'nummers'} van ${o.items.single.artiest}';
     }
-    return l.length <= 3 ? _en([for (final t in l) _nummer(t)]) : '${l.length} nummers';
+    return l.length <= 3
+        ? _en([for (final t in l) naamVan[t.path] == null ? _nummer(t) : '${t.title} van ${naamVan[t.path]}'])
+        : '${l.length} nummers';
   }
 
   /// "Je hele bibliotheek", "41 nummers jazz uit je bibliotheek".
