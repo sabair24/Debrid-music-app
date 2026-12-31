@@ -66,8 +66,9 @@ class BoekSchilder extends CustomPainter {
 
   @override
   bool shouldRepaint(BoekSchilder oud) {
-    if (oud.wring != wring || oud.zij != zij || oud.kant != kant || oud.versie != versie || oud.breed != breed)
+    if (oud.wring != wring || oud.zij != zij || oud.kant != kant || oud.versie != versie || oud.breed != breed) {
       return true;
+    }
     if (oud.licht != licht || oud.t.length != t.length || !identical(oud.beelden, beelden)) return true;
     for (var i = 0; i < t.length; i++) {
       if (oud.t[i] != t[i]) return true;
@@ -114,16 +115,16 @@ class BoekSchilder extends CustomPainter {
     const nx = 44, ny = 22;
     final bx = breed * 1.5, by = .95, diep = -(t.length + 1) * kDikte * 1.15;
     final plek = Float32List((nx + 1) * (ny + 1) * 2), kleur = Int32List((nx + 1) * (ny + 1));
-    for (var j = 0; j <= ny; j++) {
-      final y = -by + 2 * by * j / ny, rij = schaduw.leeg ? const <List<double>>[] : schaduw.rij(y);
-      for (var k = 0; k <= nx; k++) {
-        final x = -bx + 2 * bx * k / nx, i = j * (nx + 1) + k, p = camera.scherm(x, y, diep);
-        plek[2 * i] = p.dx;
-        plek[2 * i + 1] = p.dy;
-        final rand = j == 0 || j == ny || k == 0 || k == nx;
-        kleur[i] = rand ? 0 : (bol.opTafel(x, y, stand: stand, breed: breed, rij: rij) * 224).round() << 24 | 0x0a0608;
+    final xs = [for (var k = 0; k <= nx; k++) -bx + 2 * bx * k / nx], kolom = BoekLicht.tafelKolommen(xs, stand, breed);
+    for (var j = 1; j < ny; j++) {
+      final y = -by + 2 * by * j / ny, rij = schaduw.leeg ? null : schaduw.rij(y), vast = BoekLicht.tafelRij(y);
+      for (var k = 1; k < nx; k++) {
+        final om = rij == null ? 0.0 : Schaduw.op(rij, xs[k], .12);
+        final donker = BoekLicht.tafel(kolom.dicht[k], kolom.wijd[k], vast.dicht, vast.wijd, om);
+        kleur[j * (nx + 1) + k] = (donker * 224).round() << 24 | 0x0a0608;
       }
     }
+    camera.vlak(xs, [for (var j = 0; j <= ny; j++) -by + 2 * by * j / ny], diep, plek);
     canvas.drawVertices(
       ui.Vertices.raw(VertexMode.triangles, plek, colors: kleur, indices: _net(nx, ny)),
       BlendMode.dst,
@@ -159,27 +160,44 @@ class BoekSchilder extends CustomPainter {
     final w = v.nx + 1, plek = Float32List(v.aantal * 2);
     camera.schermen(v.plek, stand.schuif, plek);
 
-    // Welke kant van het papier je per vakje ziet. Een blad dat scheef omgaat toont ze allebei tegelijk.
-    final voor = <int>[], achter = <int>[];
-    var somVoor = 0, somAchter = 0;
-    for (var k = 0; k < v.nx; k++) {
-      for (var j = 0; j < v.ny; j++) {
-        final a = j * w + k, b = a + 1, c = a + w, d = c + 1;
-        final kruis =
-            (plek[2 * d] - plek[2 * a]) * (plek[2 * c + 1] - plek[2 * b + 1]) -
-            (plek[2 * d + 1] - plek[2 * a + 1]) * (plek[2 * c] - plek[2 * b]);
-        if (kruis < 0) {
-          voor.addAll([a, b, d, a, d, c]);
-          somVoor += k;
-        } else {
-          achter.addAll([a, b, d, a, d, c]);
-          somAchter += k;
+    // Welke kant van het papier je per vakje ziet. Een blad dat ligt toont er één; een blad dat scheef omgaat allebei tegelijk.
+    Uint16List? voor, achter;
+    var voorEerst = true;
+    if (v.ligt) {
+      v.om <= 0 ? voor = _net(v.nx, v.ny) : achter = _net(v.nx, v.ny);
+    } else {
+      final a6 = Uint16List(v.nx * v.ny * 6), b6 = Uint16List(v.nx * v.ny * 6);
+      var na = 0, nb = 0, somVoor = 0, somAchter = 0;
+      for (var k = 0; k < v.nx; k++) {
+        for (var j = 0; j < v.ny; j++) {
+          final a = j * w + k, b = a + 1, c = a + w, d = c + 1;
+          final kruis =
+              (plek[2 * d] - plek[2 * a]) * (plek[2 * c + 1] - plek[2 * b + 1]) -
+              (plek[2 * d + 1] - plek[2 * a + 1]) * (plek[2 * c] - plek[2 * b]);
+          final doel = kruis < 0 ? a6 : b6, o = kruis < 0 ? na : nb;
+          doel[o] = a;
+          doel[o + 1] = b;
+          doel[o + 2] = d;
+          doel[o + 3] = a;
+          doel[o + 4] = d;
+          doel[o + 5] = c;
+          if (kruis < 0) {
+            na += 6;
+            somVoor += k;
+          } else {
+            nb += 6;
+            somAchter += k;
+          }
         }
       }
+      if (na > 0) voor = Uint16List.sublistView(a6, 0, na);
+      if (nb > 0) achter = Uint16List.sublistView(b6, 0, nb);
+      // Binnen één blad ligt wat dichter bij de rug zit onder.
+      voorEerst = nb == 0 || (na > 0 && somVoor * nb <= somAchter * na);
     }
-    void kantje(bool isAchter, List<int> vakjes) {
-      if (vakjes.isEmpty) return;
-      final verf = Verf(v.aantal), index = Uint16List.fromList(vakjes);
+    void kantje(bool isAchter, Uint16List? index) {
+      if (index == null) return;
+      final verf = Verf(v.aantal);
       bol.belicht(v, verf, achter: isAchter, open: open, camera: camera, schuif: stand.schuif, schaduw: schaduw);
       final nr = 2 * i + (isAchter ? 1 : 0), beeld = nr < beelden.length ? beelden[nr] : null;
       final verfje = Paint()..filterQuality = FilterQuality.medium;
@@ -217,8 +235,6 @@ class BoekSchilder extends CustomPainter {
       }
     }
 
-    // Binnen één blad ligt wat dichter bij de rug zit onder.
-    final voorEerst = achter.isEmpty || (voor.isNotEmpty && somVoor * achter.length <= somAchter * voor.length);
     if (voorEerst) {
       kantje(false, voor);
       kantje(true, achter);

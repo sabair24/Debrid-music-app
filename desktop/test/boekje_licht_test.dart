@@ -99,4 +99,27 @@ void main() {
       vorig = nu;
     }
   });
+
+  test('een blad dat ligt gaat sneller, en ziet er precies hetzelfde uit', () {
+    // Een haartje opgetild gaat de lange weg, rij voor rij. Het verschil daartussen mag je niet kunnen zien.
+    for (final (stil, bijna) in [(0.0, 1e-7), (1.0, 1 - 1e-7)]) {
+      for (final boven in [
+        <BladVorm>[],
+        [blad(.3)],
+      ]) {
+        final a = blad(stil), b = blad(bijna);
+        expect(a.ligt, isTrue);
+        expect(b.ligt, isFalse);
+        for (var i = 0; i < a.plek.length; i++) {
+          expect(a.plek[i], closeTo(b.plek[i], 1e-5), reason: 'plek $i bij $stil');
+          expect(a.richting[i], closeTo(b.richting[i], 1e-3), reason: 'richting $i bij $stil');
+        }
+        final ma = meet(a, achter: stil == 1, boven: boven), mb = meet(b, achter: stil == 1, boven: boven);
+        for (var i = 0; i < ma.licht.length; i++) {
+          expect(ma.licht[i], closeTo(mb.licht[i], .009), reason: 'licht $i bij $stil');
+          expect(ma.glans[i], closeTo(mb.glans[i], .009), reason: 'glans $i bij $stil');
+        }
+      }
+    }
+  });
 }

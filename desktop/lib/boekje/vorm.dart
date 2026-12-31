@@ -72,6 +72,9 @@ class BladVorm {
   /// Hoe ver het om was bij de laatste berekening.
   double om = 0;
 
+  /// Ligt het blad stil, dan zijn alle rijen gelijk. Dat scheelt het meeste rekenwerk, want op één na liggen alle bladen.
+  bool get ligt => om <= 0 || om >= 1;
+
   BladVorm({this.breed = 1, this.nx = 40, this.ny = 10})
     : plek = Float32List((nx + 1) * (ny + 1) * 3),
       richting = Float32List((nx + 1) * (ny + 1) * 3);
@@ -103,7 +106,8 @@ class BladVorm {
       a1[k] = math.pi - rust(m, dL, open);
       rug[k] = (m - 0.3) * 1.5 + 0.35 * math.exp(-m / 0.09);
     }
-    for (var j = 0; j <= ny; j++) {
+    final rijen = ligt ? 0 : ny;
+    for (var j = 0; j <= rijen; j++) {
       final v = j / ny,
           tt = klem(t + wring * (0.5 - v) * slag),
           kromte = math.sin(math.pi * tt) * buig * math.cos(math.pi * tt);
@@ -121,18 +125,29 @@ class BladVorm {
         plek[o + 2] = z;
       }
     }
-    _richt();
+    _richt(rijen);
+    if (rijen == ny) return;
+    for (var j = 1, w = 3 * (nx + 1); j <= ny; j++) {
+      plek.setRange(j * w, (j + 1) * w, plek);
+      richting.setRange(j * w, (j + 1) * w, richting);
+      final y = j / ny - 0.5;
+      for (var o = j * w + 1; o < (j + 1) * w; o += 3) {
+        plek[o] = y;
+      }
+    }
   }
 
   /// Welke kant elk punt op kijkt (de voorkant van het blad).
-  void _richt() {
+  void _richt(int rijen) {
     final p = plek, w = nx + 1;
-    for (var j = 0; j <= ny; j++) {
+    for (var j = 0; j <= rijen; j++) {
       for (var k = 0; k <= nx; k++) {
         final a = 3 * (j * w + (k == 0 ? 0 : k - 1)), c = 3 * (j * w + (k == nx ? nx : k + 1));
         final d = 3 * ((j == 0 ? 0 : j - 1) * w + k), e = 3 * ((j == ny ? ny : j + 1) * w + k), o = 3 * (j * w + k);
         final ux = p[c] - p[a], uy = p[c + 1] - p[a + 1], uz = p[c + 2] - p[a + 2];
-        final vx = p[e] - p[d], vy = p[e + 1] - p[d + 1], vz = p[e + 2] - p[d + 2];
+        // Een liggend blad heeft maar één rij: overdwars loopt het dan recht naar boven.
+        final een = rijen == 0;
+        final vx = een ? 0.0 : p[e] - p[d], vy = een ? 1.0 : p[e + 1] - p[d + 1], vz = een ? 0.0 : p[e + 2] - p[d + 2];
         final x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
         final l = math.sqrt(x * x + y * y + z * z), f = l == 0 ? 0.0 : 1 / l;
         richting[o] = x * f;
@@ -185,6 +200,19 @@ class Camera {
     return Offset(_midden.dx + dx * f, _midden.dy - (dy * _uy + dz * _uz) * f);
   }
 
+  /// Een plat net op hoogte [z]: elke kolom in [xs] bij elke rij in [ys].
+  void vlak(List<double> xs, List<double> ys, double z, Float32List uit) {
+    var o = 0;
+    for (final y in ys) {
+      final dy = y - _cy, dz = z - _cz, f = _schaal / math.max(0.05, dy * _fy + dz * _fz);
+      final sy = _midden.dy - (dy * _uy + dz * _uz) * f;
+      for (final x in xs) {
+        uit[o++] = _midden.dx + (x - _cx) * f;
+        uit[o++] = sy;
+      }
+    }
+  }
+
   /// Hetzelfde voor een heel net tegelijk: [bron] x, y, z per punt, [uit] x, y per punt.
   void schermen(Float32List bron, double schuif, Float32List uit) {
     for (var i = 0, o = 0; i < bron.length; i += 3, o += 2) {
@@ -195,9 +223,9 @@ class Camera {
     }
   }
 
-  /// Van [plek] op het papier naar jouw oog, voor de glans.
-  Punt3 naarOog(double x, double y, double z) {
-    final dx = _cx - x, dy = _cy - y, dz = _cz - z, l = math.sqrt(dx * dx + dy * dy + dz * dz);
-    return (x: dx / l, y: dy / l, z: dz / l);
+  /// Van een plek op het papier naar jouw oog, opzij en naar voren: meer telt niet voor de glans.
+  (double, double) naarOog(double x, double z) {
+    final dx = _cx - x, dz = _cz - z, l = math.sqrt(dx * dx + dz * dz);
+    return (dx / l, dz / l);
   }
 }

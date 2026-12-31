@@ -150,17 +150,33 @@ class BoekLicht {
       vouw[k] = 1 - open * .5 * math.exp(-s / .045) - open * .1 * math.exp(-s / .2);
     }
     var glimt = false;
-    for (var j = 0; j <= b.ny; j++) {
-      final rij = schaduw == null || schaduw.leeg ? null : schaduw.rij(b.plek[3 * j * w + 1]);
+    // Van een liggend blad zijn alle rijen gelijk: dan is één rij genoeg, en verschilt alleen de schaduw.
+    final van0 = Float64List(w), recht0 = Float64List(w), glans0 = Float64List(w);
+    void rij0(int j) {
       for (var k = 0; k < w; k++) {
-        final i = j * w + k, o = 3 * i;
+        final o = 3 * (j * w + k);
         final nx = b.richting[o] * om, ny = b.richting[o + 1] * om, nz = b.richting[o + 2] * om;
-        final x = b.plek[o] + schuif, donker = rij == null ? 0.0 : Schaduw.op(rij, x, .06);
-        final recht = math.max(0.0, nx * _dx + ny * _dy + nz * _dz) / _dz;
-        final h = (_rondom * (.86 + .14 * nz.abs()) + (1 - _rondom) * recht * (1 - donker)) * vouw[k];
-        final oog = camera.naarOog(x, b.plek[o + 1], b.plek[o + 2]);
-        var g = (_spiegel(nx, nz, oog, _raam, 46) + .45 * _spiegel(nx, nz, oog, _lamp, 60)) * _glans;
-        g = g * (1 - .7 * donker) * vouw[k] + (h > 1 ? (h - 1) * .28 : 0);
+        final recht = nx * _dx + ny * _dy + nz * _dz, oog = camera.naarOog(b.plek[o] + schuif, b.plek[o + 2]);
+        van0[k] = _rondom * (.86 + .14 * nz.abs()) * vouw[k];
+        recht0[k] = recht <= 0 ? 0 : (1 - _rondom) * recht / _dz * vouw[k];
+        glans0[k] = _spiegel(nx, nz, oog) * _glans * vouw[k];
+      }
+    }
+
+    if (b.ligt) rij0(0);
+    final zonder = schaduw == null || schaduw.leeg;
+    for (var j = 0; j <= b.ny; j++) {
+      if (b.ligt && zonder && j > 0) {
+        uit.licht.setRange(j * w, (j + 1) * w, uit.licht);
+        uit.glans.setRange(j * w, (j + 1) * w, uit.glans);
+        continue;
+      }
+      if (!b.ligt) rij0(j);
+      final rij = zonder ? null : schaduw.rij(b.plek[3 * j * w + 1]);
+      for (var k = 0; k < w; k++) {
+        final i = j * w + k, donker = rij == null ? 0.0 : Schaduw.op(rij, b.plek[3 * i] + schuif, .06);
+        final h = van0[k] + recht0[k] * (1 - donker);
+        final g = glans0[k] * (1 - .7 * donker) + (h > 1 ? (h - 1) * .28 : 0);
         final grijs = (klem(h) * 255).round(), a = (klem(g, 0, .6) * 255).round();
         uit.licht[i] = 0xff000000 | grijs << 16 | grijs << 8 | grijs;
         uit.glans[i] = a << 24 | 0xfff8ee;
@@ -170,37 +186,52 @@ class BoekLicht {
     uit.glimt = glimt;
   }
 
-  /// De glans van een hoog raam: alleen de kanteling om de rug telt, want een raam loopt van onder tot boven.
-  static double _spiegel(double nx, double nz, Punt3 oog, (double, double) lamp, double scherpte) {
-    final hx = oog.x + lamp.$1,
-        hz = oog.z + lamp.$2,
-        l = math.sqrt(hx * hx + hz * hz),
-        n = math.sqrt(nx * nx + nz * nz);
-    if (l == 0 || n == 0) return 0;
-    final c = (nx * hx + nz * hz) / (l * n);
-    return c <= 0 ? 0 : math.pow(c, scherpte).toDouble();
+  /// De glans van een hoog raam links en een lamp rechts. Alleen de kanteling om de rug telt, want ze lopen van onder tot
+  /// boven.
+  double _spiegel(double nx, double nz, (double, double) oog) {
+    final n = math.sqrt(nx * nx + nz * nz);
+    if (n == 0) return 0;
+    double fel((double, double) lamp) {
+      final hx = oog.$1 + lamp.$1, hz = oog.$2 + lamp.$2, l = math.sqrt(hx * hx + hz * hz);
+      return l == 0 ? 0 : math.max(0, (nx * hx + nz * hz) / (l * n));
+    }
+
+    // Machten door keer op keer te kwadrateren: vele malen sneller dan `pow`, en dit gebeurt duizenden keren per beeld.
+    double kwadraten(double x, int keer) {
+      for (var i = 0; i < keer; i++) {
+        x *= x;
+      }
+      return x;
+    }
+
+    final a = fel(_raam), b = fel(_lamp);
+    return kwadraten(a * a * a, 4) + .45 * kwadraten(b, 6);
   }
 
   /// Hoe donker de tafel is op [x], [y]: de schaduw van het boekje zelf, en die van de bladen die omgaan.
-  double opTafel(
-    double x,
-    double y, {
-    required BoekStand stand,
-    required double breed,
-    Schaduw? schaduw,
-    List<List<double>>? rij,
-  }) {
-    final links = (stand.t.isEmpty ? 0.0 : zacht(stand.t.first)) * breed,
-        rechts = (1 - (stand.t.isEmpty ? 1.0 : zacht(stand.t.last))) * breed;
-    // Het licht komt van linksboven, dus de schaduw valt iets naar rechts en naar onderen.
-    final px = x - stand.schuif - .022, py = y + .03;
-    double rand(double van, double tot, double p, double zachtheid) =>
-        zacht((p - van) / zachtheid + .5) * zacht((tot - p) / zachtheid + .5);
-    final dicht = rand(-links, rechts, px, .05) * rand(-.5, .5, py, .05);
-    final wijd = rand(-links - .03, rechts + .05, px, .26) * rand(-.56, .5, py, .26);
-    final om = rij != null
-        ? Schaduw.op(rij, x, .12)
-        : (schaduw == null || schaduw.leeg ? 0.0 : Schaduw.op(schaduw.rij(y), x, .12));
-    return klem(1 - (1 - .5 * dicht) * (1 - .42 * wijd) * (1 - .55 * om));
+  double opTafel(double x, double y, {required BoekStand stand, required double breed, Schaduw? schaduw}) {
+    final kolom = tafelKolommen([x], stand, breed), rij = tafelRij(y);
+    final om = schaduw == null || schaduw.leeg ? 0.0 : Schaduw.op(schaduw.rij(y), x, .12);
+    return tafel(kolom.dicht[0], kolom.wijd[0], rij.dicht, rij.wijd, om);
   }
+
+  static double _rand(double van, double tot, double p, double zachtheid) =>
+      zacht((p - van) / zachtheid + .5) * zacht((tot - p) / zachtheid + .5);
+
+  /// Het deel van [opTafel] dat alleen van opzij afhangt; per kolom één keer. Het licht komt van linksboven, dus de schaduw
+  /// valt iets naar rechts en naar onderen.
+  static ({Float64List dicht, Float64List wijd}) tafelKolommen(List<double> xs, BoekStand stand, double breed) {
+    final links = (stand.t.isEmpty ? 0.0 : zacht(stand.t.first)) * breed;
+    final rechts = (1 - (stand.t.isEmpty ? 1.0 : zacht(stand.t.last))) * breed, schuif = stand.schuif + .022;
+    return (
+      dicht: Float64List.fromList([for (final x in xs) _rand(-links, rechts, x - schuif, .05)]),
+      wijd: Float64List.fromList([for (final x in xs) _rand(-links - .03, rechts + .05, x - schuif, .26)]),
+    );
+  }
+
+  static ({double dicht, double wijd}) tafelRij(double y) =>
+      (dicht: _rand(-.5, .5, y + .03, .05), wijd: _rand(-.56, .5, y + .03, .26));
+
+  static double tafel(double dichtX, double wijdX, double dichtY, double wijdY, double om) =>
+      klem(1 - (1 - .5 * dichtX * dichtY) * (1 - .42 * wijdX * wijdY) * (1 - .55 * om));
 }
