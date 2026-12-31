@@ -186,6 +186,11 @@ void main() {
       expect(s.echt, 21);
     });
 
+    test('een lang boekje waarvan het begin terugkomt: twijfel, dus alles blijft', () {
+      final s = stelSamen([voor(0, 100, 100), ...reeks(1, 12), ...reeks(13, 5, kopieVan: 1)]);
+      expect(s.echt, 35);
+    });
+
     test('precies dezelfde spread nog eens: één keer', () {
       final s = stelSamen([
         voor(0, 100, 100),

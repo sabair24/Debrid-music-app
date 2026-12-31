@@ -88,6 +88,19 @@ void main() {
         expect(re.getPixel(4, 250).r, lessThan(80));
       });
 
+      test('links blijft links en boven blijft boven', () async {
+        final im = img.fill(img.Image(width: 400, height: 200), color: img.ColorRgb8(128, 128, 128));
+        img.fillRect(im, x1: 0, y1: 0, x2: 99, y2: 99, color: img.ColorRgb8(255, 0, 0));
+        img.fillRect(im, x1: 300, y1: 100, x2: 399, y2: 199, color: img.ColorRgb8(0, 0, 255));
+        final l = File('${map.path}/l.jpg'), r = File('${map.path}/r.jpg');
+        await knip(img.encodeJpg(im, quality: 95), {Helft.links: l, Helft.rechts: r}, 200);
+        final li = img.decodeJpg(l.readAsBytesSync())!, re = img.decodeJpg(r.readAsBytesSync())!;
+        expect(li.getPixel(li.width ~/ 4, li.height ~/ 4).r, greaterThan(200));
+        expect(li.getPixel(li.width * 3 ~/ 4, li.height * 3 ~/ 4).r, closeTo(128, 12));
+        expect(re.getPixel(re.width * 3 ~/ 4, re.height * 3 ~/ 4).b, greaterThan(200));
+        expect(re.getPixel(re.width ~/ 4, re.height ~/ 4).b, closeTo(128, 12));
+      });
+
       test('nooit groter dan de scan zelf', () async {
         final f = File('${map.path}/heel.jpg');
         await knip(scan(300, 300), {Helft.heel: f}, 1400);

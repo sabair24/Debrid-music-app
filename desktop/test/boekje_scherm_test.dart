@@ -60,6 +60,8 @@ void main() {
   Future<void> toon(WidgetTester t, Size maat, {double dpr = 1, Stream<Offset>? zwaarte}) async {
     t.view.physicalSize = maat * dpr;
     t.view.devicePixelRatio = dpr;
+    // Zoals Android het doorgeeft; zonder dit wint in een toets een ander gebaar dan op je gsm.
+    t.view.gestureSettings = ui.GestureSettings(physicalTouchSlop: 8 * dpr);
     addTearDown(t.view.reset);
     await t.pumpWidget(MaterialApp(
         home: Builder(
@@ -151,15 +153,32 @@ void main() {
     expect(st(t).regelaar.opening, 0);
     expect(find.byTooltip('Hele boekje'), findsOneWidget);
     // Nu schuift één vinger over de bladzijde, en slaat hij niets om.
-    await t.drag(find.byType(Bladerboek), const Offset(-150, 0), warnIfMissed: false);
-    await laat(t);
+    final stond = st(t).kijker.value.getTranslation().x;
+    await veeg(t);
     expect(st(t).regelaar.opening, 0);
+    expect(st(t).kijker.value.getTranslation().x, lessThan(stond - 50));
     await t.binding.handlePopRoute();
     await laat(t);
     expect(st(t).kijker.value.getMaxScaleOnAxis(), closeTo(1, .001));
     await t.binding.handlePopRoute();
     await laat(t);
     expect(find.byType(BoekjeScherm), findsNothing);
+  });
+
+  testWidgets('knijpen met een duim die stilstaat zoomt ook, en slaat niets om', (t) async {
+    dienst.notifier.value = BoekjeStand(boekje: boekje());
+    await toon(t, const Size(412, 915));
+    final duim = await t.startGesture(const Offset(300, 520), pointer: 7);
+    final wijs = await t.startGesture(const Offset(240, 450), pointer: 8);
+    for (var i = 0; i < 30; i++) {
+      await wijs.moveBy(const Offset(-6, -3));
+      await t.pump(const Duration(milliseconds: 8));
+    }
+    await wijs.up();
+    await duim.up();
+    await laat(t);
+    expect(st(t).regelaar.opening, 0);
+    expect(st(t).kijker.value.getMaxScaleOnAxis(), greaterThan(1.5));
   });
 
   testWidgets('één vinger slaat om', (t) async {
@@ -173,17 +192,10 @@ void main() {
   // Op de simulator gemeten: Android geeft een kleinere drempel dan een toets. Het inzoomen nam die over en het omslaan niet,
   // zodat elke veeg naar het zoomen ging en er niets gebeurde.
   testWidgets('vegen slaat ook om met de drempel van een echt toestel', (t) async {
-    t.view.gestureSettings = const ui.GestureSettings(physicalTouchSlop: 8);
     await toon(t, const Size(412, 915));
     dienst.notifier.value = BoekjeStand(boekje: boekje());
     await laat(t);
-    final g = await t.startGesture(const Offset(340, 450));
-    for (var i = 0; i < 40; i++) {
-      await g.moveBy(const Offset(-6, 0));
-      await t.pump(const Duration(milliseconds: 8));
-    }
-    await g.up();
-    await laat(t);
+    await veeg(t);
     expect(waar(t), 'Bladzijde 2 van 16');
   });
 
@@ -259,13 +271,26 @@ void main() {
   testWidgets('ver bladeren houdt niet alles groot in het geheugen, en toont nooit een lege bladzijde', (t) async {
     dienst.notifier.value = BoekjeStand(boekje: boekje(n: 40));
     await toon(t, const Size(1180, 820));
-    st(t).regelaar.naar(12);
-    await laat(t);
+    for (var i = 1; i <= 12; i++) {
+      st(t).regelaar.naar(i);
+      await laat(t);
+    }
     final l = boek(t).beelden;
     expect(l.every((b) => b != null), isTrue);
     expect(l.where((b) => b!.height > 240).length, lessThan(16));
     expect(l[24]!.height, 300);
   });
+}
+
+/// Een veeg naar links zoals een vinger die maakt: in kleine stapjes.
+Future<void> veeg(WidgetTester t) async {
+  final g = await t.startGesture(const Offset(340, 450));
+  for (var i = 0; i < 40; i++) {
+    await g.moveBy(const Offset(-6, 0));
+    await t.pump(const Duration(milliseconds: 8));
+  }
+  await g.up();
+  await laat(t);
 }
 
 /// Beelden inlezen gebeurt echt, dus buiten de nagespeelde tijd.

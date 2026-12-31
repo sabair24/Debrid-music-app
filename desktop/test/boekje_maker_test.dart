@@ -32,13 +32,17 @@ class NepBron implements BoekjeBron {
   final Map<String, Uint8List?> data;
   List<ScanAdres> bijDiscogs = const [];
   final Set<String> stuk = {};
-  final gevraagd = <String>[];
+  final gevraagd = <String>[], bekeken = <String>[];
   var tegelijk = 0, hoogst = 0;
 
   @override
   Future<List<Persing>> persingen(BoekjeVraag v) async => stuk.contains('persingen') ? throw const BoekjeStoring('mb') : lijst;
   @override
-  Future<List<ScanAdres>> scans(String id) async => stuk.contains(id) ? throw BoekjeStoring(id) : perPersing[id] ?? const [];
+  Future<List<ScanAdres>> scans(String id) async {
+    bekeken.add(id);
+    return stuk.contains(id) ? throw BoekjeStoring(id) : perPersing[id] ?? const [];
+  }
+
   @override
   Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v) async =>
       bijDiscogs.isEmpty ? null : (id: '77', scans: bijDiscogs);
@@ -155,6 +159,20 @@ void main() {
     final bron = metBoekje(dubbel: 2);
     bron.perPersing['b'] = bron.perPersing['eigen']!;
     bron.lijst = [(id: 'eigen', eigen: true, aantal: 4), (id: 'b', eigen: false, aantal: 9)];
+    expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
+  });
+
+  test('je eigen persing is heel: naar de andere wordt niet gekeken', () async {
+    final bron = metBoekje();
+    bron.lijst = [...bron.lijst, (id: 'b', eigen: false, aantal: 30)];
+    await maker(bron).maak(vraag, map);
+    expect(bron.bekeken, ['eigen']);
+  });
+
+  test('twee eigen persingen: de volste, ook als die eerst kwam', () async {
+    final bron = metBoekje(dubbel: 2);
+    bron.perPersing['b'] = bron.perPersing['eigen']!.take(3).toList();
+    bron.lijst = [(id: 'eigen', eigen: true, aantal: 4), (id: 'b', eigen: true, aantal: 3)];
     expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
   });
 
