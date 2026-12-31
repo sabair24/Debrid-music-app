@@ -15,6 +15,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:debridmusic/lan/kef.dart';
 
+/// Wat de echte KEF antwoordde terwijl hij het geluid van de tv gaf (31-12-2026, 16:28): "playing", zonder adres.
+const _opDeTv = '[{"mediaRoles":{"title":"Optical","audioType":"audioBroadcast","type":"audio",'
+    '"path":"kef:/playlogic/Optical","mediaData":{"metaData":{"serviceID":"Optical","playLogicPath":"kef:/playlogic"}}},'
+    '"state":"playing","error":"","controls":{"next_":false,"previous":false,"pause":false},'
+    '"trackRoles":{"title":"Optical","audioType":"audioBroadcast","type":"audio","path":"kef:/playlogic/Optical",'
+    '"mediaData":{"metaData":{"serviceID":"Optical","playLogicPath":"kef:/playlogic"}}}}]';
+
 /// Een KEF die opschrijft wat hij krijgt en antwoordt zoals de echte (vormen gemeten op 22-10-2026).
 class _NepKef {
   late HttpServer server;
@@ -70,6 +77,7 @@ class _NepKef {
           '[{"stability":0,"type":"kefPhysicalSource","kefPhysicalSource":"$bron"}]',
         'player:player/data/playTime' => '[{"type":"i64_","i64_":$plek}]',
         'player:volume' => '[{"type":"i32_","i32_":$volume}]',
+        'player:player/data' when bron == 'optical' => _opDeTv,
         'player:player/data' => jsonEncode([
             {
               'state': stand,
@@ -146,6 +154,9 @@ void main() {
     expect(s.duurMs, 279779);
     expect(s.uri, 'http://pc/stream/x.flac');
     expect(kefSpeler('[]').stand, '');
+    expect(s.andereBron, isFalse);
+    expect(kefSpeler('[]').andereBron, isFalse);
+    expect(kefSpeler(_opDeTv).andereBron, isTrue);
   });
 
   test('de mDNS-vraag naar _kef-info._tcp.local, en een antwoord herkennen', () {
@@ -211,6 +222,24 @@ void main() {
       kef.opdrachten.clear();
       await b.play(r);
       expect(kef.bediening, isEmpty);
+    });
+
+    test('DE KERN 31-12: op de tv-ingang zegt hij "playing", maar dat is de tv — niet ons nummer, en ook geen einde', () async {
+      kef
+        ..bron = 'optical'
+        ..stand = 'playing'
+        ..plek = 5000;
+      final s = (await b.transportState(r))!;
+      expect(s.isPlaying, isFalse);
+      expect(s.isStopped, isFalse, reason: 'anders opent de pc het volgende nummer, en weg is de tv');
+      expect(s.isAndereBron, isTrue);
+      expect((await b.positionInfo(r))!.position, isNull);
+      // Pauze, verder, spoelen en stop zijn voor ons nummer: de tv blijft spelen.
+      await b.pause(r);
+      await b.play(r);
+      await b.seek(r, const Duration(seconds: 30));
+      await b.stop(r);
+      expect(kef.opdrachten, isEmpty);
     });
 
     test('spoelen in ms, de plek in ms, de lengte, en het volume', () async {

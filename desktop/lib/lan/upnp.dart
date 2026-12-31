@@ -127,7 +127,14 @@ class TransportState {
 
   bool get isStopped => state == 'STOPPED' || state == 'NO_MEDIA_PRESENT';
   bool get isPlaying => state == 'PLAYING';
+
+  /// Hij geeft het geluid van iets anders ([kAndereBron]).
+  bool get isAndereBron => state == kAndereBron;
 }
+
+/// De speaker staat op een andere ingang (de tv, een draaitafel): er klinkt iets, maar niet ons nummer. Bewust niet
+/// "speelt" en ook niet "gestopt": bij "gestopt" opent de pc het volgende nummer, en dan is het geluid van de tv weg.
+const kAndereBron = 'ANDERE_BRON';
 
 /// A minimal UPnP control point: finds MediaRenderers over SSDP and drives them with SOAP.
 ///
