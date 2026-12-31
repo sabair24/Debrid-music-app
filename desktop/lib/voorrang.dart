@@ -18,7 +18,7 @@ import 'dart:collection';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-const _sleutel = #debridMusicVoorrang, _opnieuw = #debridMusicOpnieuw;
+const _sleutel = #debridMusicVoorrang, _opnieuw = #debridMusicOpnieuw, _versheid = #debridMusicVersheid;
 
 /// [werk] met voorrang: elke vraag die het onderweg aan een bron stelt, ook later en ook na het verlaten van het scherm.
 R metVoorrang<R>(R Function() werk) => runZoned(werk, zoneValues: {_sleutel: true});
@@ -33,6 +33,25 @@ R opnieuwVragen<R>(R Function() werk) => runZoned(werk, zoneValues: {_opnieuw: t
 
 /// Mag een onthouden storing overgeslagen worden?
 bool get vraagtOpnieuw => Zone.current[_opnieuw] == true;
+
+/// Hoe oud een bewaard antwoord mag zijn voor wat er in [run] loopt.
+///
+/// Een antwoord van MusicBrainz blijft anders voor altijd staan. Voor de meeste dingen is dat goed, maar scans komen er bij:
+/// op 31-12-2026 kende de pc van "Come Into My Life" één scan (augustus) en stonden er zeven.
+class Versheid {
+  Versheid(this.grens, {this.vers = false});
+
+  final Duration grens;
+
+  /// Vraag wat ouder is opnieuw. Zonder dit wordt het gewoon gebruikt, en gaat alleen [oud] aan.
+  final bool vers;
+
+  /// Er kwam een antwoord langs dat ouder was dan [grens].
+  bool oud = false;
+
+  static Versheid? get nu => Zone.current[_versheid] as Versheid?;
+  R run<R>(R Function() werk) => runZoned(werk, zoneValues: {_versheid: this});
+}
 
 /// Loopt de code die dit vraagt met voorrang?
 bool get heeftVoorrang => Zone.current[_sleutel] == true;

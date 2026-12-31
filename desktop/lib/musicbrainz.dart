@@ -701,9 +701,17 @@ class MusicBrainzService {
 
   Future<Map<String, dynamic>?> _getEcht(String url, {required String lane, required Duration gap}) async {
     final cached = await _readCache(url);
+    // Een echt antwoord van te lang geleden ([Versheid]). Lukt het nieuwe niet, dan blijft dit staan.
+    Map<String, dynamic>? oud;
     if (cached != null) {
       final miss = _missAge(cached);
-      if (miss == null) return cached; // a real answer
+      if (miss == null) {
+        final v = Versheid.nu;
+        if (v == null || !await _ouderDan(url, v.grens)) return cached; // a real answer
+        v.oud = true;
+        if (!v.vers) return cached;
+        oud = cached;
+      } else
       if (miss <= (_isNotFound(cached) ? _missKeepFound : _missKeepFlaky)) {
         // Een onthouden WANKELE nee (een time-out, een 503) is nog altijd een storing en geen "bestaat niet": tellen,
         // anders lezen de vergelijkingen met [transportErrors] een uur lang "geen fout" en dus "niets gevonden"
@@ -772,12 +780,14 @@ class MusicBrainzService {
       // failure — it is the signal to fall back to Discogs.
       if (r.statusCode != 200) {
         if (r.statusCode != 404) transportErrors++;
+        if (oud != null) return oud;
         await _writeMiss(url, notFound: r.statusCode == 404);
         return null;
       }
       final body = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
       if (body is! Map<String, dynamic>) {
         transportErrors++;
+        if (oud != null) return oud;
         await _writeMiss(url, notFound: false);
         return null;
       }
@@ -786,8 +796,17 @@ class MusicBrainzService {
     } catch (e) {
       laneTrace?.call('  [$lane] geen antwoord (${e.runtimeType}) voor ${Uri.parse(url).path}');
       transportErrors++;
+      if (oud != null) return oud;
       await _writeMiss(url, notFound: false);
       return null;
+    }
+  }
+
+  Future<bool> _ouderDan(String url, Duration grens) async {
+    try {
+      return DateTime.now().difference(await _cacheFile(url).lastModified()) > grens;
+    } on FileSystemException {
+      return false;
     }
   }
 
@@ -982,7 +1001,10 @@ class MusicBrainzService {
 
   /// Lucene needs its own punctuation escaped, or a title with a colon in it — *Interstella 5555:
   /// The Story* — becomes a field query and matches nothing.
-  static String _lucene(String s) => s.replaceAllMapped(
+  ///
+  /// Een los streepje (" - ") gaat eruit: daarmee vindt MusicBrainz niets, ook al is de plaat er. "HIStory - Past, Present
+  /// And Future - Book I" gaf er nul, zonder streepjes de echte (gemeten 31-12-2026).
+  static String _lucene(String s) => s.replaceAll(RegExp(r'\s+[-–—]\s+'), ' ').replaceAllMapped(
       RegExp(r'([+\-!(){}\[\]^"~*?:\\/]|&&|\|\|)'), (m) => '\\${m[0]}');
 
   // ── Releases ────────────────────────────────────────────────────────────────

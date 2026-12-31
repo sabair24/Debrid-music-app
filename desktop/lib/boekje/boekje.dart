@@ -18,6 +18,9 @@ const kMinsteBladzijden = 4;
 /// Geen boekje gevonden: zo lang niet opnieuw zoeken.
 const kGeenBoekjeBlijft = Duration(days: 30);
 
+/// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
+const _regel = 2;
+
 /// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
 class BoekjeStoring implements Exception {
   const BoekjeStoring(this.waar);
@@ -117,6 +120,7 @@ class Boekje {
 
   Map<String, dynamic> toJson() => {
         'v': 1,
+        if (!bestaat) 'regel': _regel,
         'breed': breed,
         'bron': bron,
         'klaar': klaar,
@@ -163,7 +167,7 @@ class Boekje {
               ? null
               : (vol: b['vol'] as String, gewoon: b['gewoon'] as String, helft: Helft.values.byName(b['helft'] as String)),
       ];
-      if (bladen.length.isOdd) return null;
+      if (bladen.length.isOdd || (bladen.isEmpty && j['regel'] != _regel)) return null;
       return Boekje(
         bladen: bladen,
         breed: (j['breed'] as num).toDouble(),

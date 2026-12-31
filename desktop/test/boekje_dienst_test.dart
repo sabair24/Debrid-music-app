@@ -13,11 +13,13 @@ import 'package:flutter_test/flutter_test.dart';
 /// Maakt op commando een boekje van vier bladzijden.
 class NepMaker implements BoekjeMaker {
   final gemaakt = <String>[];
+  final haasten = <Haast?>[];
   Completer<void>? wacht;
   bool storing = false, leeg = false;
 
   @override
-  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, bool snel = false}) async {
+  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
+    haasten.add(haast);
     final al = await Boekje.lees(map);
     if (al != null && al.klaar && !al.verlopen(DateTime.now())) return al;
     gemaakt.add(v.album);
@@ -55,11 +57,12 @@ class NepPc implements BoekjePc {
   Map<String, dynamic>? antwoord;
   bool weg = false;
   final bladen = <String>[];
-  final opnieuw = <bool>[];
+  final opnieuw = <bool>[], openen = <bool>[];
 
   @override
   Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen, bool opnieuw = false}) async {
     this.opnieuw.add(opnieuw);
+    this.openen.add(openen);
     return weg ? throw const SocketException('weg') : antwoord;
   }
 
@@ -91,6 +94,23 @@ void main() {
       expect(maker.gemaakt, ['Een']);
       expect(d.stand(v).value.boekje!.er.length, 4);
       expect(d.stand(v).value.bezig, isFalse);
+    });
+
+    test('openen terwijl het al stil loopt: wie het maakt hoort dat er iemand wacht', () async {
+      maker.wacht = Completer();
+      final stil = d.zorg(v, '', stil: true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect((maker.haasten.single!.kijkt, maker.haasten.single!.nu), (false, false));
+      final open = d.zorg(v, '', openen: true);
+      expect(maker.haasten.single!.nu, isTrue);
+      maker.wacht!.complete();
+      await Future.wait([stil, open]);
+      expect(maker.gemaakt, ['Een'], reason: 'nog altijd één keer');
+    });
+
+    test('een knop is geen stil werk: die krijgt de lichte kopieën eerst', () async {
+      await d.zorg(v, '');
+      expect((maker.haasten.single!.kijkt, maker.haasten.single!.nu), (true, false));
     });
 
     test('de stand loopt mee terwijl er bladzijden bij komen', () async {
@@ -180,6 +200,20 @@ void main() {
       await f;
       expect(d.stand(v).value.boekje!.bestaat, isTrue);
       expect(maker.gemaakt, isEmpty);
+    });
+
+    test('openen terwijl de knop nog rustig vraagt: de pc hoort het meteen', () async {
+      pc.antwoord = {'zoekt': true};
+      d.vraagPauze = const Duration(milliseconds: 500);
+      final knop = d.zorg(v, 'id');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(pc.openen, [false]);
+      final open = d.zorg(v, 'id', openen: true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(pc.openen, [false, true], reason: 'niet eerst twee seconden wachten');
+      expect(pc.opnieuw, [false, true]);
+      pc.weg = true;
+      await Future.wait([knop, open]);
     });
 
     test('het archief zwijgt op de pc: dat zeggen, en niet blijven vragen', () async {
