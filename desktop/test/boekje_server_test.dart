@@ -26,7 +26,7 @@ class NepMaker implements BoekjeMaker {
   bool leeg = false, storing = false;
 
   @override
-  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, bool snel = false}) async {
+  Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
     gemaakt.add(v);
     if (storing) throw const BoekjeStoring('archief');
     if (leeg) return Boekje.geen(DateTime.now())..schrijf(map);

@@ -276,6 +276,31 @@ void main() {
     expect((await maker(bron).maak(vraag, map)).bron, 'mb:b');
   });
 
+  // "Legend" van Bob Marley, 31-12-2026: dezelfde hoes, iets krapper gescand. Zonder speling leek die maar .65, met .93.
+  test('dezelfde hoes met een andere uitsnede telt ook, een andere hoes niet', () async {
+    final groot = img.decodeJpg(plaat(1, w: 240, h: 240))!;
+    final krap = img.encodeJpg(img.copyCrop(groot, x: 38, y: 2, width: 200, height: 200), quality: 95);
+    for (final (voorkant, bladen) in [(krap, 16), (plaat(5), 0)]) {
+      final bron = metBoekje();
+      bron.data['ander.k'] = bron.data['ander.g'] = bron.data['ander.v'] = voorkant;
+      bron.perPersing['b'] = [scan('ander', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2)];
+      bron.lijst = [(id: 'b', eigen: false, aantal: 9)];
+      final b = await maker(bron).maak(vraag, Directory('${map.path}/$bladen')..createSync());
+      expect(b.bladen.length, bladen);
+    }
+  });
+
+  test('is de voorkant een dubbele scan, dan telt de rechterhelft', () async {
+    for (final (rechts, bladen) in [(1, 16), (5, 0)]) {
+      final bron = metBoekje();
+      bron.data['open.k'] = bron.data['open.g'] = bron.data['open.v'] = plaat(2, w: 240, rechts: rechts);
+      bron.perPersing['b'] = [scan('open', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2)];
+      bron.lijst = [(id: 'b', eigen: false, aantal: 8)];
+      final b = await maker(bron).maak(vraag, Directory('${map.path}/$bladen')..createSync());
+      expect(b.bladen.length, bladen);
+    }
+  });
+
   // Gala en HIStory, 31-12-2026: de bewaarde lijst van augustus noemde één scan, ondertussen staan er zeven en dertig.
   test('niets gevonden met een oud antwoord: één keer vers vragen', () async {
     final bron = metBoekje()..verouderd = true;

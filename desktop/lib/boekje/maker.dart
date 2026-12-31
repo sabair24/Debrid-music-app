@@ -128,10 +128,13 @@ class BoekjeMaker {
     }
     if (beste == null || beste.s.echt < _heelBoekje) {
       // De voorkant bij je eigen persing kan een andere zijn dan je hoes: een sticker, een kartonnen huls.
-      final maten = [?beste?.voor, ?hoes?.heel].where((m) => m.isNotEmpty).toList();
+      final maten = [?beste?.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
       for (final p in persingen.where((p) => !p.eigen && p.aantal >= 3).take(_anderePersingen)) {
         final k = await weeg(p);
-        if (k == null || (maten.isNotEmpty && maten.every((m) => lijkt(k.voor, m) < _zelfdeHoes))) continue;
+        if (k == null) continue;
+        // Zonder voorkant bij de scans is er niets te vergelijken.
+        final anders = k.voor.isNotEmpty && maten.isNotEmpty && maten.every((m) => lijktHoes(k.voor, m) < _zelfdeHoes);
+        if (anders) continue;
         if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
       }
     }
@@ -196,7 +199,7 @@ class BoekjeMaker {
       naam: naam,
       scans: scans,
       s: s,
-      voor: voor == null ? (hoes?.heel ?? const []) : (voor.dubbel ? voor.rechts : voor.heel),
+      voor: voor == null ? const <List<int>>[] : await hoesStukken(kopieen[voor.nr]!, rechts: voor.dubbel),
       breed: maten.isEmpty ? 1.0 : maten[maten.length ~/ 2],
     );
   }
@@ -313,4 +316,4 @@ class BoekjeMaker {
   }
 }
 
-typedef _Keuze = ({String naam, List<ScanAdres> scans, Samenstelling s, List<int> voor, double breed});
+typedef _Keuze = ({String naam, List<ScanAdres> scans, Samenstelling s, List<List<int>> voor, double breed});
