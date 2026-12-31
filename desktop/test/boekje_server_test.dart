@@ -23,11 +23,12 @@ final jpg = img.encodeJpg(img.fill(img.Image(width: 1400, height: 1400), color: 
 
 class NepMaker implements BoekjeMaker {
   final gemaakt = <BoekjeVraag>[];
-  bool leeg = false;
+  bool leeg = false, storing = false;
 
   @override
   Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, bool snel = false}) async {
     gemaakt.add(v);
+    if (storing) throw const BoekjeStoring('archief');
     if (leeg) return Boekje.geen(DateTime.now())..schrijf(map);
     final b = Boekje(
         bladen: [for (var i = 0; i < 4; i++) i == 2 ? null : (vol: 'v$i', gewoon: 'g$i', helft: Helft.heel)],
@@ -144,6 +145,21 @@ void main() {
       expect(await later.blad(v, id, 3), isNotNull);
       expect(await later.blad(v, id, 1), isNull);
       expect(maker.gemaakt.length, 1, reason: 'alleen de pc maakte er een');
+    });
+
+    test('het archief zwijgt: de pc zegt dat, en begint pas opnieuw als je het vraagt', () async {
+      maker.storing = true;
+      final id = mac.uidOf(opMac());
+      expect(await client.boekje(id, openen: true, opnieuw: true), {'zoekt': true});
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(await client.boekje(id, openen: true), {'storing': true});
+      expect(await client.boekje(id, openen: false), {'storing': true});
+      expect(maker.gemaakt.length, 1);
+      maker.storing = false;
+      expect(await client.boekje(id, openen: true, opnieuw: true), {'zoekt': true});
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect((await client.boekje(id, openen: true))!['klaar'], isTrue);
+      expect(maker.gemaakt.length, 2);
     });
 
     test('een onbekend album is geen boekje van iets anders', () async {

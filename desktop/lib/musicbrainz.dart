@@ -708,8 +708,12 @@ class MusicBrainzService {
         // Een onthouden WANKELE nee (een time-out, een 503) is nog altijd een storing en geen "bestaat niet": tellen,
         // anders lezen de vergelijkingen met [transportErrors] een uur lang "geen fout" en dus "niets gevonden"
         // (controle 06-12-2026).
-        if (!_isNotFound(cached)) transportErrors++;
-        return null;
+        if (_isNotFound(cached)) return null;
+        // Wie zelf op "Probeer opnieuw" drukt, wil voorbij die onthouden storing ([opnieuwVragen]).
+        if (!vraagtOpnieuw) {
+          transportErrors++;
+          return null;
+        }
       }
       // A remembered "no" that has had its chance to change — fall through and ask again.
     }

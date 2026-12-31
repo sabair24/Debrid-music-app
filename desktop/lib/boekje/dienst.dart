@@ -17,7 +17,8 @@ import 'maker.dart';
 /// De pc, vanaf een toestel gezien. Gooit als hij niet antwoordt.
 abstract interface class BoekjePc {
   /// Null als de pc het album niet kent; `{'zoekt': true}` zolang hij nog niet weet of er een boekje is.
-  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen});
+  /// `{'storing': true}` als het archief hem niet antwoordde; met [opnieuw] probeert hij het dan nog eens.
+  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen, bool opnieuw = false});
   Future<Uint8List?> boekjeBlad(String albumId, int nr, {required bool klein});
 }
 
@@ -80,13 +81,18 @@ class BoekjeDienst {
   Future<void> zorg(BoekjeVraag v, String albumId, {bool openen = false}) {
     final loopt = _bezig[v.sleutel];
     if (loopt != null) return loopt;
-    final sinds = _storingOp[v.sleutel];
-    if (!openen && sinds != null && DateTime.now().difference(sinds) < _naStoring) return Future.value();
+    if (!openen && zweeg(v)) return Future.value();
     final f = _zorg(v, albumId, openen);
     _bezig[v.sleutel] = f;
     return f.whenComplete(() {
       _bezig.remove(v.sleutel);
     });
+  }
+
+  /// Zweeg het archief net, en begint een gewone vraag daarom niet opnieuw?
+  bool zweeg(BoekjeVraag v) {
+    final sinds = _storingOp[v.sleutel];
+    return sinds != null && !_bezig.containsKey(v.sleutel) && DateTime.now().difference(sinds) < _naStoring;
   }
 
   Future<void> _zorg(BoekjeVraag v, String albumId, bool openen) async {
@@ -98,7 +104,7 @@ class BoekjeDienst {
       // Zonder pc op mobiele data: alleen als je het zelf opent, want dan zoekt en haalt dit toestel alles.
       if (hier && (pc == null || openen || !zuinig())) {
         Future<Boekje> maak() => maker.maak(v, _plek(v), snel: openen, opStand: (b) => s.value = BoekjeStand(boekje: b, bezig: true));
-        final b = await (openen ? metVoorrang(maak) : maak());
+        final b = await (openen ? opnieuwVragen(() => metVoorrang(maak)) : maak());
         s.value = BoekjeStand(boekje: b, bezig: true);
       }
       _storingOp.remove(v.sleutel);
@@ -117,13 +123,15 @@ class BoekjeDienst {
     for (var keer = 0; keer < (openen ? 120 : 6); keer++) {
       final Map<String, dynamic>? j;
       try {
-        j = await p.boekje(albumId, openen: openen);
+        j = await p.boekje(albumId, openen: openen, opnieuw: openen && keer == 0);
       } catch (_) {
         // Wat er al stond, blijft bruikbaar.
         if (s.value.bestaat) return true;
         return false;
       }
       if (j == null) return false;
+      // Het archief antwoordde de pc niet. Blijven vragen helpt niet: dit toestel zou dezelfde stilte horen.
+      if (j['storing'] == true && j['bladen'] == null) throw const BoekjeStoring('pc');
       if (j['zoekt'] != true) {
         final b = Boekje.vanToestel(j);
         if (b == null) return false;
@@ -131,7 +139,7 @@ class BoekjeDienst {
         if (oud != null && oud.versie != b.versie) await _ruim(v);
         if (oud == null || oud.versie != b.versie || oud.klaar != b.klaar) await b.schrijf(_plek(v));
         s.value = BoekjeStand(boekje: b, bezig: true);
-        if (b.klaar) return true;
+        if (b.klaar || j['storing'] == true) return true;
       }
       await Future<void>.delayed(openen ? vraagPauze : vraagPauze * (4 + 4 * keer));
     }

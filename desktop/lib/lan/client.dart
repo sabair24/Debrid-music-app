@@ -671,10 +671,10 @@ class RemoteClient implements BoekjePc {
   /// Hoe het boekje van een album eruitziet (boekje/dienst.dart). Een pc van vóór de boekjes kent het adres niet en geeft ook
   /// 404: dan zoekt dit toestel zelf.
   @override
-  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen}) async {
+  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen, bool opnieuw = false}) async {
     final http.Response res;
     try {
-      res = await _get('/api/boekje', query: {'albumId': albumId, if (openen) 'open': '1'});
+      res = await _get('/api/boekje', query: {'albumId': albumId, if (openen) 'open': '1', if (opnieuw) 'opnieuw': '1'});
     } on RemoteException catch (e) {
       if (e.statusCode == 404) return null;
       rethrow;

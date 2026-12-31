@@ -55,10 +55,14 @@ class NepPc implements BoekjePc {
   Map<String, dynamic>? antwoord;
   bool weg = false;
   final bladen = <String>[];
+  final opnieuw = <bool>[];
 
   @override
-  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen}) async =>
-      weg ? throw const SocketException('weg') : antwoord;
+  Future<Map<String, dynamic>?> boekje(String albumId, {required bool openen, bool opnieuw = false}) async {
+    this.opnieuw.add(opnieuw);
+    return weg ? throw const SocketException('weg') : antwoord;
+  }
+
   @override
   Future<Uint8List?> boekjeBlad(String albumId, int nr, {required bool klein}) async {
     if (weg) throw const SocketException('weg');
@@ -176,6 +180,36 @@ void main() {
       await f;
       expect(d.stand(v).value.boekje!.bestaat, isTrue);
       expect(maker.gemaakt, isEmpty);
+    });
+
+    test('het archief zwijgt op de pc: dat zeggen, en niet blijven vragen', () async {
+      d.vraagPauze = const Duration(milliseconds: 2);
+      pc.antwoord = {'storing': true};
+      await d.zorg(v, 'id', openen: true);
+      expect((d.stand(v).value.storing, d.stand(v).value.bezig), (true, false));
+      expect(pc.opnieuw, [true], reason: 'wie het opent, laat de pc het nog eens proberen');
+      expect(maker.gemaakt, isEmpty);
+    });
+
+    test('halverwege zwijgt het archief: wat er is blijft, en het vragen stopt', () async {
+      d.vraagPauze = const Duration(milliseconds: 2);
+      pc.antwoord = {'breed': 1, 'klaar': false, 'versie': 3, 'bladen': [3, 3, 0, 1], 'storing': true};
+      await d.zorg(v, 'id', openen: true);
+      expect(d.stand(v).value.boekje!.er, {0, 1});
+      expect(d.stand(v).value.bezig, isFalse);
+      expect(pc.opnieuw.length, 1);
+    });
+
+    test('alleen de eerste vraag laat de pc opnieuw beginnen', () async {
+      d.vraagPauze = const Duration(milliseconds: 2);
+      final klaar = pc.antwoord;
+      pc.antwoord = {'zoekt': true};
+      final f = d.zorg(v, 'id', openen: true);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      pc.antwoord = klaar;
+      await f;
+      expect(pc.opnieuw.first, isTrue);
+      expect(pc.opnieuw.skip(1), everyElement(isFalse));
     });
 
     test('de pc is weg: zelf maken, en op mobiele data alleen als je het opent', () async {

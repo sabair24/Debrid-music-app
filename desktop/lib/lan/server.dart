@@ -3756,9 +3756,11 @@ class LanServer {
     if (!magBoekje(al)) return _json(req.response, Boekje.geen(DateTime.now()).voorToestel());
     final v = boekjeVraag(library, al);
     final b = await dienst.kijk(v);
-    final openen = req.uri.queryParameters['open'] == '1';
-    if (b == null || !b.klaar) unawaited(dienst.zorg(v, '', openen: openen));
-    return _json(req.response, b == null ? {'zoekt': true} : b.voorToestel());
+    final q = req.uri.queryParameters;
+    // Een toestel dat wacht vraagt dit elke paar tellen. Zweeg het archief, dan begint alleen "Probeer opnieuw" opnieuw.
+    final zweeg = (b == null || !b.klaar) && q['opnieuw'] != '1' && dienst.zweeg(v);
+    if ((b == null || !b.klaar) && !zweeg) unawaited(dienst.zorg(v, '', openen: q['open'] == '1'));
+    return _json(req.response, {...?b?.voorToestel(), if (zweeg) 'storing': true else if (b == null) 'zoekt': true});
   }
 
   Future<void> _boekjeBlad(HttpRequest req) async {
