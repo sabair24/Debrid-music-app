@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:debridmusic/boekje/knippen.dart';
 import 'package:debridmusic/boekje/paren.dart';
+import 'package:debridmusic/boekje/pdf.dart';
 import 'package:debridmusic/ffmpeg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -21,6 +22,30 @@ Uint8List scan(int w, int h, {int bed = 0, int kleurBed = 250}) {
   return img.encodeJpg(im, quality: 92);
 }
 
+/// Een pdf met een rode en een blauwe bladzijde van 400 bij 300, met onderaan een zwarte balk.
+Uint8List kleinePdf() {
+  final uit = StringBuffer('%PDF-1.4\n'), plek = <int>[];
+  void stuk(String s) {
+    plek.add(uit.length);
+    uit.write('${plek.length} 0 obj\n$s\nendobj\n');
+  }
+
+  stuk('<</Type/Catalog/Pages 2 0 R>>');
+  stuk('<</Type/Pages/Count 2/Kids[3 0 R 5 0 R]>>');
+  for (final (i, kleur) in const ['1 0 0', '0 0 1'].indexed) {
+    final t = '$kleur rg 0 0 400 300 re f 0 0 0 rg 0 0 400 30 re f';
+    stuk('<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]/Resources<<>>/Contents ${4 + 2 * i} 0 R>>');
+    stuk('<</Length ${t.length}>>stream\n$t\nendstream');
+  }
+  final begin = uit.length;
+  uit.write('xref\n0 ${plek.length + 1}\n0000000000 65535 f \n');
+  for (final p in plek) {
+    uit.write('${'$p'.padLeft(10, '0')} 00000 n \n');
+  }
+  uit.write('trailer<</Size ${plek.length + 1}/Root 1 0 R>>\nstartxref\n$begin\n%%EOF\n');
+  return Uint8List.fromList(uit.toString().codeUnits);
+}
+
 ({Uint8List grijs, int w, int h}) grijs(Uint8List jpg) {
   final im = img.decodeJpg(jpg)!;
   final uit = Uint8List(im.width * im.height);
@@ -31,6 +56,26 @@ Uint8List scan(int w, int h, {int bed = 0, int kleurBed = 250}) {
 }
 
 void main() {
+  group('een pdf lezen op Windows', skip: Platform.isWindows ? null : 'alleen daar', () {
+    late Directory map;
+    setUp(() => map = Directory.systemTemp.createTempSync("boekje_pdf d'é"));
+    tearDown(() => map.deleteSync(recursive: true));
+
+    test('elke bladzijde op de gevraagde hoogte, op volgorde', () async {
+      final l = (await leesPdf(kleinePdf(), map, 900))!;
+      expect(l.length, 2);
+      final een = img.decodePng(l[0].readAsBytesSync())!, twee = img.decodePng(l[1].readAsBytesSync())!;
+      expect((een.width, een.height), (1200, 900));
+      expect((een.getPixel(600, 100).r, een.getPixel(600, 100).b), (255, 0));
+      expect((twee.getPixel(600, 100).r, twee.getPixel(600, 100).b), (0, 255));
+      expect(een.getPixel(600, 890).r, 0, reason: 'de balk zit onderaan');
+    });
+
+    test('wat geen pdf is geeft niets', () async {
+      expect(await leesPdf(Uint8List.fromList('geen pdf'.codeUnits), map, 900), isNull);
+    });
+  });
+
   late Directory map;
   setUp(() => map = Directory.systemTemp.createTempSync('boekje_knip'));
   tearDown(() => map.deleteSync(recursive: true));
@@ -144,6 +189,28 @@ void main() {
       expect(await cd(schijf(252, 248, {.12: 225, .32: 220, .95: 215})), isTrue);
       expect(await cd(schijf(250, 25, {.12: 240, .3: 200})), isTrue);
       expect(await cd(schijf(250, 25, {.12: 240, .3: 200}, naast: 3)), isTrue);
+    });
+
+    // "Partir un jour" van 2 Be 3, en twaalf andere boekjes op de pc: de rand valt hier en daar weg tegen het witte papier.
+    test('een lichte cd waarvan de rand niet overal te zien is', () async {
+      Uint8List licht({double rand = .8, bool gat = true, bool ringen = true}) {
+        final im = img.Image(width: 150, height: 150);
+        for (final p in im) {
+          final x = p.x - 74.5, y = p.y - 74.5, r = math.sqrt(x * x + y * y) / 75, h = (math.atan2(y, x) / (2 * math.pi) + 1) % 1;
+          var v = 250;
+          if ((r - .94).abs() < .02 && h < rand) v = 190;
+          if (ringen && ((r - .12).abs() < .02 || (r - .3).abs() < .02)) v = 190;
+          if (!gat && r < .1 && p.y.isEven) v = 120;
+          if (r > .4 && r < .8 && p.y % 12 < 3 && (x * .12).floor().isEven) v = 150;
+          p.setRgb(v, v, v);
+        }
+        return img.encodeJpg(im, quality: 90);
+      }
+
+      expect(await cd(licht()), isTrue);
+      expect(await cd(licht(rand: .6)), isFalse, reason: 'een halve boog is een tekening');
+      expect(await cd(licht(gat: false)), isFalse, reason: 'door een gat kijk je op iets egaals');
+      expect(await cd(licht(ringen: false)), isFalse, reason: 'zonder gat is het een bord');
     });
 
     /// De onderkant van een cd van dichtbij: [naaf], de zwarte ring met de code, en het zilver dat over de hoek verkleurt.

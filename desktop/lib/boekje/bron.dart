@@ -71,10 +71,37 @@ class ArchiefBron implements BoekjeBron {
     return '';
   }
 
+  /// Een uitgave als bestand met één afbeelding heeft alleen een hoes. Meer dan vier keer vragen is het niet waard: van 59 albums
+  /// had er één zo'n boekje (01-01-2027).
+  static const _minsteDigitaal = 2, _digitaleUitgaven = 4;
+
+  @override
+  Future<List<DigitaalBoekje>> digitaal(BoekjeVraag v) async {
+    final eigen = (v.mbid ?? '').isEmpty ? null : await _of('persing', () => mb.release(v.mbid!), (r) => r == null);
+    var groep = eigen?.releaseGroupId ?? '';
+    if (groep.isEmpty) groep = await _opTitel(v);
+    if (groep.isEmpty) return const [];
+    final alle = zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty), (r) => r.country);
+    final kans = [
+      for (final r in alle)
+        if (r.format.toLowerCase().contains('digital media') && (r.scanStand?.aantal ?? 0) >= _minsteDigitaal) r,
+    ]..sort((a, b) => b.scanStand!.aantal.compareTo(a.scanStand!.aantal));
+    final uit = <DigitaalBoekje>[];
+    for (final r in kans.take(_digitaleUitgaven)) {
+      final l = await _of('scans', () => mb.art(r.mbid), (l) => l.isEmpty);
+      final boek = l.where((i) => _isPdf(i) && i.types.any((t) => t.toLowerCase() == 'booklet')).firstOrNull;
+      if (boek == null) continue;
+      uit.add((id: r.mbid, pdf: boek.url, voor: l.where((i) => i.isFront && !_isPdf(i)).firstOrNull?.thumb ?? ''));
+    }
+    return uit;
+  }
+
+  static bool _isPdf(MbImage i) => i.url.toLowerCase().endsWith('.pdf');
+
   @override
   Future<List<ScanAdres>> scans(String persing) async => [
         for (final i in await _of('scans', () => mb.art(persing), (l) => l.isEmpty))
-          if (!i.url.toLowerCase().endsWith('.pdf')) (klein: i.thumb, gewoon: i.full, vol: i.url, soort: soortVan(i)),
+          if (!_isPdf(i)) (klein: i.thumb, gewoon: i.full, vol: i.url, soort: soortVan(i)),
       ];
 
   @override

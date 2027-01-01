@@ -15,6 +15,7 @@ import '../ui/kantel_hoes.dart' show toestelZwaartekracht;
 import 'bladerboek.dart';
 import 'boekje.dart';
 import 'dienst.dart';
+import 'maker.dart' show kDigitaalHoog;
 import 'ritsel.dart';
 
 /// De achtergrond is hier altijd donker, ook in het lichte thema: de klok en de batterij van het toestel dus licht.
@@ -65,6 +66,9 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   static const _kleinHoog = 240;
   static const _vol = 1400;
 
+  /// En ingezoomd: een digitaal boekje heeft meer te geven dan een scan.
+  static const _ingezoomd = kDigitaalHoog;
+
   final regelaar = BladerRegelaar();
   final kijker = TransformationController();
   final _kantel = ValueNotifier(0.0);
@@ -82,6 +86,10 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   final _bezig = <int>{};
   final _mislukt = <int>{};
   ui.Image? _hoes;
+
+  /// [_hoes] op een bladzijde van [_hoesBreed], als die een andere vorm heeft.
+  ui.Image? _hoesBlad;
+  double _hoesBreed = 0;
   int _versie = 0, _boekVersie = -1;
   double _pixels = 1080;
   Color _kleur = const Color(0xff2a2522);
@@ -112,7 +120,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   void dispose() {
     unawaited(_zwaarte?.cancel());
     _stand.removeListener(_nieuweStand);
-    for (final b in [..._groot, ..._klein, _hoes]) {
+    for (final b in [..._groot, ..._klein, _hoes, _hoesBlad]) {
       b?.dispose();
     }
     _zoomt.dispose();
@@ -193,9 +201,31 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
     });
   }
 
+  /// De hoes voor op de voorkant. Een digitaal boekje is breder dan een hoes: dan in het midden, want uitgerekt is het een ander
+  /// gezicht.
+  ui.Image? _opMaat(double breed) {
+    final h = _hoes;
+    if (h == null || (breed / (h.width / h.height) - 1).abs() < .12) return h;
+    if (_hoesBlad != null && _hoesBreed == breed) return _hoesBlad;
+    _weg([_hoesBlad]);
+    _hoesBreed = breed;
+    final maat = Size((h.height * breed).roundToDouble(), h.height.toDouble());
+    final vak = applyBoxFit(BoxFit.contain, Size(h.width.toDouble(), h.height.toDouble()), maat).destination;
+    final opname = ui.PictureRecorder();
+    Canvas(opname)
+      ..drawColor(const Color(0xFF101010), BlendMode.src)
+      ..drawImageRect(h, Offset.zero & Size(h.width.toDouble(), h.height.toDouble()),
+          Alignment.center.inscribe(vak, Offset.zero & maat), Paint()..filterQuality = FilterQuality.medium);
+    final plaat = opname.endRecording();
+    _hoesBlad = plaat.toImageSync(maat.width.toInt(), maat.height.toInt());
+    plaat.dispose();
+    return _hoesBlad;
+  }
+
   void _stel() {
-    _beelden = _groot.isEmpty ? [_hoes, null] : [for (var i = 0; i < _groot.length; i++) _groot[i] ?? _klein[i]];
-    if (_groot.isNotEmpty) _beelden[0] ??= _hoes;
+    final hoes = _opMaat(_boekje?.breed ?? 1);
+    _beelden = _groot.isEmpty ? [hoes, null] : [for (var i = 0; i < _groot.length; i++) _groot[i] ?? _klein[i]];
+    if (_groot.isNotEmpty) _beelden[0] ??= hoes;
     _versie++;
   }
 
@@ -206,7 +236,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   ({int nr, bool groot})? _volgende() {
     final b = _boekje;
     if (b == null || !b.bestaat) return null;
-    final zuinig = widget.dienst.pc != null && widget.dienst.zuinig(), hoog = _groter ? _vol : _pixels.ceil();
+    final zuinig = widget.dienst.pc != null && widget.dienst.zuinig(), hoog = _groter ? _ingezoomd : _pixels.ceil();
     final volgorde = [for (var i = 0; i < b.bladen.length; i++) i]..sort((x, y) => _ver(x).compareTo(_ver(y)));
     for (final i in volgorde) {
       if (b.bladen[i] == null || !b.er.contains(i) || _bezig.contains(i) || _mislukt.contains(i)) continue;
@@ -216,7 +246,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
       }
       final h = _hoe[i], wil = _ver(i) == 0 ? hoog : _pixels.ceil();
       if (_groot[i] == null ||
-          h.hoog < math.min(wil, _vol) ||
+          h.hoog < wil ||
           (!h.scherp && b.scherp.contains(i)) ||
           h.helder != widget.dienst.helder(b, i)) {
         return (nr: i, groot: true);
@@ -236,8 +266,10 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
 
   Future<void> _haal(int nr, bool groot, int versie) async {
     final scherp = _boekje!.scherp.contains(nr), helder = widget.dienst.helder(_boekje!, nr),
-        hoog = groot ? math.min(_vol, _groter && _ver(nr) == 0 ? _vol : _pixels.ceil()) : _kleinHoog;
-    final bytes = await widget.dienst.blad(widget.vraag, widget.albumId, nr);
+        dichtbij = groot && _groter && _ver(nr) == 0,
+        hoog = dichtbij ? _ingezoomd : groot ? _pixels.ceil() : _kleinHoog;
+    // Wie inzoomt wil het lezen: dan ook op mobiele data de hele bladzijde, maar alleen die openligt.
+    final bytes = await widget.dienst.blad(widget.vraag, widget.albumId, nr, klein: dichtbij ? false : null);
     final beeld = bytes == null ? null : await _lees(bytes, hoog);
     _bezig.remove(nr);
     if (!mounted || versie != _boekVersie) return beeld?.dispose();

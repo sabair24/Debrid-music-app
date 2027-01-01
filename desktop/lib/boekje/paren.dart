@@ -148,6 +148,72 @@ List<int> _details(List<int> x) {
   return d;
 }
 
+/// Is dit dezelfde bladzijde, maar opnieuw op de scanner gelegd? Dan ligt hij net anders, en zegt [lijktFijn] .57. Daarom zoekt
+/// elk van de zestien blokken zijn eigen plek in de andere scan. [lijkt]: hoe goed ze passen. [samen]: hoeveel buren er even ver
+/// verschoven zijn. Bij een echte tweede scan bijna allemaal, bij andere tekst op hetzelfde papier gaat elk blok zijn eigen kant op.
+///
+/// Gemeten op 01-01-2027 op alle 7652 bladzijden uit boekjes op de pc, en met het oog nagekeken. Een spread, aan allebei de
+/// kanten: P!nk .68 en .88, Kim Wilde .70 en 1.00, en van de andere kwam hoogstens één van de twee boven de grens (New Order
+/// .58 en .21, Duran Duran .67 en .46). Eén losse bladzijde alleen moet beter passen: Duran Duran haalt daar .67 en .77.
+({double lijkt, double samen}) opnieuwGescand(List<int> a, List<int> b) {
+  const niets = (lijkt: 0.0, samen: 0.0), per = 4, schuif = 8, r = _vaag + schuif, n = (kFijn - 2 * r) ~/ per;
+  if (a.length != kFijn * kFijn || b.length != a.length) return niets;
+  final da = _details(a), db = _details(b), past = <double>[], plek = <int, (int, int)>{};
+  for (var blok = 0; blok < per * per; blok++) {
+    final y0 = r + blok ~/ per * n, x0 = r + blok % per * n;
+    List<int> stuk(List<int> d, int dx, int dy) =>
+        [for (var y = y0 + dy; y < y0 + dy + n; y++) ...d.getRange(y * kFijn + x0 + dx, y * kFijn + x0 + dx + n)];
+    final mijn = stuk(da, 0, 0);
+    // Op een leeg stuk papier is niets te herkennen.
+    if (math.sqrt(mijn.fold(0.0, (s, v) => s + v * v) / mijn.length) < 1.5 * 49) continue;
+    var beste = -1.0, waar = (0, 0);
+    for (var dy = -schuif; dy <= schuif; dy++) {
+      for (var dx = -schuif; dx <= schuif; dx++) {
+        final v = lijkt(mijn, stuk(db, dx, dy));
+        if (v > beste) (beste, waar) = (v, (dx, dy));
+      }
+    }
+    past.add(beste);
+    plek[blok] = waar;
+  }
+  if (past.length < 6) return niets;
+  var buren = 0, samen = 0;
+  for (final MapEntry(key: i, value: (x, y)) in plek.entries) {
+    for (final j in [if (i % per < per - 1) i + 1, i + per]) {
+      final q = plek[j];
+      if (q == null) continue;
+      buren++;
+      if ((q.$1 - x).abs() <= 1 && (q.$2 - y).abs() <= 1) samen++;
+    }
+  }
+  return (lijkt: (past..sort())[past.length ~/ 2], samen: buren == 0 ? 0 : samen / buren);
+}
+
+/// Vanaf hier is het dezelfde druk: één bladzijde alleen, en elke kant van een spread.
+const _drukLos = .8, _drukSpread = .62, _samen = .7;
+
+/// [grof] en [grof2] zijn dezelfde bladzijden op 24 bij 24. Lijken die al niet, dan hoeft het dure kijken niet.
+bool _zelfdeDruk(List<int> grof, List<int> grof2, List<int> fijn, List<int> fijn2, double genoeg) {
+  if (lijkt(grof, grof2) < .7) return false;
+  final d = opnieuwGescand(fijn, fijn2);
+  return d.lijkt >= genoeg && d.samen >= _samen;
+}
+
+bool _zelfdeSpread(Scan a, Scan b) =>
+    a.fijn.length == 2 &&
+    b.fijn.length == 2 &&
+    _zelfdeDruk(a.links, b.links, a.fijn[0], b.fijn[0], _drukSpread) &&
+    _zelfdeDruk(a.rechts, b.rechts, a.fijn[1], b.fijn[1], _drukSpread);
+
+/// Staat de losse bladzijde [los] op [helft] (0 links, 1 rechts) van [spread]?
+bool _opHelft(Scan los, Scan spread, int helft) =>
+    los.fijn.length == 1 &&
+    spread.fijn.length == 2 &&
+    _zelfdeDruk(los.heel, helft == 0 ? spread.links : spread.rechts, los.fijn[0], spread.fijn[helft], _drukLos);
+
+/// Is [s] de opengevouwen omslag bij deze [voor]kant? Dan zit die rechts, en is links de achterkant.
+bool isOmslag(Scan s, Scan voor) => s.dubbel && _opHelft(voor, s, 1);
+
 /// Als [lijkt], voor twee voorkanten uit `hoesStukken`. De ene scan is vaak iets krapper dan de andere, en dan vallen de lijnen
 /// niet meer op elkaar: "Legend" van Bob Marley leek maar .65 op zichzelf, en met een uitsnede .93 (31-12-2026). Van 86.736
 /// paren verschillende hoezen komen er zo 31 boven .75, bijna allemaal egaal.
@@ -163,11 +229,12 @@ Map<int, String> nogEens(Iterable<Scan> scans, {Scan? omslag}) {
       ? 0
       : math.min(lijkt(s.netLinks, omslag.netLinks), lijkt(s.netRechts, omslag.netRechts));
   // Ook op details: op elke bladzijde van "Greatest" van Duran Duran staat hetzelfde grote woord.
-  bool isOmslag(Scan s) =>
+  bool nogEenOmslag(Scan s) =>
       alsOmslag(s) > _omslag &&
-      (s.fijn.length < 2 || omslag!.fijn.length < 2 || [0, 1].every((i) => lijktFijn(s.fijn[i], omslag.fijn[i]) > _omslagFijn));
-  final dubbel = scans.where((s) => s.dubbel).toList(), omslagen = {for (final s in dubbel) if (isOmslag(s)) s.nr};
-  return {
+          (s.fijn.length < 2 || omslag!.fijn.length < 2 || [0, 1].every((i) => lijktFijn(s.fijn[i], omslag.fijn[i]) > _omslagFijn)) ||
+      omslag != null && _zelfdeSpread(s, omslag);
+  final dubbel = scans.where((s) => s.dubbel).toList(), omslagen = {for (final s in dubbel) if (nogEenOmslag(s)) s.nr};
+  final weg = {
     for (final nr in omslagen) nr: 'zelfde omslag',
     ..._nogEens(
       dubbel.where((s) => !omslagen.contains(s.nr)).toList(),
@@ -176,6 +243,21 @@ Map<int, String> nogEens(Iterable<Scan> scans, {Scan? omslag}) {
     ),
     ..._nogEens(scans.where((s) => s.los).toList(), (a, b) => lijkt(a.netHeel, b.netHeel), naad: (_) => false),
   };
+  // Dezelfde bladzijde los en opengeslagen.
+  for (final d in dubbel) {
+    if (weg.containsKey(d.nr)) continue;
+    final los = [
+      for (final helft in const [0, 1]) scans.where((s) => s.los && !weg.containsKey(s.nr) && _opHelft(s, d, helft)).firstOrNull,
+    ];
+    if (los.every((s) => s != null && s.nr < d.nr)) {
+      weg[d.nr] = 'staat er al los';
+    } else {
+      for (final s in los.nonNulls) {
+        weg[s.nr] = 'staat ook op een spread';
+      }
+    }
+  }
+  return weg;
 }
 
 /// Soms scande iemand een boekje twee keer. Zo'n tweede scan lijkt vaak niet sterker op de eerste dan twee tekstbladzijden
@@ -222,7 +304,7 @@ Map<int, String> _nogEens(List<Scan> scans, double Function(Scan a, Scan b) lijk
 bool _zelfdeScan(Scan a, Scan b) {
   final grof = math.min(lijkt(a.links, b.links), lijkt(a.rechts, b.rechts));
   if (a.fijn.length < 2 || b.fijn.length < 2) return grof > _grofAlleen;
-  return grof > _grof && lijktFijn(a.fijn[0], b.fijn[0]) > _precies && lijktFijn(a.fijn[1], b.fijn[1]) > _precies;
+  return grof > _grof && lijktFijn(a.fijn[0], b.fijn[0]) > _precies && lijktFijn(a.fijn[1], b.fijn[1]) > _precies || _zelfdeSpread(a, b);
 }
 
 /// De eerste losse bladzijde uit het boekje is de voorkant zelf, als hij er zo sterk op lijkt (`lijktHoes`). Bij tien van de
@@ -270,7 +352,8 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const [], bool eerst
       lijkt(s.netRechts, voorkant) > math.max(_omslagMetNaam, lijkt(s.netLinks, voorkant));
   final omslag = achter == null
       ? scans.where((s) => s.soort == ScanSoort.boekje && s.dubbel && lijkt(s.rechts, voorkant) > _omslag).firstOrNull ??
-          scans.where(metNaam).firstOrNull
+          scans.where(metNaam).firstOrNull ??
+          (voor == null ? null : scans.where((s) => s.soort == ScanSoort.boekje && isOmslag(s, voor)).firstOrNull)
       : null;
   if (omslag != null) achter = (scan: omslag.nr, helft: Helft.links);
   final achterkant = omslag?.links ?? (achter != null ? voor!.links : const <int>[]);
@@ -316,4 +399,38 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const [], bool eerst
     vulTotEven();
   }
   return Samenstelling(uit, weg, gaten);
+}
+
+/// De bladzijden van een digitaal boekje, uit de verhouding (breedte door hoogte) van elke plaat. Dat staat al op volgorde: alleen
+/// een plaat van twee bladzijden naast elkaar gaat doormidden. Met [omslag] is de eerste plaat de opengevouwen omslag. Begint het
+/// met een andere dubbele, dan komt met [hoes] die van het album ervoor.
+List<Bladzijde?> digitaalSamen(List<double> maten, {bool omslag = false, bool hoes = true}) {
+  final goed = [for (final (i, m) in maten.indexed) if (m > 0) i];
+  if (goed.isEmpty) return const [];
+  final smalst = goed.map((i) => maten[i]).reduce(math.min);
+  // Een breed scherm is 1,78 en blijft heel.
+  bool dubbel(int i) => (maten[i] > 1.9 && maten[i] < 2.2) || (maten[i] / smalst - 2).abs() < .16;
+  final uit = <Bladzijde?>[], dicht = omslag && dubbel(goed.first);
+  if (dicht) uit.add((scan: goed.first, helft: Helft.rechts));
+  for (final i in dicht ? goed.skip(1) : goed) {
+    if (!dubbel(i)) {
+      uit.add((scan: i, helft: Helft.heel));
+      continue;
+    }
+    // Links begint op een oneven plek: 1 en 2 liggen naast elkaar.
+    if (uit.isEmpty) {
+      uit.add(hoes ? (scan: kHoesScan, helft: Helft.heel) : null);
+    } else if (uit.length.isEven) {
+      uit.add(null);
+    }
+    uit
+      ..add((scan: i, helft: Helft.links))
+      ..add((scan: i, helft: Helft.rechts));
+  }
+  if (dicht) {
+    if (uit.length.isEven) uit.add(null);
+    uit.add((scan: goed.first, helft: Helft.links));
+  }
+  if (uit.length.isOdd) uit.add(null);
+  return uit;
 }

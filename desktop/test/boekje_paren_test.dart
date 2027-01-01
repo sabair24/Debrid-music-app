@@ -218,6 +218,42 @@ void main() {
 
   // Gemeten op 31-12-2026 bij 13 echte boekjes: Dangerous stond er twee keer in, een keer gescand en een keer met de hand
   // gefotografeerd. Per spread leek dat .4 tot .7, evenveel als gewone tekstbladzijden onderling (.74). De reeks verraadt het.
+  group('een digitaal boekje', () {
+    String plek(List<double> maten, {bool omslag = false, bool hoes = true}) => digitaalSamen(maten, omslag: omslag, hoes: hoes)
+        .map((p) => p == null ? '-' : p.scan == kHoesScan ? 'hoes' : '${p.scan}${{Helft.links: 'l', Helft.rechts: 'r'}[p.helft] ?? ''}')
+        .join(' ');
+
+    // "Take Care" heeft er acht, "Feels Like Home" zeven: allemaal even breed.
+    test('brede bladzijden staan op volgorde, en het worden er altijd een even aantal', () {
+      expect(plek(List.filled(8, 1056 / 793)), '0 1 2 3 4 5 6 7');
+      expect(plek(List.filled(7, 1056 / 793)), '0 1 2 3 4 5 6 -');
+      expect(plek(List.filled(4, 16 / 9)), '0 1 2 3', reason: 'een breed scherm is geen twee bladzijden');
+    });
+
+    test('twee bladzijden naast elkaar gaan doormidden en liggen naast elkaar', () {
+      expect(plek([1, 2, 2, 1]), '0 1l 1r 2l 2r 3');
+      expect(plek([1, 1, 2, 2, 1]), '0 1 - 2l 2r 3l 3r 4');
+      expect(plek([.707, 1.414, 1.414, .707]), '0 1l 1r 2l 2r 3', reason: 'ook staande bladzijden');
+      expect(plek([1.33, 2.66, 1.33]), '0 1l 1r 2');
+    });
+
+    test('begint het met de opengevouwen omslag, dan is links de achterkant', () {
+      expect(plek([2, 2, 2], omslag: true), '0r 1l 1r 2l 2r 0l');
+      expect(plek([2, 2, 1], omslag: true), '0r 1l 1r 2 - 0l');
+    });
+
+    test('begint het midden in het boekje, dan komt je eigen hoes ervoor', () {
+      expect(plek([2, 2, 1]), 'hoes 0l 0r 1l 1r 2');
+      expect(plek([2, 2, 1], hoes: false), '- 0l 0r 1l 1r 2');
+    });
+
+    test('een plaat van meer dan twee bladzijden breed blijft heel, en zonder maat valt hij weg', () {
+      expect(plek([]), '');
+      expect(plek([1, 3, 1, 1]), '0 1 2 3');
+      expect(plek([1, 0, 1, 1, 1]), '0 2 3 4');
+    });
+  });
+
   group('dezelfde scan twee keer', () {
     /// [a], voor een deel overtekend met iets anders: zo lijkt een slordige foto op de nette scan.
     List<int> foto(List<int> a, int zaad) {
@@ -376,6 +412,81 @@ void main() {
         final a = tekst(7);
         expect(lijktFijn(a, [for (final (i, v) in a.indexed) v + i ~/ kFijn ~/ 2]), greaterThan(.9));
         expect(lijktFijn(a, const []), 0);
+      });
+    });
+
+    // "The Truth About Love" van P!nk: de medewerkers stonden er twee keer in, want iemand had die spread opnieuw op de scanner
+    // gelegd. Op de pc had zo'n een op de twintig boekjes een bladzijde te veel, vaak één keer los en één keer opengeslagen.
+    group('dezelfde bladzijde opnieuw op de scanner gelegd', () {
+      /// Regels tekst die bij [zaad] horen, onder een kop die op elke bladzijde van [kop] hetzelfde is. De tweede keer ligt het
+      /// blad anders: [schaal] groter, en [naast] punten opgeschoven.
+      List<int> druk(int zaad, {int kop = 0, double schaal = 1, double naast = 0}) {
+        final t = patroon(zaad), k = patroon(8000 + kop);
+        double punt(int i, int j) {
+          if (i < 0 || j < 0) return 235;
+          final uit = (kop > 0 && j < 14 ? k : t)[(j * 41 + i) % 576];
+          return j.isOdd ? 235 : (uit < 90 ? 235 : 40 + uit / 4);
+        }
+
+        return [
+          for (var y = 0; y < kFijn; y++)
+            for (var x = 0; x < kFijn; x++)
+              () {
+                final u = (x / schaal + naast) / 2.5, v = (y / schaal + naast) / 2.5, i = u.floor(), j = v.floor(), a = u - i, b = v - j;
+                return ((punt(i, j) * (1 - a) + punt(i + 1, j) * a) * (1 - b) + (punt(i, j + 1) * (1 - a) + punt(i + 1, j + 1) * a) * b)
+                    .round();
+              }(),
+        ];
+      }
+
+      List<int> grof(List<int> f) => [
+            for (var y = 0; y < 24; y++)
+              for (var x = 0; x < 24; x++)
+                [for (var b = 0; b < 4; b++) for (var a = 0; a < 4; a++) f[(y * 4 + b) * kFijn + x * 4 + a]].reduce((p, q) => p + q) ~/ 16,
+          ];
+      Scan spread(int nr, List<int> l, List<int> r) =>
+          Scan(nr: nr, soort: ScanSoort.boekje, w: 200, h: 100, links: grof(l), rechts: grof(r), fijn: [l, r]);
+      Scan los(int nr, List<int> f, {ScanSoort soort = ScanSoort.boekje}) =>
+          Scan(nr: nr, soort: soort, w: 100, h: 100, heel: grof(f), fijn: [f]);
+      List<int> weer(int zaad, {int kop = 0}) => druk(zaad, kop: kop, schaal: 1.04, naast: 1.5);
+      final begin = [los(0, druk(1), soort: ScanSoort.voor), for (var i = 0; i < 3; i++) spread(i + 1, druk(10 + i), druk(20 + i))];
+
+      test('een spread staat er één keer in', () {
+        expect(lijktFijn(druk(10), weer(10)), lessThan(.9), reason: 'punt voor punt lijkt hij niet genoeg');
+        expect(stelSamen([...begin, spread(4, weer(10), weer(20))]).weg, {4: 'zelfde spread'});
+      });
+
+      test('maar één helft is niet genoeg: dan is het een uitvouwblad dat per twee gescand is', () {
+        expect(stelSamen([...begin, spread(4, weer(10), druk(40))]).weg, isEmpty);
+      });
+
+      test('dezelfde kop boven een andere tekst blijft', () {
+        final a = spread(1, druk(10, kop: 1), druk(20, kop: 1)), b = spread(2, druk(11, kop: 1), druk(21, kop: 1));
+        expect(stelSamen([begin.first, a, b]).weg, isEmpty);
+      });
+
+      test('eerst los en dan opengeslagen: de eerste keer telt', () {
+        final s = stelSamen([begin.first, los(1, druk(10)), los(2, druk(20)), spread(3, druk(11), druk(21)), spread(4, weer(10), weer(20))]);
+        expect(s.weg, {4: 'staat er al los'});
+      });
+
+      test('eerst opengeslagen en dan los, of maar één helft los: de losse gaat weg', () {
+        expect(stelSamen([...begin, los(4, weer(20)), los(5, druk(50))]).weg, {4: 'staat ook op een spread'});
+        expect(stelSamen([...begin, los(4, weer(10)), los(5, weer(20))]).weg, {4: 'staat ook op een spread', 5: 'staat ook op een spread'});
+        expect(stelSamen([begin.first, los(1, druk(10)), los(2, druk(50)), spread(3, weer(10), druk(21))]).weg,
+            {1: 'staat ook op een spread'});
+      });
+
+      test('de opengevouwen omslag, krapper gescand dan de voorkant: links is de achterkant', () {
+        final omslag = spread(1, druk(30), druk(1, schaal: 1.03, naast: 2));
+        expect(lijkt(omslag.rechts, begin.first.heel), lessThan(.8));
+        final s = stelSamen([begin.first, omslag, begin[2], begin[3]]);
+        expect(regel(s), '1:0 2:2L 3:2R 4:3L 5:3R 6:1L');
+      });
+
+      test('en staat de omslag er dan nog eens in, dan gaat die weg', () {
+        final s = stelSamen([begin.first, spread(1, druk(30), druk(1)), begin[2], begin[3], spread(4, weer(30), weer(1))]);
+        expect(s.weg, {4: 'zelfde omslag'});
       });
     });
 

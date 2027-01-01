@@ -79,6 +79,14 @@ class NepBron implements BoekjeBron {
     return stuk.contains(id) ? throw BoekjeStoring(id) : andereBijDiscogs[id]!;
   }
 
+  List<DigitaalBoekje> digitale = const [];
+  int digitaalGevraagd = 0;
+  @override
+  Future<List<DigitaalBoekje>> digitaal(BoekjeVraag v) async {
+    digitaalGevraagd++;
+    return stuk.contains('digitaal') ? throw const BoekjeStoring('digitaal') : digitale;
+  }
+
   @override
   Future<Uint8List?> haal(String url) async {
     gevraagd.add(url);
@@ -170,6 +178,32 @@ void main() {
       expect(twee, 10);
     });
 
+    test('een bladzijde die iemand opnieuw scande, los of opengeslagen, en de omslag tussen de bladzijden', () async {
+      /// Een plaat met fijne druk erop, want op egale vlakken is niet te zien of iets verschoven is.
+      Uint8List druk(int zaad) {
+        final im = img.decodeJpg(plaat(zaad, w: 480, h: 480))!, toeval = math.Random(zaad);
+        final inkt = [for (var i = 0; i < 900; i++) toeval.nextBool() ? .4 : 1.0];
+        for (final p in im) {
+          final v = (p.r * inkt[p.y ~/ 16 * 30 + p.x ~/ 16]).round();
+          p.setRgb(v, v, v);
+        }
+        return img.encodeJpg(im, quality: 95);
+      }
+
+      /// [b], opnieuw op de scanner gelegd: een beetje groter en opgeschoven.
+      Uint8List weer(Uint8List b) {
+        final im = img.copyCrop(img.decodeJpg(b)!, x: 12, y: 8, width: 460, height: 460);
+        return img.encodeJpg(img.copyResize(im, width: 480, height: 480, interpolation: img.Interpolation.linear), quality: 95);
+      }
+
+      final midden = [for (var i = 2; i <= 4; i++) ...spread(druk(i), druk(30 + i), '$i')];
+      final voor = (jpg: druk(1), helft: Helft.heel, vol: '1');
+      expect(await na([voor, ...midden, ...spread(druk(40), druk(41), 'x')]), 0);
+      expect(await na([voor, ...midden, ...spread(weer(druk(2)), weer(druk(32)), 'x')]), 2);
+      expect(await na([voor, ...midden, (jpg: weer(druk(3)), helft: Helft.heel, vol: 'x')]), 1);
+      expect(await na([voor, ...spread(druk(40), weer(druk(1)), 'x'), ...midden]), 1, reason: 'de voorkant stond er twee keer');
+    });
+
     test('de voorkant nog eens, alleen meteen erna', () async {
       expect(await na([los(1), los(1), for (var i = 2; i <= 6; i++) los(i)]), 1);
       expect(await na([los(1), for (var i = 2; i <= 6; i++) los(i), los(1)]), 0);
@@ -195,6 +229,141 @@ void main() {
     expect(standen.last, 16);
     expect((await Boekje.lees(map))!.er.length, 16);
     expect(map.listSync().where((f) => !f.path.endsWith('.jpg') && !f.path.endsWith('.json')), isEmpty);
+  });
+
+  group('een digitaal boekje', () {
+    final hoogtes = <int>[], mappen = <Directory>[];
+    List<Uint8List>? boek;
+    var kanGroot = true;
+
+    /// Zoals Windows het doet: van elke bladzijde een plaatje in de map.
+    Future<List<File>?> lees(Uint8List pdf, Directory naar, int hoog) async {
+      expect(pdf, [1, 2, 3]);
+      hoogtes.add(hoog);
+      mappen.add(naar);
+      if (boek == null || (!kanGroot && hoogtes.length.isEven)) return null;
+      return [for (final (i, b) in boek!.indexed) File('${naar.path}/$i.png')..writeAsBytesSync(b)];
+    }
+
+    late NepBron bron;
+    setUp(() {
+      hoogtes.clear();
+      mappen.clear();
+      kanGroot = true;
+      boek = [for (var i = 0; i < 7; i++) plaat(70 + i, w: 160)];
+      bron = metBoekje()
+        ..digitale = const [(id: 'dig', pdf: 'boek.pdf', voor: 'dv')]
+        ..data.addAll({'boek.pdf': Uint8List.fromList([1, 2, 3]), 'dv': plaat(1)});
+    });
+    BoekjeMaker m() => BoekjeMaker(bron: bron, knip: knipHier, pdf: lees);
+
+    // Saber, 01-01-2027: "1. Ja 2. Ja". De kleine letters van "Take Care" waren op de scan vier puntjes hoog.
+    test('DE KERN: gaat altijd voor, ook bij een hele scan van de cd', () async {
+      final standen = <int>[];
+      final b = await m().maak(vraag, map, opStand: (b) => standen.add(b.er.length));
+      expect((b.bron, b.klaar, b.bladen.length), ('pdf:dig', true, 8));
+      expect(b.digitaal, isTrue);
+      expect(b.er, {0, 1, 2, 3, 4, 5, 6});
+      expect(b.scherp, b.er);
+      expect(b.breed, closeTo(160 / 120, .01));
+      expect(b.bladen.last, isNull);
+      expect((standen.first, standen.last), (0, 7), reason: 'het scherm hoort meteen hoeveel bladzijden er zijn');
+      expect(bron.bekeken, isEmpty, reason: 'geen scans van de cd');
+      expect(bron.gevraagd.where((u) => u == 'boek.pdf').length, 1);
+      for (var i = 0; i < 7; i++) {
+        final p = img.decodeJpg(Boekje.blad(map, i).readAsBytesSync())!;
+        expect(lijktHoes(await hoesStukken(img.encodeJpg(p)), await hoesStukken(boek![i])), greaterThan(.95), reason: 'bladzijde $i');
+      }
+      expect(mappen.where((d) => d.existsSync()), isEmpty, reason: 'niets blijft in de tijdelijke map');
+      expect((await Boekje.lees(map))!.digitaal, isTrue);
+    });
+
+    test('blijft groter dan een scan: daar gaat het om', () async {
+      boek = [for (var i = 0; i < 4; i++) plaat(70 + i, w: 1600, h: 1600)];
+      await m().maak(vraag, map);
+      expect(hoogtes.last, kDigitaalHoog);
+      expect(img.decodeJpg(Boekje.blad(map, 2).readAsBytesSync())!.height, 1600);
+    });
+
+    test('twee bladzijden naast elkaar worden er twee', () async {
+      boek = [plaat(1), plaat(81, w: 240, rechts: 82), plaat(83, w: 240, rechts: 84), plaat(85)];
+      final b = await m().maak(vraag, map);
+      expect([for (final h in b.bladen) h!.helft.name], ['heel', 'links', 'rechts', 'links', 'rechts', 'heel']);
+      expect(b.breed, closeTo(1, .02));
+      final r = img.decodeJpg(Boekje.blad(map, 4).readAsBytesSync())!;
+      expect(lijktHoes(await hoesStukken(img.encodeJpg(r)), await hoesStukken(plaat(84))), greaterThan(.95));
+    });
+
+    test('begint het met de omslag, dan staat de voorkant voor en de achterkant achter', () async {
+      boek = [plaat(90, w: 240, rechts: 1), plaat(81, w: 240, rechts: 82), plaat(83, w: 240, rechts: 84)];
+      final b = await m().maak(vraag, map);
+      expect([for (final h in b.bladen) h!.helft.name], ['rechts', 'links', 'rechts', 'links', 'rechts', 'links']);
+    });
+
+    test('een andere hoes, te weinig bladzijden of niet te lezen: de cd', () async {
+      bron.data['dv'] = plaat(5);
+      expect((await m().maak(vraag, Directory('${map.path}/a'))).bron, 'mb:eigen');
+      bron.data['dv'] = plaat(1);
+      boek = [plaat(70, w: 160), plaat(71, w: 160), plaat(72, w: 160)];
+      expect((await m().maak(vraag, Directory('${map.path}/b'))).bron, 'mb:eigen');
+      boek = null;
+      expect((await m().maak(vraag, Directory('${map.path}/c'))).bron, 'mb:eigen');
+      bron.data['boek.pdf'] = null;
+      expect((await m().maak(vraag, Directory('${map.path}/d'))).bron, 'mb:eigen');
+    });
+
+    test('zonder hoes bij de uitgave telt de eerste bladzijde', () async {
+      bron.digitale = const [(id: 'dig', pdf: 'boek.pdf', voor: '')];
+      expect((await m().maak(vraag, Directory('${map.path}/a'))).bron, 'mb:eigen');
+      boek![0] = plaat(1);
+      expect((await m().maak(vraag, Directory('${map.path}/b'))).bron, 'pdf:dig');
+    });
+
+    test('wie geen pdf kan lezen vraagt er ook niet naar', () async {
+      expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
+      expect(bron.digitaalGevraagd, 0);
+    });
+
+    test('zwijgt het archief erover, dan de cd, en later nog eens kijken', () async {
+      bron.stuk.add('digitaal');
+      final b = await m().maak(vraag, map);
+      expect((b.bron, b.klaar), ('mb:eigen', true));
+      expect((await Boekje.lees(map))!.regel, lessThan(kBoekjeRegel));
+      bron.perPersing.clear();
+      await expectLater(m().maak(vraag, Directory('${map.path}/niets')), throwsA(isA<BoekjeStoring>()),
+          reason: 'dat is geen "geen boekje"');
+    });
+
+    test('halverwege gestopt gaat de volgende keer verder', () async {
+      await m().maak(vraag, map);
+      final half = (await Boekje.lees(map))!.met(klaar: false, er: {}, scherp: {});
+      for (var i = 0; i < 7; i++) {
+        Boekje.blad(map, i).deleteSync();
+      }
+      await half.schrijf(map);
+      final b = await m().maak(vraag, map);
+      expect((b.bron, b.klaar, b.er.length), ('pdf:dig', true, 7));
+    });
+
+    test('lukt het groot niet, dan is het de volgende keer de cd', () async {
+      kanGroot = false;
+      final een = m();
+      await expectLater(een.maak(vraag, map), throwsA(isA<BoekjeStoring>()));
+      expect((await een.maak(vraag, map)).bron, 'mb:eigen');
+      expect(bron.gevraagd.where((u) => u == 'boek.pdf').length, 1, reason: 'niet nog eens ophalen');
+      expect(mappen.where((d) => d.existsSync()), isEmpty);
+    });
+
+    test('een boekje dat er al ligt: opnieuw met wat er gevonden is', () async {
+      final oud = await maker(bron).maak(vraag, map), nieuw = Directory('${map.path}/nieuw');
+      final een = m(), d = await een.digitaal(vraag);
+      expect(d!.bron, 'pdf:dig');
+      final b = await een.opnieuw(vraag, nieuw, oud: oud, oudMap: map, met: d);
+      expect((b.bron, b.er.length), ('pdf:dig', 7));
+      expect(bron.gevraagd.where((u) => u == 'boek.pdf').length, 1);
+      bron.digitale = const [];
+      expect(await een.digitaal(vraag), isNull);
+    });
   });
 
   test('wie erop wacht krijgt eerst alles in het klein, dan de originelen', () async {

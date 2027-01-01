@@ -184,7 +184,7 @@ void main() {
     File('${d.path}/disc-recht1').writeAsBytesSync(metCdMerk(jpg(50)));
     expect(await DiscogsArtwork.snijAlleCds(pauze: Duration.zero), (bekeken: 1, netter: 1));
     expect(gesneden, [3], reason: 'vanaf de scan zelf, niet vanaf de oude uitsnede');
-    expect([for (final f in d.listSync()) f.uri.pathSegments.last]..sort(), ['disc', 'disc-recht2']);
+    expect([for (final f in d.listSync()) f.uri.pathSegments.last]..sort(), ['disc', 'disc-recht3']);
   });
 
   test('de ronde doet alles wat er al lag, één keer, en slaat over wat stuk is', () async {

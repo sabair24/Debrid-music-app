@@ -5,12 +5,13 @@
 /// draaien is altijd het grootste rondje midden in de foto, met een gat van 15 op 120. Ligt de cd daar kleiner, scheef of
 /// schuin in, dan draait er een rand doosje, deksel of tafel mee.
 ///
-/// [rechteCd] zoekt de buitenrand en het gat, en maakt een foto waarin de cd precies dat rondje vult. Wat niet zeker is,
-/// blijft zoals het was.
+/// [rechteCd] zoekt de buitenrand, de druk en het gat, en maakt een foto waarin de cd precies dat rondje vult, met overal
+/// hetzelfde randje plastic ([_kPlastic]). Wat niet zeker is, blijft zoals het was.
 ///
-/// Gemeten op 01-01-2027 op alle 1976 cd-foto's van de pc, met het oog nagekeken: 764 waren al uitgeknipt (TheAudioDB), van
-/// de andere 1212 worden er 1021 netter, en 191 passen al of zijn niet zeker. De drempels staan bij de regel waar ze over
-/// gaan. In de echte app bleef bij Gipsy Kings nog een oranje boogje over ([_zonderPlastic]); dat raakt 3 van die 1976.
+/// Gemeten op 01-01-2027 op alle 1976 cd-foto's van de pc, met het oog nagekeken: 778 waren al uitgeknipt (TheAudioDB), van
+/// de andere 1198 worden er 1131 netter, en 67 zijn geen cd: hoezen, cassettes en lp-labels. De drempels staan bij de regel
+/// waar ze over gaan. In de echte app bleef bij Gipsy Kings nog een oranje boogje over ([_zonderPlastic]); dat raakt 3 van
+/// die 1976.
 library;
 
 import 'dart:convert';
@@ -47,7 +48,7 @@ Uint8List metCdMerk(Uint8List b) {
       .takeBytes();
 }
 
-/// De foto met alleen de cd, of null als er niets te verbeteren valt of de cd niet zeker te vinden is.
+/// De foto met alleen de cd, of null als hij al uitgeknipt is of de cd niet zeker te vinden is.
 ///
 /// Rekent een halve seconde of meer op een grote scan: roep dit in een isolate aan.
 Uint8List? rechteCd(Uint8List bytes) {
@@ -61,7 +62,7 @@ Uint8List? rechteCd(Uint8List bytes) {
       im = im.convert(format: img.Format.uint8, numChannels: 3);
     }
     final v = _vorm(im);
-    return v == null ? null : metCdMerk(img.encodeJpg(_uitsnede(im, v), quality: 92));
+    return v == null ? null : metCdMerk(img.encodeJpg(_uitsnede(im, _opDeDruk(im, v)), quality: 92));
   } catch (_) {
     return null;
   }
@@ -69,44 +70,82 @@ Uint8List? rechteCd(Uint8List bytes) {
 
 bool _doorzichtig(img.Image im) {
   if (!im.hasAlpha && !(im.palette?.numChannels == 4)) return false;
-  for (final (x, y) in [(0, 0), (im.width - 1, 0), (0, im.height - 1), (im.width - 1, im.height - 1), (im.width ~/ 2, im.height ~/ 2)]) {
+  final w = im.width - 1, h = im.height - 1;
+  for (final (x, y) in [(0, 0), (w, 0), (0, h), (w, h), (im.width ~/ 2, im.height ~/ 2)]) {
     if (im.getPixel(x, y).aNormalized < .98) return true;
   }
   return false;
 }
 
 /// Waar de cd ligt, in beeldpunten van de foto. De rand is een rondje dat mag meebuigen: `straal + e·cos 2t + f·sin 2t`.
-typedef _Vorm = ({double mx, double my, double straal, double e, double f, double gx, double gy, double gat});
+/// [binnen]: tot hoever van die rand de foto meegaat.
+typedef _Vorm = ({double mx, double my, double straal, double e, double f, double gx, double gy, double gat, double binnen});
+
+/// De druk van een cd loopt nooit tot op de rand: er zit nog een randje plastic omheen. In een scan is dat scheef, en bruin of
+/// zwart van wat eronder lag (Jesse McCartney). Saber, 01-01-2027: "de cd afbeeldingen van de audioDB zijn altijd goed (...)
+/// altijd perfect afgelijnd". Die hebben allemaal hetzelfde randje, gemeten op 698 van de 766 op de pc: de druk tot .972 en het
+/// plastic tot .994, in (226, 227, 227) voor 70% dekkend. Een jpg kan niet doorschijnen, dus hier zoals het op het scherm
+/// staat: op een donkere achtergrond.
+const _kDruk = .978;
+const _kPlastic = (168, 169, 171);
 
 /// Het gat van een cd: 15 op 120 mm. Zo tekent `_DiscClipper` (main.dart) het ook.
 const _kGat = 15 / 120;
 
+/// De foto zoals hij recht van boven genomen zou zijn. Elke rechte lijn op de cd blijft recht: er wordt alleen gekanteld en
+/// verschoven, zoals een camera dat doet. Vóór 01-01-2027 schoof elk punt langs zijn straal, en boog de tekst mee.
 img.Image _uitsnede(img.Image im, _Vorm v) {
   final bron = im.getBytes(order: img.ChannelOrder.rgb), w = im.width, h = im.height;
-  final n = (2 * v.straal).round().clamp(64, 2400);
+  final n = (2 * v.straal / _kDruk).round().clamp(64, 2400);
   final uit = Uint8List(n * n * 3);
-  // Net binnen de rand: het randje zelf is half ondergrond.
-  const binnen = .985;
+  final binnen = v.binnen;
+  // Waar het gat ligt als de rand een zuiver rondje is: de kanteling brengt het midden daarheen, en laat de rand liggen (op een
+  // duizendste na, want verder dan .045 ligt het gat nooit).
+  final xx = (v.straal + v.e) * binnen, yy = (v.straal - v.e) * binnen, xy = v.f * binnen, det = xx * yy - xy * xy;
+  final hx = ((v.gx - v.mx) * yy - (v.gy - v.my) * xy) / det, hy = ((v.gy - v.my) * xx - (v.gx - v.mx) * xy) / det;
+  final kleur = Float64List(3);
+  // De kleur op [r] van het midden, in de richting ([c], [s]).
+  void lees(double r, double c, double s) {
+    final ux = r * c, uy = r * s, diep = 1 + ux * hx + uy * hy, px = (ux + hx) / diep, py = (uy + hy) / diep;
+    final bx = (v.mx + xx * px + xy * py).clamp(0.0, w - 1.001), by = (v.my + xy * px + yy * py).clamp(0.0, h - 1.001);
+    final x0 = bx.toInt(), y0 = by.toInt(), fx = bx - x0, fy = by - y0, p = (y0 * w + x0) * 3, q = p + w * 3;
+    for (var k = 0; k < 3; k++) {
+      final boven = bron[p + k] + (bron[p + 3 + k] - bron[p + k]) * fx;
+      final onder = bron[q + k] + (bron[q + 3 + k] - bron[q + k]) * fx;
+      kleur[k] = boven + (onder - boven) * fy;
+    }
+  }
+
+  // Waar de tafel door de naaf schijnt, loopt de kleur van de druk ernaast door tot het gat: per graad, egaal over 15 graden
+  // aan elke kant.
+  final naaf = v.gat > _kGat ? Float64List(360 * 3) : null;
+  if (naaf != null) {
+    for (var i = 0; i < 360; i++) {
+      for (var ring = 0; ring < 3; ring++) {
+        lees(v.gat + .004 * ring, math.cos(i * math.pi / 180), math.sin(i * math.pi / 180));
+        for (var j = i - 15; j <= i + 15; j++) {
+          for (var k = 0; k < 3; k++) {
+            naaf[j % 360 * 3 + k] += kleur[k] / (3 * 31);
+          }
+        }
+      }
+    }
+  }
   var o = 0;
   for (var y = 0; y < n; y++) {
     for (var x = 0; x < n; x++) {
       final dx = (x - n / 2 + .5) / (n / 2), dy = (y - n / 2 + .5) / (n / 2);
-      final ver = math.sqrt(dx * dx + dy * dy), c = ver == 0 ? 1.0 : dx / ver, s = ver == 0 ? 0.0 : dy / ver;
-      // Voorbij de rand de kleur van de rand: daar mengt het scherm zijn zachte randje mee.
-      final r = math.min(ver, 1.0);
-      // Het gat en de rand hebben op een schuine foto elk hun eigen midden. Van het ene loopt het geleidelijk naar het andere.
-      final deel = ((1 - r) / (1 - _kGat)).clamp(0.0, 1.0);
-      final straal = (v.gat + (r - _kGat) * (1 - v.gat) / (1 - _kGat)) *
-          (v.straal + v.e * (c * c - s * s) + v.f * 2 * s * c) *
-          binnen;
-      final bx = (v.gx * deel + v.mx * (1 - deel) + straal * c).clamp(0.0, w - 1.001);
-      final by = (v.gy * deel + v.my * (1 - deel) + straal * s).clamp(0.0, h - 1.001);
-      final x0 = bx.toInt(), y0 = by.toInt(), fx = bx - x0, fy = by - y0;
-      final p = (y0 * w + x0) * 3, q = p + w * 3;
-      for (var k = 0; k < 3; k++) {
-        final boven = bron[p + k] + (bron[p + 3 + k] - bron[p + k]) * fx;
-        final onder = bron[q + k] + (bron[q + 3 + k] - bron[q + k]) * fx;
-        uit[o++] = (boven + (onder - boven) * fy).round();
+      final van = _lang(dx, dy), c = van == 0 ? 1.0 : dx / van, s = van == 0 ? 0.0 : dy / van, ver = van / _kDruk;
+      // Het plastic, ook voorbij de rand: daar mengt het scherm zijn zachte randje mee.
+      final plastic = ((van - _kDruk) * n / 2 + .5).clamp(0.0, 1.0);
+      if (naaf == null || ver >= v.gat) {
+        lees(math.min(ver, 1.0), c, s);
+      } else {
+        final i = (math.atan2(s, c) * 180 / math.pi).round() % 360 * 3;
+        kleur.setRange(0, 3, naaf, i);
+      }
+      for (final (k, p) in [_kPlastic.$1, _kPlastic.$2, _kPlastic.$3].indexed) {
+        uit[o++] = (kleur[k] + (p - kleur[k]) * plastic).round();
       }
     }
   }
@@ -123,19 +162,9 @@ _Vorm? _vorm(img.Image im) {
           interpolation: img.Interpolation.average);
   final b = _Beeld(klein);
   final (sx, sy) = b.midden();
-  // Ook vanuit het midden van de foto zelf: bij een drukke cd wijzen de strepen in de druk soms ergens anders heen.
-  _Gevonden? beste;
-  for (final (x, y) in {(sx, sy), (b.w / 2 - .5, b.h / 2 - .5)}) {
-    final g = _vanuit(b, x, y);
-    if (g != null && (beste == null || g.score > beste.score)) beste = g;
-  }
-  if (beste == null) return null;
-  final g = beste;
-  // Het gat hoort in het midden. Anders is het een rondje in de druk, of helemaal geen cd.
-  if (g.scheef > .045) return null;
-  // Een klein rondje mag alleen als er aan de andere kant van de rand echt iets anders ligt.
-  if (g.straal < .44 * math.min(b.w, b.h) && g.gelijk > .5) return null;
-  if (g.rand <= .012 && g.scheef <= .012 && g.gat == _kGat) return null;
+  // Ruimer zoeken pas als het strenge niets oplevert: bij een foto die al goed ging, kiest het soms een mindere rand.
+  final g = _zeker(b, sx, sy, ruim: false) ?? _zeker(b, sx, sy, ruim: true);
+  if (g == null) return null;
   final fx = im.width / b.w, fy = im.height / b.h;
   return (
     mx: (g.mx + .5) * fx - .5,
@@ -146,7 +175,229 @@ _Vorm? _vorm(img.Image im) {
     gx: (g.gx + .5) * fx - .5,
     gy: (g.gy + .5) * fy - .5,
     gat: g.gat,
+    // Net binnen de rand: het randje zelf is half ondergrond.
+    binnen: .985,
   );
+}
+
+/// De cd op [b], als het er zeker een is.
+///
+/// [ruim]: voor een cd die krap of schuin gefotografeerd is, of met een witte naaf op een wit deksel (Jordy, Phil Collins, Lara
+/// Fabian). Dat gaf er 46 bij op de foto's waar eerst niets op gevonden werd.
+_Gevonden? _zeker(_Beeld b, double sx, double sy, {required bool ruim}) {
+  // Ook vanuit het midden van de foto zelf: bij een drukke cd wijzen de strepen in de druk soms ergens anders heen.
+  _Gevonden? g;
+  for (final (x, y) in {(sx, sy), (b.w / 2 - .5, b.h / 2 - .5)}) {
+    final nu = _vanuit(b, x, y, ruim);
+    if (nu != null && (g == null || nu.score > g.score)) g = nu;
+  }
+  // Het gat hoort in het midden. Anders is het een rondje in de druk, of helemaal geen cd.
+  if (g == null || g.scheef > (ruim ? .065 : .045)) return null;
+  // Een klein rondje mag alleen als er aan de andere kant van de rand echt iets anders ligt.
+  return g.straal < .44 * math.min(b.w, b.h) && g.gelijk > .5 ? null : g;
+}
+
+/// [v] met de rand op de DRUK in plaats van op de buitenkant van de cd, als daar nog plastic tussen te zien is.
+///
+/// Op een scan staat dat plastic aan één kant breder dan aan de andere, met de schaduw van de rand erbij. De druk ligt altijd
+/// om het gat; van daaruit gezien is hij een zuivere ring. De binnenste ring die aan alles voldoet, is het ([_drukring]).
+///
+/// Gemeten op dezelfde foto's, met het oog nagekeken op rollen van de rand: bij 1081 is er zo'n ring, en bij 18 een die
+/// niet overal goed te zien is.
+_Vorm _opDeDruk(img.Image im, _Vorm v) {
+  final schaal = _maat / v.straal;
+  final b = _Beeld(img.copyResize(im,
+      width: (im.width * schaal).round(),
+      height: (im.height * schaal).round(),
+      interpolation: schaal < 1 ? img.Interpolation.average : img.Interpolation.linear));
+  final fx = im.width / b.w, fy = im.height / b.h;
+  final ox = (v.mx + .5) / fx - .5, oy = (v.my + .5) / fy - .5;
+  final midden = {((v.gx + .5) / fx - .5, (v.gy + .5) / fy - .5), (ox, oy)};
+  // Op een schuine foto ontbreekt er soms een stukje aan de ring (Gipsy Kings). Die telt als hij verder heel duidelijk is, en
+  // er geen hele ring is.
+  for (final (cx, cy, heel) in [for (final h in [true, false]) for (final (x, y) in midden) (x, y, h)]) {
+    final p = _drukring(b, cx, cy, [_maat, ox - cx, oy - cy, v.e / fx, v.f / fx], heel: heel);
+    if (p == null) continue;
+    return (
+      mx: (cx + p[1] + .5) * fx - .5,
+      my: (cy + p[2] + .5) * fy - .5,
+      straal: p[0] * fx,
+      e: p[3] * fx,
+      f: p[4] * fx,
+      gx: v.gx,
+      gy: v.gy,
+      gat: v.gat == _kGat ? _kGat : v.gat * _maat / p[0],
+      // Hier ligt geen ondergrond tegenaan, en kleine letters staan soms op een haar van de rand. Een schuine foto past nooit
+      // helemaal op een ring.
+      binnen: heel ? .996 : .99,
+    );
+  }
+  return v;
+}
+
+/// Zo groot is de straal van de cd als naar de druk gezocht wordt.
+const _maat = 450.0;
+
+/// De ring waar de druk ophoudt en het plastic begint, gezien vanuit ([cx], [cy]). [rand] is de buitenkant van de cd.
+List<double>? _drukring(_Beeld b, double cx, double cy, List<double> rand, {required bool heel}) {
+  final n = (1.08 * _maat).toInt(), s = _Stralen(b, cx, cy, n);
+  final tafel = _midden(s.zone((i, q) => q >= _straalOp(rand, i) + .03 * _maat));
+  _Kleur? gedrukt;
+  for (final r in s.ringen(.89 * _maat, 1.03 * _maat, n.toDouble())) {
+    final p = r.p, d = p[0] / _maat;
+    // Dieper dan een twintigste is altijd druk: bedrukt wordt een cd tot 116 van de 120 mm of verder.
+    if (d < .95 || d > 1.01) continue;
+    if (r.dekking < (heel ? .96 : .85) || r.kracht < (heel ? 20 : 45)) continue;
+    // Buiten de ring is het in elke richting anders dan er vlak binnen.
+    var anders = 0, geteld = 0;
+    for (var i = 0; i < _hoeken; i++) {
+      final f = _straalOp(p, i).round(), tot = math.min(n - 1, math.max(f + 8, _straalOp(rand, i).round() - 3));
+      if (f + 8 >= n || s.inBeeld[(f + 5) * _hoeken + i] == 0) continue;
+      final binnen = _middelste([for (var q = f - 11; q <= f - 4; q++) s._op(q, i)]);
+      for (var q = f + 3; q <= tot; q++) {
+        geteld++;
+        if (_verschil(_kleur(s._op(q, i)), binnen) > 25) anders++;
+      }
+    }
+    if (geteld < 400 || anders < .55 * geteld) continue;
+    // Na een gekleurde ring pas waar die rondom op is. Anders gaat de snede er schuin doorheen (Daft Punk).
+    if (gedrukt != null && _deelErvan(s, p, 3, (k) => _verschil(k, gedrukt!) < 50) > .1) continue;
+    final ring = _gekleurdeRing(s, p, ((1 - d) * _maat - 2).round(), tafel);
+    if (ring != null) {
+      // Is de druk ernaast net zo gekleurd, dan is het geen ring maar een cd in één kleur.
+      final ernaast = _midden(s.zone((i, q) => q >= _straalOp(p, i) - 11 && q <= _straalOp(p, i) - 4));
+      if (_verschil(ring, ernaast) > 90) gedrukt = ring;
+      continue;
+    }
+    // Staan er letters in, dan is het druk. Een rafelig randje plastic komt ook boven de 5, maar is dan helemaal anders.
+    final tekst = _letters(b, cx, cy, p, 2, math.max(9, ((1 - d) * _maat - 1).round()));
+    if (tekst >= 5 && !(d >= .965 && tekst < 10 && anders >= (heel ? .97 : .85) * geteld)) continue;
+    return heel ? _voorbijDeLetters(b, cx, cy, s, p) : _laatsteDruk(s, p, 10, krap: true) ?? p;
+  }
+  return null;
+}
+
+/// De kleur van de ring die binnen [breed] punten buiten [p] ligt, als het één felle kleur is. Die is gedrukt (Motown,
+/// Polydor), tenzij het de tafel is die door het plastic schijnt.
+_Kleur? _gekleurdeRing(_Stralen s, List<double> p, int breed, _Kleur? tafel) {
+  var dik = 0;
+  for (var j = 3; j <= math.max(8, breed); j++) {
+    final rond = [
+      for (var i = 0; i < _hoeken; i++)
+        if (_straalOp(p, i).round() + j < s.n) _kleur(s._op(_straalOp(p, i).round() + j, i)),
+    ];
+    final m = _midden([for (final k in rond) k.$1.toInt() << 16 | k.$2.toInt() << 8 | k.$3.toInt()]);
+    if (m == null || _bont(m) < 45) continue;
+    if (tafel != null && _bont(tafel) >= 35 && _tintVerschil(m, tafel) < 40) continue;
+    // Een paar punten breed en flets is het de schaduw van de rand.
+    if (_deelErvan(s, p, j, (k) => _bont(k) >= 40 && _tintVerschil(k, m) < 25) >= .9 && ++dik == 3) return m;
+  }
+  return null;
+}
+
+/// Voor welk deel van de rondte [zo] klopt, [j] punten buiten [p].
+double _deelErvan(_Stralen s, List<double> p, int j, bool Function(_Kleur) zo) {
+  var zelfde = 0, geteld = 0;
+  for (var i = 0; i < _hoeken; i++) {
+    final q = _straalOp(p, i).round() + j;
+    if (q >= s.n) continue;
+    geteld++;
+    if (zo(_kleur(s._op(q, i)))) zelfde++;
+  }
+  return geteld == 0 ? 0 : zelfde / geteld;
+}
+
+/// Hoeveel letters er tussen [van] en [tot] punten buiten [p] staan: 0 is niets, vanaf een punt of 5 is het tekst.
+///
+/// Een letter is een streep die over zijn hele hoogte doorloopt, met iets anders links en rechts ervan. Dus telkens vijf punten
+/// naar buiten toe samen, naast die van .6 graden verder. Spikkels en krasjes middelen daarin uit.
+double _letters(_Beeld b, double cx, double cy, List<double> p, int van, int tot) {
+  const rondom = 600;
+  final diep = tot - van, k = Float32List(rondom * diep * 3);
+  for (var g = 0; g < rondom; g++) {
+    final h = g * 2 * math.pi / rondom, c = math.cos(h), s = math.sin(h);
+    final q = p[0] + p[1] * c + p[2] * s + p[3] * math.cos(2 * h) + p[4] * math.sin(2 * h);
+    for (var j = 0; j < diep; j++) {
+      final x = (cx + (q + van + j) * c).clamp(0.0, b.w - 1.001), y = (cy + (q + van + j) * s).clamp(0.0, b.h - 1.001);
+      final x0 = x.toInt(), y0 = y.toInt(), fx = x - x0, fy = y - y0, o = (y0 * b.w + x0) * 3, u = o + b.w * 3;
+      for (var c = 0; c < 3; c++) {
+        final boven = b.k[o + c] * (1 - fx) + b.k[o + 3 + c] * fx, onder = b.k[u + c] * (1 - fx) + b.k[u + 3 + c] * fx;
+        k[(g * diep + j) * 3 + c] = boven * (1 - fy) + onder * fy;
+      }
+    }
+  }
+  var meest = 0.0;
+  for (var j = 0; j + 5 <= diep; j++) {
+    final vijf = Float32List(rondom * 3);
+    for (var g = 0; g < rondom; g++) {
+      for (var c = 0; c < 3; c++) {
+        for (var q = j; q < j + 5; q++) {
+          vijf[g * 3 + c] += k[(g * diep + q) * 3 + c] / 5;
+        }
+      }
+    }
+    var som = 0.0;
+    for (var g = 0; g < rondom; g++) {
+      var sprong = 0.0;
+      for (var c = 0; c < 3; c++) {
+        final l = vijf[(g + rondom - 1) % rondom * 3 + c], r = vijf[(g + 1) % rondom * 3 + c];
+        sprong = math.max(sprong, (2 * vijf[g * 3 + c] - l - r).abs() / 2);
+      }
+      som += sprong;
+    }
+    meest = math.max(meest, som / rondom);
+  }
+  return meest;
+}
+
+/// Kleine letters vlak binnen de rand trekken de ring naar zich toe, en dan gaat de snede er middendoor (Roch Voisine). Dan ligt
+/// de rand op de laatste druk. Alleen als daar geen letters meer op de lijn liggen: bij een gewone rand brengt dit een streepje
+/// plastic terug.
+List<double> _voorbijDeLetters(_Beeld b, double cx, double cy, _Stralen s, List<double> p) {
+  final nu = _letters(b, cx, cy, p, -6, -1);
+  if (nu < 8) return p;
+  final verder = _laatsteDruk(s, p, 3);
+  if (verder == null || verder[0] <= p[0] + 1.5 || verder[0] >= 1.01 * _maat) return p;
+  return _letters(b, cx, cy, verder, -6, -1) <= .5 * nu ? verder : p;
+}
+
+/// De ring door de punten waar de kleur van de druk voor het laatst voorkomt, van [terug] punten binnen [p] tot tien erbuiten.
+/// Null als die punten niet samen op een ring liggen. [krap]: een schuine cd past nooit helemaal op een ring, en dan blijft er
+/// aan één kant een streepje rand staan (Gipsy Kings); de ring gaat zoveel naar binnen dat dat er niet meer in ligt.
+List<double>? _laatsteDruk(_Stralen s, List<double> p, int terug, {bool krap = false}) {
+  final laatst = Float64List(_hoeken), w = Float64List(_hoeken), mee = List.filled(_hoeken, false);
+  for (var i = 0; i < _hoeken; i++) {
+    final f = _straalOp(p, i).round();
+    if (f + 11 >= s.n || s.inBeeld[(f + 5) * _hoeken + i] == 0) continue;
+    final druk = _middelste([
+      for (var j = -3; j <= 3; j++)
+        for (var q = f - terug - 21; q <= f - terug - 1; q++) s._op(q, (i + j) % _hoeken),
+    ]);
+    laatst[i] = f - terug.toDouble();
+    for (var q = f - terug; q <= f + 10; q++) {
+      if (_verschil(_kleur(s._op(q, i)), druk) < 25) laatst[i] = q + .5;
+    }
+    mee[i] = true;
+    w[i] = 1;
+  }
+  var ring = p;
+  for (var keer = 0; keer < 10; keer++) {
+    ring = _pas(laatst, w, 5);
+    for (var i = 0; i < _hoeken; i++) {
+      final mis = laatst[i] - _straalOp(ring, i);
+      w[i] = mee[i] ? 1 / (1 + mis * mis) : 0;
+    }
+  }
+  final raak = [for (var i = 0; i < _hoeken; i++) if (mee[i] && (laatst[i] - _straalOp(ring, i)).abs() <= 1.5) i].length;
+  if (raak < .75 * mee.where((m) => m).length) return null;
+  if (!krap) return ring;
+  // Verder dan zes punten is het geen rand, maar een plaatje in de druk dat tot aan de rand loopt.
+  final over = [
+    for (var i = 0; i < _hoeken; i++)
+      if (mee[i] && _straalOp(ring, i) - laatst[i] < 6) _straalOp(ring, i) - laatst[i],
+  ]..sort();
+  // Een punt extra, want de overgang zelf is ook al geen druk meer.
+  return [ring[0] - math.max(0, over[(.98 * over.length).floor()] + 1), ...ring.skip(1)];
 }
 
 /// Wat er vanuit één midden gevonden is, in beeldpunten van het kleine beeld.
@@ -182,13 +433,14 @@ final _sin2 = [for (var i = 0; i < _hoeken; i++) math.sin(i * 4 * math.pi / _hoe
 double _straalOp(List<double> p, int i) =>
     p[0] + p[1] * _cos[i] + p[2] * _sin[i] + (p.length > 3 ? p[3] * _cos2[i] + p[4] * _sin2[i] : 0);
 
-_Gevonden? _vanuit(_Beeld b, double cx, double cy) {
+_Gevonden? _vanuit(_Beeld b, double cx, double cy, bool ruim) {
   final s = _Stralen(b, cx, cy, (.72 * math.max(b.w, b.h)).toInt()), m = math.min(b.w, b.h).toDouble();
   final ringen = [
     for (final r in s.ringen(.26 * m, .60 * m, .62 * math.max(b.w, b.h)))
       if (r.dekking >= .9 &&
           r.kracht >= 14 &&
-          r.inBeeld >= .8 &&
+          // Raakt de cd alle vier de kanten van de foto, dan valt de rand daar net buiten beeld.
+          r.inBeeld >= (ruim && r.dekking >= .97 && r.kracht >= 50 && r.p[0] <= .51 * m ? .7 : .8) &&
           r.p[0] >= .30 * m &&
           _lang(r.p[1], r.p[2]) < .06 * r.p[0] &&
           _lang(r.p[3], r.p[4]) < .035 * r.p[0])
@@ -203,10 +455,14 @@ _Gevonden? _vanuit(_Beeld b, double cx, double cy) {
   var gx = cx, gy = cy;
   var naven = const <_Ring>[];
   for (var keer = 0; keer < 3; keer++) {
-    naven = [
-      for (final r in _Stralen(b, gx, gy, (.36 * straal).toInt()).naven(.07 * straal, .30 * straal))
-        if (r.dekking >= .85 && r.kracht >= 12) r,
-    ];
+    // Is de naaf wit op een wit deksel, dan is pas te zien waar de spiegel begint: tot 46 van de 120 mm.
+    for (final (van, tot) in [(.07, .30), if (ruim) (.30, .39)]) {
+      naven = [
+        for (final r in _Stralen(b, gx, gy, ((tot + .06) * straal).toInt()).naven(van * straal, tot * straal))
+          if (r.dekking >= .85 && r.kracht >= 12) r,
+      ];
+      if (naven.isNotEmpty) break;
+    }
     if (naven.isEmpty) break;
     final som = naven.fold(0.0, (a, r) => a + gewicht(r)), beste = naven.reduce((a, r) => gewicht(r) > gewicht(a) ? r : a);
     final nu = (gx, gy);
@@ -290,7 +546,8 @@ double _gat(_Beeld b, _Stralen s, List<double> p, List<_Ring> naven, double gx, 
   if (gat == null || ring == null || cd == null || ondergrond == null) return _kGat;
   if (_bont(gat) < 35 || _bont(ondergrond) < 35) return _kGat;
   if (_verschil(ring, gat) >= _verschil(ring, cd)) return _kGat;
-  return _tintVerschil(gat, ondergrond) < 40 ? d * 1.05 : _kGat;
+  // Ruim erbuiten: schuin gefotografeerd is een naaf ovaal, en één streepje tafel valt op.
+  return _tintVerschil(gat, ondergrond) < 40 ? d * 1.11 : _kGat;
 }
 
 typedef _Kleur = (double, double, double);
@@ -313,8 +570,9 @@ double _verschil(_Kleur? a, _Kleur? b) => a == null || b == null
     : math.max((a.$1 - b.$1).abs(), math.max((a.$2 - b.$2).abs(), (a.$3 - b.$3).abs()));
 
 /// De middelste kleur van een zone, per kanaal; null als er te weinig van in beeld is.
-_Kleur? _midden(List<int> zone) {
-  if (zone.length < 50) return null;
+_Kleur? _midden(List<int> zone) => zone.length < 50 ? null : _middelste(zone);
+
+_Kleur _middelste(List<int> zone) {
   double kanaal(int schuif) => (([for (final k in zone) (k >> schuif) & 255]..sort())[zone.length ~/ 2]).toDouble();
   return (kanaal(16), kanaal(8), kanaal(0));
 }
@@ -479,7 +737,8 @@ class _Stralen {
       _zoek(van.toInt(), math.min(tot, einde.toInt() - 8).toInt(), 3, _sprongen(einde.toInt(), breed: true), 12, 5, 5);
 
   /// De ringen rond het gat.
-  List<_Ring> naven(double van, double tot) => _zoek(math.max(6, van.toInt()), tot.toInt() + 1, 2, _sprongen(n, breed: false), 10, 4, 3);
+  List<_Ring> naven(double van, double tot) =>
+      _zoek(math.max(6, van.toInt()), tot.toInt() + 1, 2, _sprongen(n, breed: false), 10, 4, 3);
 
   List<_Ring> _zoek(int van, int tot, int stap, Float32List e, double grens, int d, int vrij) {
     final einde = e.length ~/ _hoeken, uit = <_Ring>[];

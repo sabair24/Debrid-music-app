@@ -16,6 +16,7 @@ import 'bron.dart';
 import 'dienst.dart';
 import 'knippen.dart';
 import 'maker.dart';
+import 'pdf.dart';
 import 'verscherpen.dart';
 
 /// Een single heeft geen boekje, en een album zonder naam valt niet op te zoeken.
@@ -64,6 +65,7 @@ BoekjeDienst zetBoekjes({
     maker: BoekjeMaker(
       bron: ArchiefBron(MusicBrainzService(), () => DiscogsService(settings)),
       knip: ffmpeg == null ? knipHier : knipMetFfmpeg(ffmpeg),
+      pdf: owner ? pdfLezer : null,
       // Zonder ffmpeg kost een origineel seconden rekenen per scan.
       origineel: ffmpeg != null,
       log: log,

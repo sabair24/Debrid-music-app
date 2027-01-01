@@ -20,6 +20,9 @@ class NepMaker implements BoekjeMaker {
   List<Uint8List?> bladen = [klein, klein, klein, klein, klein, klein];
   final gemaakt = <String>[], opnieuwGemaakt = <String>[];
   bool stoort = false;
+
+  /// Of wat er opnieuw uitkomt nog eens nagekeken moet worden.
+  bool lager = false;
   String uit = 'mb:x';
 
   /// Wat er na een nieuwe keuze uitkomt.
@@ -52,11 +55,29 @@ class NepMaker implements BoekjeMaker {
   }
 
   @override
-  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap}) async {
+  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap, Boekje? met}) async {
     opnieuwGemaakt.add(v.album);
+    if (met != null) uit = met.bron;
     if (stoort) throw const BoekjeStoring('nep');
     final d = daarna;
-    return d == null ? Boekje.geen(DateTime.now()) : _zet(map, d, 8);
+    if (d == null) return Boekje.geen(DateTime.now());
+    final b = await _zet(map, d, 8);
+    if (!lager) return b;
+    final l = b.met(regel: kSamenRegel);
+    await l.schrijf(map);
+    return l;
+  }
+
+  /// Van welke albums er een digitaal boekje is.
+  final digitale = <String>{};
+  final digitaalGevraagd = <String>[];
+  bool digitaalStoort = false;
+  @override
+  Future<Boekje?> digitaal(BoekjeVraag v) async {
+    digitaalGevraagd.add(v.album);
+    if (digitaalStoort) throw const BoekjeStoring('nep');
+    if (!digitale.contains(v.album)) return null;
+    return Boekje(bladen: const [], breed: 1.33, bron: 'pdf:x', klaar: false, gekeken: DateTime.now(), versie: 9);
   }
 
   @override
@@ -306,6 +327,84 @@ void main() {
       expect(d.stand(v).value.boekje!.versie, 7);
       await veeg(d).ronde();
       expect(maker.opnieuwGemaakt, ['Een', 'Twee'], reason: 'nagekeken is nagekeken');
+    });
+
+    Future<BoekjeDienst> vorige({String bron = 'mb:x', Set<int> cd = const {}}) async {
+      final d = await metCd(cd: cd, bron: bron);
+      for (final x in [v, w]) {
+        final m = Directory('${map.path}/${x.sleutel}');
+        await (await Boekje.lees(m))!.met(regel: kSamenRegel).schrijf(m);
+      }
+      return d;
+    }
+
+    test('van de vorige regel en niets dubbel: alleen kijken of er een digitaal boekje is', () async {
+      final d = await vorige();
+      await veeg(d).ronde();
+      expect(maker.digitaalGevraagd, ['Een', 'Twee']);
+      expect(gekeken, 2);
+      expect(maker.opnieuwGemaakt, isEmpty, reason: 'ook uit het archief niet: dat is al eens opnieuw gedaan');
+      await veeg(d).ronde();
+      expect(maker.digitaalGevraagd, ['Een', 'Twee'], reason: 'nagekeken is nagekeken');
+    });
+
+    // "The Truth About Love" van P!nk was op 01-01 al nagekeken, en de dubbele bladzijde stond er nog in.
+    test('van de vorige regel met iets dubbels erin: opnieuw samenstellen', () async {
+      final d = await vorige(cd: const {2});
+      maker.daarna = List.filled(5, groot);
+      await veeg(d).ronde();
+      expect(maker.opnieuwGemaakt, ['Een']);
+      expect(d.stand(v).value.boekje!.er.length, 5);
+      expect(d.stand(w).value.boekje!.versie, 7);
+    });
+
+    test('is dat er, dan komt het in de plaats, ook met minder bladzijden', () async {
+      final d = await vorige(bron: 'discogs:1');
+      maker
+        ..digitale.add('Een')
+        ..daarna = [groot, groot, groot, groot];
+      await veeg(d).ronde();
+      expect(maker.opnieuwGemaakt, ['Een']);
+      final b = d.stand(v).value.boekje!;
+      expect((b.bron, b.er.length), ('pdf:x', 4));
+      expect(await d.blad(v, '', 1), groot);
+      expect(d.stand(w).value.boekje!.er.length, 6);
+    });
+
+    test('had een album geen boekje, dan kijkt hij enkel of er een digitaal is', () async {
+      for (final x in [v, w]) {
+        await Boekje.geen(DateTime.now()).met(regel: kSamenRegel).schrijf(Directory('${map.path}/${x.sleutel}'));
+      }
+      maker
+        ..digitale.add('Twee')
+        ..daarna = List.filled(8, groot);
+      final d = dienst();
+      await veeg(d).ronde();
+      expect(maker.gemaakt, isEmpty, reason: 'niet helemaal opnieuw zoeken');
+      expect(maker.digitaalGevraagd, ['Een', 'Twee']);
+      expect((d.stand(v).value.bestaat, d.stand(w).value.bestaat), (false, true));
+      await veeg(d).ronde();
+      expect(maker.digitaalGevraagd, ['Een', 'Twee']);
+    });
+
+    test('zwijgt het archief daarover, dan volgende keer weer', () async {
+      final d = await vorige();
+      maker.digitaalStoort = true;
+      expect((await veeg(d).ronde()).over, 2);
+      expect(await d.blad(v, '', 5), klein);
+      maker.digitaalStoort = false;
+      await veeg(d).ronde();
+      expect(maker.digitaalGevraagd, ['Een', 'Twee', 'Een', 'Twee']);
+    });
+
+    test('kwam de cd terug omdat het archief zweeg, dan ook', () async {
+      final d = await metCd();
+      maker
+        ..lager = true
+        ..daarna = List.filled(6, groot);
+      await veeg(d).ronde();
+      await veeg(d).ronde();
+      expect(maker.digitaalGevraagd.where((x) => x == 'Een').length, 2);
     });
 
     test('zwijgt het archief net dan, dan blijft het oude, en volgende keer weer', () async {
