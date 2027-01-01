@@ -71,12 +71,14 @@ BoekjeDienst zetBoekjes({
   );
 }
 
-/// Op de pc: een kwartier na het opstarten, elke zes uur, en een minuut nadat er iets aan je bibliotheek veranderde.
+/// Op de pc: een kwartier na het opstarten, elke zes uur, en een minuut nadat er iets aan je bibliotheek veranderde. Bleef er
+/// iets over, dan een kwartier later verder.
 BoekjeVeeg veegBoekjes(LibraryStore library, BoekjeDienst dienst, {required void Function(String) log}) {
   final veeg = BoekjeVeeg(
     dienst: dienst,
     vragen: () => [for (final a in boekjesVolgorde(library.albums)) boekjeVraag(library, a)],
     mag: () => !library.scanning,
+    weerNa: const Duration(minutes: 15),
     log: log,
   );
   var begonnen = false;
