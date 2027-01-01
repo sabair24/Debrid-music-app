@@ -148,6 +148,23 @@ void main() {
       }
     });
 
+    // "Middle Of Nowhere" van Hanson: met de strook van de scanner erbij lijkt hij nergens op.
+    test('de rand van de scanner telt niet mee', () {
+      final s = stelSamen([
+        voor(0, 100, 100),
+        Scan(
+            nr: 1,
+            soort: ScanSoort.voor,
+            w: 200,
+            h: 100,
+            links: patroon(3300),
+            rechts: patroon(3301),
+            net: [patroon(42), _voor]),
+        boek(2, 200, 100),
+      ]);
+      expect(regel(s), '1:0 2:2L 3:2R 4:1L');
+    });
+
     test('zit er een gewone omslag bij, dan die', () {
       final s = stelSamen([voor(0, 100, 100), omslag(1), boek(2, 200, 100, rechts: _voor), boek(3, 200, 100)]);
       expect(s.bladzijden.last, (scan: 2, helft: Helft.links));
@@ -179,6 +196,12 @@ void main() {
       expect(regel(s), '1:1 2:2 3:3 4:4');
       expect(s.weg, {0: 'voorkant staat in het boekje'});
       expect(s.gaten, 0);
+    });
+
+    test('het telt alleen voor een losse bladzijde die vooraan staat', () {
+      expect(eersteLosse([voor(0, 100, 100), boek(1, 100, 100), boek(2, 100, 100)])!.nr, 1);
+      expect(eersteLosse([voor(0, 100, 100), boek(1, 200, 100), boek(2, 100, 100)]), isNull);
+      expect(eersteLosse([voor(0, 100, 100), rest(1, ScanSoort.cd, 100, 100), boek(2, 100, 100)])!.nr, 2);
     });
 
     test('hangt de achterkant aan de voorkant, dan blijft die, en gaat de losse weg', () {
@@ -344,11 +367,21 @@ void main() {
         expect(stelSamen([voor(0, 100, 100), s(1, 1, 2), s(2, 3, 4), s(3, 1, 2, licht: 15)]).weg, {3: 'zelfde spread'});
       });
 
+      test('een tweede scan ligt een paar punten verschoven', () {
+        final a = tekst(7), b = [for (var y = 0; y < kFijn; y++) for (var x = 0; x < kFijn; x++) a[((y + 3) % kFijn) * kFijn + (x + 2) % kFijn]];
+        expect(lijktFijn(a, b), greaterThan(.95));
+      });
+
       test('details kijken niet naar licht of verloop', () {
         final a = tekst(7);
         expect(lijktFijn(a, [for (final (i, v) in a.indexed) v + i ~/ kFijn ~/ 2]), greaterThan(.9));
         expect(lijktFijn(a, const []), 0);
       });
+    });
+
+    test('ontbreekt er maar één, dan blijft de laatste van de eerste reeks gewoon staan', () {
+      final s = stelSamen([voor(0, 100, 100), ...reeks(1, 8), ...reeks(9, 7, kopieVan: 1)]);
+      expect(s.weg.keys, [for (var i = 9; i <= 15; i++) i]);
     });
 
     test('een paar spreads die op elkaar lijken is geen tweede reeks', () {

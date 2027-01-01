@@ -217,6 +217,7 @@ void main() {
       BewaardBlad blad(File f) => (blad: f, helft: Helft.heel, vol: f.path);
       expect(await kijkNa([blad(b), blad(a), blad(c), blad(File('${map.path}/weg.jpg'))]), (weg: 1, gemist: false));
       expect(await kijkNa([blad(b), blad(c)]), (weg: 0, gemist: false));
+      expect(await kijkNa([blad(a), blad(b)]), (weg: 0, gemist: false), reason: 'de voorkant zelf gaat nooit weg');
     });
 
     test('een gewone bladzijde', () async {

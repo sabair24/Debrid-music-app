@@ -267,7 +267,7 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const [], bool eerst
   bool metNaam(Scan s) =>
       s.soort == ScanSoort.voor &&
       s.dubbel &&
-      lijkt(s.rechts, voorkant) > math.max(_omslagMetNaam, lijkt(s.links, voorkant));
+      lijkt(s.netRechts, voorkant) > math.max(_omslagMetNaam, lijkt(s.netLinks, voorkant));
   final omslag = achter == null
       ? scans.where((s) => s.soort == ScanSoort.boekje && s.dubbel && lijkt(s.rechts, voorkant) > _omslag).firstOrNull ??
           scans.where(metNaam).firstOrNull
