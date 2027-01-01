@@ -329,8 +329,8 @@ void main() {
       expect(maker.opnieuwGemaakt, ['Een', 'Twee'], reason: 'nagekeken is nagekeken');
     });
 
-    Future<BoekjeDienst> vorige({String bron = 'mb:x'}) async {
-      final d = await metCd(cd: const {}, bron: bron);
+    Future<BoekjeDienst> vorige({String bron = 'mb:x', Set<int> cd = const {}}) async {
+      final d = await metCd(cd: cd, bron: bron);
       for (final x in [v, w]) {
         final m = Directory('${map.path}/${x.sleutel}');
         await (await Boekje.lees(m))!.met(regel: kSamenRegel).schrijf(m);
@@ -338,14 +338,24 @@ void main() {
       return d;
     }
 
-    test('van de vorige regel: alleen kijken of er een digitaal boekje is', () async {
+    test('van de vorige regel en niets dubbel: alleen kijken of er een digitaal boekje is', () async {
       final d = await vorige();
       await veeg(d).ronde();
       expect(maker.digitaalGevraagd, ['Een', 'Twee']);
-      expect(gekeken, 0);
-      expect(maker.opnieuwGemaakt, isEmpty);
+      expect(gekeken, 2);
+      expect(maker.opnieuwGemaakt, isEmpty, reason: 'ook uit het archief niet: dat is al eens opnieuw gedaan');
       await veeg(d).ronde();
       expect(maker.digitaalGevraagd, ['Een', 'Twee'], reason: 'nagekeken is nagekeken');
+    });
+
+    // "The Truth About Love" van P!nk was op 01-01 al nagekeken, en de dubbele bladzijde stond er nog in.
+    test('van de vorige regel met iets dubbels erin: opnieuw samenstellen', () async {
+      final d = await vorige(cd: const {2});
+      maker.daarna = List.filled(5, groot);
+      await veeg(d).ronde();
+      expect(maker.opnieuwGemaakt, ['Een']);
+      expect(d.stand(v).value.boekje!.er.length, 5);
+      expect(d.stand(w).value.boekje!.versie, 7);
     });
 
     test('is dat er, dan komt het in de plaats, ook met minder bladzijden', () async {

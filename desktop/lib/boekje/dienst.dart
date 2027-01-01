@@ -252,11 +252,11 @@ class BoekjeDienst {
     if (b == null || !b.klaar || b.regel == kBoekjeRegel) return;
     final map = _plek(v), er = b.er.toList()..sort(), digitaal = await maker.digitaal(v);
     final samen = b.bestaat && b.regel < kSamenRegel;
-    final weg = digitaal != null || !samen
+    final weg = digitaal != null || !b.bestaat
         ? 0
         : await kijkNa([for (final i in er) (blad: Boekje.blad(map, i), helft: b.bladen[i]!.helft, vol: b.bladen[i]!.vol)]);
-    // Uit het archief altijd: of er vroeger een bladzijde te veel wegviel, zie je aan het boekje niet meer. Bij Discogs is elke
-    // scan los, daar kon dat niet.
+    // Van vóór [kSamenRegel] en uit het archief altijd: of er toen een bladzijde te veel wegviel, zie je aan het boekje niet
+    // meer. Bij Discogs is elke scan los, daar kon dat niet.
     Boekje? n;
     if (digitaal != null || weg > 0 || (samen && b.bron.startsWith('mb:'))) {
       final nieuw = Directory('${map.path}.nieuw');
