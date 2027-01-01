@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:debridmusic/boekje/aansluiten.dart';
 import 'package:debridmusic/boekje/boekje.dart';
@@ -19,11 +21,13 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-final jpg = img.encodeJpg(img.fill(img.Image(width: 1400, height: 1400), color: img.ColorRgb8(120, 60, 20)));
+Uint8List vlak(int n) => img.encodeJpg(img.fill(img.Image(width: n, height: n), color: img.ColorRgb8(120, 60, 20)));
+final jpg = vlak(1400);
 
 class NepMaker implements BoekjeMaker {
   final gemaakt = <BoekjeVraag>[];
   bool leeg = false, storing = false;
+  int bladHoog = 1400;
 
   @override
   Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
@@ -41,7 +45,7 @@ class NepMaker implements BoekjeMaker {
         scherp: const {0, 1, 3});
     await b.schrijf(map);
     for (final i in b.er) {
-      await Boekje.blad(map, i).writeAsBytes(jpg);
+      await Boekje.blad(map, i).writeAsBytes(bladHoog == 1400 ? jpg : vlak(bladHoog));
     }
     opStand?.call(b);
     return b;
@@ -49,6 +53,15 @@ class NepMaker implements BoekjeMaker {
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _Instellingen extends AppSettings {
+  int bewaard = 0;
+  @override
+  Future<void> save() async {
+    bewaard++;
+    notifyListeners();
+  }
 }
 
 Track nummer(String root, String titel, String album, {int nr = 1, int seconden = 200}) => Track(
@@ -147,6 +160,60 @@ void main() {
       expect(maker.gemaakt.length, 1, reason: 'alleen de pc maakte er een');
     });
 
+    test('DE KERN: de pc maakt ze scherper, en een toestel dat het openheeft krijgt ze meteen', () async {
+      final poort = Completer<void>(), scherp = Uint8List.fromList([...jpg, 7]);
+      var aan = true;
+      maker.bladHoog = 300;
+      BoekjeDienst.vast = BoekjeDienst(
+          map: () => Directory('${map.path}/pc'),
+          maker: maker,
+          scherpAan: () => aan,
+          verscherp: (l) async {
+            await poort.future;
+            for (final b in l) {
+              await b.naar.writeAsBytes(scherp);
+            }
+            return List.filled(l.length, true);
+          });
+      final d = BoekjeDienst(map: () => Directory('${map.path}/gsm'), maker: maker, pc: () => client)
+        ..vraagPauze = const Duration(milliseconds: 20);
+      final v = boekjeVraag(mac, opMac()), id = mac.uidOf(opMac());
+      final open = d.zorg(v, id, openen: true);
+      for (var i = 0; i < 100 && d.stand(v).value.boekje?.klaar != true; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(img.decodeJpg((await d.blad(v, id, 1))!)!.height, 300);
+      poort.complete();
+      await open;
+      expect(d.stand(v).value.boekje!.helder, {0, 1, 3});
+      expect(await d.blad(v, id, 1), scherp);
+      aan = false;
+      await d.zorg(v, id, openen: true);
+      expect(d.stand(v).value.boekje!.helder, isEmpty);
+      expect(img.decodeJpg((await d.blad(v, id, 1))!)!.height, 300);
+    });
+
+    test('een boekje dat er al lag wordt scherper zodra een toestel het opent', () async {
+      maker.bladHoog = 300;
+      final id = mac.uidOf(opMac()), pc = BoekjeDienst.vast!;
+      await pc.zorg(boekjeVraag(library, dummy()), '');
+      BoekjeDienst.vast = BoekjeDienst(
+          map: () => Directory('${map.path}/pc'),
+          maker: maker,
+          verscherp: (l) async {
+            for (final b in l) {
+              await b.naar.writeAsBytes(jpg);
+            }
+            return List.filled(l.length, true);
+          });
+      expect((await client.boekje(id, openen: false))!.keys, isNot(contains('verscherpt')), reason: 'een knop wekt hem niet');
+      expect((await client.boekje(id, openen: true))!['verscherpt'], isTrue);
+      await BoekjeDienst.vast!.scherpt(boekjeVraag(library, dummy()));
+      final j = (await client.boekje(id, openen: true))!;
+      expect(j['helder'], [0, 1, 3]);
+      expect(j, isNot(contains('verscherpt')));
+    });
+
     test('het archief zwijgt: de pc zegt dat, en begint pas opnieuw als je het vraagt', () async {
       maker.storing = true;
       final id = mac.uidOf(opMac());
@@ -203,6 +270,22 @@ void main() {
       expect(find.byTooltip('Boekje'), findsNothing);
       await laat(t);
       expect(find.byTooltip('Boekje'), findsOneWidget);
+    });
+
+    testWidgets('de schakelaar voor scherper staat er alleen op een pc die het kan', (t) async {
+      final s = _Instellingen();
+      Future<void> regel() => t.pumpWidget(ChangeNotifierProvider<AppSettings>.value(
+          value: s, child: MaterialApp(home: Material(key: UniqueKey(), child: const BoekjeRegel()))));
+      final knop = find.byKey(const ValueKey('instelling-boekje-scherp'));
+      await regel();
+      expect(knop, findsNothing);
+      BoekjeDienst.vast = BoekjeDienst(map: () => map, maker: maker, verscherp: (l) async => null);
+      await regel();
+      expect(t.widget<SwitchListTile>(knop).value, isTrue, reason: 'aan, tot je het uitzet');
+      await t.tap(knop);
+      await t.pump();
+      expect((s.boekjeScherp, s.bewaard), (false, 1));
+      expect(t.widget<SwitchListTile>(knop).value, isFalse);
     });
 
     testWidgets('blijft weg zonder boekje, zonder album en bij een single', (t) async {

@@ -294,7 +294,7 @@ void main() {
           reason: 'meteen voorstellen');
       expect(m, contains('await _pick(_results.first);\n                          if (mounted) await _apply();'));
       expect(_lees('lib/metadata.dart'),
-          contains('return platenVoorStaatOokOp(found, artiest: artiest, titel: titel, groepen: groepen);'));
+          contains('platen: platenVoorStaatOokOp(found, artiest: artiest, titel: titel, groepen: groepen), volledig: volledig'));
     });
 
     // Zoals MusicBrainz het gaf bij de controle van 23-10-2026: de zoekvraag op opnames brengt vooral heruitgaven mee.

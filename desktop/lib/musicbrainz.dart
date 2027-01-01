@@ -544,8 +544,16 @@ class MbRecording {
   /// opnieuw te raden voor zijn albums (`studioalbumsVan`).
   final String artistMbid;
 
+  /// Iedereen die op de opname genoemd staat, [artist] eerst: "The Crusaders feat. Randy Crawford" is van allebei.
+  final List<String> artiesten;
+
   const MbRecording(this.mbid, this.title, this.artist,
-      {this.ms, this.onRelease, this.releases = const [], this.firstReleaseDate = '', this.artistMbid = ''});
+      {this.ms,
+      this.onRelease,
+      this.releases = const [],
+      this.firstReleaseDate = '',
+      this.artistMbid = '',
+      this.artiesten = const []});
 
   int get seconds => ms == null ? 0 : (ms! / 1000).round();
 
@@ -596,6 +604,10 @@ class MbRecording {
       artistMbid: credits.isEmpty || credits.first is! Map || (credits.first as Map)['artist'] is! Map
           ? ''
           : ((credits.first as Map)['artist']['id'] ?? '').toString(),
+      artiesten: [
+        for (final c in credits)
+          if (c is Map && '${c['name'] ?? ''}'.isNotEmpty) '${c['name']}',
+      ],
     );
   }
 }
@@ -648,8 +660,10 @@ class MusicBrainzService {
   /// overleeft die terugloopt — de val die hierboven beschreven staat en die
   /// `CoverEnricher._audioDbSlot` nog altijd heeft. Elke nieuwe kopie is een plek waar iemand die
   /// val opnieuw kan zetten.
-  static Future<void> laneSlot(String lane, Duration gap, {Object? sleutel}) =>
-      _rijen.putIfAbsent(lane, () => Wachtrij()).beurt(gap, sleutel: sleutel);
+  static Future<void> laneSlot(String lane, Duration gap, {Object? sleutel}) async {
+    if (lane == 'ws' && doetRustig) await Future<void>.delayed(gap * 2);
+    return _rijen.putIfAbsent(lane, () => Wachtrij()).beurt(gap, sleutel: sleutel);
+  }
 
   /// Forget every lane's timing. Tests only — the lanes are static because the budget is.
   @visibleForTesting
@@ -1349,7 +1363,7 @@ class MusicBrainzService {
   /// bekend nummer staan er tientallen live-opnames voor de studio-opname — bij Summer Of '69 kwam Reckless pas zo in
   /// beeld (23-10-2026).
   Future<List<MbRecording>> searchRecordings(String title,
-      {String artist = '', int max = 25, bool alleenAlbums = false}) async {
+      {String artist = '', int max = 25, bool alleenAlbums = false, void Function()? opStoring}) async {
     if (title.trim().isEmpty) return const [];
     var q = artist.trim().isEmpty
         ? 'recording:"${_lucene(title.trim())}"'
@@ -1362,6 +1376,8 @@ class MusicBrainzService {
     }
     final body =
         await _ws('$_root/recording/?query=${Uri.encodeQueryComponent(q)}&fmt=json&limit=$max');
+    // Op een zoekvraag antwoordt MusicBrainz altijd, ook als het niets kent. Geen antwoord is dus een storing.
+    if (body == null) opStoring?.call();
     final list = body?['recordings'] as List<dynamic>? ?? const [];
     return [
       for (final r in list)

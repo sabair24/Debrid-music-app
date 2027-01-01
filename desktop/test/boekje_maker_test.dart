@@ -533,6 +533,36 @@ void main() {
     });
   });
 
+  test('DE KERN: opnieuw samenstellen haalt niet nog eens wat er al ligt', () async {
+    final bron = metBoekje();
+    for (final s in ['k', 'g', 'v']) {
+      bron.data['cd.$s'] = plaat(77, w: 150, h: 150);
+    }
+    bron.perPersing['eigen']!.insert(3, scan('cd', ScanSoort.boekje));
+    final maker = BoekjeMaker(bron: bron, knip: knipHier);
+    const v = BoekjeVraag(artiest: 'A', album: 'B');
+    final oudMap = Directory('${map.path}/oud'), nieuwMap = Directory('${map.path}/nieuw');
+    final oud = await maker.maak(v, oudMap);
+    expect(oud.bladen.any((x) => x?.gewoon == 'cd.g'), isTrue);
+    // Nu ziet de app dat dit de cd is.
+    bron.perPersing['eigen']![3] = scan('cd', ScanSoort.cd);
+    bron.gevraagd.clear();
+    nieuwMap.createSync();
+    File('${nieuwMap.path}/17.jpg').writeAsStringSync('van een vorige poging');
+    final nieuw = await maker.opnieuw(v, nieuwMap, oud: oud, oudMap: oudMap);
+    expect(nieuw.klaar, isTrue);
+    expect(nieuw.bladen.any((x) => x?.gewoon == 'cd.g'), isFalse);
+    expect(nieuw.er.length, oud.er.length - 1);
+    expect(bron.gevraagd.where((u) => !u.endsWith('.k')), isEmpty);
+    for (final i in nieuw.er) {
+      final j = oud.bladen.indexOf(nieuw.bladen[i]);
+      expect(Boekje.blad(nieuwMap, i).readAsBytesSync(), Boekje.blad(oudMap, j).readAsBytesSync());
+    }
+    expect((await Boekje.lees(nieuwMap))!.er, nieuw.er);
+    expect(File('${nieuwMap.path}/17.jpg').existsSync(), isFalse);
+    expect(Boekje.blad(oudMap, 0).existsSync(), isTrue, reason: 'het oude blijft tot het nieuwe er staat');
+  });
+
   test('een foto van de cd tussen de bladzijden doet niet mee', () async {
     final bron = metBoekje();
     final cd = img.Image(width: 150, height: 150);
@@ -547,7 +577,7 @@ void main() {
     bron.perPersing['eigen']!.insert(3, scan('cd', ScanSoort.boekje));
     final b = await maker(bron).maak(vraag, map);
     expect(b.bladen.length, 16);
-    expect(b.bladen.any((x) => x!.vol == 'cd.v'), isFalse);
+    expect(b.bladen.any((x) => x!.gewoon == 'cd.g'), isFalse);
   });
 
   test('een ander vastgezet nummer is een ander boekje; een persing die de app zelf vond niet', () {

@@ -77,8 +77,8 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   late final ValueNotifier<BoekjeStand> _stand = widget.dienst.stand(widget.vraag);
   List<ui.Image?> _groot = [], _klein = [], _beelden = [null, null];
 
-  /// Op welke hoogte een grote is ingelezen, en of dat van de beste scan was.
-  List<({int hoog, bool scherp})> _hoe = [];
+  /// Op welke hoogte een grote is ingelezen, of dat van de beste scan was, en of het de scherpere was.
+  List<({int hoog, bool scherp, bool helder})> _hoe = [];
   final _bezig = <int>{};
   final _mislukt = <int>{};
   ui.Image? _hoes;
@@ -174,7 +174,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
         _weg([..._groot, ..._klein]);
         _groot = List.filled(b.bladen.length, null);
         _klein = List.filled(b.bladen.length, null);
-        _hoe = List.filled(b.bladen.length, (hoog: 0, scherp: false));
+        _hoe = List.filled(b.bladen.length, (hoog: 0, scherp: false, helder: false));
         _mislukt.clear();
       }
       _stel();
@@ -215,7 +215,10 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
         return (nr: i, groot: false);
       }
       final h = _hoe[i], wil = _ver(i) == 0 ? hoog : _pixels.ceil();
-      if (_groot[i] == null || h.hoog < math.min(wil, _vol) || (!h.scherp && b.scherp.contains(i))) {
+      if (_groot[i] == null ||
+          h.hoog < math.min(wil, _vol) ||
+          (!h.scherp && b.scherp.contains(i)) ||
+          h.helder != widget.dienst.helder(b, i)) {
         return (nr: i, groot: true);
       }
     }
@@ -232,7 +235,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   }
 
   Future<void> _haal(int nr, bool groot, int versie) async {
-    final scherp = _boekje!.scherp.contains(nr),
+    final scherp = _boekje!.scherp.contains(nr), helder = widget.dienst.helder(_boekje!, nr),
         hoog = groot ? math.min(_vol, _groter && _ver(nr) == 0 ? _vol : _pixels.ceil()) : _kleinHoog;
     final bytes = await widget.dienst.blad(widget.vraag, widget.albumId, nr);
     final beeld = bytes == null ? null : await _lees(bytes, hoog);
@@ -245,7 +248,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
         if (groot) {
           _weg([_groot[nr]]);
           _groot[nr] = beeld;
-          _hoe[nr] = (hoog: hoog, scherp: scherp);
+          _hoe[nr] = (hoog: hoog, scherp: scherp, helder: helder);
         } else {
           _weg([_klein[nr]]);
           _klein[nr] = beeld;
@@ -266,7 +269,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
         if (_ver(i) <= (isTv ? 2 : 3) || _klein[i] == null || _groot[i] == null) continue;
         _weg([_groot[i]]);
         _groot[i] = null;
-        _hoe[i] = (hoog: 0, scherp: false);
+        _hoe[i] = (hoog: 0, scherp: false, helder: false);
       }
       _stel();
     });

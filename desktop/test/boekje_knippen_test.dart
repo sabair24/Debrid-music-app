@@ -151,6 +151,13 @@ void main() {
       expect(await cd(schijf(250, 90, const {})), isFalse);
     });
 
+    test('ook op een bladzijde die al bewaard is', () async {
+      final a = File('${map.path}/00.jpg')..writeAsBytesSync(schijf(250, 25, {.12: 240, .3: 200}));
+      final b = File('${map.path}/01.jpg')..writeAsBytesSync(scan(300, 300));
+      final c = File('${map.path}/02.jpg')..writeAsStringSync('geen beeld');
+      expect(await zijnCds([a, b, c, File('${map.path}/weg.jpg')]), [true, false, false, false]);
+    });
+
     test('een gewone bladzijde', () async {
       expect(await cd(scan(150, 150)), isFalse);
       expect(await cd(scan(150, 150, bed: 6)), isFalse);

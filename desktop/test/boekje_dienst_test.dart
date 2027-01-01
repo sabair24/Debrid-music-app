@@ -8,6 +8,7 @@ import 'package:debridmusic/boekje/dienst.dart';
 import 'package:debridmusic/boekje/maker.dart';
 import 'package:debridmusic/boekje/paren.dart';
 import 'package:debridmusic/musicbrainz.dart';
+import 'package:debridmusic/voorrang.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Maakt op commando een boekje van vier bladzijden.
@@ -17,12 +18,16 @@ class NepMaker implements BoekjeMaker {
   Completer<void>? wacht;
   bool storing = false, leeg = false;
 
+  /// Of er rustig gevraagd werd, bij het begin en na [wacht].
+  final rustig = <bool>[];
+
   /// Alleen deze vragen storen.
   bool Function(BoekjeVraag v)? stoort;
 
   @override
   Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
     haasten.add(haast);
+    rustig.add(doetRustig);
     final al = await Boekje.lees(map);
     if (al != null && al.klaar && !al.verlopen(DateTime.now())) return al;
     gemaakt.add(v.album);
@@ -42,6 +47,7 @@ class NepMaker implements BoekjeMaker {
     await b.schrijf(map);
     opStand?.call(b);
     await wacht?.future;
+    if (wacht != null) rustig.add(doetRustig);
     for (var i = 0; i < 4; i++) {
       await Boekje.blad(map, i).writeAsBytes([i, 1, 2]);
       b = b.met(er: {...b.er, i}, scherp: {...b.er, i});
@@ -59,6 +65,7 @@ class NepMaker implements BoekjeMaker {
 class NepPc implements BoekjePc {
   Map<String, dynamic>? antwoord;
   bool weg = false;
+  Completer<void>? poort;
   final bladen = <String>[];
   final opnieuw = <bool>[], openen = <bool>[];
 
@@ -73,6 +80,7 @@ class NepPc implements BoekjePc {
   Future<Uint8List?> boekjeBlad(String albumId, int nr, {required bool klein}) async {
     if (weg) throw const SocketException('weg');
     bladen.add('$nr${klein ? 'k' : ''}');
+    await poort?.future;
     return Uint8List.fromList([nr, klein ? 9 : 8]);
   }
 }
@@ -268,6 +276,61 @@ void main() {
       expect(pc.bladen, ['1', '1']);
     });
 
+    test('DE KERN: een bladzijde die op de pc scherper werd, komt opnieuw, en alleen die', () async {
+      await d.zorg(v, 'id');
+      await d.blad(v, 'id', 0);
+      await d.blad(v, 'id', 1);
+      pc.antwoord = {...pc.antwoord!, 'helder': [1]};
+      await d.zorg(v, 'id');
+      expect(d.helder(d.stand(v).value.boekje!, 1), isTrue);
+      await d.blad(v, 'id', 0);
+      await d.blad(v, 'id', 1);
+      await d.blad(v, 'id', 1);
+      expect(pc.bladen, ['0', '1', '1']);
+      // Zet je het op de pc uit, dan komt de scan terug.
+      pc.antwoord = {...pc.antwoord!}..remove('helder');
+      await d.zorg(v, 'id');
+      await d.blad(v, 'id', 1);
+      expect(pc.bladen, ['0', '1', '1', '1']);
+    });
+
+    test('ook na een herstart weet hij wat hij al scherper heeft', () async {
+      pc.antwoord = {...pc.antwoord!, 'helder': [1]};
+      await d.zorg(v, 'id');
+      await d.blad(v, 'id', 1);
+      final vers = BoekjeDienst(map: () => map, maker: maker, pc: () => pc);
+      await vers.zorg(v, 'id');
+      await vers.blad(v, 'id', 1);
+      expect(pc.bladen, ['1']);
+    });
+
+    test('zolang de pc eraan bezig is blijft een open boekje vragen, een knop niet', () async {
+      d.vraagPauze = const Duration(milliseconds: 5);
+      pc.antwoord = {...pc.antwoord!, 'verscherpt': true};
+      await d.zorg(v, 'id');
+      expect(pc.openen.length, 1);
+      final open = d.zorg(v, 'id', openen: true);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(pc.openen.length, greaterThan(3));
+      pc.antwoord = {...pc.antwoord!, 'helder': [0, 1]}..remove('verscherpt');
+      await open;
+      expect(d.stand(v).value.boekje!.helder, {0, 1});
+    });
+
+    test('een oude bladzijde die nog onderweg was, wordt niet bewaard als de scherpere', () async {
+      await d.zorg(v, 'id');
+      final poort = pc.poort = Completer<void>();
+      final oud = d.blad(v, 'id', 1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      pc.antwoord = {...pc.antwoord!, 'helder': [1]};
+      await d.zorg(v, 'id');
+      poort.complete();
+      await oud;
+      pc.poort = null;
+      await d.blad(v, 'id', 1);
+      expect(pc.bladen, ['1', '1']);
+    });
+
     test('zonder pc staat wat je al bekeek er nog', () async {
       await d.zorg(v, 'id');
       await d.blad(v, 'id', 0);
@@ -291,6 +354,26 @@ void main() {
       vragen.addAll([for (var i = 0; i < 6; i++) BoekjeVraag(artiest: 'B', album: '$i')]);
       expect((await veeg.ronde()).over, 6);
       expect(maker.gemaakt.length, 3 + 3, reason: 'drie storingen op rij: het netwerk is weg');
+    });
+
+    // Saber, 01-01-2027: "Staat ook op…" op de Mac kreeg niets van MusicBrainz, want de pc vroeg er boekjes op vol tempo.
+    test('de ronde vraagt rustig, tot je het boekje opent', () async {
+      maker.wacht = Completer<void>();
+      final d = BoekjeDienst(map: () => map, maker: maker);
+      const v = BoekjeVraag(artiest: 'A', album: 'x');
+      final veeg = BoekjeVeeg(dienst: d, vragen: () => const [v], mag: () => true, adem: Duration.zero);
+      final klaar = veeg.ronde();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(maker.rustig, [true]);
+      unawaited(d.zorg(v, 'id', openen: true));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      maker.wacht!.complete();
+      await klaar;
+      expect(maker.rustig.take(2), [true, false]);
+      // Wie het meteen opent, wacht nooit.
+      maker.rustig.clear();
+      await d.zorg(const BoekjeVraag(artiest: 'A', album: 'y'), 'id', openen: true);
+      expect(maker.rustig, everyElement(isFalse));
     });
 
     // Oudejaarsavond 2026: om 23:19 stopte de ronde met nog 935 albums te gaan, en de volgende begon pas zes uur later.

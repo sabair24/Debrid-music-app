@@ -16,6 +16,7 @@ import 'bron.dart';
 import 'dienst.dart';
 import 'knippen.dart';
 import 'maker.dart';
+import 'verscherpen.dart';
 
 /// Een single heeft geen boekje, en een album zonder naam valt niet op te zoeken.
 bool magBoekje(Album a) => !a.isSingle && a.tracks.isNotEmpty && a.title.trim().isNotEmpty;
@@ -57,6 +58,7 @@ BoekjeDienst zetBoekjes({
   required void Function(String) log,
 }) {
   final ffmpeg = owner ? Ffmpeg().pad : null;
+  final motor = ffmpeg == null ? null : motorPad(File(Platform.resolvedExecutable).parent);
   return BoekjeDienst.vast = BoekjeDienst(
     map: () => Directory('$appDir${Platform.pathSeparator}boekjes'),
     maker: BoekjeMaker(
@@ -68,6 +70,9 @@ BoekjeDienst zetBoekjes({
     ),
     pc: owner ? null : () => library.remote,
     zuinig: zuinig,
+    verscherp: motor == null ? null : verscherpMet(ffmpeg: ffmpeg!, motor: motorVan(motor)),
+    scherpAan: () => settings.boekjeScherp,
+    log: log,
   );
 }
 

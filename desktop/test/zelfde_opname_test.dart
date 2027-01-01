@@ -14,11 +14,14 @@ import 'package:debridmusic/lan/pairing.dart';
 import 'package:debridmusic/lan/server.dart';
 import 'package:debridmusic/lan/state_store.dart';
 import 'package:debridmusic/library.dart';
+import 'package:debridmusic/main.dart' show AndereVersieRegel;
 import 'package:debridmusic/models.dart';
 import 'package:debridmusic/paths.dart' show setAppDirForTest;
 import 'package:debridmusic/settings.dart';
 import 'package:debridmusic/zelfde_opname.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 void main() {
   late Directory map;
@@ -157,6 +160,103 @@ void main() {
     });
   });
 
+  // Saber, 01-01-2027, bij Street Life op een andere plaat (3:48 tegen zijn 4:17): "dit zijn 2 verschillende versies, de
+  // app moet herkennen dat ik die versie niet heb, want kan die dan niet downloaden, kijk naar de speeltijd ook".
+  group('een andere lengte is een andere versie', () {
+    late LibraryStore lib;
+    late Track eigen;
+    var geluisterd = 0;
+    OpnameOordeel? zegt;
+    setUp(() {
+      geluisterd = 0;
+      zegt = null;
+      eigen = nummer('Street Life', 257, artiest: 'Randy Crawford');
+      lib = winkel([eigen])
+        ..opnames = Opnamevergelijker(luister: (_, _, _, _) async {
+          geluisterd++;
+          return zegt;
+        });
+    });
+    Track? versie(int? s) => lib.eigenVersie('Randy Crawford', 'Street Life', seconden: s);
+    Track? opPlaat(int? s) =>
+        lib.ownedOpPlaat('Randy Crawford', 'Street Life', albumTitels: ['Street Life', 'Imagine'], seconden: s);
+
+    test('DE KERN: 3:48 heb je niet, ook niet op een albumpagina; 4:17 wel', () {
+      expect(versie(228), isNull);
+      expect(opPlaat(228), isNull);
+      for (final s in [257, 254, 262, null, 0]) {
+        expect(versie(s), same(eigen), reason: '$s');
+        expect(opPlaat(s), same(eigen), reason: '$s');
+      }
+      expect(geluisterd, 0, reason: 'de speeltijd zegt genoeg');
+    });
+
+    test('ook als het dezelfde opname is, korter geknipt', () async {
+      zegt = OpnameOordeel.zelfde;
+      lib.eigenOpname('Randy Crawford', 'Street Life', seconden: 228);
+      await lib.opnames!.klaar();
+      expect(lib.eigenOpname('Randy Crawford', 'Street Life', seconden: 228), same(eigen));
+      expect(versie(228), isNull);
+      expect(opPlaat(228), isNull);
+    });
+
+    test('tot en met twaalf seconden kan het ook de uitloop zijn: luisteren, en tot dan heb je hem', () async {
+      zegt = OpnameOordeel.anders;
+      expect(versie(269), same(eigen));
+      expect(versie(270), isNull);
+      await lib.opnames!.klaar();
+      expect(geluisterd, 1);
+      expect(versie(269), isNull);
+    });
+
+    test('kon er niet geluisterd worden, dan beslist de speeltijd ook elders', () {
+      expect(lib.eigenOpname('Randy Crawford', 'Street Life', seconden: 228), isNull);
+      expect(lib.eigenOpname('Randy Crawford', 'Street Life', seconden: 263), same(eigen));
+    });
+
+    test('heb je ze allebei, dan is 3:48 die van 3:48', () {
+      final kort = nummer('Street Life', 229, artiest: 'Randy Crawford');
+      lib
+        ..tracks.add(kort)
+        ..rebuildAlbums();
+      expect(versie(228), same(kort));
+      expect(versie(257), same(eigen));
+    });
+
+    test('en de rij zegt welke versie je wel hebt', () {
+      expect(lib.andereVersie('Randy Crawford', 'Street Life', 228), same(eigen));
+      expect(lib.andereVersie('Randy Crawford', 'Street Life', 257), isNull);
+      expect(lib.andereVersie('Randy Crawford', 'Street Life', 0), isNull);
+      expect(lib.andereVersie('Randy Crawford', 'Imagine', 228), isNull);
+      // Van twee de dichtste.
+      for (final s in [671, 327]) {
+        lib.tracks.insert(0, nummer('Street Life', s, artiest: 'Randy Crawford'));
+      }
+      lib.rebuildAlbums();
+      expect(lib.andereVersie('Randy Crawford', 'Street Life', 228), same(eigen));
+      expect(lib.andereVersie('Randy Crawford', 'Street Life', 600)!.duration!.inSeconds, 671);
+    });
+
+    testWidgets('op het scherm, smal en breed', (t) async {
+      Future<void> toon(int s, double breed) => t.pumpWidget(ChangeNotifierProvider<LibraryStore>.value(
+          value: lib,
+          child: MaterialApp(
+              home: Center(
+                  child: SizedBox(
+                      width: breed,
+                      child: AndereVersieRegel(artiest: 'Randy Crawford', titel: 'Street Life', seconden: s))))));
+      for (final breed in [90.0, 600.0]) {
+        await toon(228, breed);
+        expect(find.text('Jij hebt een andere versie (4:17)'), findsOneWidget);
+        expect(t.takeException(), isNull);
+        await toon(257, breed);
+        expect(find.byType(Text), findsNothing);
+      }
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(minutes: 1));
+    });
+  });
+
   test('een vinylkopie wordt niet beluisterd: een plaat klinkt te anders voor een oordeel', () async {
     final gevraagd = <String>[];
     Future<double?> score(String pad, {required String artiest, required String titel, int? seconden}) async {
@@ -181,6 +281,8 @@ void main() {
   });
 
   test('een toestel vraagt het de pc, ook van buitenshuis', () async {
+    // De schermtoets hierboven zet er een client tussen die overal 400 op zegt.
+    HttpOverrides.global = null;
     expect(weigerVanBuiten('/api/zelfdeopname', 'GET'), isNull);
     final eigen = nummer('Maria', 269);
     final lib = winkel([eigen])
@@ -215,7 +317,7 @@ void main() {
     final m = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect(
       m,
-      contains('lib.eigenOpname(t.artist, t.title, seconden: t.seconden) != null ? HaalStand.klaar'),
+      contains('lib.eigenVersie(t.artist, t.title, seconden: t.seconden) != null ? HaalStand.klaar'),
       reason: 'de knop bij een suggestie',
     );
     expect(RegExp(r'ownedTrack\(t\.artist, t\.title\)').hasMatch(m), isFalse);

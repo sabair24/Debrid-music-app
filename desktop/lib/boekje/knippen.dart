@@ -196,6 +196,19 @@ typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts
 /// Maat en grijswaarden van kleine kopieën, genoeg voor `stelSamen`. Null waar er geen beeld was.
 Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [for (final b in kopieen) b == null ? null : _bekijk(b)]);
 
+/// Op welke van deze bewaarde bladzijden een cd ligt.
+Future<List<bool>> zijnCds(List<File> bladen) => Isolate.run(() => [
+      for (final f in bladen)
+        () {
+          try {
+            final im = img.decodeImage(f.readAsBytesSync());
+            return im != null && im.width >= 8 && im.height >= 8 && _isCd(im);
+          } catch (_) {
+            return false;
+          }
+        }(),
+    ]);
+
 /// Een voorkant voor `lijktHoes`: eerst helemaal, dan negen uitsneden van 92 % en negen van 83 %. Leeg als er geen beeld was.
 /// Met [rechts] is het een dubbele scan, en zit de voorkant rechts.
 Future<List<List<int>>> hoesStukken(Uint8List b, {bool rechts = false}) => Isolate.run(() {

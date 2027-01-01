@@ -11,6 +11,7 @@ import 'json_body.dart';
 import 'musicbrainz.dart';
 import 'organize.dart' show artistKey, normKey, zonderBeeld;
 import 'settings.dart';
+import 'voorrang.dart';
 
 /// One candidate release/track from a metadata provider — used by the manual
 /// "correct metadata" editor to fix a wrong cover/artist/title.
@@ -220,9 +221,13 @@ class Plaatregel {
     this.uitgave = '',
     this.edities = const [],
     this.artiest = '',
+    this.seconden = const {},
   });
 
   final String titel, soort, groep, uitgave, artiest;
+
+  /// Hoe lang het nummer op deze plaat duurt, voor zover bekend: soms staan er twee versies op.
+  final Set<int> seconden;
   final int? jaar;
   final List<String> edities;
 
@@ -238,6 +243,9 @@ class Plaatregel {
   @override
   String toString() => '$titel ($soort${jaar == null ? '' : ', $jaar'}${edities.isEmpty ? '' : '; ook ${edities.join(', ')}'})';
 }
+
+/// Wat [MetadataSearch.staatOokOp] vond, en of MusicBrainz op alles antwoordde.
+typedef StaatOokOp = ({List<Plaatregel> platen, bool volledig});
 
 /// De soorten die "Staat ook op…" toont, in deze volgorde — Saber, 23-10-2026: studioalbums, singles en ep's, en
 /// verzamelaars; geen live-platen en geen soundtracks.
@@ -268,17 +276,30 @@ List<Plaatregel> platenVoorStaatOokOp(List<MbRecording> found,
   String kern(String t) => zonderEditie(zonderGastTitel(t)).trim();
   final wie = artistKey(artiest);
   // Eerst per plaat van MusicBrainz (de releasegroep), zodat alle persingen bij elkaar staan.
-  final perGroep = <String, ({String soort, List<MbRecordingRelease> persingen, String artiest})>{};
+  final perGroep =
+      <String, ({String soort, List<MbRecordingRelease> persingen, String artiest, Set<int> seconden})>{};
   for (final rec in found) {
     if (!zelfdeNummer(rec.title, titel)) continue;
     // De opname van de artiest zelf (ook op een verzamelaar van anderen), geen cover: "Billy Joel Tribute Band".
+    // Wel als gast: het bekendste Street Life van Randy Crawford is van The Crusaders (Saber, 01-01-2027).
     final k = artistKey(rec.artist);
-    if (wie.isNotEmpty && k != wie && !wie.startsWith('$k ')) continue;
+    if (wie.isNotEmpty &&
+        k != wie &&
+        !wie.startsWith('$k ') &&
+        !rec.artiesten.any((a) => artistKey(a) == wie)) {
+      continue;
+    }
     for (final rel in rec.releases) {
       final soort = soortVan(rel);
       if (!kStaatOokOpSoorten.containsKey(soort)) continue;
       final g = perGroep['$soort|${rel.groep.isNotEmpty ? rel.groep : 'r:${rel.mbid}'}'] ??=
-          (soort: soort, persingen: <MbRecordingRelease>[], artiest: rel.artiest.isNotEmpty ? rel.artiest : rec.artist);
+          (
+        soort: soort,
+        persingen: <MbRecordingRelease>[],
+        artiest: rel.artiest.isNotEmpty ? rel.artiest : rec.artist,
+        seconden: <int>{},
+      );
+      if (rec.seconds > 0) g.seconden.add(rec.seconds);
       if (g.persingen.every((p) => p.mbid != rel.mbid)) g.persingen.add(rel);
     }
   }
@@ -290,14 +311,22 @@ List<Plaatregel> platenVoorStaatOokOp(List<MbRecording> found,
     return namen.first;
   }
 
-  final bundels = <String, ({String titel, String soort, List<MbRecordingRelease> persingen, String artiest})>{};
+  final bundels = <String,
+      ({String titel, String soort, List<MbRecordingRelease> persingen, String artiest, Set<int> seconden})>{};
   for (final e in perGroep.entries) {
     final groep = e.value.persingen.first.groep;
     final naam = naamVan(groep, e.value.persingen);
     if (naam.isEmpty) continue;
     final b = bundels['${e.value.soort}|${kaal(naam)}'] ??=
-        (titel: naam, soort: e.value.soort, persingen: <MbRecordingRelease>[], artiest: e.value.artiest);
+        (
+      titel: naam,
+      soort: e.value.soort,
+      persingen: <MbRecordingRelease>[],
+      artiest: e.value.artiest,
+      seconden: <int>{},
+    );
     b.persingen.addAll(e.value.persingen);
+    b.seconden.addAll(e.value.seconden);
   }
   final uit = <Plaatregel>[];
   for (final b in bundels.values) {
@@ -330,11 +359,18 @@ List<Plaatregel> platenVoorStaatOokOp(List<MbRecording> found,
       uitgave: origineel.mbid,
       edities: edities.toList(),
       artiest: b.artiest,
+      seconden: b.seconden,
     ));
   }
   uit.sort((a, b) {
     final s = kStaatOokOpSoorten[a.soort]!.compareTo(kStaatOokOpSoorten[b.soort]!);
     if (s != 0) return s;
+    // Van Street Life zijn er tachtig verzamelaars, en een handvol is van Randy Crawford zelf.
+    if (a.soort == 'Verzamelaar') {
+      int vreemd(Plaatregel p) => artistKey(p.artiest) == wie ? 0 : 1;
+      final v = vreemd(a).compareTo(vreemd(b));
+      if (v != 0) return v;
+    }
     final j = (a.jaar ?? 9999).compareTo(b.jaar ?? 9999);
     return j != 0 ? j : a.titel.compareTo(b.titel);
   });
@@ -878,13 +914,21 @@ class MetadataSearch {
   /// Op welke platen [titel] van [artiest] staat — voor "Staat ook op…" in het menu van een nummer (Saber,
   /// 23-10-2026): één regel per plaat ([platenVoorStaatOokOp]). Gezocht zonder gast en zonder editie: MusicBrainz kent
   /// "We Don't Talk Anymore", niet "We Don't Talk Anymore (feat. Selena Gomez)".
-  Future<List<Plaatregel>> staatOokOp(String artiest, String titel) async {
+  ///
+  /// [StaatOokOp.volledig] is nee als MusicBrainz op een van de vragen niet antwoordde: dan is een lege lijst geen "kent
+  /// geen plaat". Iemand wacht erop, dus met voorrang, en voorbij een storing die nog onthouden was.
+  Future<StaatOokOp> staatOokOp(String artiest, String titel) =>
+      metVoorrang(() => opnieuwVragen(() => _staatOokOp(artiest, titel)));
+
+  Future<StaatOokOp> _staatOokOp(String artiest, String titel) async {
     final zoek = zonderEditie(zonderGastTitel(titel)).trim();
-    if (zoek.isEmpty || artiest.trim().isEmpty) return const [];
+    if (zoek.isEmpty || artiest.trim().isEmpty) return (platen: const <Plaatregel>[], volledig: true);
     final mb = MusicBrainzService();
+    var volledig = true;
+    void storing() => volledig = false;
     final (gewoon, albums) = await (
-      mb.searchRecordings(zoek, artist: artiest, max: 25),
-      mb.searchRecordings(zoek, artist: artiest, max: 25, alleenAlbums: true),
+      mb.searchRecordings(zoek, artist: artiest, max: 100, opStoring: storing),
+      mb.searchRecordings(zoek, artist: artiest, max: 25, alleenAlbums: true, opStoring: storing),
     ).wait;
     final gezien = <String>{};
     final found = [
@@ -906,7 +950,7 @@ class MetadataSearch {
         }
       } catch (_) {/* dan de namen en jaren van de persingen */}
     }
-    return platenVoorStaatOokOp(found, artiest: artiest, titel: titel, groepen: groepen);
+    return (platen: platenVoorStaatOokOp(found, artiest: artiest, titel: titel, groepen: groepen), volledig: volledig);
   }
 
   /// [precies]: alleen opnames die precies zo heten (op hoofdletters en leestekens na) — geen "Summer of 69

@@ -21,6 +21,7 @@ Uint8List plaatje(int tint) => img.encodeJpg(img.fill(img.Image(width: 300, heig
 class NepDienst extends BoekjeDienst {
   NepDienst() : super(map: () => Directory('nergens'), maker: _GeenMaker());
   final gevraagd = <int>[];
+  Completer<void>? poort;
   int gezorgd = 0;
   late final notifier = ValueNotifier(const BoekjeStand(bezig: true));
 
@@ -33,6 +34,7 @@ class NepDienst extends BoekjeDienst {
   @override
   Future<Uint8List?> blad(BoekjeVraag v, String albumId, int nr, {bool? klein}) async {
     gevraagd.add(nr);
+    await poort?.future;
     return plaatje(nr * 10);
   }
 }
@@ -126,6 +128,20 @@ void main() {
     dienst.notifier.value = BoekjeStand(boekje: b);
     await laat(t);
     expect(dienst.gevraagd.where((x) => x == 0).length, voor + 1);
+  });
+
+  testWidgets('DE KERN: een scan die scherper werd komt opnieuw, zonder dat er iets wegvalt', (t) async {
+    final b = boekje();
+    dienst.notifier.value = BoekjeStand(boekje: b);
+    await toon(t, const Size(1180, 820));
+    dienst.gevraagd.clear();
+    final wacht = dienst.poort = Completer<void>();
+    dienst.notifier.value = BoekjeStand(boekje: b.met(helder: {0, 9}));
+    await t.pump();
+    expect(boek(t).beelden.whereType<Object>().length, 16, reason: 'de scan blijft staan tot de scherpere er is');
+    wacht.complete();
+    await laat(t);
+    expect(dienst.gevraagd, [0], reason: 'bladzijde 9 ligt ver weg en is er klein al');
   });
 
   testWidgets('een ontbrekende bladzijde blijft wit papier en wordt niet gevraagd', (t) async {

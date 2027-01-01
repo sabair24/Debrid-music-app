@@ -10,9 +10,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../artwork.dart' show verkleindeHoesBuitenDeTekendraad;
+import '../beeldmaat.dart' show imageSize;
 import '../voorrang.dart';
 import 'boekje.dart';
+import 'knippen.dart' as knippen;
 import 'maker.dart';
+import 'verscherpen.dart';
 
 /// De pc, vanaf een toestel gezien. Gooit als hij niet antwoordt.
 abstract interface class BoekjePc {
@@ -38,7 +41,17 @@ class BoekjeStand {
 const kKleinBlad = 900;
 
 class BoekjeDienst {
-  BoekjeDienst({required this.map, required this.maker, this.pc, bool Function()? zuinig}) : zuinig = zuinig ?? (() => false);
+  BoekjeDienst({
+    required this.map,
+    required this.maker,
+    this.pc,
+    bool Function()? zuinig,
+    this.verscherp,
+    bool Function()? scherpAan,
+    this.zijnCds = knippen.zijnCds,
+    this.log,
+  })  : zuinig = zuinig ?? (() => false),
+        scherpAan = scherpAan ?? (() => true);
 
   /// Die van deze app. De server en de schermen gebruiken dezelfde.
   static BoekjeDienst? vast;
@@ -52,6 +65,14 @@ class BoekjeDienst {
   /// Mobiele data.
   final bool Function() zuinig;
 
+  /// Op de pc: maakt van een kleine scan een scherpe bladzijde. Null als hier niets staat dat dat kan.
+  final Verscherper? verscherp;
+
+  /// Wil je dat? Uit: dan zie je de scan, ook van wat er al scherper was.
+  final bool Function() scherpAan;
+  final Future<List<bool>> Function(List<File> bladen) zijnCds;
+  final void Function(String)? log;
+
   @visibleForTesting
   Duration vraagPauze = const Duration(milliseconds: 1500);
 
@@ -64,6 +85,10 @@ class BoekjeDienst {
   final _haast = <String, Haast>{};
   final _storingOp = <String, DateTime>{};
   final _bladen = <String, Future<Uint8List?>>{};
+
+  /// Wat er nog scherper moet, op volgorde van binnenkomst.
+  final _rij = <String, _Scherp>{};
+  bool _scherpt = false, _motorWeg = false;
 
   Directory _plek(BoekjeVraag v) => Directory('${map().path}${Platform.pathSeparator}${v.sleutel}');
 
@@ -118,15 +143,156 @@ class BoekjeDienst {
             ? opnieuwVragen(() => metVoorrang(maak))
             : haast.kijkt
                 ? metVoorrang(maak)
-                : maak());
+                : rustigAan(maak, haast: () => haast.nu));
         s.value = BoekjeStand(boekje: b, bezig: true);
       }
       _storingOp.remove(v.sleutel);
       s.value = BoekjeStand(boekje: s.value.boekje);
+      if (pc == null) await scherper(v, kijkt: haast.nu);
     } catch (_) {
       _storingOp[v.sleutel] = DateTime.now();
       s.value = BoekjeStand(boekje: s.value.boekje, storing: true);
     }
+  }
+
+  // ── Scherper ───────────────────────────────────────────────────────────────
+
+  /// Toont [b] van bladzijde [nr] de scherpere? Op een toestel zegt de pc dat.
+  bool helder(Boekje b, int nr) => b.helder.contains(nr) && (pc != null || scherpAan());
+
+  /// Is er nog iets te winnen, en kan en mag dat hier?
+  bool kanScherper(Boekje b) =>
+      pc == null && verscherp != null && !_motorWeg && scherpAan() && b.bestaat && b.klaar && !b.helderKlaar;
+
+  /// Zet de kleine bladzijden van een boekje in de rij voor de motor. [kijkt]: iemand heeft het open, en dan gaat het voor.
+  Future<void> scherper(BoekjeVraag v, {bool kijkt = false}) async {
+    final b = await kijk(v);
+    if (b == null || !kanScherper(b)) return;
+    final al = _rij[v.sleutel] ??= _Scherp(v);
+    al.kijkt |= kijkt;
+    unawaited(_scherpRonde());
+  }
+
+  /// Wordt er nu aan dit boekje gewerkt, of staat het in de rij? Dan is dit klaar zodra het af is.
+  Future<void>? scherpt(BoekjeVraag v) => _rij[v.sleutel]?.af.future;
+
+  Future<void> _scherpRonde() async {
+    if (_scherpt) return;
+    _scherpt = true;
+    try {
+      while (_rij.isNotEmpty) {
+        // Na elk groepje opnieuw kiezen: wat je net opende, hoeft niet te wachten op een heel boekje.
+        final k = _rij.values.where((x) => x.kijkt).lastOrNull ?? _rij.values.first;
+        var af = true;
+        try {
+          af = await _scherpGroep(k);
+        } catch (e) {
+          log?.call('${k.v.artiest} – ${k.v.album}: verscherpen ging mis: $e');
+        }
+        if (af) _rij.remove(k.v.sleutel)?.af.complete();
+        if (!_motorWeg) continue;
+        for (final x in _rij.values) {
+          x.af.complete();
+        }
+        _rij.clear();
+      }
+    } finally {
+      _scherpt = false;
+    }
+  }
+
+  /// Een paar bladzijden. True als er niets meer te doen is.
+  Future<bool> _scherpGroep(_Scherp k) async {
+    final v = k.v, s = stand(v), map = _plek(v);
+    var b = s.value.boekje;
+    if (b == null || !b.klaar || !scherpAan()) return true;
+    final nog = k.nog ??= await _kleine(b, map);
+    final nu = nog.take(k.kijkt ? 2 : 4).toList();
+    if (nu.isNotEmpty) {
+      final r = await verscherp!([for (final i in nu) (van: Boekje.blad(map, i), naar: Boekje.helderBlad(map, i))]);
+      if (r == null) {
+        _motorWeg = true;
+        log?.call('boekjes verscherpen: de motor draait hier niet');
+        return true;
+      }
+      nog.removeRange(0, nu.length);
+      final gelukt = {for (final (n, i) in nu.indexed) if (r[n]) i};
+      for (final i in gelukt) {
+        await _weg(File('${Boekje.blad(map, i).path}.klein'));
+      }
+      k.gelukt += gelukt.length;
+      // Intussen opnieuw samengesteld: dan zijn dit niet meer de bladzijden.
+      final na = s.value.boekje;
+      if (na == null || na.versie != b.versie) return true;
+      b = na.met(helder: {...na.helder, ...gelukt});
+    }
+    if (nog.isEmpty) b = b.met(helderKlaar: true);
+    await b.schrijf(map);
+    s.value = BoekjeStand(boekje: b, bezig: s.value.bezig, storing: s.value.storing);
+    if (nog.isEmpty && k.gelukt > 0) log?.call('${v.artiest} – ${v.album}: ${k.gelukt} kleine bladzijden scherper gemaakt');
+    return nog.isEmpty;
+  }
+
+  Future<List<int>> _kleine(Boekje b, Directory map) async {
+    final uit = <int>[];
+    for (final i in b.er.toList()..sort()) {
+      if (b.helder.contains(i)) continue;
+      final bytes = await _lees(Boekje.blad(map, i)), m = bytes == null ? null : imageSize(bytes);
+      if (m != null && m.h < kKleineBladzijde) uit.add(i);
+    }
+    return uit;
+  }
+
+  // ── Nakijken ───────────────────────────────────────────────────────────────
+
+  /// Kijkt een boekje na dat van vóór de huidige [kBoekjeRegel] is. Ligt er een cd tussen de bladzijden, dan wordt het opnieuw
+  /// samengesteld, en tot dat gelukt is blijft het oude staan. Gooit een [BoekjeStoring] als het archief net zwijgt.
+  Future<void> keur(BoekjeVraag v) async {
+    final b = await kijk(v);
+    if (b == null || !b.bestaat || !b.klaar || b.regel == kBoekjeRegel) return;
+    final map = _plek(v), er = b.er.toList()..sort();
+    final cds = (await zijnCds([for (final i in er) Boekje.blad(map, i)])).where((x) => x).length;
+    if (cds > 0) {
+      final nieuw = Directory('${map.path}.nieuw');
+      try {
+        final n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map);
+        if (n.bestaat && n.er.length >= b.er.length - cds && await _wissel(nieuw, map)) {
+          stand(v).value = BoekjeStand(boekje: n);
+          return;
+        }
+      } finally {
+        try {
+          if (await nieuw.exists()) await nieuw.delete(recursive: true);
+        } on FileSystemException {
+          // De volgende keer begint hij met een lege map.
+        }
+      }
+    }
+    final nagekeken = b.met(regel: kBoekjeRegel);
+    await nagekeken.schrijf(map);
+    stand(v).value = BoekjeStand(boekje: nagekeken);
+  }
+
+  Future<bool> _wissel(Directory nieuw, Directory map) async {
+    final oud = Directory('${map.path}.oud');
+    try {
+      if (await oud.exists()) await oud.delete(recursive: true);
+      await map.rename(oud.path);
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      await nieuw.rename(map.path);
+    } on FileSystemException {
+      await oud.rename(map.path);
+      return false;
+    }
+    try {
+      await oud.delete(recursive: true);
+    } on FileSystemException {
+      // Een bladzijde wordt net gelezen; het opruimen vóór de volgende wissel neemt hem mee.
+    }
+    return true;
   }
 
   /// Vraagt het aan de pc. False als die er niet is of het album niet kent.
@@ -153,10 +319,19 @@ class BoekjeDienst {
         final b = Boekje.vanToestel(j);
         if (b == null) return false;
         final oud = await Boekje.lees(_plek(v));
-        if (oud != null && oud.versie != b.versie) await _ruim(v);
-        if (oud == null || oud.versie != b.versie || oud.klaar != b.klaar) await b.schrijf(_plek(v));
-        s.value = BoekjeStand(boekje: b, bezig: true);
-        if (b.klaar || j['storing'] == true) return true;
+        final anders = {...?oud?.helder.difference(b.helder), if (oud != null) ...b.helder.difference(oud.helder)};
+        if (oud != null && oud.versie != b.versie) {
+          await _ruim(v);
+        } else {
+          // De pc toont van deze nu de scherpere, of juist weer de scan.
+          for (final f in [for (final i in anders) Boekje.blad(_plek(v), i)]) {
+            await _weg(f);
+            await _weg(File('${f.path}.klein'));
+          }
+        }
+        if (oud == null || oud.versie != b.versie || oud.klaar != b.klaar || anders.isNotEmpty) await b.schrijf(_plek(v));
+        s.value = BoekjeStand(boekje: b, bezig: !b.klaar);
+        if ((b.klaar && !(open && j['verscherpt'] == true)) || j['storing'] == true) return true;
       }
       // Gaat het boekje open terwijl de knop nog rustig vroeg, dan hoort de pc dat meteen.
       await (open
@@ -187,7 +362,7 @@ class BoekjeDienst {
     final b = await kijk(v);
     if (b == null || nr < 0 || nr >= b.bladen.length || b.bladen[nr] == null) return null;
     final groot = Boekje.blad(_plek(v), nr), kleintje = File('${groot.path}.klein');
-    final heel = await _lees(groot);
+    final heel = (pc == null && helder(b, nr) ? await _lees(Boekje.helderBlad(_plek(v), nr)) : null) ?? await _lees(groot);
     final p = pc?.call();
     if (heel != null && (pc != null || !klein)) return heel;
     if (klein) {
@@ -203,8 +378,10 @@ class BoekjeDienst {
     if (p == null || albumId.isEmpty) return klein ? null : _lees(kleintje);
     try {
       final d = await p.boekjeBlad(albumId, nr, klein: klein);
-      // Een kopie die nog beter wordt, blijft niet staan.
-      if (d != null && b.scherp.contains(nr)) await _zet(klein ? kleintje : groot, d);
+      // Een kopie die nog beter wordt, blijft niet staan. Werd hij dat terwijl deze onderweg was, dan ook niet.
+      final na = stand(v).value.boekje;
+      final zelfde = na != null && na.versie == b.versie && na.helder.contains(nr) == b.helder.contains(nr);
+      if (d != null && zelfde && b.scherp.contains(nr)) await _zet(klein ? kleintje : groot, d);
       return d ?? await _lees(kleintje);
     } catch (_) {
       return _lees(kleintje);
@@ -219,6 +396,14 @@ class BoekjeDienst {
     }
   }
 
+  Future<void> _weg(File f) async {
+    try {
+      if (await f.exists()) await f.delete();
+    } on FileSystemException {
+      // In gebruik: dan blijft hij nog even.
+    }
+  }
+
   Future<void> _zet(File f, Uint8List b) async {
     try {
       await f.parent.create(recursive: true);
@@ -229,6 +414,15 @@ class BoekjeDienst {
       // Niet kunnen bewaren is geen reden om de bladzijde niet te tonen.
     }
   }
+}
+
+class _Scherp {
+  _Scherp(this.v);
+  final BoekjeVraag v;
+  final af = Completer<void>();
+  bool kijkt = false;
+  List<int>? nog;
+  int gelukt = 0;
 }
 
 /// Haalt op de pc rustig de boekjes van je hele bibliotheek, één album tegelijk.
@@ -301,6 +495,7 @@ class BoekjeVeeg {
         }
         if (adem > Duration.zero) await Future<void>.delayed(adem);
       }
+      over += await _nakijken(lijst);
     } finally {
       _loopt = false;
     }
@@ -309,6 +504,30 @@ class BoekjeVeeg {
     }
     if (weerNa case final d? when over > 0) _weer = Timer(d, () => unawaited(ronde()));
     return (gemaakt: gemaakt, geen: geen, over: over);
+  }
+
+  /// Wat er al lag: ligt er een cd tussen, en kan het scherper? Eén boekje tegelijk, na wat er nog niet was. Geeft terug van
+  /// hoeveel het archief net zweeg.
+  Future<int> _nakijken(List<BoekjeVraag> lijst) async {
+    var over = 0;
+    for (final v in lijst) {
+      final b = await dienst.kijk(v);
+      if (b == null || !b.bestaat || !b.klaar) continue;
+      final keur = b.regel != kBoekjeRegel && over < _storingenOpRij;
+      if (!keur && !dienst.kanScherper(b)) continue;
+      if (!mag()) return over + 1;
+      if (keur) {
+        try {
+          await zonderVoorrang(() => dienst.keur(v));
+        } on BoekjeStoring {
+          over++;
+        }
+      }
+      await dienst.scherper(v);
+      await dienst.scherpt(v);
+      if (adem > Duration.zero) await Future<void>.delayed(adem);
+    }
+    return over;
   }
 
   Future<int> _nogOver(Iterable<BoekjeVraag> rest) async {

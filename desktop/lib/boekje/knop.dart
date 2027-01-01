@@ -89,19 +89,36 @@ class BoekjeRegel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>(), tril = Platform.isAndroid || Platform.isIOS;
-    return SwitchListTile(
-      key: const ValueKey('instelling-boekje-geluid'),
-      contentPadding: rijRand,
-      dense: true,
-      value: settings.boekjeGeluid,
-      onChanged: (aan) async {
-        settings.boekjeGeluid = aan;
-        await settings.save();
-      },
-      title: Text(
-        tril ? 'Papiergeluid en trilling in boekjes' : 'Papiergeluid in boekjes',
-        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+    const letter = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600);
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      SwitchListTile(
+        key: const ValueKey('instelling-boekje-geluid'),
+        contentPadding: rijRand,
+        dense: true,
+        value: settings.boekjeGeluid,
+        onChanged: (aan) async {
+          settings.boekjeGeluid = aan;
+          await settings.save();
+        },
+        title: Text(tril ? 'Papiergeluid en trilling in boekjes' : 'Papiergeluid in boekjes', style: letter),
       ),
-    );
+      // Alleen waar het gebeurt: op de pc.
+      if (BoekjeDienst.vast?.verscherp != null)
+        SwitchListTile(
+          key: const ValueKey('instelling-boekje-scherp'),
+          contentPadding: rijRand,
+          dense: true,
+          value: settings.boekjeScherp,
+          onChanged: (aan) async {
+            settings.boekjeScherp = aan;
+            await settings.save();
+          },
+          title: const Text('Kleine boekjes scherper maken', style: letter),
+          subtitle: const Text(
+            'Geldt op al je toestellen. De originele scans blijven bewaard.',
+            style: TextStyle(fontSize: 11.5),
+          ),
+        ),
+    ]);
   }
 }

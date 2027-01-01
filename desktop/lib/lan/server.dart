@@ -15,6 +15,7 @@ import '../ai_lijst_vraag.dart' show AiLijstTaken;
 import '../artiest_liedjes_dienst.dart' show ArtiestLiedjesDienst;
 import '../artiestwie.dart' show ArtiestWijzer;
 import '../catalog.dart' show CatalogService;
+import '../cd_uitsnede.dart' show metCdMerk;
 import '../discography_service.dart' show DiscographyService;
 import '../audioformaten.dart' show alsFlacVersturen;
 import '../beeldvorm.dart' show KopInstelling, KopScherm, kopSoort;
@@ -3762,7 +3763,13 @@ class LanServer {
     // Een toestel dat wacht vraagt dit elke paar tellen. Zweeg het archief, dan begint alleen "Probeer opnieuw" opnieuw.
     final zweeg = (b == null || !b.klaar) && q['opnieuw'] != '1' && dienst.zweeg(v);
     if ((b == null || !b.klaar) && !zweeg) unawaited(dienst.zorg(v, '', openen: q['open'] == '1'));
-    return _json(req.response, {...?b?.voorToestel(), if (zweeg) 'storing': true else if (b == null) 'zoekt': true});
+    // Wie het openheeft ziet de kleine bladzijden scherper worden, en vraagt door tot dat klaar is.
+    if (b != null && q['open'] == '1') await dienst.scherper(v, kijkt: true);
+    return _json(req.response, {
+      ...?b?.voorToestel(scherper: dienst.scherpAan()),
+      if (dienst.scherpt(v) != null) 'verscherpt': true,
+      if (zweeg) 'storing': true else if (b == null) 'zoekt': true,
+    });
   }
 
   Future<void> _boekjeBlad(HttpRequest req) async {
@@ -3818,7 +3825,8 @@ class LanServer {
           pinnedMbid: s.mbid,
           roles: rollen,
           plaat: al.plaat,
-          jaar: al.year);
+          jaar: al.year,
+          snij: true);
       if (a == null || (a.back == null && a.disc == null)) continue;
       art = a;
       klaar = await dienst.hasReleaseArt(al.artist, al.title,
@@ -3842,6 +3850,12 @@ class LanServer {
           disc: await klein(art.disc),
           bron: art.bron,
           formaat: art.formaat);
+    }
+    // De pc heeft de cd bekeken en bijgesneden waar dat nodig was; met het merk erop rekent een toestel dat niet nog eens
+    // na. Verkleinen maakt een nieuw bestand, dus pas hier.
+    final cd = art.disc;
+    if (cd != null) {
+      art = ReleaseArt(front: art.front, back: art.back, disc: metCdMerk(cd), bron: art.bron, formaat: art.formaat);
     }
     return _json(req.response, kunstNaarJson(art, klaar: klaar));
   }

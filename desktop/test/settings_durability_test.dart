@@ -56,6 +56,17 @@ void main() {
       expect(again.musicRoot, r'D:\Flac music 2024');
     });
 
+    // Saber, 01-01-2027: boekjes scherper maken, met een schakelaar.
+    test('boekjes scherper staat aan, en uit blijft uit', () async {
+      final s = await seeded();
+      expect(s.boekjeScherp, isTrue);
+      s.boekjeScherp = false;
+      await s.save();
+      final again = AppSettings();
+      await again.load();
+      expect(again.boekjeScherp, isFalse);
+    });
+
     test('a first run is not a failure', () async {
       final s = AppSettings();
       await s.load();
