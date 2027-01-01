@@ -9,6 +9,7 @@
 // These tests hold the lane to both halves of the deal — polite enough, and not slower than that.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:debridmusic/musicbrainz.dart';
+import 'package:debridmusic/voorrang.dart';
 
 void main() {
   setUp(MusicBrainzService.resetLanes);
@@ -30,6 +31,29 @@ void main() {
       expect(starts[i] - starts[i - 1], greaterThanOrEqualTo(gap.inMilliseconds - 5),
           reason: 'slot $i started ${starts[i] - starts[i - 1]}ms after slot ${i - 1}');
     }
+  });
+
+  test('rustig werk wacht buiten de rij: wie wel haast heeft, gaat meteen', () async {
+    const gap = Duration(milliseconds: 60);
+    final sw = Stopwatch()..start();
+    var haast = false;
+    Future<int> slot(String baan, {bool rustig = true}) {
+      Future<int> f() => MusicBrainzService.laneSlot(baan, gap).then((_) => sw.elapsedMilliseconds);
+      return rustig ? rustigAan(f, haast: () => haast) : f();
+    }
+
+    final [traag, vlug, anders] = await Future.wait([slot('ws'), slot('ws', rustig: false), slot('caa')]);
+    expect(traag, greaterThanOrEqualTo(115));
+    expect(vlug, lessThan(60));
+    expect(anders, lessThan(60), reason: 'alleen MusicBrainz telt per huis');
+    haast = true;
+    await Future<void>.delayed(gap);
+    final t0 = sw.elapsedMilliseconds;
+    expect(await slot('ws') - t0, lessThan(60));
+    haast = false;
+    await Future<void>.delayed(gap);
+    final t1 = sw.elapsedMilliseconds;
+    expect(await metVoorrang(() => slot('ws')) - t1, lessThan(60), reason: 'voorrang wint');
   });
 
   test('a slow request does not hold up the next slot', () async {

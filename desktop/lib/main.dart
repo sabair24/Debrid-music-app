@@ -19153,7 +19153,7 @@ class StaatOokOpBlad extends StatefulWidget {
   const StaatOokOpBlad({super.key, required this.track, required this.zoek});
 
   final Track track;
-  final Future<List<Plaatregel>> Function(String artiest, String titel) zoek;
+  final Future<StaatOokOp> Function(String artiest, String titel) zoek;
 
   @override
   State<StaatOokOpBlad> createState() => _StaatOokOpBladState();
@@ -19162,8 +19162,53 @@ class StaatOokOpBlad extends StatefulWidget {
 class _StaatOokOpBladState extends State<StaatOokOpBlad> {
   // De hoofdartiest: "Charlie Puth" en niet "Charlie Puth feat. Selena Gomez" — anders vindt MusicBrainz niets.
   late final String _artiest = splitFeatured(widget.track.artist, widget.track.title).main;
-  late final Future<List<Plaatregel>> _platen =
-      widget.zoek(_artiest, widget.track.title).catchError((Object _) => <Plaatregel>[]);
+  StaatOokOp? _uitslag;
+  bool _zoekt = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_vraag());
+  }
+
+  /// MusicBrainz zegt op een druk moment nee tegen alles. Dan vanzelf opnieuw, met telkens wat meer tijd ertussen, zolang
+  /// het blad open is; daarna is er een knop (Saber, 01-01-2027, Street Life).
+  Future<void> _vraag() async {
+    if (!_zoekt) setState(() => _zoekt = true);
+    for (final rust in const [5, 10, 20, 0]) {
+      StaatOokOp u;
+      try {
+        u = await widget.zoek(_artiest, widget.track.title);
+      } catch (_) {
+        u = (platen: const [], volledig: false);
+      }
+      if (!mounted) return;
+      final vorige = _uitslag?.platen ?? const [];
+      // Wat er al stond blijft staan als de volgende vraag minder gaf.
+      if (u.volledig || u.platen.length >= vorige.length) _uitslag = u;
+      if (u.volledig || rust == 0) break;
+      setState(() {});
+      await Future<void>.delayed(Duration(seconds: rust));
+      if (!mounted) return;
+    }
+    setState(() => _zoekt = false);
+  }
+
+  /// Onder de platen, of in plaats ervan: wat er nog ontbreekt.
+  Widget? _melding(StaatOokOp u) {
+    final tekst = TextStyle(color: _muted, fontSize: 12.5);
+    final leeg = u.platen.isEmpty;
+    if (u.volledig) return leeg ? Text('MusicBrainz kent geen plaat met dit nummer.', style: TextStyle(color: _muted)) : null;
+    return Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      if (_zoekt) SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: _accent)),
+      Text(
+          _zoekt
+              ? 'MusicBrainz is druk. Ik probeer het zo opnieuw.'
+              : 'MusicBrainz antwoordt nu niet.${leeg ? '' : ' Misschien ontbreken er nog platen.'}',
+          style: tekst),
+      if (!_zoekt) TextButton(onPressed: () => unawaited(_vraag()), child: const Text('Opnieuw proberen')),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -19186,29 +19231,28 @@ class _StaatOokOpBladState extends State<StaatOokOpBlad> {
                   maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: _muted, fontSize: 12.5)),
             ),
             Flexible(
-              child: FutureBuilder<List<Plaatregel>>(
-                future: _platen,
-                builder: (context, s) {
-                  if (s.connectionState != ConnectionState.done) {
+              child: Builder(
+                builder: (context) {
+                  final u = _uitslag;
+                  if (u == null) {
                     return Padding(
                       padding: const EdgeInsets.all(24),
                       child: Center(child: CircularProgressIndicator(color: _accent)),
                     );
                   }
-                  final lijst = s.data ?? const <Plaatregel>[];
-                  if (lijst.isEmpty) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                      child: Text('MusicBrainz kent geen plaat met dit nummer.', style: TextStyle(color: _muted)),
-                    );
-                  }
+                  final lijst = u.platen;
+                  final melding = _melding(u);
+                  final onder = melding == null
+                      ? null
+                      : Padding(padding: EdgeInsets.fromLTRB(lijst.isEmpty ? 20 : 12, 8, 12, 24), child: melding);
+                  if (lijst.isEmpty) return onder ?? const SizedBox.shrink();
                   // Wat je al hebt eerst, daarna de volgorde van [platenVoorStaatOokOp].
                   final regels = [for (final p in lijst) (plaat: p, eigen: albumInBibliotheek(lib, p, t))];
                   final op = [...regels.where((r) => r.eigen != null), ...regels.where((r) => r.eigen == null)];
                   return ListView(
                     shrinkWrap: true,
                     padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                    children: [for (final r in op) _staatOokOpRegel(context, t, r.plaat, r.eigen)],
+                    children: [for (final r in op) _staatOokOpRegel(context, t, r.plaat, r.eigen), ?onder],
                   );
                 },
               ),
@@ -19222,6 +19266,7 @@ class _StaatOokOpBladState extends State<StaatOokOpBlad> {
 
 /// Eén plaat in "Staat ook op…". De naam tot twee regels: op een gsm brak "Nine Track Mind (Special Edition)" anders af.
 Widget _staatOokOpRegel(BuildContext context, Track t, Plaatregel p, Album? eigen) {
+  final anders = andereVersieOp(p, t);
   final hoes = eigen == null ? null : context.read<LibraryStore>().hoesVan(eigen);
   return ListTile(
     onTap: () => _toonItemMenu(context, _staatOokOpMenu(context, t, p, eigen)),
@@ -19239,7 +19284,8 @@ Widget _staatOokOpRegel(BuildContext context, Track t, Plaatregel p, Album? eige
           if (eigen != null) 'In je bibliotheek',
           p.soort,
           if (p.jaar != null) '${p.jaar}',
-          if (p.soort == 'Verzamelaar' && p.artiest.isNotEmpty) p.artiest,
+          if (_vanAnder(p, t)) p.artiest,
+          if (anders != null) 'andere versie (${lengteTekst(anders)})',
           if (p.edities.isNotEmpty) 'ook als ${p.edities.take(2).join(', ')}${p.edities.length > 2 ? '…' : ''}',
         ].join(' · '),
         maxLines: 2,
@@ -19251,6 +19297,19 @@ Widget _staatOokOpRegel(BuildContext context, Track t, Plaatregel p, Album? eige
   );
 }
 
+/// Staat [p] op naam van iemand anders: een verzamelaar, of een plaat waar jouw artiest te gast is?
+bool _vanAnder(Plaatregel p, Track t) =>
+    p.artiest.isNotEmpty && (p.soort == 'Verzamelaar' || artistKey(p.artiest) != artistKey(splitFeatured(t.artist, t.title).main));
+
+/// Hoe lang [t] op plaat [p] duurt als dat een andere versie is dan die van jou, of null. Staan er twee op, of is de
+/// speeltijd niet bekend, dan kan die van jou erbij zijn.
+int? andereVersieOp(Plaatregel p, Track t) {
+  final eigen = t.duration?.inSeconds ?? 0;
+  if (eigen <= 0 || p.seconden.isEmpty) return null;
+  final dichtst = p.seconden.reduce((a, b) => (b - eigen).abs() < (a - eigen).abs() ? b : a);
+  return (dichtst - eigen).abs() > kAndereVersieVanaf ? dichtst : null;
+}
+
 /// De keuze bij een plaat in "Staat ook op…": openen, dit nummer erop zetten, of de plaat ophalen (Saber, 23-10-2026).
 ItemMenu _staatOokOpMenu(BuildContext context, Track t, Plaatregel p, Album? eigen) {
   final nav = Navigator.of(context);
@@ -19258,7 +19317,7 @@ ItemMenu _staatOokOpMenu(BuildContext context, Track t, Plaatregel p, Album? eig
   CatalogAlbum online() => CatalogAlbum(0, p.titel, p.hoes(groot: true), p.jaar == null ? null : '${p.jaar}', 0,
       p.soort == 'Studioalbum' ? 'album' : (p.soort == 'Verzamelaar' ? 'compile' : p.soort.toLowerCase()),
       origin: p.groep.isNotEmpty ? CatalogRef.musicbrainzGroup(p.groep) : CatalogRef.musicbrainz(p.uitgave));
-  final artiest = p.soort == 'Verzamelaar' && p.artiest.isNotEmpty ? p.artiest : t.artist;
+  final artiest = _vanAnder(p, t) ? p.artiest : t.artist;
   return ItemMenu(
     titel: p.titel,
     ondertitel: [p.soort, if (p.jaar != null) '${p.jaar}'].join(' · '),
@@ -19314,6 +19373,22 @@ Future<void> zetNummerOpPlaat(BuildContext context, Track t, Plaatregel p) async
             : '"${t.title}" staat in de app op ${p.titel} — het bestand zelf lukte niet (${g.failed.first})');
   } catch (e) {
     if (context.mounted) _srcToast(context, 'Op die plaat zetten lukte niet: $e');
+  }
+}
+
+/// Onder een titel van online: welke versie jij wel hebt, als deze een andere speeltijd heeft. Anders niets.
+class AndereVersieRegel extends StatelessWidget {
+  const AndereVersieRegel({super.key, required this.artiest, required this.titel, required this.seconden});
+
+  final String artiest, titel;
+  final int seconden;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.watch<LibraryStore>().andereVersie(artiest, titel, seconden);
+    if (t == null) return const SizedBox.shrink();
+    return Text('Jij hebt een andere versie (${lengteTekst(t.duration?.inSeconds ?? 0)})',
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _muted, fontSize: 11.5));
   }
 }
 
@@ -27643,7 +27718,7 @@ Widget suggestieKnop(BuildContext context, Suggestie s) {
       final sleutel = zoekSleutelVoor(t.artist, t.title);
       final job = dm.jobByKey(sleutel);
       final stand =
-          lib.eigenOpname(t.artist, t.title, seconden: t.seconden) != null ? HaalStand.klaar : haalStandVan(job?.status);
+          lib.eigenVersie(t.artist, t.title, seconden: t.seconden) != null ? HaalStand.klaar : haalStandVan(job?.status);
       // Al aangetikt om te luisteren: hetzelfde nummer komt al binnen. Stoppen doe je in de strook.
       if (stand != HaalStand.klaar && stand != HaalStand.bezig && speler.bezigMet(t.artist, t.title)) {
         return SuggestieKnop(stand: HaalStand.bezig, deel: speler.deelVan(t.artist, t.title), tv: isTv);
@@ -32646,7 +32721,7 @@ Future<void> haalTrefferBesteBron(BuildContext context, CatalogTrackHit t,
     {required String sleutel, ({int nummer, int? jaar})? opPlaat}) async {
   final dm = context.read<DownloadManager>();
   final soulseek = context.read<SoulseekService>();
-  if (context.read<LibraryStore>().eigenOpname(t.artist, t.title, seconden: t.seconden) != null) {
+  if (context.read<LibraryStore>().eigenVersie(t.artist, t.title, seconden: t.seconden) != null) {
     _srcToast(context, '“${t.title}” heb je al — niet opnieuw gedownload.');
     return;
   }
@@ -36989,7 +37064,7 @@ class _OnlineSearchScreenState extends State<OnlineSearchScreen> {
                 // Dezelfde knop als bij elk nummer op een albumpagina: zoekt zelf de beste bron en haalt
                 // hem (Saber, 20-10-2026: "zo kan ik snel een losse song zoeken en downloaden"). Een tik
                 // op de rij opent nog steeds de bronnen om zelf te kiezen.
-                if (context.read<LibraryStore>().eigenOpname(t.artist, t.title, seconden: t.seconden) != null)
+                if (context.read<LibraryStore>().eigenVersie(t.artist, t.title, seconden: t.seconden) != null)
                   Tooltip(
                     message: 'Al in je bibliotheek',
                     child: Icon(Icons.library_add_check_rounded, color: _accent2),
@@ -41495,7 +41570,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
 
   Widget _liedTegel(LibraryStore lib, List<Album> mine, List<DiscoRelease> alles, LiedKeuze k, LiedTreffer p) {
     final eigen = _eigenMet(mine, p);
-    final opname = _eigenOpname(lib, p.lied);
+    final opname = lib.eigenVersie(widget.artist.name, p.lied.titel, seconden: p.lied.seconden);
     // De regel van de discografie, voor zijn hoes en de plek waar hij opent: op zijn nummer bij MusicBrainz, anders op titel.
     final sleutel = discoKey(p.plaat.titel);
     final rij = alles.where((r) => r.refs[DiscoSource.musicbrainz]?.id == p.plaat.groep).firstOrNull ??
@@ -42880,9 +42955,12 @@ class _AlbumBrowsePageState extends State<AlbumBrowsePage> {
                   );
                 }),
                 Expanded(
-                    child: Text(t.title,
-                        maxLines: titelRegels(context), overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500))),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(t.title,
+                      maxLines: titelRegels(context), overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                  AndereVersieRegel(artiest: _artiest, titel: t.title, seconden: t.durationSec),
+                ])),
                 // Een van de bekendste nummers van dit album — zie [_laadHits].
                 if (_hits.contains(i))
                   Padding(

@@ -18,7 +18,8 @@ import 'dart:collection';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-const _sleutel = #debridMusicVoorrang, _opnieuw = #debridMusicOpnieuw, _versheid = #debridMusicVersheid;
+const _sleutel = #debridMusicVoorrang, _opnieuw = #debridMusicOpnieuw, _versheid = #debridMusicVersheid,
+    _rustig = #debridMusicRustig;
 
 /// [werk] met voorrang: elke vraag die het onderweg aan een bron stelt, ook later en ook na het verlaten van het scherm.
 R metVoorrang<R>(R Function() werk) => runZoned(werk, zoneValues: {_sleutel: true});
@@ -30,6 +31,19 @@ R zonderVoorrang<R>(R Function() werk) => runZoned(werk, zoneValues: {_sleutel: 
 /// [werk], en een storing die de bron net gaf telt niet: vraag het nog eens. Voor "Probeer opnieuw", en voor wie iets opent dat
 /// op de achtergrond mislukte. Een echt "bestaat niet" blijft gewoon onthouden.
 R opnieuwVragen<R>(R Function() werk) => runZoned(werk, zoneValues: {_opnieuw: true});
+
+/// Lang werk waar niemand op wacht (de boekjes van je hele bibliotheek): dat wacht voor elke vraag nog eens twee
+/// beurten, buiten de rij.
+///
+/// MusicBrainz telt per huis en niet per toestel, en weigert boven één vraag per seconde alles. De pc haalde boekjes op dat
+/// tempo, en "Staat ook op…" op de Mac kreeg niets meer terug (Saber, 01-01-2027, Street Life; 863 keer "druk" in warm.log).
+/// Zodra [haast] ja zegt (iemand opent net dit boekje), gaat de rest gewoon door.
+R rustigAan<R>(R Function() werk, {required bool Function() haast}) => runZoned(werk, zoneValues: {_rustig: haast});
+
+bool get doetRustig {
+  final haast = Zone.current[_rustig];
+  return haast is bool Function() && !haast() && !heeftVoorrang;
+}
 
 /// Mag een onthouden storing overgeslagen worden?
 bool get vraagtOpnieuw => Zone.current[_opnieuw] == true;

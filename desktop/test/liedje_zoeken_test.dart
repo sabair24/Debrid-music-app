@@ -34,6 +34,8 @@ class _Bib extends LibraryStore {
   @override
   Track? eigenOpname(String artist, String title, {int? seconden}) =>
       [for (final a in _platen) ...a.tracks].where((t) => t.title == title).firstOrNull;
+  @override
+  Track? eigenVersie(String artist, String title, {int? seconden}) => eigenOpname(artist, title, seconden: seconden);
 }
 
 /// Onthoudt wat er gevraagd wordt te halen.

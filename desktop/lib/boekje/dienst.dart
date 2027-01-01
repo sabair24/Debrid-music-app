@@ -143,7 +143,7 @@ class BoekjeDienst {
             ? opnieuwVragen(() => metVoorrang(maak))
             : haast.kijkt
                 ? metVoorrang(maak)
-                : maak());
+                : rustigAan(maak, haast: () => haast.nu));
         s.value = BoekjeStand(boekje: b, bezig: true);
       }
       _storingOp.remove(v.sleutel);

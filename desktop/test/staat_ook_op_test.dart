@@ -20,6 +20,8 @@ import 'package:debridmusic/paths.dart';
 import 'package:debridmusic/settings.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
 Map<String, dynamic> _persing(String id, String titel, String groep, String soort, String datum,
@@ -35,12 +37,15 @@ Map<String, dynamic> _persing(String id, String titel, String groep, String soor
       'release-group': {'id': groep, 'primary-type': soort, 'secondary-types': ook},
     };
 
-MbRecording _opname(String titel, List<Map<String, dynamic>> persingen, {String artiest = 'Charlie Puth'}) =>
+MbRecording _opname(String titel, List<Map<String, dynamic>> persingen,
+        {String artiest = 'Charlie Puth', List<String> met = const [], int? seconden}) =>
     MbRecording.from({
       'id': 'rec-$titel-$artiest-${persingen.length}',
       'title': titel,
+      if (seconden != null) 'length': seconden * 1000,
       'artist-credit': [
-        {'name': artiest, 'artist': {'id': 'cp'}}
+        {'name': artiest, 'artist': {'id': 'cp'}},
+        for (final m in met) {'name': m, 'artist': {'id': m}},
       ],
       'releases': persingen,
     });
@@ -119,6 +124,88 @@ void main() {
       expect(r.first.hoes(), 'https://coverartarchive.org/release-group/g-ntm/front-250',
           reason: 'de hoes van de plaat, die heeft het archief vaker dan die van één persing');
       expect(r[2].artiest, 'Various Artists');
+    });
+
+    test('ook als de artiest er als gast op staat, met de naam van wiens plaat het is (Street Life)', () {
+      final p = platenVoorStaatOokOp([
+        _opname('Street Life', [_persing('s1', 'Street Life', 'g-sl', 'Album', '1979', artiest: 'The Crusaders')],
+            artiest: 'The Crusaders', met: ['Randy Crawford'], seconden: 678),
+        _opname('Street Life', [_persing('s2', 'Covers', 'g-cov', 'Album', '1999', artiest: 'Randy Crawford Tribute')],
+            artiest: 'Randy Crawford Tribute'),
+      ], artiest: 'Randy Crawford', titel: 'Street Life');
+      expect([for (final x in p) '${x.titel}|${x.artiest}'], ['Street Life|The Crusaders']);
+      expect(p.single.seconden, {678});
+    });
+
+    test('zijn eigen verzamelaars eerst, dan die met van alles door elkaar', () {
+      Map<String, dynamic> v(String t, String jaar, String wie) =>
+          _persing(t, t, 'g-$t', 'Album', jaar, ook: ['Compilation'], artiest: wie);
+      final p = platenVoorStaatOokOp([
+        _opname('Street Life', [
+          v('Pure Funk', '1979', 'Various Artists'),
+          v('Hits', '1999', 'Randy Crawford'),
+          v('The Greatest Hits', '1984', 'Randy Crawford'),
+          v('Disco Fever', '1981', 'Various Artists'),
+        ], artiest: 'Randy Crawford'),
+      ], artiest: 'Randy Crawford', titel: 'Street Life');
+      expect([for (final x in p) x.titel], ['The Greatest Hits', 'Hits', 'Pure Funk', 'Disco Fever']);
+    });
+
+    group('de vraag aan MusicBrainz', () {
+      final wacht = MusicBrainzService.busyWacht;
+      late Directory map;
+      setUp(() {
+        map = Directory.systemTemp.createTempSync('dm_staatookop_mb_');
+        setAppDirForTest(map.path);
+        MusicBrainzService.busyWacht = (_) async {};
+      });
+      tearDown(() {
+        MusicBrainzService.busyWacht = wacht;
+        try {
+          map.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      test('DE KERN: "druk" is geen "kent geen plaat", en de volgende vraag kijkt opnieuw', () async {
+        var druk = true;
+        final vragen = <Uri>[];
+        final client = MockClient((r) async {
+          vragen.add(r.url);
+          if (druk) return http.Response('{"error":"The MusicBrainz web server is currently busy."}', 503);
+          return http.Response(
+              jsonEncode({
+                'recordings': [
+                  {
+                    'id': 'rec1',
+                    'title': 'Street Life',
+                    'length': 228000,
+                    'artist-credit': [
+                      {'name': 'Randy Crawford', 'artist': {'id': 'rc'}}
+                    ],
+                    'releases': [
+                      _persing('p1', 'The Greatest Hits', 'g1', 'Album', '1984', ook: ['Compilation'], artiest: 'Randy Crawford')
+                    ],
+                  }
+                ],
+              }),
+              200);
+        });
+        final zoek = MetadataSearch(AppSettings());
+        Future<StaatOokOp> vraag() =>
+            http.runWithClient(() => zoek.staatOokOp('Randy Crawford', 'Street Life'), () => client);
+        final eerst = await vraag();
+        expect((eerst.platen.length, eerst.volledig), (0, false));
+        druk = false;
+        vragen.clear();
+        final dan = await vraag();
+        expect(dan.volledig, isTrue, reason: 'de storing van daarnet wordt anders een uur onthouden');
+        expect([for (final p in dan.platen) '${p.titel} ${p.seconden}'], ['The Greatest Hits {228}']);
+        expect(vragen.where((u) => u.path == '/ws/2/recording/' && u.queryParameters['limit'] == '100'), isNotEmpty);
+        // En dit antwoord staat vast: niet nog eens naar het net.
+        vragen.clear();
+        expect((await vraag()).platen, isNotEmpty);
+        expect(vragen.where((u) => u.path == '/ws/2/recording/'), isEmpty);
+      });
     });
 
     test('hetzelfde nummer, met of zonder gast en editie', () {
@@ -208,7 +295,16 @@ void main() {
         path: '/m/Charlie Puth/Nine Track Mind/05.flac',
         title: "We Don't Talk Anymore (feat. Selena Gomez)",
         artist: 'Charlie Puth',
+        duration: const Duration(seconds: 218),
         album: 'Nine Track Mind');
+    final antwoorden = <({List<Plaatregel> platen, bool volledig})>[];
+    var druk = false;
+    List<Plaatregel>? platenNu;
+    tearDown(() {
+      antwoorden.clear();
+      druk = false;
+      platenNu = null;
+    });
 
     Future<List<String>> blad(WidgetTester t, double breed) async {
       t.view.physicalSize = Size(breed, 900);
@@ -230,14 +326,102 @@ void main() {
                 track: nummer,
                 zoek: (a, ti) async {
                   gevraagd.add('$a|$ti');
-                  return platen;
+                  return antwoorden.isEmpty ? (platen: platenNu ?? platen, volledig: true) : antwoorden.removeAt(0);
                 }),
           ),
         ),
       ));
-      await t.pumpAndSettle();
+      await t.pump();
+      await t.pump();
+      if (antwoorden.isEmpty && !druk) await t.pumpAndSettle();
       return gevraagd;
     }
+
+    // Saber, 01-01-2027, bij Street Life: "waarom vindt hij geen andere uitgave waar dit liedje op staat? dat kan toch
+    // niet ??" — MusicBrainz was druk (503), en het blad zei "kent geen plaat met dit nummer". Het kent er 31 opnames van.
+    testWidgets('DE KERN: is MusicBrainz druk, dan zegt het blad dat, en probeert het vanzelf opnieuw', (t) async {
+      druk = true;
+      antwoorden
+        ..add((platen: const [], volledig: false))
+        ..add((platen: platen, volledig: true));
+      final gevraagd = await blad(t, 360);
+      expect(find.textContaining('kent geen plaat'), findsNothing);
+      expect(find.textContaining('MusicBrainz is druk'), findsOneWidget);
+      await t.pump(const Duration(seconds: 6));
+      await t.pump();
+      expect(gevraagd.length, 2);
+      expect(find.text('Nine Track Mind'), findsOneWidget);
+      expect(find.textContaining('MusicBrainz is druk'), findsNothing);
+      await t.pump(const Duration(seconds: 40));
+      expect(gevraagd.length, 2, reason: 'het antwoord is er');
+      await _uitlopen(t);
+    });
+
+    testWidgets('blijft het druk, dan een knop; en pas bij een echt antwoord "kent geen plaat"', (t) async {
+      druk = true;
+      antwoorden.addAll([for (var i = 0; i < 5; i++) (platen: const <Plaatregel>[], volledig: false)]);
+      final gevraagd = await blad(t, 360);
+      for (var i = 0; i < 40; i++) {
+        await t.pump(const Duration(seconds: 2));
+      }
+      final n = gevraagd.length;
+      expect(n, inInclusiveRange(3, 5));
+      expect(find.textContaining('kent geen plaat'), findsNothing);
+      antwoorden
+        ..clear()
+        ..add((platen: const [], volledig: true));
+      await t.tap(find.text('Opnieuw proberen'));
+      await t.pump();
+      await t.pump();
+      expect(gevraagd.length, n + 1);
+      expect(find.text('MusicBrainz kent geen plaat met dit nummer.'), findsOneWidget);
+      await _uitlopen(t);
+    });
+
+    testWidgets('kwam een deel binnen, dan staat dat er al, en de rest komt erbij', (t) async {
+      druk = true;
+      antwoorden
+        ..add((platen: [platen.first], volledig: false))
+        ..add((platen: const [], volledig: false))
+        ..add((platen: platen, volledig: true));
+      await blad(t, 360);
+      expect(find.text("We Don't Talk Anymore"), findsOneWidget);
+      expect(find.text('Nine Track Mind'), findsNothing);
+      expect(find.textContaining('MusicBrainz is druk'), findsOneWidget);
+      await t.pump(const Duration(seconds: 6));
+      await t.pump();
+      expect(find.text("We Don't Talk Anymore"), findsOneWidget, reason: 'wat er stond blijft staan');
+      await t.pump(const Duration(seconds: 11));
+      await t.pump();
+      expect(find.text('Nine Track Mind'), findsOneWidget);
+      await _uitlopen(t);
+    });
+
+    testWidgets('dicht is dicht: dan wordt er niet verder gevraagd', (t) async {
+      druk = true;
+      antwoorden.add((platen: const [], volledig: false));
+      final gevraagd = await blad(t, 360);
+      await _uitlopen(t);
+      expect(gevraagd.length, 1);
+    });
+
+    testWidgets('een andere lengte heet een andere versie', (t) async {
+      antwoorden.clear();
+      platenNu = const [
+        Plaatregel(titel: 'Reality', soort: 'Single', jaar: 2016, groep: 'g1', uitgave: 'u1', seconden: {228}),
+        Plaatregel(titel: 'Voicenotes', soort: 'Studioalbum', jaar: 2018, groep: 'g2', uitgave: 'u2', seconden: {228, 217}),
+        Plaatregel(titel: 'Nothing But Thieves', soort: 'EP', jaar: 2018, groep: 'g3', uitgave: 'u3'),
+      ];
+      await blad(t, 360);
+      expect(find.textContaining('andere versie (3:48)'), findsNothing, reason: 'dit nummer is 3:38, tien seconden');
+      platenNu = const [
+        Plaatregel(titel: 'Reality', soort: 'Single', jaar: 2016, groep: 'g1', uitgave: 'u1', seconden: {245, 300}),
+      ];
+      await _uitlopen(t);
+      await blad(t, 360);
+      expect(find.textContaining('andere versie (4:05)'), findsOneWidget);
+      await _uitlopen(t);
+    });
 
     for (final breed in [360.0, 1920.0]) {
       testWidgets('DE KERN op $breed punten: wat je hebt bovenaan met een vinkje, en een tik geeft de keuze', (t) async {

@@ -1019,11 +1019,35 @@ class LibraryStore extends ChangeNotifier {
       if (_zelfdeLengte(t, seconden)) return t;
     }
     final o = _opnames;
-    if (o == null) return lijst.first;
     for (final t in lijst) {
-      if (o.oordeel(t, artist, title, seconden) != OpnameOordeel.anders) return t;
+      final zegt = o?.oordeel(t, artist, title, seconden);
+      // Zonder oordeel beslist de speeltijd: [kAndereVersieVanaf].
+      if (zegt == OpnameOordeel.zelfde || (zegt == null && !_andereVersie(t, seconden))) return t;
     }
     return null;
+  }
+
+  /// Heb ik deze VERSIE al? Voor elke plek waar je hem anders kunt downloaden: een albumpagina, zoeken, een plaat.
+  ///
+  /// Saber, 01-01-2027, bij Street Life op een plaat waar het 3:48 duurt (het zijne 4:17): "dit zijn 2 verschillende
+  /// versies, de app moet herkennen dat ik die versie niet heb, want kan die dan niet downloaden, kijk naar de speeltijd
+  /// ook". Dus ook een kortere knip van dezelfde opname; voor afspelen is die van jou goed genoeg ([eigenOpname]).
+  Track? eigenVersie(String artist, String title, {int? seconden}) {
+    final lijst = _ownedAlle[trackIdentity(artist, title)] ?? const [];
+    return lijst.any((t) => !_andereVersie(t, seconden)) ? eigenOpname(artist, title, seconden: seconden) : null;
+  }
+
+  /// De versie die ik wél heb van iets wat hier [seconden] duurt, of null als ik deze heb of de titel niet ken.
+  Track? andereVersie(String artist, String title, int seconden) {
+    final lijst = _ownedAlle[trackIdentity(artist, title)] ?? const [];
+    if (seconden <= 0 || lijst.isEmpty || eigenVersie(artist, title, seconden: seconden) != null) return null;
+    int scheelt(Track t) => ((t.duration?.inSeconds ?? 0) - seconden).abs();
+    return lijst.reduce((a, b) => scheelt(b) < scheelt(a) ? b : a);
+  }
+
+  static bool _andereVersie(Track t, int? seconden) {
+    final eigen = t.duration?.inSeconds ?? 0;
+    return seconden != null && seconden > 0 && eigen > 0 && (eigen - seconden).abs() > kAndereVersieVanaf;
   }
 
   /// De eigen nummers per titel ZONDER gast ("(feat. …)", "(with …)" — zie [zonderFeat]). Voor [ownedOpPlaat].
@@ -1037,7 +1061,7 @@ class LibraryStore extends ChangeNotifier {
   /// verschillende versie's uit elkaar houden". De albumpagina noemde "J'irai où tu iras (with Jean-Jacques
   /// Goldman)", het bestand heet "J'irai où tu iras".
   Track? ownedOpPlaat(String artist, String title, {required Iterable<String> albumTitels, int? seconden}) =>
-      eigenOpname(artist, title, seconden: seconden) ??
+      eigenVersie(artist, title, seconden: seconden) ??
       eigenOpPlaat(title, _ownedKaal[trackIdentity(artist, zonderFeat(title))] ?? const [],
           albumTitels: albumTitels, seconden: seconden);
 
@@ -7803,6 +7827,12 @@ extension LibraryDuplicates on LibraryStore {
     await scan();
   }
 }
+
+/// Scheelt de speeltijd meer seconden dan dit, dan is het een andere versie.
+///
+/// Gemeten op 01-01-2027 op 2195 nummers van Saber tegen de lengte op hun plaat: 96% scheelt hooguit twaalf seconden, en
+/// de rest is een andere versie — de single naast de 12-inch (Disco Inferno 3:39 en 10:59), een edit, een live-opname.
+const kAndereVersieVanaf = 12;
 
 /// Hoeveel seconden een eigen nummer van de officiële lengte mag afwijken om hetzelfde nummer te zijn ([eigenOpPlaat]).
 /// Een andere versie (live, radio-edit, extended) scheelt bijna altijd meer; een andere rip een seconde of twee.

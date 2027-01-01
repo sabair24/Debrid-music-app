@@ -8,6 +8,7 @@ import 'package:debridmusic/boekje/dienst.dart';
 import 'package:debridmusic/boekje/maker.dart';
 import 'package:debridmusic/boekje/paren.dart';
 import 'package:debridmusic/musicbrainz.dart';
+import 'package:debridmusic/voorrang.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Maakt op commando een boekje van vier bladzijden.
@@ -17,12 +18,16 @@ class NepMaker implements BoekjeMaker {
   Completer<void>? wacht;
   bool storing = false, leeg = false;
 
+  /// Of er rustig gevraagd werd, bij het begin en na [wacht].
+  final rustig = <bool>[];
+
   /// Alleen deze vragen storen.
   bool Function(BoekjeVraag v)? stoort;
 
   @override
   Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
     haasten.add(haast);
+    rustig.add(doetRustig);
     final al = await Boekje.lees(map);
     if (al != null && al.klaar && !al.verlopen(DateTime.now())) return al;
     gemaakt.add(v.album);
@@ -42,6 +47,7 @@ class NepMaker implements BoekjeMaker {
     await b.schrijf(map);
     opStand?.call(b);
     await wacht?.future;
+    if (wacht != null) rustig.add(doetRustig);
     for (var i = 0; i < 4; i++) {
       await Boekje.blad(map, i).writeAsBytes([i, 1, 2]);
       b = b.met(er: {...b.er, i}, scherp: {...b.er, i});
@@ -348,6 +354,26 @@ void main() {
       vragen.addAll([for (var i = 0; i < 6; i++) BoekjeVraag(artiest: 'B', album: '$i')]);
       expect((await veeg.ronde()).over, 6);
       expect(maker.gemaakt.length, 3 + 3, reason: 'drie storingen op rij: het netwerk is weg');
+    });
+
+    // Saber, 01-01-2027: "Staat ook op…" op de Mac kreeg niets van MusicBrainz, want de pc vroeg er boekjes op vol tempo.
+    test('de ronde vraagt rustig, tot je het boekje opent', () async {
+      maker.wacht = Completer<void>();
+      final d = BoekjeDienst(map: () => map, maker: maker);
+      const v = BoekjeVraag(artiest: 'A', album: 'x');
+      final veeg = BoekjeVeeg(dienst: d, vragen: () => const [v], mag: () => true, adem: Duration.zero);
+      final klaar = veeg.ronde();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(maker.rustig, [true]);
+      unawaited(d.zorg(v, 'id', openen: true));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      maker.wacht!.complete();
+      await klaar;
+      expect(maker.rustig.take(2), [true, false]);
+      // Wie het meteen opent, wacht nooit.
+      maker.rustig.clear();
+      await d.zorg(const BoekjeVraag(artiest: 'A', album: 'y'), 'id', openen: true);
+      expect(maker.rustig, everyElement(isFalse));
     });
 
     // Oudejaarsavond 2026: om 23:19 stopte de ronde met nog 935 albums te gaan, en de volgende begon pas zes uur later.
