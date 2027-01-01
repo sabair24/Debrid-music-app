@@ -15,6 +15,7 @@ import '../ai_lijst_vraag.dart' show AiLijstTaken;
 import '../artiest_liedjes_dienst.dart' show ArtiestLiedjesDienst;
 import '../artiestwie.dart' show ArtiestWijzer;
 import '../catalog.dart' show CatalogService;
+import '../cd_uitsnede.dart' show metCdMerk;
 import '../discography_service.dart' show DiscographyService;
 import '../audioformaten.dart' show alsFlacVersturen;
 import '../beeldvorm.dart' show KopInstelling, KopScherm, kopSoort;
@@ -3824,7 +3825,8 @@ class LanServer {
           pinnedMbid: s.mbid,
           roles: rollen,
           plaat: al.plaat,
-          jaar: al.year);
+          jaar: al.year,
+          snij: true);
       if (a == null || (a.back == null && a.disc == null)) continue;
       art = a;
       klaar = await dienst.hasReleaseArt(al.artist, al.title,
@@ -3848,6 +3850,12 @@ class LanServer {
           disc: await klein(art.disc),
           bron: art.bron,
           formaat: art.formaat);
+    }
+    // De pc heeft de cd bekeken en bijgesneden waar dat nodig was; met het merk erop rekent een toestel dat niet nog eens
+    // na. Verkleinen maakt een nieuw bestand, dus pas hier.
+    final cd = art.disc;
+    if (cd != null) {
+      art = ReleaseArt(front: art.front, back: art.back, disc: metCdMerk(cd), bron: art.bron, formaat: art.formaat);
     }
     return _json(req.response, kunstNaarJson(art, klaar: klaar));
   }

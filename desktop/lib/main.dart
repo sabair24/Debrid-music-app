@@ -2291,6 +2291,17 @@ Future<void> main([List<String> args = const []]) async {
     settings.addListener(vooraf.kijk);
     Timer(const Duration(minutes: 3), vooraf.start);
   }
+  // De cd-foto's die er al lagen: alleen de cd, zonder doosje of tafel eromheen (cd_uitsnede.dart; Saber, 01-01-2027, Gipsy
+  // Kings). Wat je opent gaat vanzelf voor. Op een tv alleen als er niets speelt: daar telt elke rekenkern.
+  Future<void> snijCds() async {
+    final r = await DiscogsArtwork.snijAlleCds(
+        pauze: Duration(milliseconds: mode.owner ? 400 : isTv ? 3000 : 1000),
+        mag: () => !library.scanning && !(isTv && player.playing));
+    if (r.bekeken > 0) kunstLog.line("cd-foto's: ${r.bekeken} bekeken, ${r.netter} bijgesneden");
+  }
+
+  Timer(const Duration(minutes: 8), () => unawaited(snijCds()));
+  Timer.periodic(const Duration(hours: 24), (_) => unawaited(snijCds()));
   // Engelse beschrijvingen in het Nederlands: de pc vertaalt met zijn AI-sleutel, een toestel vraagt het
   // de pc. Allebei bewaren ze wat ze kregen. Zie `vertaler.dart`.
   Vertaler.instantie

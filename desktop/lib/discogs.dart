@@ -7,12 +7,13 @@ import 'artwork.dart';
 import 'beeldmaat.dart' show imageSize;
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show compute, listEquals, visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'cache_snoei.dart' show gezienMerk;
 import 'scans_vooraf.dart' show Voorafstand;
 import 'catalog.dart';
+import 'cd_uitsnede.dart';
 import 'discography.dart';
 import 'editions.dart';
 // Mutual with enrichment.dart, which delegates its cover search here. Deliberate: TheAudioDB's album
@@ -2043,7 +2044,7 @@ extension DiscogsArtwork on DiscogsService {
     if (cached != null && await _afgerond(dir, cached) && await _rollenNagekeken(dir, roles)) {
       // Getoond: zo blijft hij op een toestel staan als er gesnoeid wordt (cache_snoei.dart, kReleaseartToestel).
       unawaited(gezienMerk(dir, artist, album));
-      return _metDigitaal(cached, await digitaalF);
+      return _metDigitaal(await _metRechteCd(dir, cached), await digitaalF);
     }
 
     // One chain per album, however many widgets ask.
@@ -2085,7 +2086,7 @@ extension DiscogsArtwork on DiscogsService {
         _vanPcOfVers(artist, album, expectedTracks, pinned, pinnedMbid, roles, dir, trace, freeOnly, meld, plaat)
             .then((a) async {
       unawaited(gezienMerk(dir, artist, album));
-      return _metDigitaal(a, await digitaalF);
+      return _metDigitaal(await _metRechteCd(dir, a), await digitaalF);
     }).whenComplete(() {
       _artInFlight.remove(lane);
       _artTussen.remove(lane);
@@ -2835,8 +2836,12 @@ extension DiscogsArtwork on DiscogsService {
     Map<String, String> roles = const {},
     String? plaat,
     int? jaar,
+    /// Wachten tot de cd is bijgesneden ([snijCdBij]). Voor wie hem doorgeeft; wie tekent, toont liever meteen wat er is.
+    bool snij = false,
   }) async {
-    final art = await _readArt(artMap(artist, album, expectedTracks, pinned, pinnedMbid, roles));
+    final dir = artMap(artist, album, expectedTracks, pinned, pinnedMbid, roles);
+    var art = await _readArt(dir);
+    if (snij) art = await _metRechteCd(dir, art);
     if ((roles['front'] ?? '').isNotEmpty || artist.isEmpty || album.isEmpty) return art;
     // De digitale voorkant als hij al op schijf ligt — zie [releaseArt]. Geen netwerk: wie dit vraagt,
     // wil meteen tekenen. Met [plaat] die van díe plaat (zie [releaseArt]).
@@ -2919,7 +2924,7 @@ extension DiscogsArtwork on DiscogsService {
       final art = ReleaseArt(
         front: await one('front'),
         back: await one('back'),
-        disc: await one('disc'),
+        disc: await one(_kCdRecht).then((b) => b == null || b.isEmpty ? one('disc') : b),
         // Ontbreekt dit bestand, dan is dit een map van vóór deze versie. Dat is geen fout: het
         // betekent alleen dat er geen persing bij staat, en dan gedraagt alles zich als voorheen.
         bron: gelezenBron,
@@ -2938,6 +2943,83 @@ extension DiscogsArtwork on DiscogsService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// De bijgesneden cd ([rechteCd]) naast de scan `disc`. Leeg: bekeken, en er viel niets bij te snijden. Het cijfer hoort
+  /// bij de regel: gaat die vooruit, dan wordt alles één keer opnieuw bekeken.
+  static const _kCdRecht = 'disc-recht1';
+
+  /// Hoe er gesneden wordt. Buiten de tekendraad: een grote scan kost op een gsm een seconde of meer.
+  static Future<Uint8List?> Function(Uint8List) snijCd = (b) => compute(rechteCd, b);
+
+  static final _snijdt = <String, Future<bool>>{};
+
+  /// Snijdt de cd in [dir] bij als dat nog niet gebeurd is. Ja als hij er netter op werd.
+  static Future<bool> snijCdBij(Directory dir) => _snijdt[dir.path] ??= _snijCdBij(dir).whenComplete(() {
+        _snijdt.remove(dir.path);
+      });
+
+  static Future<bool> _snijCdBij(Directory dir) async {
+    try {
+      final recht = File('${dir.path}${Platform.pathSeparator}$_kCdRecht');
+      final scan = File('${dir.path}${Platform.pathSeparator}disc');
+      if (await recht.exists() || !await scan.exists()) return false;
+      final b = await scan.readAsBytes();
+      Uint8List? n;
+      try {
+        n = await snijCd(b);
+      } catch (_) {/* niet te lezen: dan blijft hij zoals hij is */}
+      // Intussen een andere scan gekozen: dan is dit het antwoord op een oude vraag.
+      if (!listEquals(await scan.readAsBytes(), b)) return false;
+      final tijdelijk = File('${recht.path}.nieuw');
+      await tijdelijk.writeAsBytes(n ?? const []);
+      await tijdelijk.rename(recht.path);
+      final al = _gelezen[dir.path];
+      // De hoes en de achterkant houden hun eigen object ([_gelezen]): anders flitsen ze.
+      if (n != null && al != null) {
+        _gelezen[dir.path] = ReleaseArt(front: al.front, back: al.back, disc: n, bron: al.bron, formaat: al.formaat);
+      }
+      return n != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// [art] met de bijgesneden cd uit [dir].
+  Future<ReleaseArt?> _metRechteCd(Directory dir, ReleaseArt? art) async {
+    final cd = art?.disc;
+    if (art == null || cd == null || isRechteCd(cd)) return art;
+    await snijCdBij(dir);
+    final nu = await _readArt(dir);
+    final recht = nu?.disc;
+    if (nu == null || recht == null || !isRechteCd(recht)) return art;
+    try {
+      if (!listEquals(await File('${dir.path}${Platform.pathSeparator}disc').readAsBytes(), cd)) return art;
+    } catch (_) {
+      return art;
+    }
+    if (identical(nu.front, art.front) && identical(nu.back, art.back)) return nu;
+    return ReleaseArt(front: art.front, back: art.back, disc: recht, bron: art.bron, formaat: art.formaat);
+  }
+
+  /// Alle cd-foto's die er al lagen, één voor één met een rustpauze ertussen. Wat al bekeken is, kost niets.
+  static Future<({int bekeken, int netter})> snijAlleCds(
+      {Duration pauze = const Duration(milliseconds: 400), bool Function()? mag}) async {
+    var bekeken = 0, netter = 0;
+    try {
+      await for (final d in Directory('$appDir${Platform.pathSeparator}releaseart').list()) {
+        if (d is! Directory) continue;
+        if (!await File('${d.path}${Platform.pathSeparator}disc').exists()) continue;
+        if (await File('${d.path}${Platform.pathSeparator}$_kCdRecht').exists()) continue;
+        while (mag?.call() == false) {
+          await Future<void>.delayed(const Duration(seconds: 20));
+        }
+        bekeken++;
+        if (await snijCdBij(d)) netter++;
+        await Future<void>.delayed(pauze);
+      }
+    } catch (_) {/* de map is er nog niet, of verdween onderweg: de volgende keer verder */}
+    return (bekeken: bekeken, netter: netter);
   }
 
   /// De map waarin de scans van deze plaat liggen. Zelfde sleutel voor iedereen die ernaar vraagt.
@@ -3023,7 +3105,16 @@ extension DiscogsArtwork on DiscogsService {
 
       await one('front', art.front);
       await one('back', art.back);
-      await one('disc', art.disc);
+      // Kwam de bijgesneden cd uit deze map en gaat hij er weer in, dan blijft de scan de scan. Een andere scan: opnieuw
+      // bekijken.
+      final cd = art.disc, recht = File('${dir.path}${Platform.pathSeparator}$_kCdRecht');
+      if (cd != null && !(await recht.exists() && listEquals(await recht.readAsBytes(), cd))) {
+        final scan = File('${dir.path}${Platform.pathSeparator}disc');
+        if (!(await scan.exists() && listEquals(await scan.readAsBytes(), cd))) {
+          await scan.writeAsBytes(cd);
+          if (await recht.exists()) await recht.delete();
+        }
+      }
       // De herkomst hoort bij de plaatjes en niet alleen bij dit ene antwoord. Zonder dit regeltje
       // weet de tweede keer dat je een album opent niet meer van welke persing de hoes is — en dan
       // valt hij in de bibliotheek terug op "gok op naam" en verliest hij weer van de hoes in de

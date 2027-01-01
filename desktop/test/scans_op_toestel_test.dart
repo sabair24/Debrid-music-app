@@ -97,7 +97,7 @@ void main() {
   test('aangesloten: elke getoonde plaat wordt gemerkt, en elk toestel snoeit met 300 MB', () {
     expect(kReleaseartToestel, 300 * 1024 * 1024);
     final discogs = _bron('lib/discogs.dart');
-    expect(discogs, contains('      unawaited(gezienMerk(dir, artist, album));\n      return _metDigitaal(cached, await digitaalF);\n'));
+    expect(discogs, contains('      unawaited(gezienMerk(dir, artist, album));\n      return _metDigitaal(await _metRechteCd(dir, cached), await digitaalF);\n'));
     expect(discogs, contains('            .then((a) async {\n      unawaited(gezienMerk(dir, artist, album));\n'));
     final hoofd = _bron('lib/main.dart');
     expect(hoofd, contains('  if (!mode.owner) {\n    Future<void> snoeiScansHier() async {\n      if (library.tracks.isEmpty) return;\n'));
