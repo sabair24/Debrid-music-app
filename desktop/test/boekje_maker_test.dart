@@ -341,6 +341,9 @@ void main() {
       f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = oud));
       expect(await Boekje.lees(map), isNull);
     }
+    // 4 haalt enkel bladzijden weg; daar komt geen boekje van bij. Anders zoekt de pc voor honderden albums opnieuw.
+    f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = 3));
+    expect((await Boekje.lees(map))!.bestaat, isFalse);
   });
 
   test('een klein eigen boekje wint van een even groot van een ander', () async {
