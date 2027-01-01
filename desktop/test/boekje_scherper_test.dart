@@ -20,6 +20,7 @@ class NepMaker implements BoekjeMaker {
   List<Uint8List?> bladen = [klein, klein, klein, klein, klein, klein];
   final gemaakt = <String>[], opnieuwGemaakt = <String>[];
   bool stoort = false;
+  String uit = 'mb:x';
 
   /// Wat er na een nieuwe keuze uitkomt.
   List<Uint8List?>? daarna;
@@ -29,7 +30,7 @@ class NepMaker implements BoekjeMaker {
     final b = Boekje(
         bladen: [for (final (i, b) in l.indexed) b == null ? null : (vol: 'v$i', gewoon: 'g$i', helft: Helft.heel)],
         breed: 1,
-        bron: 'mb:x',
+        bron: uit,
         klaar: true,
         gekeken: DateTime.now(),
         versie: versie,
@@ -234,8 +235,9 @@ void main() {
     });
 
     var gekeken = 0;
-    Future<BoekjeDienst> metCd({Set<int> cd = const {2}, bool gemist = false}) async {
+    Future<BoekjeDienst> metCd({Set<int> cd = const {2}, String bron = 'discogs:1'}) async {
       gekeken = 0;
+      maker.uit = bron;
       for (final x in [v, w]) {
         final b = await maker.maak(x, Directory('${map.path}/${x.sleutel}'));
         await b.met(regel: 0).schrijf(Directory('${map.path}/${x.sleutel}'));
@@ -245,13 +247,10 @@ void main() {
           maker: maker,
           kijkNa: (l) async {
             gekeken++;
-            return (
-              weg: [
-                for (final b in l)
-                  if (b.blad.path.contains(v.sleutel) && cd.contains(int.parse(b.blad.uri.pathSegments.last.substring(0, 2)))) b,
-              ].length,
-              gemist: gemist && l.first.blad.path.contains(v.sleutel),
-            );
+            return [
+              for (final b in l)
+                if (b.blad.path.contains(v.sleutel) && cd.contains(int.parse(b.blad.uri.pathSegments.last.substring(0, 2)))) b,
+            ].length;
           });
     }
 
@@ -285,30 +284,28 @@ void main() {
       expect(map.listSync().length, 2);
     });
 
-    test('is er misschien een bladzijde te veel weggelaten, dan ook opnieuw', () async {
-      final d = await metCd(cd: const {}, gemist: true);
+    // Van "Feels So Good" (Atomic Kitten) was een spread weg die nergens meer aan te zien was. Bij Discogs is elke scan los.
+    test('uit het archief: altijd opnieuw, want wat er te veel weggelaten is zie je niet meer', () async {
+      final d = await metCd(cd: const {}, bron: 'mb:x');
       maker.daarna = List.filled(8, groot);
       await veeg(d).ronde();
-      expect(maker.opnieuwGemaakt, ['Een']);
+      expect(maker.opnieuwGemaakt, ['Een', 'Twee']);
       expect(d.stand(v).value.boekje!.er.length, 8);
     });
 
-    test('is de achterkant leeg, dan ook opnieuw: misschien heet de omslag "voorkant"', () async {
-      maker.bladen = [klein, klein, klein, klein, klein, null];
-      final d = await metCd(cd: const {});
-      maker.daarna = List.filled(6, groot);
-      await veeg(d).ronde();
-      expect(maker.opnieuwGemaakt, ['Een', 'Twee']);
-      expect(d.stand(v).value.boekje!.er.length, 6);
+    test('van Discogs zonder iets raars: niet opnieuw', () async {
+      await veeg(await metCd(cd: const {})).ronde();
+      expect(gekeken, 2);
+      expect(maker.opnieuwGemaakt, isEmpty);
     });
 
     test('komt er dan hetzelfde uit, dan blijft wat er lag', () async {
-      final d = await metCd(cd: const {}, gemist: true);
+      final d = await metCd(cd: const {}, bron: 'mb:x');
       maker.daarna = List.filled(6, groot);
       await veeg(d).ronde();
       expect(d.stand(v).value.boekje!.versie, 7);
       await veeg(d).ronde();
-      expect(maker.opnieuwGemaakt, ['Een'], reason: 'nagekeken is nagekeken');
+      expect(maker.opnieuwGemaakt, ['Een', 'Twee'], reason: 'nagekeken is nagekeken');
     });
 
     test('zwijgt het archief net dan, dan blijft het oude, en volgende keer weer', () async {

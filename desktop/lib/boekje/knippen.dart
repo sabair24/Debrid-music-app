@@ -199,12 +199,9 @@ Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [
 
 typedef BewaardBlad = ({File blad, Helft helft, String vol});
 
-/// [weg]: zoveel bladzijden horen er niet in. [gemist]: misschien is er een te veel weggelaten.
-typedef Nagekeken = ({int weg, bool gemist});
-
-/// Een bewaard boekje, langs de regels van nu: cd's, een tweede reeks, een voorkant die er twee keer in staat, en spreads die
-/// zo op elkaar lijken dat de oude grens er een voor een dubbele hield.
-Future<Nagekeken> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
+/// Hoeveel bladzijden van een bewaard boekje er volgens de regels van nu niet in horen: cd's, een tweede reeks, en een voorkant
+/// die er twee keer in staat.
+Future<int> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
       var cds = 0;
       final over = <({int nr, BewaardBlad b, Kijk k})>[];
       for (final (i, b) in bladen.indexed) {
@@ -248,7 +245,6 @@ Future<Nagekeken> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
                   links: achter.k.heel,
                   rechts: voor.k.heel,
                   fijn: [achter.k.fijn.first, voor.k.fijn.first]));
-      final paren = [for (final s in scans) if (s.dubbel) s];
       var weg = cds;
       for (final s in scans) {
         if (dubbel.containsKey(s.nr)) weg += s.dubbel ? 2 : 1;
@@ -257,15 +253,8 @@ Future<Nagekeken> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
         List<List<int>> stukken(int nr) => _stukken(bladen[nr].blad.readAsBytesSync());
         if (lijktHoes(stukken(0), stukken(e.nr)) > kEersteIsVoorkant) weg++;
       }
-      return (
-        weg: weg,
-        gemist: paren.any((a) => paren.any((b) =>
-            b.nr > a.nr && lijkt(a.links, b.links) > _bijnaGelijk && lijkt(a.rechts, b.rechts) > _bijnaGelijk)),
-      );
+      return weg;
     });
-
-/// Zo sterk leken de spreads van "Parade" op elkaar, tekst op steeds hetzelfde verloop.
-const _bijnaGelijk = .93;
 
 /// Een voorkant voor `lijktHoes`: eerst helemaal, dan negen uitsneden van 92 % en negen van 83 %. Leeg als er geen beeld was.
 /// Met [rechts] is het een dubbele scan, en zit de voorkant rechts.

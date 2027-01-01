@@ -70,7 +70,7 @@ class BoekjeDienst {
 
   /// Wil je dat? Uit: dan zie je de scan, ook van wat er al scherper was.
   final bool Function() scherpAan;
-  final Future<knippen.Nagekeken> Function(List<knippen.BewaardBlad> bladen) kijkNa;
+  final Future<int> Function(List<knippen.BewaardBlad> bladen) kijkNa;
   final void Function(String)? log;
 
   @visibleForTesting
@@ -245,21 +245,21 @@ class BoekjeDienst {
 
   // ── Nakijken ───────────────────────────────────────────────────────────────
 
-  /// Kijkt een boekje na dat van vóór de huidige [kBoekjeRegel] is. Zit er iets in wat er niet hoort, of mist er misschien een
-  /// bladzijde, dan wordt het opnieuw samengesteld, en tot dat gelukt is blijft het oude staan. Gooit een [BoekjeStoring] als het archief net zwijgt.
+  /// Kijkt een boekje na dat van vóór de huidige [kBoekjeRegel] is, en stelt het zo nodig opnieuw samen. Tot dat gelukt is blijft
+  /// het oude staan, en ook als er hetzelfde uitkomt. Gooit een [BoekjeStoring] als het archief net zwijgt.
   Future<void> keur(BoekjeVraag v) async {
     final b = await kijk(v);
     if (b == null || !b.bestaat || !b.klaar || b.regel == kBoekjeRegel) return;
     final map = _plek(v), er = b.er.toList()..sort();
-    final na = await kijkNa([for (final i in er) (blad: Boekje.blad(map, i), helft: b.bladen[i]!.helft, vol: b.bladen[i]!.vol)]);
-    // Een lege achterkant: misschien noemt het archief de opengevouwen omslag "voorkant". Bij Discogs is elke scan los.
-    final geenAchterkant = b.bladen.last == null && b.bron.startsWith('mb:');
-    if (na.weg > 0 || na.gemist || geenAchterkant) {
+    final weg = await kijkNa([for (final i in er) (blad: Boekje.blad(map, i), helft: b.bladen[i]!.helft, vol: b.bladen[i]!.vol)]);
+    // Uit het archief altijd: of er vroeger een bladzijde te veel wegviel, zie je aan het boekje niet meer. Bij Discogs is elke
+    // scan los, daar kon dat niet.
+    if (weg > 0 || b.bron.startsWith('mb:')) {
       final nieuw = Directory('${map.path}.nieuw');
       try {
         final n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map);
         final anders = !listEquals(n.bladen, b.bladen);
-        if (n.bestaat && anders && n.er.length >= b.er.length - na.weg && await _wissel(nieuw, map)) {
+        if (n.bestaat && anders && n.er.length >= b.er.length - weg && await _wissel(nieuw, map)) {
           stand(v).value = BoekjeStand(boekje: n);
           return;
         }

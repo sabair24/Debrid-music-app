@@ -215,9 +215,9 @@ void main() {
       final b = File('${map.path}/01.jpg')..writeAsBytesSync(scan(300, 300));
       final c = File('${map.path}/02.jpg')..writeAsStringSync('geen beeld');
       BewaardBlad blad(File f) => (blad: f, helft: Helft.heel, vol: f.path);
-      expect(await kijkNa([blad(b), blad(a), blad(c), blad(File('${map.path}/weg.jpg'))]), (weg: 1, gemist: false));
-      expect(await kijkNa([blad(b), blad(c)]), (weg: 0, gemist: false));
-      expect(await kijkNa([blad(a), blad(b)]), (weg: 0, gemist: false), reason: 'de voorkant zelf gaat nooit weg');
+      expect(await kijkNa([blad(b), blad(a), blad(c), blad(File('${map.path}/weg.jpg'))]), 1);
+      expect(await kijkNa([blad(b), blad(c)]), 0);
+      expect(await kijkNa([blad(a), blad(b)]), 0, reason: 'de voorkant zelf gaat nooit weg');
     });
 
     test('een gewone bladzijde', () async {

@@ -19,7 +19,7 @@ const kMinsteBladzijden = 4;
 const kGeenBoekjeBlijft = Duration(days: 30);
 
 /// Gaat omhoog als een boekje anders samengesteld wordt: de pc kijkt dan elk boekje één keer na.
-/// 4: ook het midden van de onderkant van een cd is geen bladzijde.
+/// 4: onderkanten van cd's en herhaalde reeksen eruit, verloren bladzijden en achterkanten erbij.
 const kBoekjeRegel = 4;
 
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
