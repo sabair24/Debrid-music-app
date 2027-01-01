@@ -48,6 +48,33 @@ void main() {
     });
   });
 
+  // 01-01-2027, echt antwoord van Discogs. Een sterretje achter de naam: zo staat hij op deze hoes, maar het is dezelfde artiest.
+  // "janet* - janet." uit 1993 verloor het daardoor van een dubbele heruitgave met The Velvet Rope.
+  group('een naam met een sterretje', () {
+    Map<String, dynamic> m(int id, String titel, List<String> formaat) => {..._master(id, titel), 'format': formaat};
+    final treffers = _antwoord([
+      m(601800, 'Janet* - Janet.', ['VHS', 'NTSC']),
+      m(92705, 'janet* - janet.', ['CD', 'Album']),
+      m(96608, 'Janet* - Janet.Remixed', ['CD', 'Compilation']),
+      m(92658, 'Janet Jackson - Janet Jackson', ['Vinyl', 'LP', 'Album']),
+      m(1243309, 'Janet Jackson - Janet • The Velvet Rope', ['CD', 'Album', 'Reissue', 'CD', 'Album', 'Reissue', 'Box Set']),
+    ]);
+
+    test('DE KERN: de echte plaat staat vooraan, de bundel en het debuut niet', () {
+      expect(DiscogsService.mastersUit(treffers, 'Janet Jackson', 'Janet.').first, 92705);
+    });
+
+    test('DE GRENS: een andere artiest met een sterretje is niet de jouwe', () {
+      expect(DiscogsService.titleScore('Iemand Anders* - Janet.', 'Janet Jackson', 'Janet.'), isNot(6));
+      expect(DiscogsService.titleScore('M. Jackson* - Bad', 'Michael Jackson', 'Bad'), 6);
+      expect(DiscogsService.titleScore('Janet* - Janet.Remixed', 'Janet Jackson', 'Janet.'), isNot(6));
+    });
+
+    test('een bolletje tussen twee titels is een bundel, net als een streep', () {
+      expect(DiscogsService.titleScore('Janet Jackson - Janet • The Velvet Rope', 'Janet Jackson', 'Janet.'), -6);
+    });
+  });
+
   group('een losse zoekvraag moet het album noemen', () {
     final ruis = _antwoord([
       _master(3064811, 'Various - The Annual Compilation 2007'),

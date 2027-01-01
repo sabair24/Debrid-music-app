@@ -79,3 +79,15 @@ bool vanAnderePlaat(AlbumFacts? feiten, Album album, {String? pinnedMbid, int? p
 }
 
 final _geweten = Expando<(int, bool)>();
+
+/// Een uitgave van Discogs met meer schijven, terwijl al jouw nummers op één ervan staan? Dan kan het een bundel van twee platen
+/// zijn. Van de 474 albums die Discogs beschrijft zijn dat er zo'n dertig.
+bool uitEenBundel(AlbumFacts feiten, Album album) {
+  if (feiten.source != 'Discogs') return false;
+  String schijf(ChoiceTrack t) => RegExp(r'^(\d+)-').firstMatch(t.position)?.group(1) ?? '${t.disc}';
+  final per = <String, List<ChoiceTrack>>{};
+  for (final t in feiten.tracklist) {
+    (per[schijf(t)] ??= []).add(t);
+  }
+  return per.length > 1 && per.values.where((l) => staatErop(l, album)).length == 1;
+}

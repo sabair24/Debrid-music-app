@@ -555,6 +555,27 @@ void main() {
       w.dispose();
     });
 
+    // 01-01-2027: MusicBrainz was een avond lang druk, en dan wist elke opzoeking het antwoord uit dat er al lag.
+    test('een gebroken opzoeking wist niet uit wat er al goed stond', () async {
+      seedLibrary(['A', 'B', 'C'], added: {'C': 3000, 'B': 2000, 'A': 1000});
+      String uid(String t) => library.uidOf(library.albums.firstWhere((a) => a.title == t));
+      for (final (t, nummer) in [('B', 'nr 1'), ('C', 'iets van een ander')]) {
+        library.facts.put(AlbumFacts(
+            uid: uid(t),
+            trackSetHash: library.trackSetHashFor(library.albums.firstWhere((a) => a.title == t)),
+            source: 'MusicBrainz',
+            mbid: 'oud',
+            persingKeuze: 0,
+            tracklist: [ChoiceTrack('1', nummer, 306)]));
+      }
+      final w = warmer(found: (u) => u == uid('A'), brokenNetwork: true);
+      await w.start();
+      expect(asked, hasLength(3));
+      expect(library.facts.get(uid('B'))!.mbid, 'oud');
+      expect(library.facts.get(uid('C'))!.isEmpty, isTrue, reason: 'een andere plaat hoeft niet te blijven');
+      w.dispose();
+    });
+
     test('an album that found nothing is not asked twice in one session', () async {
       seedLibrary(['A', 'B']);
       final w = warmer(found: (_) => false);

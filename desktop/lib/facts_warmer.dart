@@ -32,6 +32,7 @@ import 'models.dart';
 import 'musicbrainz.dart';
 import 'settings.dart';
 import 'warm_log.dart';
+import 'zelfde_plaat.dart' show vanAnderePlaat;
 
 /// How many empty answers in a row mean "the network is gone" rather than "three obscure records".
 ///
@@ -432,7 +433,9 @@ class FactsWarmer extends ChangeNotifier {
             '(${fresh.source.isEmpty ? "niets" : fresh.source}, ${fresh.tracklist.length} nummers)');
 
         if (fresh.isEmpty) {
-          held.add(fresh);
+          final al = library.facts.get(uid);
+          final blijft = fresh.networkFailed && al != null && !al.isEmpty && !vanAnderePlaat(al, album);
+          if (!blijft) held.add(fresh);
           // Only a lookup that BROKE counts towards the outage guard. A record MusicBrainz and
           // Discogs simply do not have is not evidence of anything, and the library has plenty:
           // eleven of those in a row tripped the guard on every single run, which cleared the held

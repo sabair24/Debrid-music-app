@@ -760,14 +760,20 @@ class DiscogsService {
     return words.isNotEmpty && words.every(_editionWord.hasMatch);
   }
 
+  /// Een sterretje zet Discogs achter een naam die op deze hoes anders gespeld staat: "janet*" is Janet Jackson.
+  static bool _isArtiest(String naam, String artist) {
+    final n = normKey(naam), a = normKey(artist);
+    return n == a || naam.trimRight().endsWith('*') && a.split(' ').toSet().intersection(n.split(' ').toSet()).any((w) => w.length > 2);
+  }
+
   static int titleScore(String hitTitle, String artist, String album) {
     var t = hitTitle;
     final dash = t.indexOf(' - ');
-    if (dash > 0 && normKey(t.substring(0, dash)) == normKey(artist)) t = t.substring(dash + 3);
+    if (dash > 0 && _isArtiest(t.substring(0, dash), artist)) t = t.substring(dash + 3);
     // A slash (or a plus) joins two records into one product. That, not length, is what separates
     // "Human After All / Discovery" from "Discovery (Deluxe Edition)" — the second is this record
     // dressed up, the first is this record bundled with another.
-    final bundled = t.contains('/') || RegExp(r'\s\+\s').hasMatch(t);
+    final bundled = t.contains('/') || t.contains('•') || RegExp(r'\s\+\s').hasMatch(t);
     final want = normKey(plainTitle(album)), got = normKey(t);
     if (want.isEmpty || got.isEmpty) return 0;
     if (want == got) return 6;

@@ -39,7 +39,7 @@ import 'editions.dart';
 import 'models.dart';
 import 'mojibake.dart';
 import 'warm_log.dart';
-import 'zelfde_plaat.dart' show vanAnderePlaat;
+import 'zelfde_plaat.dart' show uitEenBundel, vanAnderePlaat;
 
 /// Bumped when the shape below changes in a way that makes stored answers wrong. Everything with an
 /// older number is re-derived on sight — the same trick as `ArtistArt.schema` and the `v5` in the
@@ -68,7 +68,8 @@ const int kSoundVersion = 2;
 ///
 /// 1 — 26-10-2026: nooit een Japanse persing (Saber: "Japans wil ik nooit"). Gemeten in de cache: 24 albums stonden
 ///     erop, waaronder All Saints, Off The Wall, Like A Virgin, Toto IV en drie van Survivor.
-const int kPersingKeuze = 1;
+/// 2 — 01-01-2027: bij Discogs telt een naam met een sterretje mee. Zie [uitEenBundel].
+const int kPersingKeuze = 2;
 
 /// The name of the file dropped next to an album's music.
 const String kSidecarName = '.debridmusic-album.json';
@@ -311,7 +312,8 @@ bool needsResolve(
   // replaced is the one staleness they would certainly notice.
   if (pinnedMbid != null && pinnedMbid.isNotEmpty && known.mbid != pinnedMbid) return true;
   // Een MusicBrainz-persing die met een oudere regel gekozen werd ([kPersingKeuze]): één keer opnieuw, uit de cache.
-  if ((known.mbid ?? '').isNotEmpty && known.persingKeuze < kPersingKeuze) return true;
+  if ((known.mbid ?? '').isNotEmpty && known.persingKeuze < 1) return true;
+  if (album != null && pinned == null && known.persingKeuze < 2 && uitEenBundel(known, album)) return true;
   // Idem voor een vastgezette Discogs-persing — maar mét een rem erop.
   //
   // Deze regel stond er kaal, en dat was de helft van een lus. De oplosser vroeg Discogs alleen als
