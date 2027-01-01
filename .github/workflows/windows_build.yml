@@ -151,6 +151,33 @@ jobs:
           if (-not (Test-Path $dest)) { echo "MISSING: $dest"; exit 1 }
           echo "OK: fpcalc $ver ($([math]::Round((Get-Item $dest).Length/1MB,1)) MB)"
 
+      # Real-ESRGAN: kleine scans van boekjes scherper maken (lib/boekje/verscherpen.dart; Saber, 01-01-2027).
+      #
+      # Het programma uit de uitgave van 2022 is twee keer zo snel als dat van 2021, maar alleen in die van 2021 zit nog het
+      # model dat geen details verzint. Vandaar twee zips. Allebei vastgezet op hun vingerafdruk.
+      - name: Bundle Real-ESRGAN (boekjes scherper)
+        shell: pwsh
+        run: |
+          . "$env:GITHUB_WORKSPACE/.github/haal.ps1"
+          $van = "https://github.com/xinntao/Real-ESRGAN/releases/download"
+          $zips = @(
+            @("motor", "$van/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip", "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d"),
+            @("model", "$van/v0.2.3.0/realesrgan-ncnn-vulkan-20211212-windows.zip", "caf96d62999e741194a28b514eb6202c09a39edcd9ced730e3f784c424cc0653")
+          )
+          foreach ($z in $zips) {
+            Haal $z[1] "$($z[0]).zip"
+            $echt = (Get-FileHash "$($z[0]).zip" -Algorithm SHA256).Hash.ToLower()
+            if ($echt -ne $z[2]) { echo "$($z[0]).zip heeft een ANDERE vingerafdruk: $echt (verwacht $($z[2]))"; exit 1 }
+            Expand-Archive "$($z[0]).zip" -DestinationPath "$($z[0])_tmp" -Force
+          }
+          $dest = "build\windows\x64\runner\Release\verscherpen"
+          New-Item -ItemType Directory -Force "$dest\models" | Out-Null
+          Copy-Item "motor_tmp\realesrgan-ncnn-vulkan.exe", "motor_tmp\vcomp140.dll", "windows\verscherpen\LICENTIE.txt" $dest -Force
+          Copy-Item "model_tmp\models\realesrnet-x4plus.bin", "model_tmp\models\realesrnet-x4plus.param" "$dest\models" -Force
+          $er = @(Get-ChildItem $dest -Recurse -File)
+          if ($er.Count -ne 5) { echo "Verwacht 5 bestanden in $dest, het zijn er $($er.Count)"; exit 1 }
+          echo "OK: Real-ESRGAN ($([math]::Round(($er | Measure-Object Length -Sum).Sum/1MB,1)) MB)"
+
       # aria2: torrents binnenhalen zonder tussenpersoon.
       #
       # Waarom dit meegaat. De app haalde alles via TorBox, en op 23-08-2026 lag hun API er een uur

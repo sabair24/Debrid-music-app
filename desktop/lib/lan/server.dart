@@ -3762,7 +3762,13 @@ class LanServer {
     // Een toestel dat wacht vraagt dit elke paar tellen. Zweeg het archief, dan begint alleen "Probeer opnieuw" opnieuw.
     final zweeg = (b == null || !b.klaar) && q['opnieuw'] != '1' && dienst.zweeg(v);
     if ((b == null || !b.klaar) && !zweeg) unawaited(dienst.zorg(v, '', openen: q['open'] == '1'));
-    return _json(req.response, {...?b?.voorToestel(), if (zweeg) 'storing': true else if (b == null) 'zoekt': true});
+    // Wie het openheeft ziet de kleine bladzijden scherper worden, en vraagt door tot dat klaar is.
+    if (b != null && q['open'] == '1') await dienst.scherper(v, kijkt: true);
+    return _json(req.response, {
+      ...?b?.voorToestel(scherper: dienst.scherpAan()),
+      if (dienst.scherpt(v) != null) 'verscherpt': true,
+      if (zweeg) 'storing': true else if (b == null) 'zoekt': true,
+    });
   }
 
   Future<void> _boekjeBlad(HttpRequest req) async {

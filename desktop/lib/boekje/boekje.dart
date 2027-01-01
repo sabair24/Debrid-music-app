@@ -19,7 +19,7 @@ const kMinsteBladzijden = 4;
 const kGeenBoekjeBlijft = Duration(days: 30);
 
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
-const _regel = 3;
+const kBoekjeRegel = 3;
 
 /// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
 class BoekjeStoring implements Exception {
@@ -68,6 +68,9 @@ class Boekje {
     required this.versie,
     this.er = const {},
     this.scherp = const {},
+    this.helder = const {},
+    this.helderKlaar = false,
+    this.regel = kBoekjeRegel,
   });
 
   /// Niets gevonden, op [gekeken].
@@ -78,6 +81,9 @@ class Boekje {
         klaar = true,
         er = const {},
         scherp = const {},
+        helder = const {},
+        helderKlaar = true,
+        regel = kBoekjeRegel,
         versie = 0;
 
   /// Twee per blad. Null is een lege bladzijde.
@@ -102,10 +108,28 @@ class Boekje {
   /// Welke daarvan niet meer beter worden. Van een dubbele scan staat er eerst een kleine kopie, en dan het origineel.
   final Set<int> scherp;
 
+  /// Van welke bladzijden er een scherpere naast de scan staat ([helderBlad]; boekje/verscherpen.dart).
+  final Set<int> helder;
+
+  /// Elke kleine bladzijde is geprobeerd. Wat dan niet in [helder] staat, blijft de scan.
+  final bool helderKlaar;
+
+  /// Volgens welke [kBoekjeRegel] dit is samengesteld.
+  final int regel;
+
   bool get bestaat => bladen.isNotEmpty;
   bool verlopen(DateTime nu) => !bestaat && nu.difference(gekeken) > kGeenBoekjeBlijft;
 
-  Boekje met({double? breed, bool? klaar, Set<int>? er, Set<int>? scherp, List<Herkomst?>? bladen}) => Boekje(
+  Boekje met({
+    double? breed,
+    bool? klaar,
+    Set<int>? er,
+    Set<int>? scherp,
+    List<Herkomst?>? bladen,
+    Set<int>? helder,
+    bool? helderKlaar,
+    int? regel,
+  }) => Boekje(
       bladen: bladen ?? this.bladen,
       breed: breed ?? this.breed,
       bron: bron,
@@ -113,31 +137,42 @@ class Boekje {
       gekeken: gekeken,
       versie: versie,
       er: er ?? this.er,
-      scherp: scherp ?? this.scherp);
+      scherp: scherp ?? this.scherp,
+      helder: helder ?? this.helder,
+      helderKlaar: helderKlaar ?? this.helderKlaar,
+      regel: regel ?? this.regel);
 
   static File blad(Directory map, int nr) => File('${map.path}${Platform.pathSeparator}${nr.toString().padLeft(2, '0')}.jpg');
+
+  /// De scherpere van bladzijde [nr], naast de scan: die blijft zoals hij was.
+  static File helderBlad(Directory map, int nr) =>
+      File('${map.path}${Platform.pathSeparator}${nr.toString().padLeft(2, '0')}.helder.jpg');
   static File _lijst(Directory map) => File('${map.path}${Platform.pathSeparator}boekje.json');
 
   Map<String, dynamic> toJson() => {
         'v': 1,
-        if (!bestaat) 'regel': _regel,
+        'regel': regel,
         'breed': breed,
         'bron': bron,
         'klaar': klaar,
         'versie': versie,
         'gekeken': gekeken.millisecondsSinceEpoch,
         'scherp': [...scherp],
+        if (helder.isNotEmpty) 'helder': [...helder],
+        if (helderKlaar) 'helderKlaar': true,
         'bladen': [
           for (final b in bladen) b == null ? null : {'vol': b.vol, 'gewoon': b.gewoon, 'helft': b.helft.name},
         ],
       };
 
   /// Wat een toestel ervan moet weten: welke bladzijden leeg zijn en welke er al staan, geen adressen.
-  Map<String, dynamic> voorToestel() => {
+  /// Met [scherper] ook van welke bladzijden de pc de scherpere toont.
+  Map<String, dynamic> voorToestel({bool scherper = true}) => {
         'breed': breed,
         'klaar': klaar,
         'versie': versie,
         'bladen': [for (final (i, b) in bladen.indexed) b == null ? 0 : !er.contains(i) ? 1 : scherp.contains(i) ? 3 : 2],
+        if (scherper && helder.isNotEmpty) 'helder': [...helder],
       };
 
   static Boekje? vanToestel(Map<String, dynamic> j) {
@@ -152,8 +187,12 @@ class Boekje {
       versie: (j['versie'] as num?)?.toInt() ?? 0,
       er: {for (final (i, b) in l.indexed) if (b == 2 || b == 3) i},
       scherp: {for (final (i, b) in l.indexed) if (b == 3) i},
+      helder: _nummers(j['helder'], l.length),
     );
   }
+
+  static Set<int> _nummers(Object? l, int n) =>
+      {if (l is List) for (final i in l) if (i is num && i >= 0 && i < n) i.toInt()};
 
   static Future<Boekje?> lees(Directory map) async {
     try {
@@ -167,7 +206,7 @@ class Boekje {
               ? null
               : (vol: b['vol'] as String, gewoon: b['gewoon'] as String, helft: Helft.values.byName(b['helft'] as String)),
       ];
-      if (bladen.length.isOdd || (bladen.isEmpty && j['regel'] != _regel)) return null;
+      if (bladen.length.isOdd || (bladen.isEmpty && j['regel'] != kBoekjeRegel)) return null;
       return Boekje(
         bladen: bladen,
         breed: (j['breed'] as num).toDouble(),
@@ -176,7 +215,10 @@ class Boekje {
         gekeken: DateTime.fromMillisecondsSinceEpoch((j['gekeken'] as num).toInt()),
         versie: (j['versie'] as num?)?.toInt() ?? 0,
         er: {for (var i = 0; i < bladen.length; i++) if (bladen[i] != null && await blad(map, i).exists()) i},
-        scherp: {for (final i in (j['scherp'] as List? ?? const [])) (i as num).toInt()},
+        scherp: _nummers(j['scherp'], bladen.length),
+        helder: _nummers(j['helder'], bladen.length),
+        helderKlaar: j['helderKlaar'] == true,
+        regel: (j['regel'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return null;

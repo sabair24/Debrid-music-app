@@ -99,6 +99,26 @@ class BoekjeMaker {
     return b.klaar ? b : _haal(b, v, map, opStand, haast ?? Haast());
   }
 
+  /// Stelt het boekje opnieuw samen in [map], omdat [oud] van vóór een nieuwe regel is. Wat daar al van op schijf staat, wordt
+  /// niet nog eens gehaald.
+  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap}) async {
+    if (await map.exists()) await map.delete(recursive: true);
+    var b = await _kies(v);
+    if (!b.bestaat) return b;
+    await map.create(recursive: true);
+    final al = <int>{};
+    for (final (i, h) in b.bladen.indexed) {
+      final j = h == null ? -1 : oud.bladen.indexOf(h);
+      if (j < 0 || !oud.er.contains(j)) continue;
+      await Boekje.blad(oudMap, j).copy(Boekje.blad(map, i).path);
+      al.add(i);
+    }
+    b = b.met(er: al, scherp: al);
+    await b.schrijf(map);
+    log?.call('${v.artiest} – ${v.album}: opnieuw samengesteld, ${oud.bladen.length} bladzijden werden er ${b.bladen.length}');
+    return _haal(b, v, map, null, Haast());
+  }
+
   /// Zoekt met wat er al bewaard is. Vindt dat geen heel boekje en leunde het op een oud antwoord, dan één keer vers.
   Future<Boekje> _kies(BoekjeVraag v) async {
     final eerst = Versheid(_oudeLijst);

@@ -59,6 +59,7 @@ class NepMaker implements BoekjeMaker {
 class NepPc implements BoekjePc {
   Map<String, dynamic>? antwoord;
   bool weg = false;
+  Completer<void>? poort;
   final bladen = <String>[];
   final opnieuw = <bool>[], openen = <bool>[];
 
@@ -73,6 +74,7 @@ class NepPc implements BoekjePc {
   Future<Uint8List?> boekjeBlad(String albumId, int nr, {required bool klein}) async {
     if (weg) throw const SocketException('weg');
     bladen.add('$nr${klein ? 'k' : ''}');
+    await poort?.future;
     return Uint8List.fromList([nr, klein ? 9 : 8]);
   }
 }
@@ -264,6 +266,61 @@ void main() {
       await d.blad(v, 'id', 1);
       pc.antwoord = {'breed': 1, 'klaar': true, 'versie': 4, 'bladen': [3, 3]};
       await d.zorg(v, 'id');
+      await d.blad(v, 'id', 1);
+      expect(pc.bladen, ['1', '1']);
+    });
+
+    test('DE KERN: een bladzijde die op de pc scherper werd, komt opnieuw, en alleen die', () async {
+      await d.zorg(v, 'id');
+      await d.blad(v, 'id', 0);
+      await d.blad(v, 'id', 1);
+      pc.antwoord = {...pc.antwoord!, 'helder': [1]};
+      await d.zorg(v, 'id');
+      expect(d.helder(d.stand(v).value.boekje!, 1), isTrue);
+      await d.blad(v, 'id', 0);
+      await d.blad(v, 'id', 1);
+      await d.blad(v, 'id', 1);
+      expect(pc.bladen, ['0', '1', '1']);
+      // Zet je het op de pc uit, dan komt de scan terug.
+      pc.antwoord = {...pc.antwoord!}..remove('helder');
+      await d.zorg(v, 'id');
+      await d.blad(v, 'id', 1);
+      expect(pc.bladen, ['0', '1', '1', '1']);
+    });
+
+    test('ook na een herstart weet hij wat hij al scherper heeft', () async {
+      pc.antwoord = {...pc.antwoord!, 'helder': [1]};
+      await d.zorg(v, 'id');
+      await d.blad(v, 'id', 1);
+      final vers = BoekjeDienst(map: () => map, maker: maker, pc: () => pc);
+      await vers.zorg(v, 'id');
+      await vers.blad(v, 'id', 1);
+      expect(pc.bladen, ['1']);
+    });
+
+    test('zolang de pc eraan bezig is blijft een open boekje vragen, een knop niet', () async {
+      d.vraagPauze = const Duration(milliseconds: 5);
+      pc.antwoord = {...pc.antwoord!, 'verscherpt': true};
+      await d.zorg(v, 'id');
+      expect(pc.openen.length, 1);
+      final open = d.zorg(v, 'id', openen: true);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(pc.openen.length, greaterThan(3));
+      pc.antwoord = {...pc.antwoord!, 'helder': [0, 1]}..remove('verscherpt');
+      await open;
+      expect(d.stand(v).value.boekje!.helder, {0, 1});
+    });
+
+    test('een oude bladzijde die nog onderweg was, wordt niet bewaard als de scherpere', () async {
+      await d.zorg(v, 'id');
+      final poort = pc.poort = Completer<void>();
+      final oud = d.blad(v, 'id', 1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      pc.antwoord = {...pc.antwoord!, 'helder': [1]};
+      await d.zorg(v, 'id');
+      poort.complete();
+      await oud;
+      pc.poort = null;
       await d.blad(v, 'id', 1);
       expect(pc.bladen, ['1', '1']);
     });
