@@ -20,6 +20,7 @@ import 'package:media_kit/media_kit.dart' hide Track;
 import 'package:provider/provider.dart';
 
 import 'acoustid.dart';
+import 'opdracht_herkomst.dart';
 import 'venster.dart';
 import 'aanbevelingplan.dart';
 import 'ai.dart';
@@ -373,6 +374,7 @@ import 'ui/typografie.dart';
 import 'ui/vlak.dart';
 import 'discografie_veeg.dart';
 import 'verbeter_naam.dart';
+import 'vervangen_id.dart';
 import 'voorrang.dart';
 
 /// What a focused Material button looks like: the same ring the rest of the app draws.
@@ -861,6 +863,8 @@ Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
   // Een menu na een klik komt bij de muis, niet aan het eind van een brede rij (itemmenu.dart).
   volgMuisVoorMenus();
+  // Wanneer je het scherm voor het laatst aanraakte: gaat mee met elke opdracht voor een zone (opdracht_herkomst.dart).
+  herkomst.start();
   // Op een bureaublad mag de beeldcache ruim. Standaard houdt Flutter 100 MB aan gedecodeerde beelden
   // vast; een hoes op tegelmaat is daar ~325 KB, met de cd en de albumpagina erbij op andere maten,
   // en een bibliotheek van 726 hoezen past er dan niet in: terugscrollen decodeerde opnieuw, en
@@ -2653,6 +2657,8 @@ Future<void> main([List<String> args = const []]) async {
       '${library.scanning ? ' SCANT' : ''}${library.enriching ? ' VERRIJKT' : ''}');
   if (mode.owner) lijsten.winkel = sharing.state;
   if (mode.owner) verzamelingen.winkel = sharing.state;
+  // Wordt een nummer vervangen door een beter bestand, dan gaan je lijsten, hartjes en tellingen mee (31-12-2026).
+  if (mode.owner) volgVervangen(versies, library, sharing.state);
 
   // Signing in. Restoring a saved session is deliberately NOT awaited before the first frame: a
   // slow network would otherwise hold the whole app on a blank screen, and on the PC it would delay
@@ -2830,6 +2836,8 @@ Future<void> main([List<String> args = const []]) async {
       'zone': zone,
       // Zodat een opdracht die over twee lijnen aankomt, maar één keer gebeurt (zone_opdracht.dart).
       'id': '${zoneLijst.hier}-${DateTime.now().microsecondsSinceEpoch}-${zoneOpdrachtNr++}',
+      // Voor zones.log op de pc: een knop, de widget of een mediaknop, en of het scherm net aangeraakt werd.
+      'hoe': herkomst.regel(staat: WidgetsBinding.instance.lifecycleState),
     };
     if (mode.owner) {
       final s = sharing.server;

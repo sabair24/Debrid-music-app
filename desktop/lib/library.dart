@@ -1936,6 +1936,29 @@ class LibraryStore extends ChangeNotifier {
     return _trackByPath[pad] ?? _verhuisd(pad);
   }
 
+  /// Het nummer op [van] staat voortaan op [naar] (vervangen_id.dart). Geeft het oude en het nieuwe id, of null als er niets
+  /// verandert: hetzelfde id, of nooit een nummer van deze bibliotheek geweest (een verse download).
+  ({String oud, String nieuw})? vervangenDoor(String van, String naar) {
+    if (isRemote || rootPath.isEmpty) return null;
+    final oud = trackIdFor(van, rootPath), nieuw = trackIdFor(naar, rootPath);
+    if (oud == nieuw) return null;
+    final was = relPathOf(van, rootPath), rel = relPathOf(naar, rootPath);
+    // Een beter bestand landt eerst ernaast (`.incoming`) en dan pas op zijn plek: dan is [van] geen nummer, wel een plek
+    // die we net onthielden.
+    if (!_trackByPath.containsKey(van) && !_samengevoegd.containsValue(was)) return null;
+    _samengevoegd
+      ..updateAll((_, v) => v == was ? rel : v)
+      ..[oud] = rel
+      ..remove(nieuw);
+    _samenBewaren = _samenBewaren.then((_) => _writeJson(_samenFile, _samengevoegd));
+    return (oud: oud, nieuw: nieuw);
+  }
+
+  /// Voor een toets: klaar met wegschrijven.
+  @visibleForTesting
+  Future<void> get bewaardVoorToets => _samenBewaren;
+  Future<void> _samenBewaren = Future.value();
+
   /// Dubbele nummers samenvoegen ([voegDubbelSamen]), op de pc: elk paar is het nummer dat blijft en het nummer dat erin
   /// opgaat. Geeft per paar wat er gebeurde, met de twee id's: de aanroeper zet hartjes, tellingen en lijsten om
   /// (`LanStateStore.nummersVerhuisd`).

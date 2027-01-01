@@ -353,6 +353,10 @@ class Versieregister {
   /// `n:<anker>` of `p:<map van het anker>` → [versieSleutel].
   final Map<String, String> _keuzes = {};
 
+  /// Een nummer staat voortaan op een ander pad (oud, nieuw): vervangen door een beter bestand, of verhuisd. Niet voor wat
+  /// naar `_dubbel` gaat. Zie `vervangen_id.dart`.
+  void Function(String oud, String nieuw)? bijVervangen;
+
   /// Gaat omhoog bij elke wijziging: de catalogus en de schermen luisteren ernaar.
   final ValueNotifier<int> uitgave = ValueNotifier<int>(0);
 
@@ -455,6 +459,7 @@ class Versieregister {
   void verhuisAnker(String oud, String nieuw, {Kopiesoort? soort, String? persing}) {
     _nietMeerMee(oud, nieuw);
     final ok = _sleutel(oud), nk = _sleutel(nieuw);
+    if (ok != nk) bijVervangen?.call(oud, nieuw);
     final g = _groepen.remove(ok);
     if (g == null) return;
     // Was het nieuwe anker zelf een versie van deze groep, dan is het dat niet meer.
@@ -506,7 +511,12 @@ class Versieregister {
     if (!weg) _nietMeerMee(van, naar);
     // Een anker dat naar _dubbel gaat: wie het verving, heeft de groep al overgenomen ([verhuisAnker]). Zo niet, dan
     // ruimt [ruimOp] het op bij de volgende scan.
-    if (_groepen.containsKey(vk) && !weg) verhuisAnker(van, naar);
+    if (weg) return;
+    if (_groepen.containsKey(vk)) {
+      verhuisAnker(van, naar);
+    } else {
+      bijVervangen?.call(van, naar);
+    }
   }
 
   /// Welke soorten je van dit nummer niet meer wil ([soortNietMeer]), hangt aan zijn pad en gaat dus mee.

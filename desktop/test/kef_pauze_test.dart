@@ -52,6 +52,9 @@ class _Kef extends KefBediening {
   /// Zoveel keer spoelen nog negeren (zoals een Sonos tijdens het laden).
   int negeerSpoelen = 0;
   int spoeldeOpUs = -1 << 62;
+
+  /// De tv ging aan: hij staat op de optische ingang en geeft het geluid van de tv (31-12-2026, 14:13).
+  bool opDeTv = false;
   int pauzes = 0;
 
   void _bij() {
@@ -80,6 +83,7 @@ class _Kef extends KefBediening {
       String? artUrl,
       Duration? duration}) async {
     geopend.add(url);
+    opDeTv = false; // spelen zet hem terug op het netwerk ([KefApi.speel])
     uri = url;
     stand = 'playing';
     beginUs = nu();
@@ -144,10 +148,13 @@ class _Kef extends KefBediening {
 
   @override
   Future<({Duration? position, Duration duration, String? trackUri})?> positionInfo(Renderer r) async =>
-      (position: Duration(microseconds: _plekUs()), duration: const Duration(microseconds: duurUs), trackUri: uri);
+      opDeTv
+          ? (position: null, duration: Duration.zero, trackUri: null)
+          : (position: Duration(microseconds: _plekUs()), duration: const Duration(microseconds: duurUs), trackUri: uri);
 
   @override
   Future<TransportState?> transportState(Renderer r) async {
+    if (opDeTv) return const TransportState(kAndereBron);
     _bij();
     return TransportState(switch (stand) { 'playing' => 'PLAYING', 'paused' => 'PAUSED_PLAYBACK', _ => 'STOPPED' });
   }
@@ -323,6 +330,51 @@ void main() {
       fa.flushMicrotasks();
       expect(fout, isA<StateError>());
       expect((fout! as StateError).message, contains('geluid van de tv'));
+    });
+  });
+
+  group('de tv neemt de KEF over (31-12-2026)', () {
+    bool speelt(CastManager cast) => cast.laatsteStanden.firstWhere((s) => s.id == _ls50.id).speelt;
+
+    test('DE KERN: gepauzeerd, en dan de tv — de kaart zegt niet "speelt"; "verder" haalt hem terug op de plek', () {
+      metKef((fa, cast, kef) {
+        unawaited(cast.control(_ls50.id, 'pause'));
+        fa.elapse(const Duration(minutes: 2));
+        kef.opDeTv = true;
+        fa.elapse(const Duration(minutes: 10));
+        expect(speelt(cast), isFalse);
+        expect(kef.geopend, hasLength(1), reason: 'de tv speelt: afblijven');
+
+        unawaited(cast.control(_ls50.id, 'play'));
+        fa.elapse(const Duration(seconds: 5));
+        expect(kef.geopend, hasLength(2));
+        expect(kef.geopend[1], kef.geopend[0]);
+        expect(kef.gespoeld, [30]);
+        expect(speelt(cast), isTrue);
+      });
+    });
+
+    test('de tv gaat aan midden in een nummer: niet doorschuiven, ook niet als de tv later uitgaat', () {
+      metKef((fa, cast, kef) {
+        kef.opDeTv = true;
+        fa.elapse(const Duration(minutes: 10));
+        expect(speelt(cast), isFalse);
+        expect(kef.geopend, hasLength(1));
+        // De tv uit: hij staat weer op het netwerk, zonder nummer.
+        kef
+          ..opDeTv = false
+          ..stand = 'stopped'
+          ..uri = null;
+        fa.elapse(const Duration(minutes: 5));
+        expect(kef.geopend, hasLength(1), reason: 'niemand vroeg muziek');
+        expect(speelt(cast), isFalse);
+
+        unawaited(cast.control(_ls50.id, 'play'));
+        fa.elapse(const Duration(seconds: 5));
+        expect(kef.geopend, hasLength(2));
+        expect(kef.geopend[1], kef.geopend[0], reason: 'hetzelfde nummer');
+        expect(kef.gespoeld.single, inInclusiveRange(29, 32), reason: 'waar de tv hem wegnam');
+      });
     });
   });
 

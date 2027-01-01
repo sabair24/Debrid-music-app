@@ -2515,6 +2515,15 @@ class CastManager {
           'top=${_sec(session.hoogstePositie)} idx=${session.index}/${session.queue.length} '
           'uri=${_idVanUrl(pos?.trackUri) ?? '-'} nu=${_idVanUrl(session.currentUrl) ?? '-'} '
           'volgende=${_idVanUrl(session.nextUrl) ?? '-'}');
+      if (state != null && state.isAndereBron && !session.gepauzeerd) {
+        // De tv (of een andere ingang) nam de speaker over: voor ons nummer is dat een pauze. Zonder dit begon er vanzelf
+        // muziek zodra de tv uitging: dan zegt hij "stopped", en dat leek het einde van het nummer.
+        session
+          ..gepauzeerd = true
+          ..gepauzeerdOpMs = session.positie?.inMilliseconds ?? 0;
+        _log?.line('${session.renderer.name} geeft een andere bron (de tv): ons nummer staat op pauze');
+        _meldStil(session, session.gepauzeerdOpMs);
+      }
       if (state == null || !state.isStopped) return;
       // Jij pauzeerde ([_Session.gepauzeerd]): een KEF zet zichzelf dan na een paar seconden op "stopped", zonder nummer.
       // Dat is geen einde. Doorschuiven speelde het volgende nummer — vier keer na elkaar, telkens na een pauze (cast.log
@@ -2591,8 +2600,8 @@ class CastManager {
         if (sessie != null && sessie.gepauzeerd) {
           sessie.gepauzeerd = false;
           final stand = await _voor(renderer).transportState(renderer).catchError((_) => null);
-          if (stand != null && stand.isStopped) {
-            // Het nummer is weg (de KEF stopte zelf na de pauze): opnieuw openen, en terug naar waar je pauzeerde.
+          if (stand != null && (stand.isStopped || stand.isAndereBron)) {
+            // Het nummer is weg (de KEF stopte zelf na de pauze, of hij staat op de tv): opnieuw openen, en terug naar waar je pauzeerde.
             final plek = sessie.gepauzeerdOpMs;
             _log?.line('verder na een pauze die stopte: opnieuw openen, naar ${plek ~/ 1000}s');
             await _openCurrent(sessie);

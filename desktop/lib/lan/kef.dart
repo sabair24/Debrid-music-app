@@ -98,9 +98,12 @@ int? kefGetal(String body) {
 
 /// De stand uit `player:player/data` ('playing', 'paused', 'stopped', …), de lengte (ms) en het adres
 /// dat speelt.
-({String stand, int duurMs, String? uri}) kefSpeler(String body) {
+///
+/// `andereBron`: hij staat op een eigen ingang (`kef:/playlogic/Optical`). Ook dan zegt hij "playing", zonder adres:
+/// dat is de tv. Op 31-12-2026 stond er zo ruim twee uur "speelt" bij een nummer dat om 14:06 gepauzeerd was.
+({String stand, int duurMs, String? uri, bool andereBron}) kefSpeler(String body) {
   final w = kefWaarde(body);
-  if (w is! Map) return (stand: '', duurMs: 0, uri: null);
+  if (w is! Map) return (stand: '', duurMs: 0, uri: null, andereBron: false);
   final status = w['status'];
   final duur = status is Map ? status['duration'] : null;
   String? uri;
@@ -113,8 +116,11 @@ int? kefGetal(String body) {
       if (uri.isEmpty) uri = null;
     }
   }
-  return (stand: '${w['state'] ?? ''}', duurMs: duur is num ? duur.toInt() : 0, uri: uri);
+  return (stand: '${w['state'] ?? ''}', duurMs: duur is num ? duur.toInt() : 0, uri: uri, andereBron: uri == null && _eigenIngang(w));
 }
+
+bool _eigenIngang(Map<dynamic, dynamic> w) => [w['trackRoles'], w['mediaRoles']]
+    .any((r) => r is Map && '${r['path'] ?? ''}'.startsWith('kef:/playlogic/'));
 
 /// Een mDNS-vraag (PTR) naar [dienst], bv. `_kef-info._tcp.local`. Zuiver, voor toetsen.
 Uint8List mdnsVraag(String dienst) {
@@ -220,7 +226,7 @@ class KefApi {
     return w is Map ? w['string_'] as String? : null;
   }
 
-  Future<({String stand, int duurMs, String? uri})> speler() async => kefSpeler(await _lees('player:player/data'));
+  Future<({String stand, int duurMs, String? uri, bool andereBron})> speler() async => kefSpeler(await _lees('player:player/data'));
 
   /// De plek in ms, of null (`-1` vlak na de start).
   Future<int?> plekMs() async {
@@ -238,18 +244,25 @@ class KefApi {
     await _zet('player:player/control', 'activate', opdracht);
   }
 
-  /// `pause` is een aan/uit-knop: alleen drukken als de stand het andere is.
+  /// `pause` is een aan/uit-knop: alleen drukken als de stand het andere is. Pauze, stop en spoelen gaan over ons
+  /// nummer: staat hij op de tv ([kefSpeler] `andereBron`), dan blijft de pc eraf.
   Future<void> pauzeer() async {
-    if ((await speler()).stand == 'playing') await _zet('player:player/control', 'activate', {'control': 'pause'});
+    final s = await speler();
+    if (s.stand == 'playing' && !s.andereBron) await _zet('player:player/control', 'activate', {'control': 'pause'});
   }
 
   Future<void> verder() async {
     if ((await speler()).stand == 'paused') await _zet('player:player/control', 'activate', {'control': 'pause'});
   }
 
-  Future<void> stop() => _zet('player:player/control', 'activate', {'control': 'stop'});
+  Future<void> stop() => _alsHetOnsNummerIs({'control': 'stop'});
 
-  Future<void> spoel(int ms) => _zet('player:player/control', 'activate', {'control': 'seekTime', 'time': ms});
+  Future<void> spoel(int ms) => _alsHetOnsNummerIs({'control': 'seekTime', 'time': ms});
+
+  Future<void> _alsHetOnsNummerIs(Map<String, dynamic> opdracht) async {
+    if ((await speler()).andereBron) return;
+    await _zet('player:player/control', 'activate', opdracht);
+  }
 
   Future<int?> volume() async => kefGetal(await _lees('player:volume'));
 
@@ -341,7 +354,7 @@ class KefBediening extends UpnpControlPoint {
     final plek = await api.plekMs();
     final s = await api.speler();
     return (
-      position: plek == null ? null : Duration(milliseconds: plek),
+      position: plek == null || s.andereBron ? null : Duration(milliseconds: plek),
       duration: Duration(milliseconds: s.duurMs),
       trackUri: s.uri,
     );
@@ -349,8 +362,9 @@ class KefBediening extends UpnpControlPoint {
 
   @override
   Future<TransportState?> transportState(Renderer r) async {
-    final s = (await _api(r).speler()).stand;
-    return TransportState(switch (s) {
+    final s = await _api(r).speler();
+    if (s.andereBron) return const TransportState(kAndereBron);
+    return TransportState(switch (s.stand) {
       'playing' => 'PLAYING',
       'paused' => 'PAUSED_PLAYBACK',
       'stopped' || '' => 'STOPPED',
