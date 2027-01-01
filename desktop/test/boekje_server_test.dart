@@ -29,7 +29,16 @@ final jpg = vlak(1400);
 class NepMaker implements BoekjeMaker {
   final gemaakt = <BoekjeVraag>[];
   bool leeg = false, storing = false;
-  int bladHoog = 1400;
+  int bladHoog = 1400, gekeurd = 0;
+  Completer<void>? wacht;
+
+  @override
+  Future<Boekje?> digitaal(BoekjeVraag v) async {
+    gekeurd++;
+    await wacht?.future;
+    if (storing) throw const BoekjeStoring('archief');
+    return null;
+  }
 
   @override
   Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
@@ -230,6 +239,37 @@ void main() {
       final j = (await client.boekje(id, openen: true))!;
       expect(j['helder'], [0, 1, 3]);
       expect(j, isNot(contains('verscherpt')));
+    });
+
+    test('een boekje van voor de laatste regel: de pc kijkt het na zodra een toestel het opent', () async {
+      final id = mac.uidOf(opMac()), v = boekjeVraag(library, dummy());
+      await BoekjeDienst.vast!.zorg(v, '');
+      final plek = Directory('${map.path}/pc/${v.sleutel}');
+      await (await Boekje.lees(plek))!.met(regel: kBoekjeRegel - 1).schrijf(plek);
+      BoekjeDienst.vast = BoekjeDienst(map: () => Directory('${map.path}/pc'), maker: maker);
+      final wacht = maker.wacht = Completer<void>();
+      expect((await client.boekje(id, openen: false))!.keys, isNot(contains('verscherpt')), reason: 'een knop is geen openen');
+      expect(maker.gekeurd, 0);
+      expect((await client.boekje(id, openen: true))!['verscherpt'], isTrue, reason: 'zo blijft het toestel vragen');
+      expect((await client.boekje(id, openen: true))!['bladen'], [3, 3, 0, 3], reason: 'intussen lees je het oude');
+      expect(maker.gekeurd, 1);
+      wacht.complete();
+      await BoekjeDienst.vast!.keur(v);
+      expect(await client.boekje(id, openen: true), isNot(contains('verscherpt')));
+      expect(maker.gekeurd, 1);
+    });
+
+    test('zweeg het archief bij dat nakijken, dan vraagt de pc het niet elke paar tellen weer', () async {
+      final id = mac.uidOf(opMac()), v = boekjeVraag(library, dummy());
+      await BoekjeDienst.vast!.zorg(v, '');
+      final plek = Directory('${map.path}/pc/${v.sleutel}');
+      await (await Boekje.lees(plek))!.met(regel: kBoekjeRegel - 1).schrijf(plek);
+      BoekjeDienst.vast = BoekjeDienst(map: () => Directory('${map.path}/pc'), maker: maker);
+      maker.storing = true;
+      await client.boekje(id, openen: true);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final j = (await client.boekje(id, openen: true))!;
+      expect((j['klaar'], j.containsKey('verscherpt'), maker.gekeurd), (true, false, 1));
     });
 
     test('het archief zwijgt: de pc zegt dat, en begint pas opnieuw als je het vraagt', () async {

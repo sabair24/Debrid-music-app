@@ -146,15 +146,9 @@ class BoekjeDienst {
                 ? metVoorrang(maak)
                 : rustigAan(maak, haast: () => haast.nu));
         s.value = BoekjeStand(boekje: b, bezig: true);
-        if (pc == null && haast.nu) {
-          try {
-            await keur(v);
-          } on BoekjeStoring {
-            // Wat er ligt blijft leesbaar; de ronde kijkt het later na.
-          }
-        }
       }
       _storingOp.remove(v.sleutel);
+      if (pc == null && haast.nu) await _keurGeopend(v);
       s.value = BoekjeStand(boekje: s.value.boekje);
       if (pc == null) await scherper(v, kijkt: haast.nu);
     } catch (_) {
@@ -260,6 +254,34 @@ class BoekjeDienst {
       });
   final _keurt = <String, Future<void>>{};
 
+  /// Wordt dit boekje net nagekeken?
+  bool keurt(BoekjeVraag v) => _keurt.containsKey(v.sleutel);
+
+  /// Een toestel heeft het open: kijk het nu na, als dat nog moet. Zweeg het archief daarbij net, dan niet meteen weer.
+  void keurNu(BoekjeVraag v) {
+    if (pc == null && !keurt(v) && !zweeg(v) && _oud(stand(v).value.boekje)) unawaited(_keurGeopend(v));
+  }
+
+  static bool _oud(Boekje? b) => b != null && b.klaar && b.regel != kBoekjeRegel;
+
+  /// Wat er ligt blijft intussen leesbaar. Lukt het niet, dan doet de ronde het later.
+  Future<void> _keurGeopend(BoekjeVraag v) async {
+    try {
+      await opnieuwVragen(() => metVoorrang(() => keur(v)));
+    } catch (_) {
+      _storingOp[v.sleutel] = DateTime.now();
+    }
+  }
+
+  /// Ligt hier een boekje van vóór de laatste regel dat niet bij je hoes past?
+  Future<bool> verdacht(BoekjeVraag v) async {
+    final b = await kijk(v);
+    if (b == null || !_oud(b) || !b.bestaat || b.digitaal) return false;
+    return _pastNiet['${v.sleutel}|${b.versie}|${v.hoes?.length}'] ??= !await _jouwVoorkant(b, v, _plek(v));
+  }
+
+  final _pastNiet = <String, bool>{};
+
   Future<void> _keur(BoekjeVraag v) async {
     final b = await kijk(v);
     if (b == null || !b.klaar || b.regel == kBoekjeRegel) return;
@@ -281,7 +303,9 @@ class BoekjeDienst {
             ? anders && (n.digitaal || vreemd && n.bron != b.bron || n.er.length >= b.er.length - weg)
             : vreemd;
         if (ruil && !n.bestaat) await n.schrijf(nieuw);
-        if (ruil && await _wissel(nieuw, map)) {
+        if (ruil) {
+          // Lukt het wisselen niet omdat er net een bladzijde van gelezen wordt, dan blijft het op de lijst staan.
+          if (!await _wissel(nieuw, map)) return;
           stand(v).value = BoekjeStand(boekje: n);
           log?.call('${v.artiest} – ${v.album}: ${n.bestaat ? '${n.bron} in plaats van ${b.bron}' : 'het boekje van ${b.bron} hoort er niet bij'}');
           return;
@@ -310,11 +334,15 @@ class BoekjeDienst {
 
   Future<bool> _wissel(Directory nieuw, Directory map) async {
     final oud = Directory('${map.path}.oud');
-    try {
-      if (await oud.exists()) await oud.delete(recursive: true);
-      await map.rename(oud.path);
-    } on FileSystemException {
-      return false;
+    for (var keer = 1;; keer++) {
+      try {
+        if (await oud.exists()) await oud.delete(recursive: true);
+        await map.rename(oud.path);
+        break;
+      } on FileSystemException {
+        if (keer == 10) return false;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
     }
     try {
       await nieuw.rename(map.path);
@@ -509,6 +537,8 @@ class BoekjeVeeg {
           for (final v in alles)
             if ((_stoorde[v.sleutel] ?? 0) == k) v,
       ];
+      // Een boekje van een andere plaat is erger dan geen boekje.
+      await _nakijken(await _verdacht(lijst));
       for (final (i, v) in lijst.indexed) {
         final al = await dienst.kijk(v);
         if (al != null && al.klaar && !al.verlopen(DateTime.now())) continue;
@@ -539,6 +569,15 @@ class BoekjeVeeg {
     }
     if (weerNa case final d? when over > 0) _weer = Timer(d, () => unawaited(ronde()));
     return (gemaakt: gemaakt, geen: geen, over: over);
+  }
+
+  Future<List<BoekjeVraag>> _verdacht(List<BoekjeVraag> lijst) async {
+    final uit = <BoekjeVraag>[];
+    for (final v in lijst) {
+      if (!mag()) break;
+      if (await dienst.verdacht(v)) uit.add(v);
+    }
+    return uit;
   }
 
   /// Wat er al lag: ligt er een cd tussen, en kan het scherper? Eén boekje tegelijk, na wat er nog niet was. Geeft terug van

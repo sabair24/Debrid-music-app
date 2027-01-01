@@ -887,6 +887,33 @@ void main() {
       expect((s.bestaat, s.storing, s.bezig), (true, false, false));
     });
 
+    test('wordt er net een bladzijde van gelezen, dan blijft het op de lijst staan', () async {
+      await eerst(anders);
+      bron.lijst = [];
+      final plek = Directory('${map.path}${Platform.pathSeparator}${anders.sleutel}');
+      // Zo mislukt het verplaatsen op elk systeem, zoals op Windows bij een map waaruit net gelezen wordt.
+      File('${plek.path}.oud').writeAsStringSync('');
+      final b = await na(anders);
+      expect((b.bestaat, b.regel), (true, kBoekjeRegel - 1), reason: 'niet afgevinkt: volgende keer weer');
+      expect(plek.existsSync(), isTrue);
+      expect(Directory('${plek.path}.nieuw').existsSync(), isFalse);
+    });
+
+    test('de ronde begint met de boekjes die niet bij je hoes passen, nog voor wat nieuw is', () async {
+      await eerst(anders);
+      bron.lijst = [];
+      const nieuw = BoekjeVraag(artiest: 'Nog', album: 'Niets');
+      final gezegd = <String>[];
+      final veeg = BoekjeVeeg(
+          dienst: BoekjeDienst(map: () => map, maker: maker(bron), log: gezegd.add),
+          vragen: () => [nieuw, anders],
+          mag: () => gezegd.isEmpty,
+          adem: Duration.zero);
+      await veeg.ronde();
+      expect(gezegd.single, contains('hoort er niet bij'));
+      expect(veeg.dienst.stand(nieuw).value.boekje, isNull);
+    });
+
     test('zwijgt het archief, dan blijft alles zoals het was', () async {
       final was = await eerst(anders);
       bron.stuk.add('persingen');
