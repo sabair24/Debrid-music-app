@@ -191,6 +191,28 @@ void main() {
       expect(await cd(schijf(250, 25, {.12: 240, .3: 200}, naast: 3)), isTrue);
     });
 
+    // "Partir un jour" van 2 Be 3, en twaalf andere boekjes op de pc: de rand valt hier en daar weg tegen het witte papier.
+    test('een lichte cd waarvan de rand niet overal te zien is', () async {
+      Uint8List licht({double rand = .8, bool gat = true, bool ringen = true}) {
+        final im = img.Image(width: 150, height: 150);
+        for (final p in im) {
+          final x = p.x - 74.5, y = p.y - 74.5, r = math.sqrt(x * x + y * y) / 75, h = (math.atan2(y, x) / (2 * math.pi) + 1) % 1;
+          var v = 250;
+          if ((r - .94).abs() < .02 && h < rand) v = 190;
+          if (ringen && ((r - .12).abs() < .02 || (r - .3).abs() < .02)) v = 190;
+          if (!gat && r < .1 && p.y.isEven) v = 120;
+          if (r > .4 && r < .8 && p.y % 12 < 3 && (x * .12).floor().isEven) v = 150;
+          p.setRgb(v, v, v);
+        }
+        return img.encodeJpg(im, quality: 90);
+      }
+
+      expect(await cd(licht()), isTrue);
+      expect(await cd(licht(rand: .6)), isFalse, reason: 'een halve boog is een tekening');
+      expect(await cd(licht(gat: false)), isFalse, reason: 'door een gat kijk je op iets egaals');
+      expect(await cd(licht(ringen: false)), isFalse, reason: 'zonder gat is het een bord');
+    });
+
     /// De onderkant van een cd van dichtbij: [naaf], de zwarte ring met de code, en het zilver dat over de hoek verkleurt.
     Uint8List onderkant({int naaf = 235, double tot = .5, int naast = 0, int bont = 0, bool vlek = false, bool vlak = false}) {
       final im = img.Image(width: 150, height: 150);

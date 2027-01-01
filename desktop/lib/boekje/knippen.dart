@@ -199,8 +199,8 @@ Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [
 
 typedef BewaardBlad = ({File blad, Helft helft, String vol});
 
-/// Hoeveel bladzijden van een bewaard boekje er volgens de regels van nu niet in horen: cd's, een tweede reeks, en een voorkant
-/// die er twee keer in staat.
+/// Hoeveel bladzijden van een bewaard boekje er volgens de regels van nu niet in horen: cd's, een tweede reeks, een bladzijde
+/// die opnieuw gescand is, en een voorkant die er twee keer in staat.
 Future<int> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
       var cds = 0;
       final over = <({int nr, BewaardBlad b, Kijk k})>[];
@@ -219,7 +219,7 @@ Future<int> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
         final x = over[i], y = i + 1 < over.length ? over[i + 1] : null;
         if (x.nr == 0) continue;
         if (x.b.helft == Helft.heel) {
-          scans.add(Scan(nr: x.nr, soort: ScanSoort.boekje, w: 100, h: 100, heel: x.k.heel));
+          scans.add(Scan(nr: x.nr, soort: ScanSoort.boekje, w: 100, h: 100, heel: x.k.heel, fijn: x.k.fijn));
         } else if (x.b.helft == Helft.links && y != null && y.b.helft == Helft.rechts && y.b.vol == x.b.vol) {
           scans.add(Scan(
               nr: x.nr,
@@ -246,6 +246,11 @@ Future<int> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
                   rechts: voor.k.heel,
                   fijn: [achter.k.fijn.first, voor.k.fijn.first]));
       var weg = cds;
+      // Bleef de opengevouwen omslag tussen de bladzijden liggen, dan stond de voorkant er twee keer.
+      if (voor != null && voor.nr == 0 && achter == null) {
+        final v = Scan(nr: 0, soort: ScanSoort.voor, w: 100, h: 100, heel: voor.k.heel, fijn: voor.k.fijn);
+        if (scans.any((s) => !dubbel.containsKey(s.nr) && isOmslag(s, v))) weg++;
+      }
       for (final s in scans) {
         if (dubbel.containsKey(s.nr)) weg += s.dubbel ? 2 : 1;
       }

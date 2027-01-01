@@ -9,7 +9,7 @@ import 'package:image/image.dart' as img;
 bool isSchijf(img.Image im) {
   if ((im.width / im.height - 1).abs() > .08) return false;
   final k = _Rondom(im);
-  return k.heleCd() || k.middenVanCd();
+  return k.heleCd() || k.lichteCd() || k.middenVanCd();
 }
 
 double _lang(double x, double y) => math.sqrt(x * x + y * y);
@@ -65,6 +65,25 @@ class _Rondom {
       for (var dx = -4; dx <= 4; dx += 2) {
         final x = (n - 1) / 2 + dx, y = (n - 1) / 2 + dy;
         if (ergens(x, y, 54, 62, .88) && ergens(x, y, 5, 27, .9) && _isGat(x, y)) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Een lichte cd op wit papier: van de buitenrand valt dan soms een kwart weg. Die mag vager zijn als de rest klopt: een cirkel
+  /// rond een leeg gat, en het meeste eromheen loopt mee rond.
+  ///
+  /// Gemeten op 01-01-2027 op alle 7652 bladzijden uit boekjes op de pc: dertien cd's erbij, geen enkele gewone bladzijde.
+  bool lichteCd() {
+    for (var dy = -4; dy <= 4; dy += 2) {
+      for (var dx = -4; dx <= 4; dx += 2) {
+        final x = (n - 1) / 2 + dx, y = (n - 1) / 2 + dy;
+        if (ergens(x, y, 54, 62, .7) &&
+            ergens(x, y, 5, 27, .85) &&
+            _spreiding((px, py) => _lang(px - x, py - y) < 5).licht <= 4.5 &&
+            _omHetMidden(x, y, 28) >= .5) {
+          return true;
+        }
       }
     }
     return false;

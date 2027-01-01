@@ -178,6 +178,32 @@ void main() {
       expect(twee, 10);
     });
 
+    test('een bladzijde die iemand opnieuw scande, los of opengeslagen, en de omslag tussen de bladzijden', () async {
+      /// Een plaat met fijne druk erop, want op egale vlakken is niet te zien of iets verschoven is.
+      Uint8List druk(int zaad) {
+        final im = img.decodeJpg(plaat(zaad, w: 480, h: 480))!, toeval = math.Random(zaad);
+        final inkt = [for (var i = 0; i < 900; i++) toeval.nextBool() ? .4 : 1.0];
+        for (final p in im) {
+          final v = (p.r * inkt[p.y ~/ 16 * 30 + p.x ~/ 16]).round();
+          p.setRgb(v, v, v);
+        }
+        return img.encodeJpg(im, quality: 95);
+      }
+
+      /// [b], opnieuw op de scanner gelegd: een beetje groter en opgeschoven.
+      Uint8List weer(Uint8List b) {
+        final im = img.copyCrop(img.decodeJpg(b)!, x: 12, y: 8, width: 460, height: 460);
+        return img.encodeJpg(img.copyResize(im, width: 480, height: 480, interpolation: img.Interpolation.linear), quality: 95);
+      }
+
+      final midden = [for (var i = 2; i <= 4; i++) ...spread(druk(i), druk(30 + i), '$i')];
+      final voor = (jpg: druk(1), helft: Helft.heel, vol: '1');
+      expect(await na([voor, ...midden, ...spread(druk(40), druk(41), 'x')]), 0);
+      expect(await na([voor, ...midden, ...spread(weer(druk(2)), weer(druk(32)), 'x')]), 2);
+      expect(await na([voor, ...midden, (jpg: weer(druk(3)), helft: Helft.heel, vol: 'x')]), 1);
+      expect(await na([voor, ...spread(druk(40), weer(druk(1)), 'x'), ...midden]), 1, reason: 'de voorkant stond er twee keer');
+    });
+
     test('de voorkant nog eens, alleen meteen erna', () async {
       expect(await na([los(1), los(1), for (var i = 2; i <= 6; i++) los(i)]), 1);
       expect(await na([los(1), for (var i = 2; i <= 6; i++) los(i), los(1)]), 0);
