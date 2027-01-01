@@ -84,7 +84,32 @@ class ArchiefBron implements BoekjeBron {
     final voor = DiscogsService.transportErrors;
     final u = await d.edition(v.artiest, v.album, expectedTracks: v.nummers, pinned: v.discogs);
     if (u == null) return DiscogsService.transportErrors != voor ? throw const BoekjeStoring('discogs') : null;
-    if (!isCd(u.format) || u.images.length < 4) return null;
+    final scans = await _scansVan(d, u);
+    return scans.isEmpty ? null : (id: '${u.releaseId}', scans: scans);
+  }
+
+  @override
+  Future<List<String>> discogsAndere(BoekjeVraag v, String? niet) async {
+    final d = discogsDienst();
+    if (!d.available) return const [];
+    final voor = DiscogsService.transportErrors;
+    final l = await d.andereCds(v.artiest, v.album, niet: int.tryParse(niet ?? ''));
+    if (l.isEmpty && DiscogsService.transportErrors != voor) throw const BoekjeStoring('discogs');
+    return [for (final id in l) '$id'];
+  }
+
+  @override
+  Future<List<ScanAdres>> discogsScans(String id) async {
+    final d = discogsDienst(), nr = int.tryParse(id);
+    if (!d.available || nr == null) return const [];
+    final u = await d.release(nr);
+    if (u == null) throw const BoekjeStoring('discogs');
+    return _scansVan(d, u);
+  }
+
+  /// De afbeeldingen van een uitgave, met wat elk ervan is. Leeg als er geen boekje bij kan zijn.
+  Future<List<ScanAdres>> _scansVan(DiscogsService d, DiscogsEdition u) async {
+    if (!isCd(u.format) || u.images.length < 4) return const [];
     final kopieen = <Uint8List?>[];
     for (final i in u.images) {
       final b = await d.fetchImage(i.thumb);
@@ -94,27 +119,24 @@ class ArchiefBron implements BoekjeBron {
     if (kopieen.every((b) => b == null)) throw const BoekjeStoring('discogs');
     final verhouding = [for (final i in u.images) i.height == 0 ? 0.0 : i.width / i.height];
     final rol = await rollenBuitenDeTekendraad([for (final i in u.images) i.primary], verhouding, kopieen);
-    return (
-      id: '${u.releaseId}',
-      scans: [
-        for (final (n, i) in u.images.indexed)
-          (
-            klein: i.thumb,
-            gewoon: i.uri,
-            vol: i.uri,
-            soort: n == rol.front
-                ? ScanSoort.voor
-                : n == rol.disc
-                    ? ScanSoort.cd
-                    : n == rol.back
-                        ? ScanSoort.achter
-                        // Een bladzijde is vierkant; de achterkant van het doosje is 1,28 en de lade eronder 1,2.
-                        : (verhouding[n] - 1).abs() < .08 && i.width >= 500
-                            ? ScanSoort.boekje
-                            : ScanSoort.anders
-          ),
-      ]
-    );
+    return [
+      for (final (n, i) in u.images.indexed)
+        (
+          klein: i.thumb,
+          gewoon: i.uri,
+          vol: i.uri,
+          soort: n == rol.front
+              ? ScanSoort.voor
+              : n == rol.disc
+                  ? ScanSoort.cd
+                  : n == rol.back
+                      ? ScanSoort.achter
+                      // Een bladzijde is vierkant; de achterkant van het doosje is 1,28 en de lade eronder 1,2.
+                      : (verhouding[n] - 1).abs() < .08 && i.width >= 500
+                          ? ScanSoort.boekje
+                          : ScanSoort.anders
+        ),
+    ];
   }
 
   @override

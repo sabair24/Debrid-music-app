@@ -238,6 +238,7 @@ class BoekjeVeeg {
     required this.vragen,
     required this.mag,
     this.adem = const Duration(seconds: 4),
+    this.weerNa,
     this.log,
   });
 
@@ -247,8 +248,20 @@ class BoekjeVeeg {
   final List<BoekjeVraag> Function() vragen;
   final bool Function() mag;
   final Duration adem;
+
+  /// Bleef er iets over, dan begint na deze tijd vanzelf een nieuwe ronde.
+  ///
+  /// Oudejaarsavond 2026: om 23:19 stopte de ronde met nog 935 albums te gaan, en de volgende kwam pas zes uur later.
+  /// MusicBrainz en Discogs zeggen vaak maar even "druk".
+  final Duration? weerNa;
   final void Function(String)? log;
   bool _loopt = false;
+  Timer? _weer;
+
+  /// Hoe vaak een album al stoorde: dat komt achteraan, anders houden drie lastige albums de rest voorgoed tegen.
+  final _stoorde = <String, int>{};
+
+  void stop() => _weer?.cancel();
 
   /// Zoveel storingen op rij betekent dat het netwerk weg is.
   static const _storingenOpRij = 3;
@@ -256,13 +269,22 @@ class BoekjeVeeg {
   Future<({int gemaakt, int geen, int over})> ronde() async {
     if (_loopt) return (gemaakt: 0, geen: 0, over: 0);
     _loopt = true;
+    _weer?.cancel();
     var gemaakt = 0, geen = 0, storing = 0, over = 0;
+    var waarom = '';
     try {
-      final lijst = vragen();
+      final alles = vragen();
+      final keren = {for (final v in alles) _stoorde[v.sleutel] ?? 0}.toList()..sort();
+      final lijst = [
+        for (final k in keren)
+          for (final v in alles)
+            if ((_stoorde[v.sleutel] ?? 0) == k) v,
+      ];
       for (final (i, v) in lijst.indexed) {
         final al = await dienst.kijk(v);
         if (al != null && al.klaar && !al.verlopen(DateTime.now())) continue;
         if (!mag() || storing >= _storingenOpRij) {
+          waarom = storing >= _storingenOpRij ? ' ($storing storingen op rij)' : ' (de bibliotheek wordt nagekeken)';
           over += await _nogOver(lijst.skip(i));
           break;
         }
@@ -271,8 +293,10 @@ class BoekjeVeeg {
         if (s.storing || s.boekje == null) {
           storing++;
           over++;
+          _stoorde[v.sleutel] = (_stoorde[v.sleutel] ?? 0) + 1;
         } else {
           storing = 0;
+          _stoorde.remove(v.sleutel);
           s.bestaat ? gemaakt++ : geen++;
         }
         if (adem > Duration.zero) await Future<void>.delayed(adem);
@@ -280,7 +304,10 @@ class BoekjeVeeg {
     } finally {
       _loopt = false;
     }
-    if (gemaakt + geen > 0) log?.call('boekjes: $gemaakt klaargezet, $geen zonder boekje, $over voor de volgende ronde');
+    if (gemaakt + geen + over > 0) {
+      log?.call('boekjes: $gemaakt klaargezet, $geen zonder boekje, $over voor de volgende ronde$waarom');
+    }
+    if (weerNa case final d? when over > 0) _weer = Timer(d, () => unawaited(ronde()));
     return (gemaakt: gemaakt, geen: geen, over: over);
   }
 

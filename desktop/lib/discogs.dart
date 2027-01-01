@@ -1115,6 +1115,19 @@ class DiscogsService {
     return fallback;
   }
 
+  /// De andere cd's van de plaat die [edition] zou nemen, in dezelfde volgorde en zonder [niet].
+  ///
+  /// Voor de boekjes (boekje/bron.dart): bij de ene persing staan drie foto's, bij de andere het hele boekje.
+  Future<List<int>> andereCds(String artist, String album, {int? niet}) async {
+    final master = (await masterIds(artist, album)).firstOrNull;
+    return master == null ? const [] : andereCdsUit(await _versions(master, format: 'CD'), niet: niet);
+  }
+
+  static List<int> andereCdsUit(List<DiscogsVersion> alle, {int? niet}) => [
+        for (final v in orderByPreference(alle))
+          if (v.id != niet && !isJapansePersing(v.country)) v.id,
+      ];
+
   /// One pressing in full: its images, its tracklist, and who made it.
   Future<DiscogsEdition?> release(int id, {int? albumYear}) async {
     final b = await _get('https://api.discogs.com/releases/$id');

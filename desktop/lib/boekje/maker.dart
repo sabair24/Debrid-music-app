@@ -1,7 +1,7 @@
 /// Zoekt het boekje bij een album en maakt er bladzijden van.
 ///
 /// Eerst je eigen persing. Heeft die geen heel boekje, dan de persing met de meeste bladzijden en dezelfde hoes. Pas als het
-/// archief niets heeft, Discogs: daar is een scan hoogstens 600 punten breed.
+/// archief niets heeft, Discogs, op dezelfde manier: daar is een scan hoogstens 600 punten breed.
 library;
 
 import 'dart:async';
@@ -25,6 +25,10 @@ abstract interface class BoekjeBron {
   Future<List<Persing>> persingen(BoekjeVraag v);
   Future<List<ScanAdres>> scans(String persing);
   Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v);
+
+  /// De andere cd's van dezelfde plaat bij Discogs, zonder [niet].
+  Future<List<String>> discogsAndere(BoekjeVraag v, String? niet);
+  Future<List<ScanAdres>> discogsScans(String id);
   Future<Uint8List?> haal(String url);
 }
 
@@ -33,6 +37,9 @@ const _heelBoekje = 8;
 
 /// Hoeveel andere persingen er hoogstens bekeken worden.
 const _anderePersingen = 4;
+
+/// En bij Discogs: daar kost elke persing een vraag uit een budget van zestig per minuut.
+const _andereBijDiscogs = 3;
 
 /// Bij Discogs staat niet bij wat een scan is. Vanaf zoveel losse vierkante scans is het vrijwel zeker een boekje.
 const _minstensBijDiscogs = 6;
@@ -139,8 +146,7 @@ class BoekjeMaker {
       }
     }
     if (beste == null || beste.s.echt < kMinsteBladzijden) {
-      final d = await bron.discogs(v);
-      final k = d == null ? null : await _weeg('discogs:${d.id}', d.scans, hoes, alleenLos: true);
+      final k = await _bijDiscogs(v, hoes, (e) => storing = e);
       beste = k != null && k.s.echt >= _minstensBijDiscogs ? k : null;
     }
     if (beste == null && storing != null) throw storing!;
@@ -168,6 +174,32 @@ class BoekjeMaker {
     );
   }
 
+  /// Discogs: eerst de uitgave bij je album, en heeft die geen heel boekje, dan de andere cd's van dezelfde plaat.
+  ///
+  /// "20 Ans De Carrière" van Dave (01-01-2027) hing aan de doos met drie cd's, en daar staan vijf losse bladzijden bij. Het
+  /// hele boekje stond bij de losse cd uit hetzelfde jaar.
+  Future<_Keuze?> _bijDiscogs(BoekjeVraag v, Kijk? hoes, void Function(BoekjeStoring) stoort) async {
+    final d = await bron.discogs(v);
+    var beste = d == null ? null : await _weeg('discogs:${d.id}', d.scans, hoes, alleenLos: true);
+    if (beste != null && beste.s.echt >= _heelBoekje) return beste;
+    final maten = [?beste?.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
+    if (maten.isEmpty) return beste;
+    try {
+      for (final id in (await bron.discogsAndere(v, d?.id)).take(_andereBijDiscogs)) {
+        try {
+          final k = await _weeg('discogs:$id', await bron.discogsScans(id), hoes, alleenLos: true);
+          if (k == null || maten.every((m) => lijktHoes(k.voor, m) < _zelfdeHoes)) continue;
+          if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
+        } on BoekjeStoring catch (e) {
+          stoort(e);
+        }
+      }
+    } on BoekjeStoring catch (e) {
+      stoort(e);
+    }
+    return beste;
+  }
+
   /// Hoeveel bladzijden er in deze scans zitten. Null zonder scans die op een boekje lijken.
   Future<_Keuze?> _weeg(String naam, List<ScanAdres> scans, Kijk? hoes, {bool alleenLos = false}) async {
     if (!scans.any((s) => s.soort == ScanSoort.boekje || s.soort == ScanSoort.voor)) return null;
@@ -181,7 +213,14 @@ class BoekjeMaker {
     final lijst = <Scan>[
       for (final (n, i) in kijken.indexed)
         if (gezien[n] case final g?)
-          Scan(nr: i, soort: scans[i].soort, w: g.w, h: g.h, heel: g.heel, links: g.links, rechts: g.rechts),
+          Scan(
+              nr: i,
+              soort: g.cd && scans[i].soort == ScanSoort.boekje ? ScanSoort.cd : scans[i].soort,
+              w: g.w,
+              h: g.h,
+              heel: g.heel,
+              links: g.links,
+              rechts: g.rechts),
     ];
     if (alleenLos) lijst.removeWhere((s) => s.dubbel);
     final s = stelSamen(lijst, hoes: hoes?.heel ?? const []);

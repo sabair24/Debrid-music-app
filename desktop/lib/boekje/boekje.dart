@@ -19,7 +19,7 @@ const kMinsteBladzijden = 4;
 const kGeenBoekjeBlijft = Duration(days: 30);
 
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
-const _regel = 2;
+const _regel = 3;
 
 /// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
 class BoekjeStoring implements Exception {

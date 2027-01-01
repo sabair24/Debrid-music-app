@@ -17,13 +17,16 @@ class NepMaker implements BoekjeMaker {
   Completer<void>? wacht;
   bool storing = false, leeg = false;
 
+  /// Alleen deze vragen storen.
+  bool Function(BoekjeVraag v)? stoort;
+
   @override
   Future<Boekje> maak(BoekjeVraag v, Directory map, {void Function(Boekje)? opStand, Haast? haast}) async {
     haasten.add(haast);
     final al = await Boekje.lees(map);
     if (al != null && al.klaar && !al.verlopen(DateTime.now())) return al;
     gemaakt.add(v.album);
-    if (storing) throw const BoekjeStoring('nep');
+    if (storing || (stoort?.call(v) ?? false)) throw const BoekjeStoring('nep');
     if (leeg) {
       final b = Boekje.geen(DateTime.now());
       await b.schrijf(map);
@@ -288,6 +291,54 @@ void main() {
       vragen.addAll([for (var i = 0; i < 6; i++) BoekjeVraag(artiest: 'B', album: '$i')]);
       expect((await veeg.ronde()).over, 6);
       expect(maker.gemaakt.length, 3 + 3, reason: 'drie storingen op rij: het netwerk is weg');
+    });
+
+    // Oudejaarsavond 2026: om 23:19 stopte de ronde met nog 935 albums te gaan, en de volgende begon pas zes uur later.
+    test('DE KERN: na storingen gaat hij kort daarna verder, niet pas uren later', () async {
+      final d = BoekjeDienst(map: () => map, maker: maker..storing = true);
+      final vragen = [for (var i = 0; i < 8; i++) BoekjeVraag(artiest: 'A', album: '$i')];
+      final regels = <String>[];
+      final veeg = BoekjeVeeg(
+          dienst: d,
+          vragen: () => vragen,
+          mag: () => true,
+          adem: Duration.zero,
+          weerNa: const Duration(milliseconds: 40),
+          log: regels.add);
+      expect((await veeg.ronde()).over, 8);
+      expect(regels.single, 'boekjes: 0 klaargezet, 0 zonder boekje, 8 voor de volgende ronde (3 storingen op rij)');
+      maker.storing = false;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      // De drie die faalden krijgen hun rust; de andere vijf zijn er.
+      expect(maker.gemaakt.toSet().length, 8);
+      expect(await Future.wait([for (final v in vragen.skip(3)) d.kijk(v)]), everyElement(isNotNull));
+      veeg.stop();
+    });
+
+    test('albums die blijven storen houden de rest niet tegen', () async {
+      final slecht = {'0', '1', '2', '3'};
+      final d = BoekjeDienst(map: () => map, maker: maker..stoort = (v) => slecht.contains(v.album));
+      final vragen = [for (var i = 0; i < 9; i++) BoekjeVraag(artiest: 'A', album: '$i')];
+      final veeg = BoekjeVeeg(dienst: d, vragen: () => vragen, mag: () => true, adem: Duration.zero);
+      expect(await veeg.ronde(), (gemaakt: 0, geen: 0, over: 9));
+      expect(await veeg.ronde(), (gemaakt: 5, geen: 0, over: 4), reason: '3 faalt één keer, dan komen 4 tot 8');
+    });
+
+    test('klaar is klaar: dan begint er niets opnieuw', () async {
+      final d = BoekjeDienst(map: () => map, maker: maker);
+      var gevraagd = 0;
+      final veeg = BoekjeVeeg(
+          dienst: d,
+          vragen: () {
+            gevraagd++;
+            return [BoekjeVraag(artiest: 'A', album: 'x')];
+          },
+          mag: () => true,
+          adem: Duration.zero,
+          weerNa: const Duration(milliseconds: 10));
+      await veeg.ronde();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(gevraagd, 1);
     });
 
     test('stopt zodra het niet meer mag', () async {
