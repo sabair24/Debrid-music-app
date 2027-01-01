@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:debridmusic/models.dart';
+import 'package:debridmusic/opdracht_herkomst.dart';
 import 'package:debridmusic/player.dart' show NowPlayingSource, RepeatMode;
 import 'package:debridmusic/widget_brug.dart';
 import 'package:debridmusic/widget_stand.dart';
@@ -47,7 +48,12 @@ class Bron extends ChangeNotifier implements NowPlayingSource {
   @override
   void speelAf() => gedaan.add('speel');
   @override
-  void pauzeer() => gedaan.add('pauze');
+  void pauzeer() {
+    kant = kantNu;
+    gedaan.add('pauze');
+  }
+
+  Opdrachtkant? kant;
   @override
   Future<void> next() async => gedaan.add('volgende');
   @override
@@ -452,6 +458,12 @@ void main() {
         expect(await knop(k), isNull);
       }
       expect(bron.gedaan, ['speel', 'pauze', 'volgende', 'vorige']);
+    });
+
+    test('een opdracht van de widget zegt dat ook (voor zones.log op de pc)', () async {
+      await maak();
+      await knop('pauze');
+      expect(bron.kant, Opdrachtkant.widget);
     });
 
     test('elke knop telt als een druk van hier, voor hij iets doet', () async {

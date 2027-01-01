@@ -29,6 +29,7 @@ import '../enrichment.dart';
 import '../haperlog.dart';
 import '../kapot_bestand.dart';
 import '../flac_tags.dart' show readFlacTags;
+import '../opdracht_herkomst.dart';
 import '../versie_acties.dart';
 import '../versies.dart' show VersieBereik, versies;
 import '../library.dart';
@@ -708,7 +709,8 @@ class LanServer {
     if (zone.isEmpty || cmd.isEmpty) return (status: 400, antwoord: {'error': 'Geen zone of geen opdracht.'});
     final metVan = opdrachtMetAfzender(op, van);
     String naam() => zones.lijst().where((z) => z.id == zone).map((z) => z.naam).firstOrNull ?? 'Die zone';
-    _zoneLog.line('opdracht $cmd${cmd == 'volume' ? ' ${op['waarde']}' : ''} → $zone  (van $van)');
+    _zoneLog.line(
+        'opdracht $cmd${cmd == 'volume' ? ' ${op['waarde']}' : ''} → $zone  (van $van${hoeVoorLog(op['hoe'])})');
     final groepSpeakers = [
       for (final x in (op['leden'] as List? ?? const []))
         if ('$x'.startsWith('spk:') && '$x' != zone) '$x'.substring(4),

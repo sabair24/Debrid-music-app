@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 
 import 'models.dart';
 import 'player.dart' show NowPlayingSource, RepeatMode;
+import 'opdracht_herkomst.dart';
 import 'widget_stand.dart';
 
 /// De cd-scan en de achterkant van een plaat, voor zover ze er al zijn. [vinyl]: zonder scan een zwarte plaat tekenen.
@@ -411,7 +412,7 @@ class WidgetBrug {
         try {
           await zoneKlaar();
           druk();
-          reden = await _knop(knop, args);
+          reden = await vanKant(Opdrachtkant.widget, () => _knop(knop, args));
         } catch (e) {
           reden = 'Dat lukte niet';
           log?.call('$knop: $e');

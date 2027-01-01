@@ -21,6 +21,7 @@ import 'auto_bladeren.dart';
 import 'auto_hoezen.dart';
 import 'inspraak.dart' show inspraakLuistert;
 import 'models.dart';
+import 'opdracht_herkomst.dart';
 import 'paths.dart';
 import 'player.dart';
 import 'tv.dart' show isTv;
@@ -969,7 +970,7 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
   // not a nicety: a "play" arriving while already playing would otherwise pause the music, which
   // is exactly what happens when a headset reconnects and asks for playback.
   @override
-  Future<void> play() async => player.speelAf();
+  Future<void> play() async => vanKant(Opdrachtkant.mediaknop, player.speelAf);
 
   @override
   Future<void> pause() async {
@@ -985,7 +986,7 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
       _publishState();
       return;
     }
-    player.pauzeer();
+    vanKant(Opdrachtkant.mediaknop, player.pauzeer);
   }
 
   /// Een tik op de knop van de oordopjes.
@@ -1004,14 +1005,14 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToNext() {
     // Alleen de speler van dit toestel: volgt het een ander toestel (Volgbron), dan gaat de knop daarheen.
     if (player case final PlayerStore p) p.verderOmdat(kVerderMediaknop);
-    return player.next();
+    return vanKant(Opdrachtkant.mediaknop, player.next);
   }
 
   @override
-  Future<void> skipToPrevious() => player.prev();
+  Future<void> skipToPrevious() => vanKant(Opdrachtkant.mediaknop, player.prev);
 
   @override
-  Future<void> seek(Duration position) async => player.seek(position);
+  Future<void> seek(Duration position) async => vanKant(Opdrachtkant.mediaknop, () => player.seek(position));
 
   @override
   Future<void> stop() async {
@@ -1019,7 +1020,7 @@ class NowPlayingHandler extends BaseAudioHandler with SeekHandler {
       _stopWachtVanBuiten?.call('gestopt');
       _onderbroken = false;
     }
-    player.pauzeer();
+    vanKant(Opdrachtkant.mediaknop, player.pauzeer);
     await super.stop();
   }
 

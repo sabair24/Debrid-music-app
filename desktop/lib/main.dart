@@ -20,6 +20,7 @@ import 'package:media_kit/media_kit.dart' hide Track;
 import 'package:provider/provider.dart';
 
 import 'acoustid.dart';
+import 'opdracht_herkomst.dart';
 import 'venster.dart';
 import 'aanbevelingplan.dart';
 import 'ai.dart';
@@ -860,6 +861,8 @@ String versieRegel(String versie, String bouw) {
 
 Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Wanneer je het scherm voor het laatst aanraakte: gaat mee met elke opdracht voor een zone (opdracht_herkomst.dart).
+  herkomst.start();
   // Een menu na een klik komt bij de muis, niet aan het eind van een brede rij (itemmenu.dart).
   volgMuisVoorMenus();
   // Op een bureaublad mag de beeldcache ruim. Standaard houdt Flutter 100 MB aan gedecodeerde beelden
@@ -2833,6 +2836,8 @@ Future<void> main([List<String> args = const []]) async {
       'zone': zone,
       // Zodat een opdracht die over twee lijnen aankomt, maar één keer gebeurt (zone_opdracht.dart).
       'id': '${zoneLijst.hier}-${DateTime.now().microsecondsSinceEpoch}-${zoneOpdrachtNr++}',
+      // Voor zones.log op de pc: een knop, de widget of een mediaknop, en of het scherm net aangeraakt werd.
+      'hoe': herkomst.regel(staat: WidgetsBinding.instance.lifecycleState),
     };
     if (mode.owner) {
       final s = sharing.server;
