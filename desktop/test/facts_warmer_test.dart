@@ -97,7 +97,7 @@ void main() {
             trackSetHash: trackSetHash,
             updatedMs: 1730000000000,
             source: found(uid) ? 'MusicBrainz' : '',
-            tracklist: found(uid) ? const [ChoiceTrack('1', 'Mysterons', 306)] : const [],
+            tracklist: found(uid) ? const [ChoiceTrack('1', 'nr 1', 306)] : const [],
             failedMs: found(uid) ? null : 1730000000000,
             networkFailed: !found(uid) && brokenNetwork,
           );
@@ -136,7 +136,7 @@ void main() {
             uid: uid,
             trackSetHash: trackSetHash,
             source: 'MusicBrainz',
-            tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+            tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
           );
         },
         warmArt: (artist, album,
@@ -161,7 +161,7 @@ void main() {
         uid: library.uidOf(known),
         trackSetHash: library.trackSetHashFor(known),
         source: 'MusicBrainz',
-        tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+        tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
       ));
 
       final w = warmer(found: (_) => true);
@@ -231,7 +231,7 @@ void main() {
             uid: uid,
             trackSetHash: trackSetHash,
             source: 'MusicBrainz',
-            tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+            tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
           );
         },
         warmArt: (artist, album,
@@ -272,7 +272,7 @@ void main() {
             uid: uid,
             trackSetHash: trackSetHash,
             source: 'MusicBrainz',
-            tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+            tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
           );
         },
         warmArt: (artist, album,
@@ -339,7 +339,7 @@ void main() {
             uid: uid,
             trackSetHash: trackSetHash,
             source: 'MusicBrainz',
-            tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+            tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
           );
         },
         warmArt: (artist, album,
@@ -370,7 +370,7 @@ void main() {
           trackSetHash: library.trackSetHashFor(a),
           updatedMs: 1730000000000,
           source: 'MusicBrainz',
-          tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+          tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
         ));
       }
 
@@ -425,7 +425,7 @@ void main() {
         uid: library.uidOf(a),
         trackSetHash: library.trackSetHashFor(a),
         source: 'MusicBrainz',
-        tracklist: const [ChoiceTrack('1', 'Mysterons', 306)],
+        tracklist: const [ChoiceTrack('1', 'nr 1', 306)],
       ));
 
       final w = warmer(found: (_) => true);

@@ -9,6 +9,7 @@ import '../discogs.dart';
 import '../musicbrainz.dart';
 import '../release_format.dart' show zonderJapansePersingen;
 import '../editions.dart' show ScanBron, scanBronVan;
+import '../zelfde_plaat.dart';
 import 'boekje.dart';
 import 'maker.dart';
 import 'paren.dart';
@@ -32,43 +33,63 @@ class ArchiefBron implements BoekjeBron {
 
   @override
   Future<List<Persing>> persingen(BoekjeVraag v) async {
-    final eigen = (v.mbid ?? '').isEmpty ? null : await _of('persing', () => mb.release(v.mbid!), (r) => r == null);
+    final (:eigen, :jouw) = await _eigen(v);
     String streep = '', catno = '';
     bool isEigen(MbRelease r) =>
-        r.mbid == v.mbid || (streep.isNotEmpty && kaal(r.barcode) == streep) || (streep.isEmpty && catno.isNotEmpty && kaal(r.catno) == catno);
-    Future<List<Persing>> uit(String groep) async => [
+        (jouw && r.mbid == v.mbid) || (streep.isNotEmpty && kaal(r.barcode) == streep) || (streep.isEmpty && catno.isNotEmpty && kaal(r.catno) == catno);
+    // Heet de plaat anders, dan moet de hoes het bewijzen. Zonder voorkant bij de scans kan dat niet.
+    Future<List<Persing>> uit(String groep, {required bool zeker}) async => [
       for (final r in zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty), (r) => r.country))
-        if (isCd(r.format)) (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0),
+        if (isCd(r.format) && (zeker || v.hoes != null && (r.scanStand?.voor ?? false)))
+          (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0),
     ];
 
     final groep = eigen?.releaseGroupId ?? '';
-    final alle = groep.isEmpty ? <Persing>[] : await uit(groep);
+    final alle = groep.isEmpty ? <Persing>[] : await uit(groep, zeker: jouw);
     // Hangt je album aan een plaat zonder scans, dan kan die koppeling fout zijn: HIStory hing aan een bootleg uit Manila
     // (31-12-2026). De maker vergelijkt de hoes, dus een andere plaat met dezelfde naam komt er niet door.
-    if (alle.every((p) => p.aantal < _minsteScans) && (groep.isEmpty || v.hoes != null)) {
+    if (!jouw || groep.isEmpty || v.hoes != null && alle.every((p) => p.aantal < _minsteScans)) {
       final d = discogsDienst();
       if (v.discogs != null && d.available) {
         final u = await d.edition(v.artiest, v.album, expectedTracks: v.nummers, pinned: v.discogs);
-        streep = kaal(u?.barcode);
-        catno = kaal(u?.catno);
+        if (u != null && isJouwUitgave(v, u)) {
+          streep = kaal(u.barcode);
+          catno = kaal(u.catno);
+        }
       }
       final ander = await _opTitel(v);
-      if (ander.isNotEmpty && ander != groep) alle.addAll(await uit(ander));
+      if (ander != null && ander.id != groep) alle.addAll(await uit(ander.id, zeker: ander.zeker));
     }
     return rangschik(alle);
   }
 
+  /// De persing bij dit album, en of het wel jouw plaat is. *janet.* (1993) hing aan *Janet Jackson* (1982) en kreeg daar het
+  /// boekje van (01-01-2027).
+  Future<({MbRelease? eigen, bool jouw})> _eigen(BoekjeVraag v) async {
+    if ((v.mbid ?? '').isEmpty) return (eigen: null, jouw: false);
+    final r = await _of('persing', () => mb.release(v.mbid!), (r) => r == null);
+    return (eigen: r, jouw: r != null && (v.vast == 'mb:${v.mbid}' || zelfdePlaatTitel(v.album, r.title)));
+  }
+
+  /// Is deze uitgave bij Discogs jouw plaat? Bij "Various" alleen als er een nummer van jou op staat, en dan kent je album haar
+  /// al: "The Greatest Hits" van iedereen is niet die van Ricky Martin.
+  static bool isJouwUitgave(BoekjeVraag v, DiscogsEdition u) =>
+      v.vast == 'rel:${u.releaseId}' ||
+      (u.titel.isEmpty || zelfdePlaatTitel(v.album, u.titel)) &&
+          zelfdePlaatArtiest(v.artiest, v.album, u.artiest) &&
+          (v.discogs == u.releaseId || !isVerzamelArtiest(u.artiest));
+
   /// Met minder scans is er zeker geen boekje.
   static const _minsteScans = 3;
 
-  Future<String> _opTitel(BoekjeVraag v) async {
+  /// [zeker]: hij heet zoals jouw album.
+  Future<({String id, bool zeker})?> _opTitel(BoekjeVraag v) async {
     for (final titel in zoekTitelsVoorFeiten(v.album)) {
       final l = await _of('groepen', () => mb.searchReleaseGroups(titel, artist: v.artiest), (l) => l.isEmpty);
-      if (l.isEmpty) continue;
-      final zelfde = [for (final g in l) if (kaal(g.title) == kaal(titel)) g];
-      return MusicBrainzService.pickReleaseGroup(zelfde.isEmpty ? l : zelfde, single: false)?.mbid ?? '';
+      final g = MusicBrainzService.pickReleaseGroup(l, single: false, titel: titel);
+      if (g != null) return (id: g.mbid, zeker: zelfdePlaatTitel(v.album, g.title));
     }
-    return '';
+    return null;
   }
 
   /// Een uitgave als bestand met één afbeelding heeft alleen een hoes. Meer dan vier keer vragen is het niet waard: van 59 albums
@@ -77,10 +98,13 @@ class ArchiefBron implements BoekjeBron {
 
   @override
   Future<List<DigitaalBoekje>> digitaal(BoekjeVraag v) async {
-    final eigen = (v.mbid ?? '').isEmpty ? null : await _of('persing', () => mb.release(v.mbid!), (r) => r == null);
-    var groep = eigen?.releaseGroupId ?? '';
-    if (groep.isEmpty) groep = await _opTitel(v);
-    if (groep.isEmpty) return const [];
+    final (:eigen, :jouw) = await _eigen(v);
+    var groep = jouw ? eigen?.releaseGroupId ?? '' : '';
+    if (groep.isEmpty) {
+      final g = await _opTitel(v);
+      if (g == null || !g.zeker && v.hoes == null) return const [];
+      groep = g.id;
+    }
     final alle = zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty), (r) => r.country);
     final kans = [
       for (final r in alle)
@@ -105,14 +129,14 @@ class ArchiefBron implements BoekjeBron {
       ];
 
   @override
-  Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v) async {
+  Future<({String id, List<ScanAdres> scans, bool jouw})?> discogs(BoekjeVraag v) async {
     final d = discogsDienst();
     if (!d.available) return null;
     final voor = DiscogsService.transportErrors;
     final u = await d.edition(v.artiest, v.album, expectedTracks: v.nummers, pinned: v.discogs);
     if (u == null) return DiscogsService.transportErrors != voor ? throw const BoekjeStoring('discogs') : null;
     final scans = await _scansVan(d, u);
-    return scans.isEmpty ? null : (id: '${u.releaseId}', scans: scans);
+    return scans.isEmpty ? null : (id: '${u.releaseId}', scans: scans, jouw: isJouwUitgave(v, u));
   }
 
   @override

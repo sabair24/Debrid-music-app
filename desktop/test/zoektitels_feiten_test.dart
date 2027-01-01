@@ -23,13 +23,6 @@ void main() {
         reason: 'een haakje dat een andere opname noemt blijft');
   });
 
-  test('aangesloten: de opzoeker probeert de vormen tot er een plaat is', () {
-    final r = File('lib/album_facts_resolver.dart').readAsStringSync().replaceAll('\r\n', '\n');
-    expect(r, contains('for (final titel in zoekTitelsVoorFeiten(album.title)) {\n'
-        '        groups = await mb.searchReleaseGroups(titel, artist: album.artist);\n'
-        '        if (groups.isNotEmpty) break;'));
-  });
-
   // 31-12-2026: "HIStory - Past, Present And Future - Book I" gaf nul platen (gemeten bij MusicBrainz), en dan werd het de
   // bootleg "HIStory Manila 1996". Zonder het losse streepje komt de echte wel.
   test('een los streepje gaat niet mee in de vraag; een streepje in een woord wel', () async {
@@ -46,7 +39,7 @@ void main() {
               return http.Response('{}', 200, headers: {'content-type': 'application/json'});
             }));
     expect(gevraagd, [
-      'artist:"Michael Jackson" AND releasegroup:"HIStory Past, Present And Future Book I"',
+      '(artist:"Michael Jackson" OR artistname:"Michael Jackson") AND releasegroup:"HIStory Past, Present And Future Book I"',
       r'artist:"AC\-DC" AND release:"Anti\-Hero Live"',
     ]);
   });

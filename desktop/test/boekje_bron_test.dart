@@ -7,15 +7,16 @@ import 'package:debridmusic/musicbrainz.dart';
 import 'package:debridmusic/settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-MbRelease uitgave(String id, String groep, {String formaat = 'CD', int scans = 0, String land = 'XE'}) => MbRelease(
+MbRelease uitgave(String id, String groep, {String formaat = 'CD', int scans = 0, String land = 'XE', String titel = 't', bool voor = true, String? streep}) => MbRelease(
     mbid: id,
-    title: 't',
+    title: titel,
     artist: 'a',
     country: land,
     releaseGroupId: groep,
     format: formaat,
+    barcode: streep,
     trackCount: 10,
-    scanStand: (voor: scans > 0, achter: false, aantal: scans));
+    scanStand: (voor: voor && scans > 0, achter: false, aantal: scans));
 
 class NepMb extends MusicBrainzService {
   Map<String, List<MbRelease>> groepen = {};
@@ -65,6 +66,9 @@ class NepDiscogs extends DiscogsService {
 
   @override
   Future<DiscogsEdition?> release(int id, {int? albumYear}) async => uitgave;
+
+  @override
+  Future<DiscogsEdition?> edition(String artist, String album, {int expectedTracks = 0, int? pinned}) async => uitgave;
 }
 
 MbReleaseGroup groep(String id, String titel, {List<String> soort = const []}) =>
@@ -96,7 +100,7 @@ void main() {
   // Gemeten op 31-12-2026: HIStory hing aan de bootleg "HIStory Manila 1996", één digitale uitgave.
   test('hangt je album aan een plaat zonder scans, dan ook op de titel zoeken', () async {
     mb.groepen = {
-      'bootleg': [uitgave('manila', 'bootleg', formaat: 'Digital Media', scans: 1)],
+      'bootleg': [uitgave('manila', 'bootleg', formaat: 'Digital Media', scans: 1, titel: 'HIStory')],
       'echt': [uitgave('cd', 'echt', scans: 30)],
       'ander': [uitgave('fout', 'ander', scans: 50)],
     };
@@ -104,6 +108,81 @@ void main() {
     const album = 'HIStory - PAST, PRESENT AND FUTURE - BOOK I';
     expect(await ids(BoekjeVraag(artiest: 'a', album: album, mbid: 'manila', hoes: Uint8List(1))), ['cd']);
     expect(await ids(const BoekjeVraag(artiest: 'a', album: album, mbid: 'manila')), isEmpty, reason: 'zonder hoes valt niets te vergelijken');
+  });
+
+  // Saber, 01-01-2027: "Verkeerde boekje, je hebt album janet en janet. (met een punt) blijkbaar".
+  group('hangt je album aan een andere plaat', () {
+    setUp(() {
+      mb.groepen = {
+        '82': [
+          uitgave('debuut', '82', scans: 8, titel: 'Janet Jackson'),
+          uitgave('zonder voorkant', '82', scans: 9, titel: 'Janet Jackson', voor: false),
+        ],
+        '93': [uitgave('echt', '93', scans: 6, titel: 'janet.')],
+      };
+      mb.gevonden = [groep('82', 'Janet Jackson'), groep('93', 'janet.')];
+    });
+    final hoes = Uint8List(1);
+    Future<List<(String, bool)>> lijst(BoekjeVraag v) async => [for (final p in await bron.persingen(v)) (p.id, p.eigen)];
+
+    test('dan telt die niet als jouw persing, en zoekt hij op de titel', () async {
+      expect(await lijst(BoekjeVraag(artiest: 'a', album: 'Janet.', mbid: 'debuut', hoes: hoes)), [('debuut', false), ('echt', false)],
+          reason: 'allebei moeten ze op je hoes lijken, en zonder voorkant valt dat niet te zien');
+      expect(await lijst(const BoekjeVraag(artiest: 'a', album: 'Janet.', mbid: 'debuut')), [('echt', false)]);
+    });
+
+    test('wat jij vastzette is altijd jouw persing', () async {
+      expect((await lijst(BoekjeVraag(artiest: 'a', album: 'Janet.', mbid: 'debuut', vast: 'mb:debuut', hoes: hoes))).first, ('debuut', true));
+      expect(mb.gezocht, isEmpty);
+    });
+
+    test('vindt de titel alleen een andere plaat, dan is er zonder hoes niets', () async {
+      mb.gevonden = [groep('82', 'Janet Jackson')];
+      expect(await lijst(const BoekjeVraag(artiest: 'a', album: 'Janet.')), isEmpty);
+      expect(await lijst(BoekjeVraag(artiest: 'a', album: 'Janet.', hoes: hoes)), [('debuut', false)]);
+    });
+
+    test('ook het digitale boekje komt van de plaat met jouw titel', () async {
+      for (final (id, g, titel) in [('d82', '82', 'Janet Jackson'), ('d93', '93', 'janet.')]) {
+        mb.groepen[g]!.add(uitgave(id, g, formaat: 'Digital Media', scans: 2, titel: titel));
+        mb.kunst[id] = [MbImage('https://a/$id.pdf', '', '', const ['Booklet'], false, false)];
+      }
+      Future<List<String>> van(BoekjeVraag v) async => [for (final d in await bron.digitaal(v)) d.id];
+      expect(await van(const BoekjeVraag(artiest: 'a', album: 'Janet.', mbid: 'debuut')), ['d93']);
+      expect(await van(const BoekjeVraag(artiest: 'a', album: 'Janet.', mbid: 'debuut', vast: 'mb:debuut')), ['d82']);
+      mb.gevonden = [groep('82', 'Janet Jackson')];
+      expect(await van(const BoekjeVraag(artiest: 'a', album: 'Janet.')), isEmpty, reason: 'niets om mee te vergelijken');
+      expect(await van(BoekjeVraag(artiest: 'a', album: 'Janet.', hoes: hoes)), ['d82']);
+    });
+  });
+
+  test('de streepjescode van je uitgave bij Discogs wijst je persing aan, maar niet die van een andere plaat', () async {
+    final d = NepDiscogs(), b = ArchiefBron(mb, () => d);
+    mb.groepen = {
+      'g': [uitgave('a', 'g', scans: 9), uitgave('b', 'g', scans: 4, streep: '12 34')],
+    };
+    mb.gevonden = [groep('g', 't')];
+    Future<List<String>> eigen(String titel) async {
+      d.uitgave = DiscogsEdition(releaseId: 5, format: 'CD', barcode: '1234', titel: titel, artiest: 'a');
+      return [for (final p in await b.persingen(const BoekjeVraag(artiest: 'a', album: 't', discogs: 5))) if (p.eigen) p.id];
+    }
+
+    expect(await eigen('t'), ['b']);
+    expect(await eigen('iets anders'), isEmpty);
+  });
+
+  // Isabelle A kreeg "Het Beste Van" van Bart Kaëll, en Samson & Gert 1 het boekje van deel 10.
+  test('Discogs: is dit jouw plaat?', () {
+    DiscogsEdition u(String titel, String artiest, {int id = 5}) => DiscogsEdition(releaseId: id, format: 'CD', titel: titel, artiest: artiest);
+    bool jouw(String artiest, String album, DiscogsEdition e, {int? discogs, String vast = ''}) =>
+        ArchiefBron.isJouwUitgave(BoekjeVraag(artiest: artiest, album: album, discogs: discogs, vast: vast), e);
+    expect(jouw('Isabelle A', 'Het Beste Van', u('Het Beste Van', 'Bart Kaëll')), isFalse);
+    expect(jouw('Samson & Gert', 'Samson & Gert 1', u('Samson & Gert 10', 'Samson & Gert')), isFalse);
+    expect(jouw('Sister Sledge', 'We Are Family', u('We Are Family', 'Sister Sledge')), isTrue);
+    expect(jouw('Ricky Martin', 'The Greatest Hits', u('The Greatest Hits', 'Various')), isFalse);
+    expect(jouw('Stevie Wonder', 'A Motown Christmas', u('A Motown Christmas', 'Various'), discogs: 5), isTrue, reason: 'er staat een nummer van jou op');
+    expect(jouw('Isabelle A', 'Het Beste Van', u('Het Beste Van', 'Bart Kaëll'), discogs: 5, vast: 'rel:5'), isTrue, reason: 'jij koos hem');
+    expect(jouw('Iemand', 'Iets', u('', '')), isTrue, reason: 'onbekend is geen nee');
   });
 
   test('dezelfde plaat telt niet dubbel, en je eigen persing blijft vooraan', () async {

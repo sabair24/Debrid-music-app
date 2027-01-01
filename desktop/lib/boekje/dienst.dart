@@ -15,6 +15,7 @@ import '../voorrang.dart';
 import 'boekje.dart';
 import 'knippen.dart' as knippen;
 import 'maker.dart';
+import 'paren.dart' show lijktHoes;
 import 'verscherpen.dart';
 
 /// De pc, vanaf een toestel gezien. Gooit als hij niet antwoordt.
@@ -145,6 +146,13 @@ class BoekjeDienst {
                 ? metVoorrang(maak)
                 : rustigAan(maak, haast: () => haast.nu));
         s.value = BoekjeStand(boekje: b, bezig: true);
+        if (pc == null && haast.nu) {
+          try {
+            await keur(v);
+          } on BoekjeStoring {
+            // Wat er ligt blijft leesbaar; de ronde kijkt het later na.
+          }
+        }
       }
       _storingOp.remove(v.sleutel);
       s.value = BoekjeStand(boekje: s.value.boekje);
@@ -247,7 +255,12 @@ class BoekjeDienst {
 
   /// Kijkt een boekje (of "geen boekje") na dat van vóór de huidige [kBoekjeRegel] is, en stelt het zo nodig opnieuw samen. Tot dat gelukt is blijft
   /// het oude staan, en ook als er hetzelfde uitkomt. Gooit een [BoekjeStoring] als het archief net zwijgt.
-  Future<void> keur(BoekjeVraag v) async {
+  Future<void> keur(BoekjeVraag v) => _keurt[v.sleutel] ??= _keur(v).whenComplete(() {
+        _keurt.remove(v.sleutel);
+      });
+  final _keurt = <String, Future<void>>{};
+
+  Future<void> _keur(BoekjeVraag v) async {
     final b = await kijk(v);
     if (b == null || !b.klaar || b.regel == kBoekjeRegel) return;
     final map = _plek(v), er = b.er.toList()..sort(), digitaal = await maker.digitaal(v);
@@ -255,16 +268,22 @@ class BoekjeDienst {
     final weg = digitaal != null || !b.bestaat
         ? 0
         : await kijkNa([for (final i in er) (blad: Boekje.blad(map, i), helft: b.bladen[i]!.helft, vol: b.bladen[i]!.vol)]);
+    final vreemd = digitaal == null && b.bestaat && !b.digitaal && !await _jouwVoorkant(b, v, map);
     // Van vóór [kSamenRegel] en uit het archief altijd: of er toen een bladzijde te veel wegviel, zie je aan het boekje niet
     // meer. Bij Discogs is elke scan los, daar kon dat niet.
     Boekje? n;
-    if (digitaal != null || weg > 0 || (samen && b.bron.startsWith('mb:'))) {
+    if (digitaal != null || weg > 0 || vreemd || (samen && b.bron.startsWith('mb:'))) {
       final nieuw = Directory('${map.path}.nieuw');
       try {
         n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map, met: digitaal);
         final anders = !listEquals(n.bladen, b.bladen);
-        if (n.bestaat && anders && (n.digitaal || n.er.length >= b.er.length - weg) && await _wissel(nieuw, map)) {
+        final ruil = n.bestaat
+            ? anders && (n.digitaal || vreemd && n.bron != b.bron || n.er.length >= b.er.length - weg)
+            : vreemd;
+        if (ruil && !n.bestaat) await n.schrijf(nieuw);
+        if (ruil && await _wissel(nieuw, map)) {
           stand(v).value = BoekjeStand(boekje: n);
+          log?.call('${v.artiest} – ${v.album}: ${n.bestaat ? '${n.bron} in plaats van ${b.bron}' : 'het boekje van ${b.bron} hoort er niet bij'}');
           return;
         }
       } finally {
@@ -278,6 +297,15 @@ class BoekjeDienst {
     final nagekeken = b.met(regel: n != null && n.bestaat ? n.regel : kBoekjeRegel);
     await nagekeken.schrijf(map);
     stand(v).value = BoekjeStand(boekje: nagekeken);
+  }
+
+  /// Laat de voorste bladzijde zien dat dit het boekje bij je hoes is? Staat je eigen hoes voorop, dan bewijst dat niets.
+  Future<bool> _jouwVoorkant(Boekje b, BoekjeVraag v, Directory map) async {
+    if (v.hoes == null) return true; // niets om mee te vergelijken
+    final h = b.bladen.first;
+    if (h == null || h.vol.isEmpty) return false;
+    final voor = await _lees(Boekje.blad(map, 0));
+    return voor != null && lijktHoes(await knippen.hoesStukken(voor), await knippen.hoesStukken(v.hoes!)) >= kZelfdeHoes;
   }
 
   Future<bool> _wissel(Directory nieuw, Directory map) async {

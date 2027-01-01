@@ -20,6 +20,7 @@ import 'models.dart';
 import 'musicbrainz.dart';
 import 'release_format.dart' show zonderJapansePersingen;
 import 'settings.dart';
+import 'zelfde_plaat.dart';
 
 /// Somewhere to write which STEP of a resolve is running. Set once by the warmer.
 ///
@@ -79,6 +80,11 @@ List<String> zoekTitelsVoorFeiten(String titel) {
 bool discogsVervangtMb({required bool discogsGevraagd, required bool mbHad, required int? gekregen, required int? pinned}) =>
     !(discogsGevraagd && mbHad && gekregen != pinned);
 
+String _titelsVan(List<ChoiceTrack> l) => [for (final t in l) t.title].join('|');
+
+/// Van zoveel platen bekijkt hij de nummers. Elke plaat kost een vraag aan MusicBrainz, en dat mag er één per seconde zijn.
+const _platenBekijken = 3;
+
 Future<AlbumFacts> resolveAlbumFacts(
   Album album, {
   required String uid,
@@ -128,17 +134,10 @@ Future<AlbumFacts> resolveAlbumFacts(
     }
     if (rel == null) {
       stap('zoeken op release-groep…');
-      var groups = const <MbReleaseGroup>[];
-      for (final titel in zoekTitelsVoorFeiten(album.title)) {
-        groups = await mb.searchReleaseGroups(titel, artist: album.artist);
-        if (groups.isNotEmpty) break;
-        stap('release-groepen voor "$titel": geen — volgende vorm');
-      }
-      stap('release-groepen: ${groups.length}');
+      final bekeken = <String>{};
       // Not merely "not a compilation": a SINGLE of the same name is a different record, and
       // picking it described a sixteen-track album with a two-track sleeve.
-      final g = MusicBrainzService.pickReleaseGroup(groups, single: album.isSingle);
-      if (g != null) {
+      Future<void> bekijk(MbReleaseGroup g) async {
         // One request for every pressing of the record, already in preference order.
         // With the tracklists in the browse itself this is the LAST MusicBrainz request for most
         // records: the loop below then finds every pressing already carrying its tracks.
@@ -174,7 +173,22 @@ Future<AlbumFacts> resolveAlbumFacts(
           lists.add(list);
           scored.add(matchAlbumTracks(list, album.tracks, album.artist, album: album.title));
         }
-        final pick = pickPressing(scored);
+        final eigen = [for (final (i, l) in lists.indexed) if (staatErop(l, album)) i];
+        if (eigen.isEmpty) {
+          // Jouw nummer kan een extra zijn op een andere persing. De lijsten zijn er al, dus dit kost geen vraag.
+          final gelezen = {for (final l in lists) _titelsVan(l)};
+          for (final (i, r) in all.indexed) {
+            if (shortlist.contains(i) || r.tracks.isEmpty) continue;
+            final list = await mb.tracklistOf(r);
+            if (!gelezen.add(_titelsVan(list)) || !staatErop(list, album)) continue;
+            eigen.add(tried.length);
+            tried.add(r);
+            lists.add(list);
+            scored.add(matchAlbumTracks(list, album.tracks, album.artist, album: album.title));
+          }
+        }
+        // Staat er nergens iets van jou op, dan is het een andere plaat.
+        final beste = pickPressing([for (final i in eigen) scored[i]]), pick = beste < 0 ? -1 : eigen[beste];
         if (pick >= 0) {
           rel = tried[pick];
           out = lists[pick];
@@ -186,13 +200,24 @@ Future<AlbumFacts> resolveAlbumFacts(
           ], album: album.title);
         }
       }
+
+      zoeken:
+      for (final titel in zoekTitelsVoorFeiten(album.title)) {
+        final groepen = await mb.searchReleaseGroups(titel, artist: album.artist);
+        stap('release-groepen voor "$titel": ${groepen.length}');
+        for (final g in MusicBrainzService.rangschikGroepen(groepen, single: album.isSingle, titel: titel)) {
+          if (bekeken.length >= _platenBekijken) break zoeken;
+          if (bekeken.add(g.mbid)) await bekijk(g);
+          if (rel != null) break zoeken;
+        }
+      }
     }
-    if (rel != null) {
-      if (out.isEmpty) out = await mb.tracklistOf(rel);
-      year = rel.albumYear ?? rel.year;
+    if (rel case final r?) {
+      if (out.isEmpty) out = await mb.tracklistOf(r);
+      year = r.albumYear ?? r.year;
       if (out.isNotEmpty) {
         from = 'MusicBrainz';
-        mbid = rel.mbid; // so the sleeve comes from this pressing, not from a second guess
+        mbid = r.mbid; // so the sleeve comes from this pressing, not from a second guess
       }
     }
   } catch (_) {
@@ -223,10 +248,12 @@ Future<AlbumFacts> resolveAlbumFacts(
           expectedTracks: albumTrackCount(album.tracks), pinned: pinned);
       stap('Discogs: ${e == null ? "niets" : "${e.tracklist.length} nummers"}');
       final mbHad = out.isNotEmpty;
+      final lijst = [for (final t in e?.tracklist ?? const <DiscogsTrack>[]) ChoiceTrack(t.position, t.title, t.seconds)];
       if (e != null &&
           e.tracklist.isNotEmpty &&
-          discogsVervangtMb(discogsGevraagd: discogsGevraagd, mbHad: mbHad, gekregen: e.releaseId, pinned: pinned)) {
-        out = [for (final t in e.tracklist) ChoiceTrack(t.position, t.title, t.seconds)];
+          discogsVervangtMb(discogsGevraagd: discogsGevraagd, mbHad: mbHad, gekregen: e.releaseId, pinned: pinned) &&
+          (e.releaseId == pinned || staatErop(lijst, album))) {
+        out = lijst;
         year = e.albumYear ?? e.year;
         from = 'Discogs';
         release = e.releaseId;

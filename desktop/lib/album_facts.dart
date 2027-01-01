@@ -39,6 +39,7 @@ import 'editions.dart';
 import 'models.dart';
 import 'mojibake.dart';
 import 'warm_log.dart';
+import 'zelfde_plaat.dart' show vanAnderePlaat;
 
 /// Bumped when the shape below changes in a way that makes stored answers wrong. Everything with an
 /// older number is re-derived on sight — the same trick as `ArtistArt.schema` and the `v5` in the
@@ -289,9 +290,13 @@ bool needsResolve(
   int? pinned,
   bool force = false,
   bool canHear = false,
+  Album? album,
 }) {
   if (force || known == null) return true;
   if (known.staleFor(trackSetHash)) return true;
+  // Geen enkel nummer van jou op de lijst: dan is het een andere plaat. Zulke gegevens bewaart de app niet meer, dus dit vraagt
+  // maar één keer opnieuw.
+  if (album != null && vanAnderePlaat(known, album, pinnedMbid: pinnedMbid, pinned: pinned)) return true;
   // A record that failed BEFORE the audio could be asked gets one more turn, without waiting out the
   // day the miss cache would otherwise impose.
   //

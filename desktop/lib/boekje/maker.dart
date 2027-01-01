@@ -38,7 +38,9 @@ abstract interface class BoekjeBron {
   /// De digitale boekjes bij deze plaat.
   Future<List<DigitaalBoekje>> digitaal(BoekjeVraag v);
   Future<List<ScanAdres>> scans(String persing);
-  Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v);
+
+  /// De uitgave bij dit album. Niet [jouw]: de titel of de artiest is een andere, en dan beslist de hoes.
+  Future<({String id, List<ScanAdres> scans, bool jouw})?> discogs(BoekjeVraag v);
 
   /// De andere cd's van dezelfde plaat bij Discogs, zonder [niet].
   Future<List<String>> discogsAndere(BoekjeVraag v, String? niet);
@@ -62,7 +64,7 @@ const _minstensBijDiscogs = 6;
 const _oudeLijst = Duration(days: 30);
 
 /// De voorkant van dezelfde plaat bij twee persingen.
-const _zelfdeHoes = .75;
+const kZelfdeHoes = .75;
 
 /// Hoe hard er op een boekje gewacht wordt. Kan onderweg alleen meer worden.
 class Haast {
@@ -171,14 +173,14 @@ class BoekjeMaker {
   Future<Boekje?> _bekijkPdf(DigitaalBoekje d, BoekjeVraag v, List<List<int>> mijn) async {
     if (mijn.isNotEmpty && d.voor.isNotEmpty) {
       final voor = await bron.haal(d.voor);
-      if (voor != null && lijktHoes(await hoesStukken(voor), mijn) < _zelfdeHoes) return null;
+      if (voor != null && lijktHoes(await hoesStukken(voor), mijn) < kZelfdeHoes) return null;
     }
     return _uitPdf(d.pdf, _kijkHoog, (platen) async {
       if (platen == null) return null;
       final beelden = [for (final f in platen) await f.readAsBytes()];
       final maten = [for (final k in await bekijkScans(beelden)) k == null || k.h == 0 ? 0.0 : k.w / k.h];
       final breedEerst = maten.first > _omslagVanaf;
-      bool mijnHoes(List<List<int>> x) => mijn.isNotEmpty && lijktHoes(x, mijn) >= _zelfdeHoes;
+      bool mijnHoes(List<List<int>> x) => mijn.isNotEmpty && lijktHoes(x, mijn) >= kZelfdeHoes;
       final omslag = breedEerst && mijnHoes(await hoesStukken(beelden.first, rechts: true));
       if (mijn.isNotEmpty && d.voor.isEmpty && !omslag && !mijnHoes(await hoesStukken(beelden.first))) return null;
       final l = digitaalSamen(maten, omslag: omslag, hoes: v.hoes != null);
@@ -295,7 +297,7 @@ class BoekjeMaker {
         final k = await weeg(p);
         if (k == null) continue;
         // Zonder voorkant bij de scans is er niets te vergelijken.
-        final anders = k.voor.isNotEmpty && maten.isNotEmpty && maten.every((m) => lijktHoes(k.voor, m) < _zelfdeHoes);
+        final anders = k.voor.isNotEmpty && maten.isNotEmpty && maten.every((m) => lijktHoes(k.voor, m) < kZelfdeHoes);
         if (anders) continue;
         if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
       }
@@ -337,6 +339,10 @@ class BoekjeMaker {
   Future<_Keuze?> _bijDiscogs(BoekjeVraag v, Kijk? hoes, void Function(BoekjeStoring) stoort) async {
     final d = await bron.discogs(v);
     var beste = d == null ? null : await _weeg('discogs:${d.id}', d.scans, hoes, hoesBeeld: v.hoes, alleenLos: true);
+    if (d != null && !d.jouw && beste != null) {
+      final mijn = v.hoes == null ? const <List<int>>[] : await hoesStukken(v.hoes!);
+      if (lijktHoes(beste.voor, mijn) < kZelfdeHoes) beste = null;
+    }
     if (beste != null && beste.s.echt >= _heelBoekje) return beste;
     final maten = [?beste?.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
     if (maten.isEmpty) return beste;
@@ -344,7 +350,7 @@ class BoekjeMaker {
       for (final id in (await bron.discogsAndere(v, d?.id)).take(_andereBijDiscogs)) {
         try {
           final k = await _weeg('discogs:$id', await bron.discogsScans(id), hoes, hoesBeeld: v.hoes, alleenLos: true);
-          if (k == null || maten.every((m) => lijktHoes(k.voor, m) < _zelfdeHoes)) continue;
+          if (k == null || maten.every((m) => lijktHoes(k.voor, m) < kZelfdeHoes)) continue;
           if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
         } on BoekjeStoring catch (e) {
           stoort(e);

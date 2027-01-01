@@ -336,7 +336,8 @@ class FactsWarmer extends ChangeNotifier {
           nowMs: now,
           pinnedMbid: library.pinnedMbid(a),
           pinned: library.pinnedRelease(a),
-          canHear: canHear(settings))) {
+          canHear: canHear(settings),
+          album: a)) {
         continue;
       }
       out.add(a);
@@ -885,7 +886,8 @@ class FactsWarmer extends ChangeNotifier {
           nowMs: DateTime.now().millisecondsSinceEpoch,
           pinnedMbid: library.pinnedMbid(album),
           pinned: library.pinnedRelease(album),
-          canHear: canHear(settings))) {
+          canHear: canHear(settings),
+          album: album)) {
         _tried.add(uid); // de veeg hoeft hem niet nog eens
         final fresh = await resolve(album,
                 uid: uid,
