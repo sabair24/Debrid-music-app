@@ -9,10 +9,11 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'editions.dart';
-import 'organize.dart' show isAansprekingVan, isBeeldFormaat;
+import 'organize.dart' show isAansprekingVan, isBeeldFormaat, normKey;
 import 'release_format.dart';
 import 'paths.dart';
 import 'voorrang.dart';
+import 'zelfde_plaat.dart' show zelfdePlaatTitel;
 
 /// MusicBrainz + the Cover Art Archive.
 ///
@@ -1129,14 +1130,37 @@ class MusicBrainzService {
   /// Asked from what the library already decided — a record filed as an album wants an Album group,
   /// a loose track wants a Single. Falls back rather than refusing: a record described by the wrong
   /// kind of group is still more use than a record with no tracklist at all.
-  static MbReleaseGroup? pickReleaseGroup(List<MbReleaseGroup> groups, {required bool single}) {
-    if (groups.isEmpty) return null;
+  ///
+  /// [titel]: hoe jouw plaat heet. Die gaat voor op de soort: op "janet." zet MusicBrainz *Janet Jackson* uit 1982 bovenaan
+  /// (01-01-2027).
+  static MbReleaseGroup? pickReleaseGroup(List<MbReleaseGroup> groups, {required bool single, String? titel}) =>
+      rangschikGroepen(groups, single: single, titel: titel).firstOrNull;
+
+  /// Alle platen, de beste kans eerst.
+  static List<MbReleaseGroup> rangschikGroepen(List<MbReleaseGroup> groups, {required bool single, String? titel}) {
     final want = single ? 'single' : 'album';
-    final studio = groups.where((g) => !g.isCompilation);
-    return studio.where((g) => g.primaryType.toLowerCase() == want).firstOrNull ??
-        studio.firstOrNull ??
-        groups.first;
+    int soort(MbReleaseGroup g) {
+      if (g.isCompilation) return 3;
+      if (g.primaryType.toLowerCase() != want) return 2;
+      return g.secondaryTypes.isEmpty ? 0 : 1; // live, een film, een remixplaat
+    }
+
+    final l = [
+      for (final (i, g) in groups.indexed) (g: g, titel: titelRang(g.title, titel), soort: soort(g), i: i),
+    ]..sort((a, b) => a.titel != b.titel
+        ? a.titel.compareTo(b.titel)
+        : a.soort != b.soort
+            ? a.soort.compareTo(b.soort)
+            : a.i.compareTo(b.i));
+    return [for (final x in l) x.g];
   }
+
+  /// 0 voor precies [titel], 1 voor een andere uitgave ervan, 2 voor een andere plaat.
+  static int titelRang(String hunne, String? titel) => titel == null || normKey(hunne) == normKey(titel)
+      ? 0
+      : zelfdePlaatTitel(titel, hunne)
+          ? 1
+          : 2;
 
   static List<MbRelease> orderByPreference(List<MbRelease> all, {int expectedTracks = 0}) {
     final out = [
@@ -1239,9 +1263,9 @@ class MusicBrainzService {
   Future<List<MbReleaseGroup>> searchReleaseGroups(String album,
       {String artist = '', int max = 25}) async {
     if (album.trim().isEmpty) return const [];
-    final q = artist.trim().isEmpty
-        ? 'releasegroup:"${_lucene(album.trim())}"'
-        : 'artist:"${_lucene(artist.trim())}" AND releasegroup:"${_lucene(album.trim())}"';
+    final plaat = 'releasegroup:"${_lucene(album.trim())}"', a = _lucene(artist.trim());
+    // `artist` is de naam zoals hij op de hoes staat, `artistname` hoe de artiest heet: *janet.* staat op naam van "Janet".
+    final q = a.isEmpty ? plaat : '(artist:"$a" OR artistname:"$a") AND $plaat';
     final body =
         await _ws('$_root/release-group/?query=${Uri.encodeQueryComponent(q)}&fmt=json&limit=$max');
     final list = body?['release-groups'] as List<dynamic>? ?? const [];
@@ -1527,11 +1551,7 @@ class MusicBrainzService {
       final groups = await searchReleaseGroups(album, artist: artist);
       if (groups.isEmpty) return out;
       // A compilation carrying the album's name is not the album. Studio records first.
-      ranked = [...groups]..sort((a, b) {
-        final byComp = (a.isCompilation ? 1 : 0).compareTo(b.isCompilation ? 1 : 0);
-        if (byComp != 0) return byComp;
-        return _kindRank(a.primaryType).compareTo(_kindRank(b.primaryType));
-      });
+      ranked = rangschikGroepen(groups, single: false, titel: album);
     }
 
     // Welke releasegroepen dit album zijn, voor wie er ook mee verder kan: TheAudioDB zoekt erop, en

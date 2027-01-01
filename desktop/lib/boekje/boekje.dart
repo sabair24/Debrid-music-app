@@ -21,7 +21,8 @@ const kGeenBoekjeBlijft = Duration(days: 30);
 /// Gaat omhoog als een boekje anders samengesteld wordt: de pc kijkt dan elk boekje één keer na.
 /// 4: onderkanten van cd's en herhaalde reeksen eruit, verloren bladzijden en achterkanten erbij.
 /// 5: het digitale boekje gaat voor, en een bladzijde die twee keer gescand is staat er één keer in.
-const kBoekjeRegel = 5;
+/// 6: een boekje van een andere plaat gaat weg.
+const kBoekjeRegel = 6;
 
 /// Vanaf deze regel is er geen bladzijde meer verloren gegaan. Dan hoeft een boekje alleen nog opnieuw als er een digitaal is, of
 /// als `kijkNa` er iets in vindt dat er niet hoort.

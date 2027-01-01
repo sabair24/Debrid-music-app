@@ -336,7 +336,7 @@ jobs:
             test/echtheid_over_de_lijn_test.dart test/edition_row_loading_test.dart \
             test/edition_split_test.dart test/edition_tracklist_test.dart \
             test/enrich_sweep_test.dart test/enrich_test.dart \
-            test/facts_warmer_test.dart test/fake_pc_test.dart \
+            test/facts_warmer_test.dart test/fake_pc_test.dart test/zelfde_plaat_test.dart \
             test/favorieten_test.dart test/featured_test.dart \
             test/flac_tags_test.dart test/flac_write_test.dart \
             test/flaresolverr_test.dart test/gelijke_titels_test.dart \

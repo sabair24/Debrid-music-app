@@ -246,6 +246,9 @@ class DiscogsEdition {
   /// `formats.first['name']` bewaard.
   final bool beeldErbij;
 
+  /// Hoe Discogs de plaat en de artiest noemt. Leeg bij wat vóór 3.9.866 bewaard is.
+  final String titel, artiest;
+
   const DiscogsEdition({
     required this.releaseId,
     required this.format,
@@ -261,10 +264,14 @@ class DiscogsEdition {
     this.styles = const [],
     this.tracklist = const [],
     this.images = const [],
+    this.titel = '',
+    this.artiest = '',
   });
 
   Map<String, dynamic> toJson() => {
     'releaseId': releaseId,
+    'titel': titel,
+    'artiest': artiest,
     'format': format,
     'label': label,
     'catno': catno,
@@ -281,6 +288,8 @@ class DiscogsEdition {
 
   static DiscogsEdition fromJson(Map<String, dynamic> j) => DiscogsEdition(
     releaseId: (j['releaseId'] as num?)?.toInt() ?? 0,
+    titel: j['titel'] as String? ?? '',
+    artiest: j['artiest'] as String? ?? '',
     format: j['format'] as String? ?? '',
     label: j['label'] as String?,
     catno: j['catno'] as String?,
@@ -1138,6 +1147,11 @@ class DiscogsService {
     final first = labels.isEmpty ? null : labels.first as Map<String, dynamic>?;
     return DiscogsEdition(
       releaseId: id,
+      titel: (b['title'] as String? ?? '').trim(),
+      artiest: [
+        for (final a in (b['artists'] as List<dynamic>? ?? const []))
+          if (a is Map<String, dynamic>) zonderDiscogsNummer(a['name'] as String? ?? ''),
+      ].join(' & '),
       format: formats.isEmpty
           ? ''
           : ((formats.first as Map<String, dynamic>)['name'] as String? ?? ''),

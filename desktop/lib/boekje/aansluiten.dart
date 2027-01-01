@@ -11,6 +11,7 @@ import '../models.dart';
 import '../musicbrainz.dart';
 import '../paths.dart';
 import '../settings.dart';
+import '../zelfde_plaat.dart' show vanAnderePlaat;
 import 'boekje.dart';
 import 'bron.dart';
 import 'dienst.dart';
@@ -23,8 +24,9 @@ import 'verscherpen.dart';
 bool magBoekje(Album a) => !a.isSingle && a.tracks.isNotEmpty && a.title.trim().isNotEmpty;
 
 BoekjeVraag boekjeVraag(LibraryStore library, Album a) {
-  final feiten = library.facts.get(library.uidOf(a));
   final mbid = library.pinnedMbid(a), release = library.pinnedRelease(a);
+  final bewaard = library.facts.get(library.uidOf(a));
+  final feiten = vanAnderePlaat(bewaard, a, pinnedMbid: mbid, pinned: release) ? null : bewaard;
   final herkomst = persingUitHerkomst(a.resolvedFrom);
   return BoekjeVraag(
     artiest: a.artist,

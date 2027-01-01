@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:debridmusic/boekje/boekje.dart';
+import 'package:debridmusic/boekje/dienst.dart';
 import 'package:debridmusic/boekje/knippen.dart';
 import 'package:debridmusic/boekje/maker.dart';
 import 'package:debridmusic/boekje/paren.dart';
@@ -61,8 +62,9 @@ class NepBron implements BoekjeBron {
   }
 
   @override
-  Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v) async =>
-      bijDiscogs.isEmpty ? null : (id: '77', scans: bijDiscogs);
+  Future<({String id, List<ScanAdres> scans, bool jouw})?> discogs(BoekjeVraag v) async =>
+      bijDiscogs.isEmpty ? null : (id: '77', scans: bijDiscogs, jouw: jouwDiscogs);
+  bool jouwDiscogs = true;
 
   /// De andere cd's van dezelfde plaat bij Discogs.
   Map<String, List<ScanAdres>> andereBijDiscogs = {};
@@ -703,6 +705,20 @@ void main() {
       expect(bron.nietGevraagd, ['77'], reason: 'je eigen uitgave niet nog eens');
     });
 
+    test('staat er een andere plaat bij jouw album, dan beslist de hoes', () async {
+      bron
+        ..jouwDiscogs = false
+        ..bijDiscogs = losse(bron, 'doos', 11, voorkant: 9);
+      expect((await maker(bron).maak(vraag, map)).bestaat, isFalse);
+      map.deleteSync(recursive: true);
+      map.createSync();
+      bron.bijDiscogs = losse(bron, 'doos', 11);
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:77');
+      map.deleteSync(recursive: true);
+      map.createSync();
+      expect((await maker(bron).maak(const BoekjeVraag(artiest: 'Iemand', album: 'Iets'), map)).bestaat, isFalse, reason: 'geen hoes, geen bewijs');
+    });
+
     test('ook als er bij jouw uitgave niets staat', () async {
       bron.andereBijDiscogs = {'88': losse(bron, 'cd', 9)};
       expect((await maker(bron).maak(vraag, map)).bron, 'discogs:88');
@@ -781,6 +797,103 @@ void main() {
     expect((await Boekje.lees(nieuwMap))!.er, nieuw.er);
     expect(File('${nieuwMap.path}/17.jpg').existsSync(), isFalse);
     expect(Boekje.blad(oudMap, 0).existsSync(), isTrue, reason: 'het oude blijft tot het nieuwe er staat');
+  });
+
+  group('nakijken: is dit wel het boekje van jouw plaat?', () {
+    late NepBron bron;
+    late BoekjeDienst dienst;
+    setUp(() {
+      bron = metBoekje();
+      dienst = BoekjeDienst(map: () => map, maker: maker(bron));
+    });
+
+    /// Het boekje ligt er al, van voor de nieuwe regel.
+    Future<Boekje> eerst(BoekjeVraag v) async {
+      await dienst.zorg(v, '');
+      final plek = Directory('${map.path}${Platform.pathSeparator}${v.sleutel}');
+      final b = (await Boekje.lees(plek))!.met(regel: kBoekjeRegel - 1);
+      await b.schrijf(plek);
+      dienst = BoekjeDienst(map: () => map, maker: maker(bron));
+      bron.gevraagd.clear();
+      return b;
+    }
+
+    Future<Boekje> na(BoekjeVraag v) async {
+      await dienst.keur(v);
+      return (await Boekje.lees(Directory('${map.path}${Platform.pathSeparator}${v.sleutel}')))!;
+    }
+
+    final anders = BoekjeVraag(artiest: 'Iemand', album: 'Iets', mbid: 'eigen', hoes: plaat(9));
+
+    test('een voorkant die op je hoes lijkt: er wordt niets opnieuw gezocht', () async {
+      await eerst(vraag);
+      bron.bekeken.clear();
+      final b = await na(vraag);
+      expect((b.bron, b.regel, bron.bekeken.length), ('mb:eigen', kBoekjeRegel, 0));
+    });
+
+    test('DE KERN: het boekje van een andere plaat gaat weg', () async {
+      await eerst(anders);
+      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9)];
+      final b = await na(anders);
+      expect((b.bestaat, b.regel), (false, kBoekjeRegel));
+      expect(Directory('${map.path}${Platform.pathSeparator}${anders.sleutel}').listSync().length, 1, reason: 'de bladzijden ook');
+      expect(dienst.stand(anders).value.bestaat, isFalse);
+    });
+
+    test('of maakt plaats voor het juiste, ook als dat dunner is', () async {
+      await eerst(anders);
+      for (final s in ['k', 'g', 'v']) {
+        bron.data['echt.$s'] = plaat(9);
+      }
+      bron.perPersing['echt'] = [scan('echt', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2).take(3)];
+      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9), (id: 'echt', eigen: false, aantal: 4)];
+      final b = await na(anders);
+      expect((b.bron, b.klaar), ('mb:echt', true));
+    });
+
+    test('is het toch jouw persing, met een andere voorkant, dan blijft het staan', () async {
+      final was = await eerst(anders);
+      final b = await na(anders);
+      expect((b.bron, b.er.length, b.regel), ('mb:eigen', was.er.length, kBoekjeRegel));
+    });
+
+    test('staat je eigen hoes voorop, dan zegt dat niets over de rest', () async {
+      bron.perPersing['eigen']!.removeAt(0);
+      await eerst(vraag);
+      bron.lijst = [];
+      expect((await na(vraag)).bestaat, isFalse);
+    });
+
+    test('open je het, dan wordt het meteen nagekeken, en niet twee keer tegelijk', () async {
+      await eerst(anders);
+      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9)];
+      await dienst.zorg(anders, '');
+      expect(dienst.stand(anders).value.bestaat, isTrue, reason: 'een knop is geen openen');
+      bron.rondes = 0;
+      final open = dienst.zorg(anders, '', openen: true);
+      await tot(() => bron.rondes > 0);
+      await dienst.keur(anders);
+      await open;
+      expect(dienst.stand(anders).value.bestaat, isFalse);
+      expect((dienst.stand(anders).value.bezig, bron.rondes), (false, 1));
+    });
+
+    test('zwijgt het archief bij het openen, dan blijft het boekje leesbaar', () async {
+      await eerst(anders);
+      bron.stuk.add('persingen');
+      await dienst.zorg(anders, '', openen: true);
+      final s = dienst.stand(anders).value;
+      expect((s.bestaat, s.storing, s.bezig), (true, false, false));
+    });
+
+    test('zwijgt het archief, dan blijft alles zoals het was', () async {
+      final was = await eerst(anders);
+      bron.stuk.add('persingen');
+      await expectLater(dienst.keur(anders), throwsA(isA<BoekjeStoring>()));
+      final b = (await Boekje.lees(Directory('${map.path}${Platform.pathSeparator}${anders.sleutel}')))!;
+      expect((b.er.length, b.regel), (was.er.length, kBoekjeRegel - 1));
+    });
   });
 
   test('een foto van de cd tussen de bladzijden doet niet mee', () async {

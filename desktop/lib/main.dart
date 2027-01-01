@@ -10599,7 +10599,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
         pinnedMbid: pinnedMbid,
         pinned: pinned,
         canHear: canHear(context.read<AppSettings>()),
-        force: force)) {
+        force: force,
+        album: a)) {
       setState(() {
         _adoptFacts(known!);
         _officialBusy = false;

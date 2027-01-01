@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:debridmusic/editions.dart';
+import 'package:debridmusic/album_facts.dart';
 import 'package:debridmusic/boekje/aansluiten.dart';
 import 'package:debridmusic/boekje/boekje.dart';
 import 'package:debridmusic/boekje/dienst.dart';
@@ -104,6 +106,20 @@ void main() {
     } on FileSystemException {/* Windows houdt hem even vast */}
   });
   Album dummy() => library.albums.firstWhere((a) => a.title == 'Dummy');
+
+  test('gegevens van een andere plaat wijzen geen boekje aan', () {
+    final a = dummy();
+    void bewaar(String nummer) => library.facts.put(AlbumFacts(
+        uid: library.uidOf(a),
+        trackSetHash: library.trackSetHashFor(a),
+        source: 'MusicBrainz',
+        mbid: 'm',
+        tracklist: [ChoiceTrack('1', nummer, 200)]));
+    bewaar('Say You Do');
+    expect(boekjeVraag(library, a).mbid, isNull);
+    bewaar('Mysterons');
+    expect(boekjeVraag(library, a).mbid, 'm');
+  });
 
   group('van de pc naar een toestel', () {
     late LanServer server;
