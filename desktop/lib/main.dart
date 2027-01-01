@@ -861,10 +861,10 @@ String versieRegel(String versie, String bouw) {
 
 Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Wanneer je het scherm voor het laatst aanraakte: gaat mee met elke opdracht voor een zone (opdracht_herkomst.dart).
-  herkomst.start();
   // Een menu na een klik komt bij de muis, niet aan het eind van een brede rij (itemmenu.dart).
   volgMuisVoorMenus();
+  // Wanneer je het scherm voor het laatst aanraakte: gaat mee met elke opdracht voor een zone (opdracht_herkomst.dart).
+  herkomst.start();
   // Op een bureaublad mag de beeldcache ruim. Standaard houdt Flutter 100 MB aan gedecodeerde beelden
   // vast; een hoes op tegelmaat is daar ~325 KB, met de cd en de albumpagina erbij op andere maten,
   // en een bibliotheek van 726 hoezen past er dan niet in: terugscrollen decodeerde opnieuw, en

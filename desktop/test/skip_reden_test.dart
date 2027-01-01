@@ -98,6 +98,6 @@ void main() {
         contains('  Future<void> skipToNext() {\n'
             '    // Alleen de speler van dit toestel: volgt het een ander toestel (Volgbron), dan gaat de knop daarheen.\n'
             '    if (player case final PlayerStore p) p.verderOmdat(kVerderMediaknop);\n'
-            '    return player.next();\n'));
+            '    return vanKant(Opdrachtkant.mediaknop, player.next);\n'));
   });
 }
