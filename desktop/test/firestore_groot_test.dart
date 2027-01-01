@@ -4,6 +4,8 @@
 import 'dart:convert';
 
 import 'package:debridmusic/cloud/firestore.dart';
+import 'package:debridmusic/cloud/queue.dart';
+import 'package:debridmusic/cloud/queue_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -43,5 +45,43 @@ void main() {
     final docs = await lijst(_antwoord(3));
     expect([for (final d in docs) d.id], ['item0', 'item1', 'item2']);
     expect(docs[1].data['title'], startsWith('Nummer 1 '));
+  });
+
+  // 01-01-2027: twaalf afgeronde opdrachten van elk 1 MB stonden nog in de rij, en de pc haalde die 12 MB elke minuut op.
+  group('de rij lezen zonder de inhoud', () {
+    final vragen = <Uri>[];
+    final rij = FirestoreQueue(
+      uid: 'u',
+      db: Firestore(
+        token: 't',
+        client: MockClient((v) async {
+          vragen.add(v.url);
+          return http.Response(v.url.path.endsWith('/queue') ? _antwoord(2) : '{"name": "a/queue/item1", "fields": {}}', 200);
+        }),
+      ),
+    );
+    setUp(vragen.clear);
+
+    test('de lijst vraagt alles behalve de inhoud', () async {
+      await rij.list();
+      final velden = QueueItem(id: 'a', kind: 'k', title: 't', payload: const {}).toFields().keys.toSet();
+      expect(velden, contains('payload'));
+      expect(vragen.single.queryParametersAll['mask.fieldPaths']!.toSet(), velden.difference({'payload'}));
+      expect(vragen.single.queryParameters['pageSize'], '300');
+    });
+
+    test('één opdracht komt wel helemaal', () async {
+      await rij.get('item1');
+      expect(vragen.single.hasQuery, isFalse);
+    });
+  });
+
+  test('andere lijsten vragen gewoon alles', () async {
+    late Uri vraag;
+    await Firestore(token: 't', client: MockClient((v) async {
+      vraag = v.url;
+      return http.Response(_antwoord(1), 200);
+    })).list('users/u/servers');
+    expect(vraag.queryParametersAll.keys, ['pageSize']);
   });
 }

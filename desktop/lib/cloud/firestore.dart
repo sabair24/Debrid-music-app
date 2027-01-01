@@ -101,11 +101,11 @@ class Firestore {
   }
 
   /// Every document in a collection. `pageSize` is generous because the collections here are
-  /// small: a handful of devices, a handful of servers, a queue of wishes.
-  Future<List<FirestoreDoc>> list(String collectionPath, {int pageSize = 300}) async {
+  /// small: a handful of devices, a handful of servers, a queue of wishes. With [velden] only those fields come along.
+  Future<List<FirestoreDoc>> list(String collectionPath, {int pageSize = 300, List<String>? velden}) async {
     final klok = Stopwatch()..start();
     final res = await _send(() => _http.get(
-          config.documentsUrl(collectionPath, {'pageSize': '$pageSize'}),
+          config.documentsUrl(collectionPath, {'pageSize': '$pageSize', 'mask.fieldPaths': ?velden}),
           headers: _headers,
         ));
     if (res.statusCode == 404) return const [];
