@@ -34,8 +34,9 @@ class CloudConfig {
 
   Uri refreshUrl() => Uri.parse('https://securetoken.googleapis.com/v1/token?key=$apiKey');
 
-  /// A document or collection path under this project's default database.
-  Uri documentsUrl(String path, [Map<String, String>? query]) => Uri.https(
+  /// A document or collection path under this project's default database. A [query] value is a String, or a list of
+  /// them for a parameter that is repeated.
+  Uri documentsUrl(String path, [Map<String, Object>? query]) => Uri.https(
         'firestore.googleapis.com',
         '/v1/projects/$projectId/databases/(default)/documents/$path',
         query,

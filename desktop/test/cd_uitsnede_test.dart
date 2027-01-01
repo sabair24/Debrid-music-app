@@ -88,6 +88,77 @@ void main() {
     expect(deel(n, grijs, tot: .2), greaterThan(.98), reason: 'tot aan het gat de cd');
   });
 
+  // Zijn eigen foto, op de echte pc bekeken: de cd was recht, maar door het plastic buiten de druk scheen de tafel.
+  group('de doorzichtige rand buiten de druk', () {
+    Uint8List metRand({Kleur grond = oranje, Kleur cd = grijs, Kleur erdoor = (196, 122, 70), Kleur anders = (150, 152, 150),
+            double druk = .96, double deel = .5, void Function(img.Pixel p, double d, double hoek)? ook}) =>
+        foto(
+            mx: 292,
+            my: 296,
+            straal: 282,
+            grond: grond,
+            cd: cd,
+            gat: grond,
+            naaf: grond,
+            erop: (im) {
+              for (final p in im) {
+                final x = p.x - 292, y = p.y - 296, d = math.sqrt(x * x + y * y) / 282;
+                final hoek = (math.atan2(y, x) / (2 * math.pi) + 1) % 1;
+                ook?.call(p, d, hoek);
+                if (d <= druk || d >= .998) continue;
+                final k = hoek < deel ? erdoor : anders;
+                p.setRgb(k.$1, k.$2, k.$3);
+              }
+            });
+
+    test('DE KERN: schijnt er een gekleurde tafel doorheen, dan houdt de cd op waar de druk ophoudt', () {
+      for (final aan in [.5, .2, 1.0]) {
+        final n = rechteCd(metRand(deel: aan))!;
+        expect(deel(n, (196, 122, 70), speling: 45), 0, reason: 'over $aan van de rand');
+        expect(deel(n, grijs, van: .93), greaterThan(.98));
+      }
+    });
+
+    test('een grijze of zwarte tafel: dan is het gewoon de rand van een cd', () {
+      final n = img.decodeImage(rechteCd(metRand(grond: zwart, erdoor: (60, 60, 62)))!)!;
+      expect(n.width, closeTo(560, 10));
+    });
+
+    test('zit de kleur van de tafel ook in de druk, dan is niet te zeggen wat plastic is', () {
+      final n = img.decodeImage(rechteCd(metRand(cd: (205, 140, 80)))!)!;
+      expect(n.width, closeTo(564, 8));
+    });
+
+    test('deels de kleur van de tafel in de druk: ook dan niet te zeggen', () {
+      final n = img.decodeImage(rechteCd(metRand(ook: (p, d, hoek) {
+        if (d > .7 && d <= .96 && hoek > .6 && hoek < .9) p.setRgb(205, 130, 70);
+      }))!)!;
+      expect(n.width, closeTo(564, 8));
+    });
+
+    test('een zilveren rand op een oranje tafel blijft: daar schijnt niets doorheen', () {
+      final n = img.decodeImage(rechteCd(metRand(cd: (60, 70, 90), erdoor: (196, 190, 184), anders: (196, 190, 184)))!)!;
+      expect(n.width, closeTo(555, 6), reason: 'bij 541 was de rand eraf gesneden');
+    });
+
+    test('op roomkleurig papier is een oranje rand van de druk', () {
+      final n = img.decodeImage(rechteCd(metRand(grond: (250, 242, 232), deel: 1))!)!;
+      expect(n.width, closeTo(564, 8));
+    });
+
+    test('een lijntje in de druk vlak binnen de rand gaat niet mee weg', () {
+      final n = img.decodeImage(rechteCd(metRand(druk: .972, ook: (p, d, hoek) {
+        if (d > .938 && d < .948) p.setRgb(20, 20, 24);
+      }))!)!;
+      expect(n.width, closeTo(.972 * 564, 7));
+    });
+
+    test('een brede band hoort bij de druk', () {
+      final n = img.decodeImage(rechteCd(metRand(druk: .9, deel: 1))!)!;
+      expect(n.width, closeTo(564, 8));
+    });
+  });
+
   test('een gekleurde band aan de buitenkant hoort bij de cd', () {
     final b = foto(
         straal: 250,

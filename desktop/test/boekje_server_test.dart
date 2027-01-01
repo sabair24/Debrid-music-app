@@ -43,10 +43,12 @@ class NepMaker implements BoekjeMaker {
         versie: 42,
         er: const {0, 1, 3},
         scherp: const {0, 1, 3});
-    await b.schrijf(map);
+    await map.create(recursive: true);
+    // Zoals de echte maker: eerst de bladzijden, dan pas dat het af is.
     for (final i in b.er) {
       await Boekje.blad(map, i).writeAsBytes(bladHoog == 1400 ? jpg : vlak(bladHoog));
     }
+    await b.schrijf(map);
     opStand?.call(b);
     return b;
   }

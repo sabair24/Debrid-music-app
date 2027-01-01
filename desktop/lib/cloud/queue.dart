@@ -113,6 +113,7 @@ class QueueItem {
 /// Where the queue lives. An interface so the claiming and throttling rules can be tested without
 /// a Firebase project — without this seam none of the logic below would be exercised at all.
 abstract interface class QueueBackend {
+  /// Zonder de inhoud: [QueueItem.payload] is hier leeg. Die geeft alleen [get].
   Future<List<QueueItem>> list();
   Future<QueueItem?> get(String id);
   Future<void> put(QueueItem item);

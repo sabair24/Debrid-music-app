@@ -128,6 +128,54 @@ void main() {
     expect(klaar(), isTrue, reason: 'zover kwam het niet');
   }
 
+  // "Faithless 2.0": bij de scans zit de voorkant van het doosje, en het boekje begint zelf ook met de voorkant.
+  test('begint het boekje met de voorkant, dan staat die er één keer in', () async {
+    final doosje = img.copyExpandCanvas(img.decodeJpg(plaat(1))!,
+        newWidth: 132, newHeight: 132, backgroundColor: img.ColorRgb8(30, 30, 30));
+    final data = <String, Uint8List?>{};
+    void zet(String naam, Uint8List b) => data.addAll({'$naam.k': b, '$naam.g': b, '$naam.v': b});
+    zet('voor', img.encodeJpg(doosje, quality: 95));
+    for (var i = 0; i < 6; i++) {
+      zet('b$i', plaat(i == 0 ? 1 : 60 + i));
+    }
+    final bron = NepBron([
+      (id: 'eigen', eigen: true, aantal: 7),
+    ], {
+      'eigen': [scan('voor', ScanSoort.voor), for (var i = 0; i < 6; i++) scan('b$i', ScanSoort.boekje)],
+    }, data);
+    final b = await BoekjeMaker(bron: bron, knip: knipHier).maak(vraag, Directory('${map.path}/b'));
+    expect([for (final x in b.bladen) x?.gewoon], ['b0.g', 'b1.g', 'b2.g', 'b3.g', 'b4.g', 'b5.g']);
+  });
+
+  group('een bewaard boekje nakijken', () {
+    Future<int> na(List<({Uint8List jpg, Helft helft, String vol})> l) => kijkNa([
+          for (final (i, x) in l.indexed)
+            (blad: File('${map.path}/$i.jpg')..writeAsBytesSync(x.jpg), helft: x.helft, vol: x.vol),
+        ]);
+    ({Uint8List jpg, Helft helft, String vol}) los(int zaad) => (jpg: plaat(zaad), helft: Helft.heel, vol: '$zaad');
+    List<({Uint8List jpg, Helft helft, String vol})> spread(Uint8List l, Uint8List r, String vol) =>
+        [(jpg: l, helft: Helft.links, vol: vol), (jpg: r, helft: Helft.rechts, vol: vol)];
+
+    test('een gewoon boekje: niets aan de hand', () async {
+      expect(await na([for (var i = 1; i <= 8; i++) los(i)]), 0);
+      expect(await na([los(1), for (var i = 2; i <= 8; i++) ...spread(plaat(i), plaat(30 + i), '$i')]), 0);
+    });
+
+    test('dezelfde reeks nog eens, los en dubbel', () async {
+      expect(await na([los(1), for (var i = 0; i < 12; i++) los(2 + i % 6)]), 6);
+      final twee = await na([
+        los(1),
+        for (var i = 0; i < 10; i++) ...spread(plaat(2 + i % 5), plaat(30 + i % 5), 's$i'),
+      ]);
+      expect(twee, 10);
+    });
+
+    test('de voorkant nog eens, alleen meteen erna', () async {
+      expect(await na([los(1), los(1), for (var i = 2; i <= 6; i++) los(i)]), 1);
+      expect(await na([los(1), for (var i = 2; i <= 6; i++) los(i), los(1)]), 0);
+    });
+  });
+
   BoekjeMaker maker(BoekjeBron b, {bool origineel = true}) => BoekjeMaker(bron: b, knip: knipHier, origineel: origineel);
 
   test('je eigen persing met een heel boekje: elke scan één keer, zes tegelijk', () async {
@@ -341,6 +389,9 @@ void main() {
       f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = oud));
       expect(await Boekje.lees(map), isNull);
     }
+    // 4 haalt enkel bladzijden weg; daar komt geen boekje van bij. Anders zoekt de pc voor honderden albums opnieuw.
+    f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = 3));
+    expect((await Boekje.lees(map))!.bestaat, isFalse);
   });
 
   test('een klein eigen boekje wint van een even groot van een ander', () async {

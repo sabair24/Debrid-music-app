@@ -22,10 +22,23 @@ const _losVan = .75, _losTot = 1.35;
 /// .69; een tweede voorkant mag strenger, want die weglaten kost een bladzijde.
 const _omslag = .8, _zelfdeVoorkant = .92;
 
-/// Twee verschillende spreads haalden bij dertien boekjes hoogstens .74, dezelfde scan nog eens 1.00.
-const _precies = .97;
+/// Een dubbele scan die het archief zelf "voorkant" noemt, is al een omslag als rechts wat op de voorkant lijkt: .44 tot .99
+/// bij 27 stuks, en links hoogstens .30.
+const _omslagMetNaam = .4;
 
-/// Een tweede reeks telt minstens zoveel spreads.
+/// Precies tussen twee reeksen mag een slordige scan van de omslag minder lijken: bij "Stripped" .59.
+const _omslagOpDeNaad = .5;
+const _omslagFijn = .6;
+
+/// Twee spreads zijn dezelfde scan als ook de details gelijk zijn ([lijktFijn]): dan is het .99. Op 24 bij 24 alleen zag
+/// "Parade" (tekst op een verloop), "Atomic Kitten" (tekst op strepen) en Rick Astley (tekst in een kader) er hetzelfde uit,
+/// .97 tot .99, en viel er telkens een echte bladzijde weg (01-01-2027). Op details halen die hoogstens .80.
+const _grof = .9, _precies = .93;
+
+/// Zonder details moet het op 24 bij 24 gelijk zijn.
+const _grofAlleen = .995;
+
+/// Een tweede reeks telt minstens zoveel scans.
 const _reeks = 5;
 
 class Scan {
@@ -37,6 +50,8 @@ class Scan {
     this.heel = const [],
     this.links = const [],
     this.rechts = const [],
+    this.fijn = const [],
+    this.net = const [],
   });
 
   /// De plek in de lijst van het archief.
@@ -46,6 +61,15 @@ class Scan {
 
   /// Grijswaarden van 24 bij 24, van de hele scan en van elke helft.
   final List<int> heel, links, rechts;
+
+  /// Van een dubbele scan: links en rechts nog eens, [kFijn] bij [kFijn].
+  final List<List<int>> fijn;
+
+  /// Als [links] en [rechts], of als [heel], maar zonder de rand van de scanner. Die maakte bij "Stripped" alles gelijk.
+  final List<List<int>> net;
+  List<int> get netLinks => net.length == 2 ? net[0] : links;
+  List<int> get netRechts => net.length == 2 ? net[1] : rechts;
+  List<int> get netHeel => net.length == 1 ? net[0] : heel;
 
   double get verhouding => h == 0 ? 0 : w / h;
   bool get dubbel => verhouding > _dubbelVan && verhouding < _dubbelTot;
@@ -84,6 +108,46 @@ double lijkt(List<int> a, List<int> b) {
   return sa == 0 || sb == 0 ? 0 : s / math.sqrt(sa * sb);
 }
 
+/// De zijde van een fijne kopie voor [lijktFijn].
+const kFijn = 96;
+
+/// Als [lijkt], maar alleen de details: het papier, een verloop en grote vlakken tellen niet. Een tweede scan ligt vaak een
+/// paar punten verschoven, dus het is de beste van alle verschuivingen tot [_schuif].
+double lijktFijn(List<int> a, List<int> b) {
+  if (a.length != kFijn * kFijn || b.length != a.length) return 0;
+  final da = _details(a), db = _details(b);
+  const r = _vaag + _schuif, n = kFijn - 2 * r;
+  List<int> uit(List<int> d, int dx, int dy) =>
+      [for (var y = r + dy; y < r + dy + n; y++) ...d.getRange(y * kFijn + r + dx, y * kFijn + r + dx + n)];
+  final midden = uit(da, 0, 0);
+  return [
+    for (var dy = -_schuif; dy <= _schuif; dy++)
+      for (var dx = -_schuif; dx <= _schuif; dx++) lijkt(midden, uit(db, dx, dy)),
+  ].reduce(math.max);
+}
+
+const _schuif = 4, _vaag = 3;
+
+/// Elk punt min het gemiddelde van de zeven bij zeven eromheen, maal 49. De buitenste [_vaag] punten blijven nul.
+List<int> _details(List<int> x) {
+  const z = kFijn + 1;
+  final som = List<int>.filled(z * z, 0), d = List<int>.filled(kFijn * kFijn, 0);
+  for (var y = 0; y < kFijn; y++) {
+    var rij = 0;
+    for (var k = 0; k < kFijn; k++) {
+      rij += x[y * kFijn + k];
+      som[(y + 1) * z + k + 1] = som[y * z + k + 1] + rij;
+    }
+  }
+  for (var y = _vaag; y < kFijn - _vaag; y++) {
+    for (var k = _vaag; k < kFijn - _vaag; k++) {
+      final onder = (y + _vaag + 1) * z, boven = (y - _vaag) * z, l = k - _vaag, r = k + _vaag + 1;
+      d[y * kFijn + k] = x[y * kFijn + k] * 49 - (som[onder + r] - som[boven + r] - som[onder + l] + som[boven + l]);
+    }
+  }
+  return d;
+}
+
 /// Als [lijkt], voor twee voorkanten uit `hoesStukken`. De ene scan is vaak iets krapper dan de andere, en dan vallen de lijnen
 /// niet meer op elkaar: "Legend" van Bob Marley leek maar .65 op zichzelf, en met een uitsnede .93 (31-12-2026). Van 86.736
 /// paren verschillende hoezen komen er zo 31 boven .75, bijna allemaal egaal.
@@ -92,53 +156,102 @@ double lijktHoes(List<List<int>> a, List<List<int>> b) {
   return [lijkt(a[0], b[0]), for (final x in a.skip(1)) lijkt(x, b[0]), for (final x in b.skip(1)) lijkt(a[0], x)].reduce(math.max);
 }
 
-/// Welke van deze dubbele scans er al eens staan, en waarom.
-///
+/// Welke van deze scans er al eens staan, en waarom. Dubbele en losse scans elk apart.
+/// [omslag]: links de achterkant en rechts de voorkant, want bij een tweede reeks zit die er ook nog eens tussen.
+Map<int, String> nogEens(Iterable<Scan> scans, {Scan? omslag}) {
+  double alsOmslag(Scan s) => omslag == null
+      ? 0
+      : math.min(lijkt(s.netLinks, omslag.netLinks), lijkt(s.netRechts, omslag.netRechts));
+  // Ook op details: op elke bladzijde van "Greatest" van Duran Duran staat hetzelfde grote woord.
+  bool isOmslag(Scan s) =>
+      alsOmslag(s) > _omslag &&
+      (s.fijn.length < 2 || omslag!.fijn.length < 2 || [0, 1].every((i) => lijktFijn(s.fijn[i], omslag.fijn[i]) > _omslagFijn));
+  final dubbel = scans.where((s) => s.dubbel).toList(), omslagen = {for (final s in dubbel) if (isOmslag(s)) s.nr};
+  return {
+    for (final nr in omslagen) nr: 'zelfde omslag',
+    ..._nogEens(
+      dubbel.where((s) => !omslagen.contains(s.nr)).toList(),
+      (a, b) => (lijkt(a.netLinks, b.netLinks) + lijkt(a.netRechts, b.netRechts)) / 2,
+      naad: (s) => alsOmslag(s) > _omslagOpDeNaad,
+    ),
+    ..._nogEens(scans.where((s) => s.los).toList(), (a, b) => lijkt(a.netHeel, b.netHeel), naad: (_) => false),
+  };
+}
+
 /// Soms scande iemand een boekje twee keer. Zo'n tweede scan lijkt vaak niet sterker op de eerste dan twee tekstbladzijden
 /// op elkaar. Maar de hele reeks komt terug, in dezelfde volgorde: dan is het zeker.
-Map<int, String> _nogEens(List<Scan> spreads) {
-  final n = spreads.length, weg = <int, String>{};
+Map<int, String> _nogEens(List<Scan> scans, double Function(Scan a, Scan b) lijken, {required bool Function(Scan s) naad}) {
+  final n = scans.length, weg = <int, String>{};
   final gelijk = [
-    for (final a in spreads)
-      [for (final b in spreads) identical(a, b) ? -1.0 : (lijkt(a.links, b.links) + lijkt(a.rechts, b.rechts)) / 2],
+    for (final a in scans) [for (final b in scans) identical(a, b) ? -1.0 : lijken(a, b)],
   ];
   for (var o = _reeks; o <= n - _reeks; o++) {
-    final samen = n - o;
     // De tweede reeks begint waar de eerste ophoudt, en mag aan het einde iets korter zijn.
-    if (samen > o || samen < o * .7) continue;
+    final samen = math.min(o, n - o);
+    if (samen < o * .7) continue;
     var som = 0.0, raak = 0;
     for (var i = 0; i < samen; i++) {
       som += gelijk[i][i + o];
       // Alleen tegen de tweede helft: binnen één reeks lijken bladzijden op hetzelfde papier soms meer op elkaar.
-      if (gelijk[i][i + o] >= gelijk[i].skip(o).reduce(math.max)) raak++;
+      if (gelijk[i][i + o] >= gelijk[i].skip(o).take(o).reduce(math.max)) raak++;
     }
     // Dangerous: tien van de elf, gemiddeld .39. Bij toeval is het er een op de elf.
     if (raak < samen * .7 || som / samen < .25) continue;
-    for (var i = o; i < n; i++) {
-      weg[spreads[i].nr] = 'tweede reeks';
+    for (var i = o; i < o + samen; i++) {
+      weg[scans[i].nr] = 'tweede reeks';
+    }
+    if (samen == o - 1 && naad(scans[o - 1])) weg[scans[o - 1].nr] = 'zelfde omslag';
+    // Komen er daarna precies nog eens zoveel, dan is dat een derde keer: "As I Am" van Alicia Keys. Eén meer kan iets nieuws
+    // zijn, en dan blijft alles wat erna komt.
+    if (n == 3 * o) {
+      for (final s in scans.skip(2 * o)) {
+        weg[s.nr] = 'derde reeks';
+      }
     }
     return weg;
   }
   for (var j = 1; j < n; j++) {
     for (var i = 0; i < j; i++) {
-      if (lijkt(spreads[i].links, spreads[j].links) > _precies &&
-          lijkt(spreads[i].rechts, spreads[j].rechts) > _precies) {
-        weg[spreads[j].nr] = 'zelfde spread';
-      }
+      if (_zelfdeScan(scans[i], scans[j])) weg[scans[j].nr] = 'zelfde spread';
     }
   }
   return weg;
 }
 
+/// Losse bladzijden nooit: de voor- en achterkant van "Songs In The Key Of Life" is dezelfde tekening in een andere kleur.
+bool _zelfdeScan(Scan a, Scan b) {
+  final grof = math.min(lijkt(a.links, b.links), lijkt(a.rechts, b.rechts));
+  if (a.fijn.length < 2 || b.fijn.length < 2) return grof > _grofAlleen;
+  return grof > _grof && lijktFijn(a.fijn[0], b.fijn[0]) > _precies && lijktFijn(a.fijn[1], b.fijn[1]) > _precies;
+}
+
+/// De eerste losse bladzijde uit het boekje is de voorkant zelf, als hij er zo sterk op lijkt (`lijktHoes`). Bij tien van de
+/// 479 boekjes stond die er zo twee keer in: .874 tot .933. Alleen de eerste: verderop haalt een echte bladzijde ook .90
+/// ("Kylie", dezelfde foto zonder naam), en tekst op dezelfde witte bladzijde .84.
+const kEersteIsVoorkant = .865;
+
+/// De bladzijde waarvoor [kEersteIsVoorkant] telt.
+Scan? eersteLosse(Iterable<Scan> scans) {
+  final s = scans.where((s) => s.soort == ScanSoort.boekje && (s.los || s.dubbel)).firstOrNull;
+  return s != null && s.los ? s : null;
+}
+
 /// [hoes]: de hoes van het album, 24 bij 24 grijs, voor een persing zonder scan van de voorkant.
-Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const []}) {
+/// [eersteIsVoorkant]: zie [kEersteIsVoorkant].
+Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const [], bool eersteIsVoorkant = false}) {
   final weg = <int, String>{};
   final voor = scans.where((s) => s.soort == ScanSoort.voor && (s.dubbel || s.los)).firstOrNull;
   if (voor == null && (hoes.isEmpty || !scans.any((s) => s.soort == ScanSoort.boekje))) {
     return const Samenstelling([], {}, 0);
   }
+  // Liever die van het boekje: bij het doosje hoort vaak een foto met het plastic erbij.
+  final begin = eersteIsVoorkant ? eersteLosse(scans) : null, ruil = begin != null && (voor == null || voor.los);
+  if (ruil && voor != null) weg[voor.nr] = 'voorkant staat in het boekje';
+  if (begin != null && !ruil) weg[begin.nr] = 'zelfde voorkant';
   final uit = <Bladzijde?>[
-    (scan: voor?.nr ?? kHoesScan, helft: voor != null && voor.dubbel ? Helft.rechts : Helft.heel),
+    ruil
+        ? (scan: begin.nr, helft: Helft.heel)
+        : (scan: voor?.nr ?? kHoesScan, helft: voor != null && voor.dubbel ? Helft.rechts : Helft.heel),
   ];
   final voorkant = voor == null ? hoes : (voor.dubbel ? voor.rechts : voor.heel);
   Bladzijde? achter = voor != null && voor.dubbel ? (scan: voor.nr, helft: Helft.links) : null;
@@ -151,20 +264,25 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const []}) {
   }
 
   // De omslag eerst: staat de achterkant er ook los tussen, dan is dat dezelfde.
+  bool metNaam(Scan s) =>
+      s.soort == ScanSoort.voor &&
+      s.dubbel &&
+      lijkt(s.netRechts, voorkant) > math.max(_omslagMetNaam, lijkt(s.netLinks, voorkant));
   final omslag = achter == null
-      ? scans.where((s) => s.soort == ScanSoort.boekje && s.dubbel && lijkt(s.rechts, voorkant) > _omslag).firstOrNull
+      ? scans.where((s) => s.soort == ScanSoort.boekje && s.dubbel && lijkt(s.rechts, voorkant) > _omslag).firstOrNull ??
+          scans.where(metNaam).firstOrNull
       : null;
   if (omslag != null) achter = (scan: omslag.nr, helft: Helft.links);
   final achterkant = omslag?.links ?? (achter != null ? voor!.links : const <int>[]);
   weg.addAll(
-    _nogEens([
+    nogEens([
       for (final s in scans)
-        if (s.soort == ScanSoort.boekje && s.dubbel && !identical(s, omslag) && !identical(s, voor)) s,
-    ]),
+        if (s.soort == ScanSoort.boekje && !identical(s, omslag) && !identical(s, voor) && !identical(s, begin)) s,
+    ], omslag: omslag ?? (voor != null && voor.dubbel ? voor : null)),
   );
 
   for (final s in scans) {
-    if (identical(s, voor) || identical(s, omslag) || weg.containsKey(s.nr)) continue;
+    if (identical(s, voor) || identical(s, omslag) || identical(s, begin) || weg.containsKey(s.nr)) continue;
     if (s.soort != ScanSoort.boekje) {
       weg[s.nr] = s.soort.name;
     } else if (s.dubbel) {

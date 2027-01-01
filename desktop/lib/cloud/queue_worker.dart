@@ -139,7 +139,8 @@ class QueueWorker {
 
     _running.add(item.id);
     try {
-      final started = await _replay(item);
+      // [confirmed], niet [item]: de lijst komt zonder de inhoud.
+      final started = await _replay(confirmed);
       if (!started) {
         await backend.patch(item.id, {
           'status': QueueStatus.failed,

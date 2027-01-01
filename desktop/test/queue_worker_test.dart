@@ -26,9 +26,12 @@ class FakeQueue implements QueueBackend {
   final Map<String, QueueItem> items = {};
   int writes = 0;
 
+  /// Zoals de echte: zonder de inhoud, want die leest de pc pas bij het oppakken (firestore_groot_test.dart).
   @override
-  Future<List<QueueItem>> list() async =>
-      items.values.toList()..sort((a, b) => a.id.compareTo(b.id));
+  Future<List<QueueItem>> list() async => [
+        for (final i in items.values)
+          QueueItem.fromFields(i.id, {...i.toFields()..remove('payload')})!,
+      ]..sort((a, b) => a.id.compareTo(b.id));
 
   @override
   Future<QueueItem?> get(String id) async => items[id];

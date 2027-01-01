@@ -146,6 +146,65 @@ void main() {
       expect(await cd(schijf(250, 25, {.12: 240, .3: 200}, naast: 3)), isTrue);
     });
 
+    /// De onderkant van een cd van dichtbij: [naaf], de zwarte ring met de code, en het zilver dat over de hoek verkleurt.
+    Uint8List onderkant({int naaf = 235, double tot = .5, int naast = 0, int bont = 0, bool vlek = false, bool vlak = false}) {
+      final im = img.Image(width: 150, height: 150);
+      for (final p in im) {
+        final x = p.x - 74.5 - naast, y = p.y - 74.5, r = math.sqrt(x * x + y * y) / 75, h = math.atan2(y, x);
+        var v = r < tot
+            ? naaf
+            : r < tot + .3
+                ? 25
+                : (vlak ? 170 : 150 + (45 * math.cos(2 * h)).round());
+        if (r > tot + .18 && r < tot + .24 && (h * 40).floor().isEven && h > 0) v = 200;
+        if (vlek && r < .1 && x > 0) v = 90;
+        p.setRgb(v, v, r < tot ? v - bont : v);
+      }
+      return img.encodeJpg(im, quality: 88);
+    }
+
+    // In het boekje van "The Marshall Mathers LP2" was bladzijde 2 zo'n foto. Er zaten er 71 in 466 boekjes op de pc.
+    test('de onderkant van dichtbij, met de code rond het gat', () async {
+      expect(await cd(onderkant()), isTrue);
+      expect(await cd(onderkant(naaf: 30, tot: .3)), isTrue, reason: 'een zwart deksel van de scanner achter het gat');
+      expect(await cd(onderkant(naaf: 120, tot: .6, naast: 5)), isTrue);
+    });
+
+    test('een cd in zijn doosje: door het gat zie je de pin', () async {
+      expect(await cd(schijf(250, 60, {.02: 240, .06: 30, .12: 240, .3: 200})), isTrue);
+    });
+
+    test('maar geen bladzijde met iets ronds in het midden', () async {
+      expect(await cd(onderkant(vlek: true)), isFalse, reason: 'door een gat kijk je op iets egaals');
+      expect(await cd(onderkant(bont: 60)), isFalse, reason: 'een gele zon is geen gat');
+      expect(await cd(schijf(200, 200, {.3: 40, .7: 90})), isFalse, reason: 'cirkels op verder leeg papier');
+    });
+
+    // De hoes van Balavoine (een man in het zwart voor een rode schietschijf) en een bladzijde met ronde tekst gingen zo weg.
+    test('een schietschijf achter iemand, of tekst in het rond: dat blijft een bladzijde', () async {
+      Uint8List rond(int Function(double r, double h, double x, double y) kleur) {
+        final im = img.Image(width: 150, height: 150);
+        for (final p in im) {
+          final x = p.x - 74.5, y = p.y - 74.5, v = kleur(math.sqrt(x * x + y * y) / 75, math.atan2(y, x), x, y);
+          p.setRgb(v, v, v);
+        }
+        return img.encodeJpg(im, quality: 88);
+      }
+
+      final man = rond((r, h, x, y) => r > .84 ? 235 : x.abs() < 22 + y / 4 && y > -40 ? 20 : (r * 8).floor().isEven ? 110 : 170);
+      expect(await cd(man), isFalse);
+      final tekst = rond((r, h, x, y) => r > .96
+          ? 15
+          : r < .12
+              ? (x > 0 ? 20 : 120)
+              : r > .2 && ((r * 14).floor() + (h * 9).floor()).isEven
+                  ? 30
+                  : 215);
+      expect(await cd(tekst), isFalse);
+      final bol = rond((r, h, x, y) => r < .5 ? 235 : ((x + 80) ~/ 9 + (y + 80) ~/ 9).isEven ? 20 : 120);
+      expect(await cd(bol), isFalse, reason: 'een wit rondje op een foto: eromheen loopt niets mee');
+    });
+
     test('alleen een cirkel in het midden, of alleen een grote: dat is een ontwerp', () async {
       expect(await cd(schijf(200, 200, {.12: 40, .3: 90})), isFalse);
       expect(await cd(schijf(250, 90, const {})), isFalse);
@@ -155,7 +214,10 @@ void main() {
       final a = File('${map.path}/00.jpg')..writeAsBytesSync(schijf(250, 25, {.12: 240, .3: 200}));
       final b = File('${map.path}/01.jpg')..writeAsBytesSync(scan(300, 300));
       final c = File('${map.path}/02.jpg')..writeAsStringSync('geen beeld');
-      expect(await zijnCds([a, b, c, File('${map.path}/weg.jpg')]), [true, false, false, false]);
+      BewaardBlad blad(File f) => (blad: f, helft: Helft.heel, vol: f.path);
+      expect(await kijkNa([blad(b), blad(a), blad(c), blad(File('${map.path}/weg.jpg'))]), 1);
+      expect(await kijkNa([blad(b), blad(c)]), 0);
+      expect(await kijkNa([blad(a), blad(b)]), 0, reason: 'de voorkant zelf gaat nooit weg');
     });
 
     test('een gewone bladzijde', () async {

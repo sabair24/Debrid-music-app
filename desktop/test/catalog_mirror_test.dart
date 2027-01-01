@@ -44,7 +44,7 @@ class FakeDb implements Firestore {
   }
 
   @override
-  Future<List<FirestoreDoc>> list(String path, {int pageSize = 300}) async {
+  Future<List<FirestoreDoc>> list(String path, {int pageSize = 300, List<String>? velden}) async {
     reads++;
     return [
       for (final e in docs.entries)

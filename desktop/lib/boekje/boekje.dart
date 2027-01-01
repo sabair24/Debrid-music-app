@@ -18,8 +18,12 @@ const kMinsteBladzijden = 4;
 /// Geen boekje gevonden: zo lang niet opnieuw zoeken.
 const kGeenBoekjeBlijft = Duration(days: 30);
 
+/// Gaat omhoog als een boekje anders samengesteld wordt: de pc kijkt dan elk boekje één keer na.
+/// 4: onderkanten van cd's en herhaalde reeksen eruit, verloren bladzijden en achterkanten erbij.
+const kBoekjeRegel = 4;
+
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
-const kBoekjeRegel = 3;
+const kZoekRegel = 3;
 
 /// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
 class BoekjeStoring implements Exception {
@@ -206,7 +210,7 @@ class Boekje {
               ? null
               : (vol: b['vol'] as String, gewoon: b['gewoon'] as String, helft: Helft.values.byName(b['helft'] as String)),
       ];
-      if (bladen.length.isOdd || (bladen.isEmpty && j['regel'] != kBoekjeRegel)) return null;
+      if (bladen.length.isOdd || (bladen.isEmpty && ((j['regel'] as num?) ?? 0) < kZoekRegel)) return null;
       return Boekje(
         bladen: bladen,
         breed: (j['breed'] as num).toDouble(),

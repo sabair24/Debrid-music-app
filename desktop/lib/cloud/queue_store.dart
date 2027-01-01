@@ -26,9 +26,16 @@ class FirestoreQueue implements QueueBackend {
 
   String get _collection => 'users/$uid/queue';
 
+  /// Alles van een opdracht behalve de inhoud (`payload`): die kan 1 MB zijn, en deze lijst wordt elke minuut gelezen.
+  /// Op 01-01-2027 haalde de pc zo elke minuut 12 MB op, voor twaalf opdrachten die al lang klaar waren.
+  static const _kort = [
+    'kind', 'title', 'status', 'claimedBy', 'leaseUntil', 'progress', 'detail', 'requestedBy', 'requestedAt', //
+    'attempts',
+  ];
+
   @override
   Future<List<QueueItem>> list() async {
-    final docs = await (await _db()).list(_collection);
+    final docs = await (await _db()).list(_collection, velden: _kort);
     final items = <QueueItem>[];
     for (final d in docs) {
       final item = QueueItem.fromFields(d.id, d.data);
