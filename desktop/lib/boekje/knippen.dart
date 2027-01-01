@@ -192,56 +192,131 @@ Uint8List _grijs(img.Image im) {
 }
 
 /// [cd]: dit is een foto van de schijf zelf.
-typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts, bool cd});
+typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts, List<List<int>> fijn, List<List<int>> net, bool cd});
 
 /// Maat en grijswaarden van kleine kopieën, genoeg voor `stelSamen`. Null waar er geen beeld was.
 Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [for (final b in kopieen) b == null ? null : _bekijk(b)]);
 
-/// Op welke van deze bewaarde bladzijden een cd ligt.
-Future<List<bool>> zijnCds(List<File> bladen) => Isolate.run(() => [
-      for (final f in bladen)
-        () {
-          try {
-            final im = img.decodeImage(f.readAsBytesSync());
-            return im != null && im.width >= 8 && im.height >= 8 && isSchijf(im);
-          } catch (_) {
-            return false;
-          }
-        }(),
-    ]);
+typedef BewaardBlad = ({File blad, Helft helft, String vol});
+
+/// [weg]: zoveel bladzijden horen er niet in. [gemist]: misschien is er een te veel weggelaten.
+typedef Nagekeken = ({int weg, bool gemist});
+
+/// Een bewaard boekje, langs de regels van nu: cd's, een tweede reeks, een voorkant die er twee keer in staat, en spreads die
+/// zo op elkaar lijken dat de oude grens er een voor een dubbele hield.
+Future<Nagekeken> kijkNa(List<BewaardBlad> bladen) => Isolate.run(() {
+      var cds = 0;
+      final over = <({int nr, BewaardBlad b, Kijk k})>[];
+      for (final (i, b) in bladen.indexed) {
+        Kijk? k;
+        try {
+          k = _bekijk(b.blad.readAsBytesSync());
+        } on FileSystemException {
+          continue;
+        }
+        if (k == null) continue;
+        i > 0 && k.cd ? cds++ : over.add((nr: i, b: b, k: k));
+      }
+      final scans = <Scan>[];
+      for (var i = 0; i < over.length; i++) {
+        final x = over[i], y = i + 1 < over.length ? over[i + 1] : null;
+        if (x.nr == 0) continue;
+        if (x.b.helft == Helft.heel) {
+          scans.add(Scan(nr: x.nr, soort: ScanSoort.boekje, w: 100, h: 100, heel: x.k.heel));
+        } else if (x.b.helft == Helft.links && y != null && y.b.helft == Helft.rechts && y.b.vol == x.b.vol) {
+          scans.add(Scan(
+              nr: x.nr,
+              soort: ScanSoort.boekje,
+              w: 200,
+              h: 100,
+              links: x.k.heel,
+              rechts: y.k.heel,
+              fijn: [x.k.fijn.first, y.k.fijn.first]));
+          i++;
+        }
+      }
+      final laatste = over.lastOrNull;
+      final voor = over.firstOrNull, achter = laatste != null && laatste.b.helft == Helft.links ? laatste : null;
+      final dubbel = nogEens(scans,
+          omslag: voor == null || achter == null
+              ? null
+              : Scan(
+                  nr: 0,
+                  soort: ScanSoort.boekje,
+                  w: 200,
+                  h: 100,
+                  links: achter.k.heel,
+                  rechts: voor.k.heel,
+                  fijn: [achter.k.fijn.first, voor.k.fijn.first]));
+      final paren = [for (final s in scans) if (s.dubbel) s];
+      var weg = cds;
+      for (final s in scans) {
+        if (dubbel.containsKey(s.nr)) weg += s.dubbel ? 2 : 1;
+      }
+      if (eersteLosse(scans) case final e? when over.first.nr == 0) {
+        List<List<int>> stukken(int nr) => _stukken(bladen[nr].blad.readAsBytesSync());
+        if (lijktHoes(stukken(0), stukken(e.nr)) > kEersteIsVoorkant) weg++;
+      }
+      return (
+        weg: weg,
+        gemist: paren.any((a) => paren.any((b) =>
+            b.nr > a.nr && lijkt(a.links, b.links) > _bijnaGelijk && lijkt(a.rechts, b.rechts) > _bijnaGelijk)),
+      );
+    });
+
+/// Zo sterk leken de spreads van "Parade" op elkaar, tekst op steeds hetzelfde verloop.
+const _bijnaGelijk = .93;
 
 /// Een voorkant voor `lijktHoes`: eerst helemaal, dan negen uitsneden van 92 % en negen van 83 %. Leeg als er geen beeld was.
 /// Met [rechts] is het een dubbele scan, en zit de voorkant rechts.
-Future<List<List<int>>> hoesStukken(Uint8List b, {bool rechts = false}) => Isolate.run(() {
-      try {
-        var im = img.decodeImage(b);
-        if (im == null || im.width < 48 || im.height < 48) return const [];
-        if (rechts) im = img.copyCrop(im, x: im.width - im.width ~/ 2, y: 0, width: im.width ~/ 2, height: im.height);
-        final h = img.copyResize(im, width: 96, height: 96, interpolation: img.Interpolation.average);
-        return [
-          _vak(h),
-          for (final maat in const [88, 80])
-            for (final y in [0, (96 - maat) ~/ 2, 96 - maat])
-              for (final x in [0, (96 - maat) ~/ 2, 96 - maat]) _vak(img.copyCrop(h, x: x, y: y, width: maat, height: maat)),
-        ];
-      } catch (_) {
-        return const [];
-      }
-    });
+Future<List<List<int>>> hoesStukken(Uint8List b, {bool rechts = false}) => Isolate.run(() => _stukken(b, rechts: rechts));
 
-List<int> _vak(img.Image x) => _grijs(img.copyResize(x, width: 24, height: 24, interpolation: img.Interpolation.average));
+List<List<int>> _stukken(Uint8List b, {bool rechts = false}) {
+  try {
+    var im = img.decodeImage(b);
+    if (im == null || im.width < 48 || im.height < 48) return const [];
+    if (rechts) im = img.copyCrop(im, x: im.width - im.width ~/ 2, y: 0, width: im.width ~/ 2, height: im.height);
+    final h = img.copyResize(im, width: 96, height: 96, interpolation: img.Interpolation.average);
+    return [
+      _vak(h),
+      for (final maat in const [88, 80])
+        for (final y in [0, (96 - maat) ~/ 2, 96 - maat])
+          for (final x in [0, (96 - maat) ~/ 2, 96 - maat]) _vak(img.copyCrop(h, x: x, y: y, width: maat, height: maat)),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+List<int> _vak(img.Image x, [int maat = 24]) =>
+    _grijs(img.copyResize(x, width: maat, height: maat, interpolation: img.Interpolation.average));
 
 Kijk? _bekijk(Uint8List b) {
   try {
     final im = img.decodeImage(b);
     if (im == null || im.width < 8 || im.height < 8) return null;
     final half = im.width ~/ 2;
+    final l = img.copyCrop(im, x: 0, y: 0, width: half, height: im.height);
+    final r = img.copyCrop(im, x: im.width - half, y: 0, width: half, height: im.height);
+    final dubbel = im.width > im.height * 1.5, rand = randen(_grijs(im), im.width, im.height);
     return (
       w: im.width,
       h: im.height,
       heel: _vak(im),
-      links: _vak(img.copyCrop(im, x: 0, y: 0, width: half, height: im.height)),
-      rechts: _vak(img.copyCrop(im, x: im.width - half, y: 0, width: half, height: im.height)),
+      links: _vak(l),
+      rechts: _vak(r),
+      fijn: dubbel ? [_vak(l, kFijn), _vak(r, kFijn)] : [_vak(im, kFijn)],
+      net: [
+        for (final h in dubbel ? const [Helft.links, Helft.rechts] : const [Helft.heel])
+          () {
+            final d = _deel(h, rand);
+            return _vak(img.copyCrop(im,
+                x: (im.width * d.x).round(),
+                y: (im.height * d.y).round(),
+                width: (im.width * d.w).floor(),
+                height: (im.height * d.h).floor()));
+          }(),
+      ],
       cd: isSchijf(im),
     );
   } catch (_) {

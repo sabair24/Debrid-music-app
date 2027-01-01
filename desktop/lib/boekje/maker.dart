@@ -142,7 +142,7 @@ class BoekjeMaker {
     BoekjeStoring? storing;
     Future<_Keuze?> weeg(Persing p) async {
       try {
-        return await _weeg('mb:${p.id}', await bron.scans(p.id), hoes);
+        return await _weeg('mb:${p.id}', await bron.scans(p.id), hoes, hoesBeeld: v.hoes);
       } on BoekjeStoring catch (e) {
         storing = e;
         return null;
@@ -200,14 +200,14 @@ class BoekjeMaker {
   /// hele boekje stond bij de losse cd uit hetzelfde jaar.
   Future<_Keuze?> _bijDiscogs(BoekjeVraag v, Kijk? hoes, void Function(BoekjeStoring) stoort) async {
     final d = await bron.discogs(v);
-    var beste = d == null ? null : await _weeg('discogs:${d.id}', d.scans, hoes, alleenLos: true);
+    var beste = d == null ? null : await _weeg('discogs:${d.id}', d.scans, hoes, hoesBeeld: v.hoes, alleenLos: true);
     if (beste != null && beste.s.echt >= _heelBoekje) return beste;
     final maten = [?beste?.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
     if (maten.isEmpty) return beste;
     try {
       for (final id in (await bron.discogsAndere(v, d?.id)).take(_andereBijDiscogs)) {
         try {
-          final k = await _weeg('discogs:$id', await bron.discogsScans(id), hoes, alleenLos: true);
+          final k = await _weeg('discogs:$id', await bron.discogsScans(id), hoes, hoesBeeld: v.hoes, alleenLos: true);
           if (k == null || maten.every((m) => lijktHoes(k.voor, m) < _zelfdeHoes)) continue;
           if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
         } on BoekjeStoring catch (e) {
@@ -221,7 +221,7 @@ class BoekjeMaker {
   }
 
   /// Hoeveel bladzijden er in deze scans zitten. Null zonder scans die op een boekje lijken.
-  Future<_Keuze?> _weeg(String naam, List<ScanAdres> scans, Kijk? hoes, {bool alleenLos = false}) async {
+  Future<_Keuze?> _weeg(String naam, List<ScanAdres> scans, Kijk? hoes, {Uint8List? hoesBeeld, bool alleenLos = false}) async {
     if (!scans.any((s) => s.soort == ScanSoort.boekje || s.soort == ScanSoort.voor)) return null;
     final kijken = [
       for (final (i, s) in scans.indexed)
@@ -240,12 +240,19 @@ class BoekjeMaker {
               h: g.h,
               heel: g.heel,
               links: g.links,
-              rechts: g.rechts),
+              rechts: g.rechts,
+              fijn: g.fijn,
+              net: g.net),
     ];
     if (alleenLos) lijst.removeWhere((s) => s.dubbel);
-    final s = stelSamen(lijst, hoes: hoes?.heel ?? const []);
+    final voor = lijst.where((x) => x.soort == ScanSoort.voor).firstOrNull, eerste = eersteLosse(lijst);
+    final maatVoor = voor == null ? const <List<int>>[] : await hoesStukken(kopieen[voor.nr]!, rechts: voor.dubbel);
+    final maat = voor == null && hoesBeeld != null ? await hoesStukken(hoesBeeld) : maatVoor;
+    final s = stelSamen(lijst,
+        hoes: hoes?.heel ?? const [],
+        eersteIsVoorkant:
+            eerste != null && lijktHoes(maat, await hoesStukken(kopieen[eerste.nr]!)) > kEersteIsVoorkant);
     if (s.echt == 0) return null;
-    final voor = lijst.where((x) => x.soort == ScanSoort.voor).firstOrNull;
     final maten = [
       for (final p in s.bladzijden)
         if (p != null && p.scan != kHoesScan)
@@ -258,7 +265,7 @@ class BoekjeMaker {
       naam: naam,
       scans: scans,
       s: s,
-      voor: voor == null ? const <List<int>>[] : await hoesStukken(kopieen[voor.nr]!, rechts: voor.dubbel),
+      voor: maatVoor,
       breed: maten.isEmpty ? 1.0 : maten[maten.length ~/ 2],
     );
   }

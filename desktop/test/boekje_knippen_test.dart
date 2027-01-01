@@ -214,7 +214,9 @@ void main() {
       final a = File('${map.path}/00.jpg')..writeAsBytesSync(schijf(250, 25, {.12: 240, .3: 200}));
       final b = File('${map.path}/01.jpg')..writeAsBytesSync(scan(300, 300));
       final c = File('${map.path}/02.jpg')..writeAsStringSync('geen beeld');
-      expect(await zijnCds([a, b, c, File('${map.path}/weg.jpg')]), [true, false, false, false]);
+      BewaardBlad blad(File f) => (blad: f, helft: Helft.heel, vol: f.path);
+      expect(await kijkNa([blad(b), blad(a), blad(c), blad(File('${map.path}/weg.jpg'))]), (weg: 1, gemist: false));
+      expect(await kijkNa([blad(b), blad(c)]), (weg: 0, gemist: false));
     });
 
     test('een gewone bladzijde', () async {

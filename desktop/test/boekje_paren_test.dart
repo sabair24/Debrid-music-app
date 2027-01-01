@@ -120,6 +120,79 @@ void main() {
     expect(lijkt(a, const []), 0);
   });
 
+  // Bij 25 van de 352 boekjes uit het archief heet de opengevouwen omslag ook "voorkant". De eerste voorkant was al gekozen, en zo
+  // bleef de achterkant leeg (01-01-2027).
+  group('een omslag die "voorkant" heet', () {
+    Scan omslag(int nr, {List<int>? rechts, List<int>? links}) => Scan(
+        nr: nr, soort: ScanSoort.voor, w: 200, h: 100, heel: patroon(77), links: links ?? patroon(42), rechts: rechts ?? _voor);
+
+    test('geeft de achterkant', () {
+      final s = stelSamen([voor(0, 100, 100), omslag(1), boek(2, 200, 100), boek(3, 200, 100)]);
+      expect(regel(s), '1:0 2:2L 3:2R 4:3L 5:3R 6:1L');
+      expect(s.weg, isEmpty);
+    });
+
+    test('ook als hij slordig gescand is: .44 was de laagste', () {
+      final half = [for (final (i, v) in _voor.indexed) (v * .5 + patroon(3100)[i] * .7).round()];
+      expect(lijkt(half, _voor), inInclusiveRange(.42, .65));
+      expect(regel(stelSamen([voor(0, 100, 100), omslag(1, rechts: half), boek(2, 200, 100)])), '1:0 2:2L 3:2R 4:1L');
+    });
+
+    test('een dubbele voorkant die iets anders toont, of links de voorkant heeft: niet', () {
+      final vaag = [for (final (i, v) in _voor.indexed) (v * .3 + patroon(3200)[i] * .9).round()];
+      expect(lijkt(vaag, _voor), inInclusiveRange(.2, .39));
+      for (final o in [omslag(1, rechts: vaag), omslag(1, links: _voor)]) {
+        final s = stelSamen([voor(0, 100, 100), o, boek(2, 200, 100)]);
+        expect(regel(s), '1:0 2:2L 3:2R 4:leeg');
+        expect(s.weg, {1: 'voor'});
+      }
+    });
+
+    test('zit er een gewone omslag bij, dan die', () {
+      final s = stelSamen([voor(0, 100, 100), omslag(1), boek(2, 200, 100, rechts: _voor), boek(3, 200, 100)]);
+      expect(s.bladzijden.last, (scan: 2, helft: Helft.links));
+      expect(s.weg, {1: 'voor'});
+    });
+  });
+
+  // "Greatest" van Duran Duran: op elke bladzijde staat hetzelfde grote woord.
+  test('een spread die op de omslag lijkt maar niet in de details, blijft', () {
+    List<int> fijn(int zaad) {
+      final t = patroon(zaad);
+      return [
+        for (var y = 0; y < kFijn; y++)
+          for (var x = 0; x < kFijn; x++) y > 30 && y < 66 ? 20 + t[(y * 24 + x) % 576] : 235,
+      ];
+    }
+
+    final band = [for (var y = 0; y < 24; y++) for (var x = 0; x < 24; x++) y > 7 && y < 16 ? 65 : 235];
+    Scan s(int nr, int zaad, {ScanSoort soort = ScanSoort.boekje}) => Scan(
+        nr: nr, soort: soort, w: 200, h: 100, links: band, rechts: band, fijn: [fijn(zaad), fijn(zaad + 50)]);
+    final uit = stelSamen([s(0, 4000, soort: ScanSoort.voor), s(1, 4001), s(2, 4002), s(3, 4000)]);
+    expect(uit.weg, {3: 'zelfde omslag'});
+  });
+
+  // "Faithless 2.0": de voorkant van het doosje, en dan het boekje zelf, dat met dezelfde voorkant begint.
+  group('begint het boekje met de voorkant', () {
+    test('dan is die bladzijde de voorkant, en staat hij er één keer', () {
+      final s = stelSamen([voor(0, 100, 100), for (var i = 1; i <= 4; i++) boek(i, 100, 100)], eersteIsVoorkant: true);
+      expect(regel(s), '1:1 2:2 3:3 4:4');
+      expect(s.weg, {0: 'voorkant staat in het boekje'});
+      expect(s.gaten, 0);
+    });
+
+    test('hangt de achterkant aan de voorkant, dan blijft die, en gaat de losse weg', () {
+      final s = stelSamen([voor(0, 200, 100), for (var i = 1; i <= 3; i++) boek(i, 100, 100)], eersteIsVoorkant: true);
+      expect(regel(s), '1:0R 2:2 3:3 4:0L');
+      expect(s.weg, {1: 'zelfde voorkant'});
+    });
+
+    test('zonder scan van de voorkant komt hij in de plaats van de hoes', () {
+      final s = stelSamen([for (var i = 1; i <= 4; i++) boek(i, 100, 100)], hoes: patroon(1), eersteIsVoorkant: true);
+      expect(regel(s), '1:1 2:2 3:3 4:4');
+    });
+  });
+
   // Gemeten op 31-12-2026 bij 13 echte boekjes: Dangerous stond er twee keer in, een keer gescand en een keer met de hand
   // gefotografeerd. Per spread leek dat .4 tot .7, evenveel als gewone tekstbladzijden onderling (.74). De reeks verraadt het.
   group('dezelfde scan twee keer', () {
@@ -181,6 +254,103 @@ void main() {
       expect(s.echt, 17);
     });
 
+    List<Scan> los(int van, List<List<int>> bladen) => [
+          for (final (i, b) in bladen.indexed) Scan(nr: van + i, soort: ScanSoort.boekje, w: 100, h: 100, heel: b),
+        ];
+
+    // "Toto IV": zeven losse bladzijden, en daarna dezelfde zeven nog eens.
+    test('ook als het losse bladzijden zijn', () {
+      final een = [for (var i = 0; i < 7; i++) patroon(2500 + i)];
+      final s = stelSamen([voor(0, 100, 100), ...los(1, een), ...los(8, [for (final b in een) [for (final v in b) (v * .8 + 9).round()]])]);
+      expect(s.echt, 8);
+      expect(s.weg, {for (var i = 8; i <= 14; i++) i: 'tweede reeks'});
+    });
+
+    // "Western Dream": elke bladzijde is dezelfde lucht boven hetzelfde gras.
+    test('losse bladzijden op hetzelfde papier blijven allemaal staan', () {
+      final papier = patroon(2600);
+      final s = stelSamen([
+        voor(0, 100, 100),
+        ...los(1, [
+          for (var i = 0; i < 16; i++)
+            [for (final (k, v) in patroon(2700 + i).indexed) (papier[k] * .8 + v * .2).round()],
+        ]),
+      ]);
+      expect(s.echt, 17);
+    });
+
+    // "As I Am" van Alicia Keys: zes spreads, en die nog twee keer. De derde keer hoeft niet in volgorde te liggen.
+    test('een derde keer erachteraan: ook weg, maar komt er iets nieuws bij, dan blijft alles erna', () {
+      final een = reeks(1, 5), twee = reeks(6, 5, kopieVan: 1), derde = reeks(11, 5, kopieVan: 1);
+      final door = [for (final i in const [3, 0, 4, 1, 2]) derde[i]];
+      final s = stelSamen([voor(0, 100, 100), ...een, ...twee, ...door]);
+      expect(s.weg.keys.toSet(), {for (var i = 6; i <= 15; i++) i});
+      expect(s.echt, 11);
+      final meer = stelSamen([voor(0, 100, 100), ...een, ...twee, ...door, ...reeks(20, 1)]);
+      expect(meer.weg.keys.toSet(), {for (var i = 6; i <= 10; i++) i});
+    });
+
+    // "Stripped" van Christina Aguilera: de omslag, negen spreads, een slordige scan van de omslag, en die negen nog eens.
+    test('de omslag die met de tweede reeks nog eens meekomt, gaat ook weg', () {
+      final achter = patroon(42);
+      Scan omslag(int nr, {bool slordig = false}) => Scan(
+          nr: nr,
+          soort: ScanSoort.boekje,
+          w: 200,
+          h: 100,
+          links: slordig ? foto(achter, 3001) : achter,
+          rechts: slordig ? foto(_voor, 3002) : _voor);
+      final slordig = omslag(7, slordig: true);
+      expect(lijkt(slordig.rechts, _voor), inInclusiveRange(.5, .8));
+      final s = stelSamen([voor(0, 100, 100), omslag(1), ...reeks(2, 5), slordig, ...reeks(8, 5, kopieVan: 2)]);
+      expect(s.weg, {7: 'zelfde omslag', for (var i = 8; i <= 12; i++) i: 'tweede reeks'});
+      expect(s.echt, 12);
+      // Ergens anders is zo'n slordige gelijkenis geen bewijs, een nette wel.
+      expect(stelSamen([voor(0, 100, 100), omslag(1), slordig, ...reeks(20, 5)]).weg, isEmpty);
+      expect(stelSamen([voor(0, 100, 100), omslag(1), ...reeks(20, 5), omslag(9)]).weg, {9: 'zelfde omslag'});
+    });
+
+    group('op details', () {
+      /// Een bladzijde met regels tekst op strepen, zoals bij Atomic Kitten: [zaad] is de tekst.
+      List<int> tekst(int zaad) {
+        final t = patroon(zaad);
+        return [
+          for (var y = 0; y < kFijn; y++)
+            for (var x = 0; x < kFijn; x++) (y ~/ 20).isEven ? 90 : 230 - (y % 4 < 2 ? t[(y * 24 + x) % 576] ~/ 3 : 0),
+        ];
+      }
+
+      List<int> grof(List<int> f) => [
+            for (var y = 0; y < 24; y++)
+              for (var x = 0; x < 24; x++)
+                [for (var b = 0; b < 4; b++) for (var a = 0; a < 4; a++) f[(y * 4 + b) * kFijn + x * 4 + a]].reduce((p, q) => p + q) ~/ 16,
+          ];
+      Scan s(int nr, int l, int r, {int licht = 0}) {
+        final a = [for (final v in tekst(l)) v + licht], b = [for (final v in tekst(r)) v + licht];
+        return Scan(nr: nr, soort: ScanSoort.boekje, w: 200, h: 100, links: grof(a), rechts: grof(b), fijn: [a, b]);
+      }
+
+      test('andere tekst op dezelfde strepen blijft, ook al lijkt hij verkleind', () {
+        expect(lijkt(s(1, 1, 2).links, s(2, 3, 4).links), greaterThan(.97));
+        expect(lijktFijn(tekst(1), tekst(3)), inInclusiveRange(.8, .9));
+        expect(stelSamen([voor(0, 100, 100), s(1, 1, 2), s(2, 3, 4), s(3, 5, 6)]).weg, isEmpty);
+      });
+
+      test('één helft gelijk is niet genoeg', () {
+        expect(stelSamen([voor(0, 100, 100), s(1, 1, 2), s(2, 1, 4), s(3, 5, 2)]).weg, isEmpty);
+      });
+
+      test('dezelfde scan, lichter: één keer', () {
+        expect(stelSamen([voor(0, 100, 100), s(1, 1, 2), s(2, 3, 4), s(3, 1, 2, licht: 15)]).weg, {3: 'zelfde spread'});
+      });
+
+      test('details kijken niet naar licht of verloop', () {
+        final a = tekst(7);
+        expect(lijktFijn(a, [for (final (i, v) in a.indexed) v + i ~/ kFijn ~/ 2]), greaterThan(.9));
+        expect(lijktFijn(a, const []), 0);
+      });
+    });
+
     test('een paar spreads die op elkaar lijken is geen tweede reeks', () {
       final s = stelSamen([voor(0, 100, 100), ...reeks(1, 8), ...reeks(9, 2, kopieVan: 1)]);
       expect(s.echt, 21);
@@ -189,6 +359,22 @@ void main() {
     test('een lang boekje waarvan het begin terugkomt: twijfel, dus alles blijft', () {
       final s = stelSamen([voor(0, 100, 100), ...reeks(1, 12), ...reeks(13, 5, kopieVan: 1)]);
       expect(s.echt, 35);
+    });
+
+    // "Parade": elke tekstbladzijde staat op hetzelfde verloop van geel naar rood. Verkleind lijken ze .95 tot .986 op elkaar,
+    // en zo vielen er twee echte spreads uit het boekje.
+    test('tekst op hetzelfde sterke verloop is geen dubbele spread', () {
+      List<int> blad(int zaad) => [
+            for (final (k, v) in patroon(zaad).indexed) (20 + (k ~/ 24) * 9 + (v - 120) * .15).round(),
+          ];
+      final s = stelSamen([
+        voor(0, 100, 100),
+        for (var i = 0; i < 8; i++)
+          Scan(nr: i + 1, soort: ScanSoort.boekje, w: 200, h: 100, links: blad(2800 + i), rechts: blad(2900 + i)),
+      ]);
+      expect(lijkt(blad(2800), blad(2801)), inInclusiveRange(.97, .99));
+      expect(s.weg, isEmpty);
+      expect(s.echt, 17);
     });
 
     test('precies dezelfde spread nog eens: één keer', () {

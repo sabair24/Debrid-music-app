@@ -234,7 +234,7 @@ void main() {
     });
 
     var gekeken = 0;
-    Future<BoekjeDienst> metCd({Set<int> cd = const {2}}) async {
+    Future<BoekjeDienst> metCd({Set<int> cd = const {2}, bool gemist = false}) async {
       gekeken = 0;
       for (final x in [v, w]) {
         final b = await maker.maak(x, Directory('${map.path}/${x.sleutel}'));
@@ -243,11 +243,15 @@ void main() {
       return BoekjeDienst(
           map: () => map,
           maker: maker,
-          zijnCds: (l) async {
+          kijkNa: (l) async {
             gekeken++;
-            return [
-              for (final f in l) f.path.contains(v.sleutel) && cd.contains(int.parse(f.uri.pathSegments.last.substring(0, 2))),
-            ];
+            return (
+              weg: [
+                for (final b in l)
+                  if (b.blad.path.contains(v.sleutel) && cd.contains(int.parse(b.blad.uri.pathSegments.last.substring(0, 2)))) b,
+              ].length,
+              gemist: gemist && l.first.blad.path.contains(v.sleutel),
+            );
           });
     }
 
@@ -279,6 +283,32 @@ void main() {
       await veeg(await metCd()).ronde();
       expect((await Boekje.lees(Directory('${map.path}/${v.sleutel}')))!.bladen.length, 6);
       expect(map.listSync().length, 2);
+    });
+
+    test('is er misschien een bladzijde te veel weggelaten, dan ook opnieuw', () async {
+      final d = await metCd(cd: const {}, gemist: true);
+      maker.daarna = List.filled(8, groot);
+      await veeg(d).ronde();
+      expect(maker.opnieuwGemaakt, ['Een']);
+      expect(d.stand(v).value.boekje!.er.length, 8);
+    });
+
+    test('is de achterkant leeg, dan ook opnieuw: misschien heet de omslag "voorkant"', () async {
+      maker.bladen = [klein, klein, klein, klein, klein, null];
+      final d = await metCd(cd: const {});
+      maker.daarna = List.filled(6, groot);
+      await veeg(d).ronde();
+      expect(maker.opnieuwGemaakt, ['Een', 'Twee']);
+      expect(d.stand(v).value.boekje!.er.length, 6);
+    });
+
+    test('komt er dan hetzelfde uit, dan blijft wat er lag', () async {
+      final d = await metCd(cd: const {}, gemist: true);
+      maker.daarna = List.filled(6, groot);
+      await veeg(d).ronde();
+      expect(d.stand(v).value.boekje!.versie, 7);
+      await veeg(d).ronde();
+      expect(maker.opnieuwGemaakt, ['Een'], reason: 'nagekeken is nagekeken');
     });
 
     test('zwijgt het archief net dan, dan blijft het oude, en volgende keer weer', () async {
