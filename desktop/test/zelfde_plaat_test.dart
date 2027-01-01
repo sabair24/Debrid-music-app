@@ -215,5 +215,19 @@ void main() {
       expect(opnieuw(feiten(['Say You Do'], mbid: 'debuut')), isTrue);
       expect(opnieuw(feiten(["That's the Way Love Goes"], mbid: 'echt')), isFalse);
     });
+
+    test('een dubbele uitgave van Discogs met jouw nummers op één schijf: één keer opnieuw', () {
+      AlbumFacts feiten(List<(String, String)> l, {int regel = 1, String bron = 'Discogs'}) => AlbumFacts(
+          uid: 'u', trackSetHash: 'h', persingKeuze: regel, source: bron, discogsRelease: 5, tracklist: [for (final (p, t) in l) ChoiceTrack(p, t, 200)]);
+      final twee = plaat('Janet.', 'Janet Jackson', ['Morning', "That's the Way Love Goes"]);
+      bool opnieuw(AlbumFacts f, {int? vast}) => needsResolve(f, trackSetHash: 'h', nowMs: 0, album: twee, pinned: vast);
+      const bundel = [('1-1', 'Morning'), ('1-2', "That's the Way Love Goes"), ('2-1', 'Velvet Rope')];
+      expect(opnieuw(feiten(bundel)), isTrue);
+      expect(opnieuw(feiten(bundel, regel: kPersingKeuze)), isFalse, reason: 'met de nieuwe regel gevonden: dan klopt het');
+      expect(opnieuw(feiten(bundel), vast: 5), isFalse, reason: 'jij koos hem');
+      expect(opnieuw(feiten(bundel, bron: 'MusicBrainz')), isFalse);
+      expect(opnieuw(feiten([('1', 'Morning'), ('2', "That's the Way Love Goes")])), isFalse);
+      expect(opnieuw(feiten([('1-1', 'Morning'), ('2-1', "That's the Way Love Goes")])), isFalse, reason: 'je hebt van beide schijven');
+    });
   });
 }
