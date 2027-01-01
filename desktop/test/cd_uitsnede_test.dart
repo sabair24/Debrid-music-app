@@ -8,6 +8,9 @@ import 'package:image/image.dart' as img;
 typedef Kleur = (int, int, int);
 const wit = (252, 252, 252), zwart = (8, 8, 8), oranje = (222, 128, 48), grijs = (172, 182, 190), blauw = (30, 60, 170);
 
+/// Het randje plastic dat elke cd krijgt, en waar de druk daarvoor ophoudt: zoals bij TheAudioDB.
+const plastic = (168, 169, 171), drukTot = .978;
+
 /// Een foto van een cd, zacht aan de randen. Maten in beeldpunten; [naafX]/[naafY] schuift alleen het gat.
 Uint8List foto({
   int w = 600,
@@ -121,44 +124,385 @@ void main() {
       }
     });
 
-    test('een grijze of zwarte tafel: dan is het gewoon de rand van een cd', () {
+    test('een grijze of zwarte tafel: ook dan houdt de cd op waar de druk ophoudt', () {
       final n = img.decodeImage(rechteCd(metRand(grond: zwart, erdoor: (60, 60, 62)))!)!;
-      expect(n.width, closeTo(560, 10));
+      expect(n.width * drukTot, closeTo(.96 * 564, 7));
     });
 
-    test('zit de kleur van de tafel ook in de druk, dan is niet te zeggen wat plastic is', () {
+    test('ook als de kleur van de tafel in de druk zit', () {
       final n = img.decodeImage(rechteCd(metRand(cd: (205, 140, 80)))!)!;
-      expect(n.width, closeTo(564, 8));
+      expect(n.width * drukTot, closeTo(.96 * 564, 7));
     });
 
-    test('deels de kleur van de tafel in de druk: ook dan niet te zeggen', () {
+    test('ook als hij er maar deels in zit', () {
       final n = img.decodeImage(rechteCd(metRand(ook: (p, d, hoek) {
         if (d > .7 && d <= .96 && hoek > .6 && hoek < .9) p.setRgb(205, 130, 70);
       }))!)!;
-      expect(n.width, closeTo(564, 8));
+      expect(n.width * drukTot, closeTo(.96 * 564, 7));
     });
 
-    test('een zilveren rand op een oranje tafel blijft: daar schijnt niets doorheen', () {
+    test('een zilveren randje op een oranje tafel: daar komt het gewone randje', () {
       final n = img.decodeImage(rechteCd(metRand(cd: (60, 70, 90), erdoor: (196, 190, 184), anders: (196, 190, 184)))!)!;
-      expect(n.width, closeTo(555, 6), reason: 'bij 541 was de rand eraf gesneden');
+      expect(n.width * drukTot, closeTo(.96 * 564, 7));
     });
 
     test('op roomkleurig papier is een oranje rand van de druk', () {
       final n = img.decodeImage(rechteCd(metRand(grond: (250, 242, 232), deel: 1))!)!;
-      expect(n.width, closeTo(564, 8));
+      expect(n.width * drukTot, closeTo(564, 8));
     });
 
     test('een lijntje in de druk vlak binnen de rand gaat niet mee weg', () {
       final n = img.decodeImage(rechteCd(metRand(druk: .972, ook: (p, d, hoek) {
         if (d > .938 && d < .948) p.setRgb(20, 20, 24);
       }))!)!;
-      expect(n.width, closeTo(.972 * 564, 7));
+      expect(n.width * drukTot, closeTo(.972 * 564, 7));
     });
 
     test('een brede band hoort bij de druk', () {
       final n = img.decodeImage(rechteCd(metRand(druk: .9, deel: 1))!)!;
-      expect(n.width, closeTo(564, 8));
+      expect(n.width * drukTot, closeTo(564, 8));
     });
+  });
+
+  // Saber, 01-01-2027: bij Jesse McCartney zat er rechtsonder een bruine rand, en linksboven niets. De druk van een cd loopt nooit
+  // tot op de rand, dus er hoort een randje plastic omheen. Overal even breed en egaal: "de cd afbeeldingen van de audioDB zijn
+  // altijd perfect afgelijnd".
+  group('het randje plastic om de druk', () {
+    const bruin = (104, 74, 52), nacht = (14, 14, 16), rood = (205, 40, 45), creme = (222, 222, 214);
+
+    /// De druk ligt om het gat, de scanner zag het plastic aan één kant. Maten in delen van de buitenrand.
+    Uint8List scan({
+      double druk = .965,
+      double scheef = .022,
+      Kleur cd = creme,
+      Kleur grond = nacht,
+      double mx = 300,
+      double my = 300,
+      double straal = 276,
+      void Function(img.Pixel p, double d, double hoek)? ook,
+    }) =>
+        foto(
+            mx: mx,
+            my: my,
+            straal: straal,
+            grond: grond,
+            cd: cd,
+            naafX: -scheef * straal,
+            naafY: -scheef * straal,
+            erop: (im) {
+              for (final p in im) {
+                final d = math.sqrt(math.pow(p.x - mx, 2) + math.pow(p.y - my, 2)) / straal;
+                final x = p.x - mx + scheef * straal, y = p.y - my + scheef * straal, r = math.sqrt(x * x + y * y) / straal;
+                final hoek = (math.atan2(y, x) / (2 * math.pi) + 1) % 1;
+                if (d < 1.002 && r > druk) {
+                  p.setRgb(bruin.$1, bruin.$2, bruin.$3);
+                }
+                if (d < 1.002) ook?.call(p, r, hoek);
+              }
+            });
+
+    /// Waar de druk ophoudt, per richting, in delen van het rondje.
+    List<double> drukrand(Uint8List b, bool Function(Kleur k) druk) {
+      final im = img.decodeImage(b)!, m = im.width / 2;
+      return [
+        for (var a = 0; a < 72; a++)
+          () {
+            for (var r = .998; r > .8; r -= .002) {
+              final p = im.getPixel((m - .5 + r * m * math.cos(a * math.pi / 36)).round().clamp(0, im.width - 1),
+                  (m - .5 + r * m * math.sin(a * math.pi / 36)).round().clamp(0, im.height - 1));
+              if (druk((p.r.toInt(), p.g.toInt(), p.b.toInt()))) return r;
+            }
+            return .8;
+          }(),
+      ]..sort();
+    }
+
+    bool licht(Kleur k) => k.$1 > 180 && k.$2 > 180;
+    (Uint8List, img.Image)? open;
+    Kleur op(Uint8List b, double r, double hoek) {
+      if (!identical(open?.$1, b)) open = (b, img.decodeImage(b)!);
+      final im = open!.$2, m = im.width / 2, a = hoek * 2 * math.pi;
+      final p = im.getPixel((m - .5 + r * m * math.cos(a)).round(), (m - .5 + r * m * math.sin(a)).round());
+      return (p.r.toInt(), p.g.toInt(), p.b.toInt());
+    }
+
+    test('DE KERN (Jesse McCartney): overal even breed, en de druk blijft heel', () {
+      final n = rechteCd(scan())!, r = drukrand(n, licht);
+      expect(r.last - r.first, lessThan(.01), reason: 'eerst .00 aan de ene kant en .065 aan de andere');
+      expect(r[36], closeTo(drukTot, .005));
+      expect(deel(n, plastic, van: .985, speling: 20), 1, reason: 'overal hetzelfde grijs');
+      expect(deel(n, bruin, van: .5, speling: 30), 0, reason: 'niets van het plastic op de scan');
+      expect(deel(n, nacht, van: .5), 0, reason: 'niets van de tafel');
+    });
+
+    test('het gat blijft in het midden', () {
+      final n = rechteCd(scan())!, naaf = img.decodeImage(n)!;
+      final m = naaf.width / 2, maten = <double>[];
+      for (var a = 0; a < 24; a++) {
+        for (var r = .25; r > .1; r -= .002) {
+          final h = a * math.pi / 12;
+          final p = naaf.getPixel((m - .5 + r * m * math.cos(h)).round(), (m - .5 + r * m * math.sin(h)).round());
+          if (p.b.toInt() <= p.g.toInt() + 1) continue;
+          maten.add(r);
+          break;
+        }
+      }
+      maten.sort();
+      expect(maten, hasLength(24));
+      expect(maten.last - maten.first, lessThan(.012));
+    });
+
+    test('ook als er op de foto geen plastic te zien is, zoals op een wit deksel', () {
+      final n = rechteCd(foto(straal: 270, mx: 310, my: 290))!, r = drukrand(n, (k) => k.$3 > 150 && k.$1 < 90);
+      expect(r.first, closeTo(drukTot, .005));
+      expect(r.last, closeTo(drukTot, .005));
+      expect(deel(n, plastic, van: .985, speling: 20), 1);
+    });
+
+    test('voorbij het rondje ook: daar mengt het scherm zijn zachte randje mee', () {
+      final im = img.decodeImage(rechteCd(scan())!)!, p = im.getPixel(4, 4);
+      expect((p.r - plastic.$1).abs() + (p.g - plastic.$2).abs() + (p.b - plastic.$3).abs(), lessThan(12));
+    });
+
+    test('letters vlak binnen de rand blijven heel', () {
+      bool letter(double h) => (h * 180).floor().isEven;
+      final n = rechteCd(scan(ook: (p, r, h) {
+        if (r > .925 && r < .95 && letter(h)) p.setRgb(20, 20, 20);
+      }))!;
+      for (final r in [.928, .937, .946]) {
+        final z = [for (var i = 0; i < 180; i++) op(n, r / (.965 * .996) * drukTot, (i + .5) / 180)];
+        expect(z.where((k) => k.$1 < 110).length, inInclusiveRange(80, 100), reason: 'op $r');
+      }
+    });
+
+    test('letters buiten een ring: dan is die ring van de druk', () {
+      final n = rechteCd(scan(druk: .985, scheef: .004, ook: (p, r, h) {
+            if (r > .953 && r < .958) p.setRgb(20, 20, 20);
+            if (r > .962 && r < .978 && (h * 150).floor().isEven) p.setRgb(20, 20, 20);
+          })) ??
+          scan();
+      final z = [for (var i = 0; i < 150; i++) op(n, .968, (i + .5) / 150)];
+      expect(z.where((k) => k.$1 < 110).length, greaterThan(50), reason: 'de letters staan er nog');
+      expect(z.where(licht).length, greaterThan(50), reason: 'en er zit druk tussen');
+    });
+
+    test('een ring in kleur hoort bij de druk (Motown, Polydor)', () {
+      final n = rechteCd(scan(druk: .975, scheef: .014, ook: (p, r, h) {
+        if (r > .952 && r <= .975) p.setRgb(rood.$1, rood.$2, rood.$3);
+      }))!;
+      for (var i = 0; i < 90; i++) {
+        final k = op(n, .97, i / 90), binnen = op(n, .945, i / 90);
+        expect(k.$1 - k.$2, greaterThan(100), reason: 'de ring op $i');
+        expect(licht(binnen), isTrue, reason: 'en hij is overal even breed: $i');
+      }
+    });
+
+    test('ook een fletse ring, met plastic eromheen (Simple Minds)', () {
+      const flets = (108, 134, 166);
+      final n = rechteCd(scan(druk: .978, scheef: .004, ook: (p, r, h) {
+        if (r > .958 && r <= .978) p.setRgb(flets.$1, flets.$2, flets.$3);
+        if (r > .978) p.setRgb(182, 182, 184);
+      }))!;
+      for (var i = 0; i < 90; i++) {
+        final k = op(n, .9745, i / 90);
+        expect(k.$3 - k.$1, greaterThan(35), reason: 'de ring op $i');
+      }
+    });
+
+    test('een dunne rode ring om een zwarte cd blijft rondom staan (Daft Punk)', () {
+      for (final breed in [.018, .025]) {
+        final n = rechteCd(scan(druk: .964 + breed, scheef: .006, cd: (30, 28, 30), ook: (p, r, h) {
+          if (r > .964 && r <= .964 + breed) p.setRgb(rood.$1, rood.$2, rood.$3);
+          if (r > .964 + breed) p.setRgb(226, 226, 228);
+        }))!;
+        for (var i = 0; i < 90; i++) {
+          final k = op(n, drukTot - breed / 2, i / 90);
+          expect(k.$1 - k.$2, greaterThan(80), reason: '$breed breed, op $i');
+        }
+      }
+    });
+
+    test('een cd in één kleur is geen ring, ook niet als het plastic er deels op lijkt', () {
+      final n = rechteCd(scan(cd: rood, ook: (p, r, h) {
+        if (r > .952 && r < .956) p.setRgb(150, 26, 32);
+        if (r > .965 && h > .2 && h < .45) p.setRgb(168, 66, 72);
+      }))!;
+      expect(deel(n, bruin, van: .9, speling: 30), 0);
+      expect(deel(n, (168, 66, 72), van: .9, speling: 24), lessThan(.01));
+    });
+
+    test('een haarlijntje om de druk is de schaduw van de rand, en gaat weg', () {
+      const lijn = (30, 80, 96);
+      final n = rechteCd(scan(druk: .970, scheef: .004, ook: (p, r, h) {
+        if (r > .970 && r <= .979) p.setRgb(lijn.$1, lijn.$2, lijn.$3);
+        if (r > .979) p.setRgb(150, 150, 152);
+      }))!;
+      expect(deel(n, lijn, van: .93, speling: 90), 0);
+      expect(drukrand(n, licht).first, closeTo(drukTot, .006));
+    });
+
+    test('dieper dan een twintigste van de straal is altijd druk', () {
+      const band = (92, 92, 94);
+      final n = rechteCd(scan(druk: .93, scheef: .004, ook: (p, r, h) {
+        if (r > .93) p.setRgb(band.$1, band.$2, band.$3);
+      }))!;
+      expect(deel(n, band, van: .945, tot: .965), greaterThan(.9), reason: 'die brede grijze band is van de cd');
+    });
+
+    test('een boog in de druk, niet helemaal rond, is geen rand', () {
+      final n = rechteCd(scan(druk: .985, scheef: .004, ook: (p, r, h) {
+        if (r > .957 && r <= .985 && h < .72) p.setRgb(60, 60, 64);
+      }))!;
+      expect(op(n, .965, .3).$1, lessThan(110));
+      expect(op(n, .965, .85).$1, greaterThan(180));
+    });
+
+    test('een lijntje in de druk, met dezelfde kleur aan allebei de kanten, is geen rand', () {
+      final n = rechteCd(scan(druk: .985, scheef: .004, ook: (p, r, h) {
+        if (r > .957 && r <= .964) p.setRgb(60, 60, 64);
+      }))!;
+      expect([for (var r = .945; r < .962; r += .002) op(n, r, .3).$1].reduce(math.min), lessThan(120));
+      expect(drukrand(n, licht).first, closeTo(drukTot, .006));
+    });
+
+    test('een zachte overgang in de druk ook niet', () {
+      final n = rechteCd(scan(druk: .985, scheef: .004, ook: (p, r, h) {
+        if (r > .958 && r <= .985) p.setRgb(201, 201, 193);
+      }))!;
+      expect([for (var i = 0; i < 90; i++) op(n, .968, i / 90).$1].every((v) => v > 190 && v < 212), isTrue);
+    });
+
+    test('ontbreekt er een stukje aan de rand, op een schuine foto (Gipsy Kings), dan ook geen boogje plastic', () {
+      final n = rechteCd(scan(ook: (p, r, h) {
+        if (r > .965 && h > .30 && h < .39) p.setRgb(creme.$1, creme.$2, creme.$3);
+        // En hier is ook de buitenkant van de cd niet te zien.
+        if (r > .965 && h > .08 && h < .17) p.setRgb(nacht.$1, nacht.$2, nacht.$3);
+      }))!;
+      expect(deel(n, bruin, van: .9, speling: 40), 0);
+      expect([for (var i = 0; i < 90; i++) if (i < 26 || i > 36) op(n, .965, i / 90)].every(licht), isTrue);
+    });
+
+    test('en past de druk aan één kant niet op de ring, dan blijft daar geen streepje plastic staan (Gipsy Kings)', () {
+      final n = rechteCd(scan(ook: (p, r, h) {
+        if (r > .965 && h > .30 && h < .39) p.setRgb(creme.$1, creme.$2, creme.$3);
+        if (r > .965 && h > .08 && h < .17) p.setRgb(nacht.$1, nacht.$2, nacht.$3);
+        final deuk = h > .62 && h < .74 ? .017 * math.sin((h - .62) / .12 * math.pi) : 0;
+        if (deuk > 0 && r > .965 - deuk) p.setRgb(bruin.$1, bruin.$2, bruin.$3);
+      }))!;
+      for (var i = 54; i < 72; i++) {
+        expect(op(n, .973, i / 90).$1, greaterThan(150), reason: 'op $i');
+      }
+    });
+
+    test('een plaatje in de druk dat tot aan de rand loopt, trekt de ring niet naar binnen', () {
+      final n = rechteCd(scan(ook: (p, r, h) {
+        if (r > .965 && h > .30 && h < .39) p.setRgb(creme.$1, creme.$2, creme.$3);
+        if (r > .965 && h > .08 && h < .17) p.setRgb(nacht.$1, nacht.$2, nacht.$3);
+        if (r > .5 && r < .965 && h > .6 && h < .66) p.setRgb(60, 90, 160);
+        if (r > .935 && r < .945) p.setRgb(blauw.$1, blauw.$2, blauw.$3);
+      }))!;
+      for (final h in [.2, .5, .75, .9]) {
+        final streep = [for (var q = .93; q < .97; q += .002) op(n, q, h)].where((k) => k.$3 > k.$1 + 20);
+        expect(streep, isNotEmpty, reason: 'op $h');
+      }
+    });
+
+    test('en trekt een schaduw de ring daar naar buiten, dan telt de druk zelf', () {
+      final n = rechteCd(scan(scheef: .016, ook: (p, r, h) {
+        if (r > .965 && h > .30 && h < .39) p.setRgb(creme.$1, creme.$2, creme.$3);
+        if (r > .965 && h > .08 && h < .17) p.setRgb(nacht.$1, nacht.$2, nacht.$3);
+        if (r > .965 && r < .983 && (h > .9 || h < .08)) p.setRgb(168, 164, 158);
+        if (r > .983 && (h > .9 || h < .08)) p.setRgb(nacht.$1, nacht.$2, nacht.$3);
+      }))!;
+      expect(deel(n, (168, 164, 158), van: .93, tot: .975, speling: 24), 0);
+    });
+
+    test('kleine letters tot vlak tegen de rand worden niet doorgesneden (Roch Voisine)', () {
+      final n = rechteCd(scan(druk: .978, scheef: .006, ook: (p, r, h) {
+        if (r > .955 && r < .974 && (h * 360) % 2 < 1) p.setRgb(40, 40, 44);
+        if (r > .978) p.setRgb(120, 118, 112);
+      }))!;
+      for (final q in [.962, .968, .973]) {
+        final rond = [for (var i = 0; i < 360; i++) op(n, q, (i + .5) / 360).$1];
+        expect(rond.where((k) => k < 110).length, inInclusiveRange(110, 240), reason: 'op $q');
+      }
+    });
+
+    test('schijnt de tafel ook door de naaf, dan blijft daar niets van over', () {
+      final n = rechteCd(foto(
+          grond: oranje,
+          cd: grijs,
+          naaf: oranje,
+          naafMaat: .21,
+          gat: oranje,
+          erop: (im) {
+            for (final p in im) {
+              final d = math.sqrt(math.pow(p.x - 300, 2) + math.pow(p.y - 300, 2)) / 285;
+              if (d > .955 && d < .998) p.setRgb(196, 122, 70);
+            }
+          }))!;
+      expect(deel(n, oranje), 0);
+      expect(deel(n, (196, 122, 70)), 0);
+      for (var i = 0; i < 90; i++) {
+        final k = op(n, .2145, i / 90);
+        expect(k.$1 - k.$3, lessThan(30), reason: 'vlak buiten de naaf, op $i');
+      }
+    });
+
+    test('een foto die al past, krijgt hetzelfde randje', () {
+      const tafel = (122, 88, 62);
+      for (final n in [
+        rechteCd(foto(straal: 299.5))!,
+        rechteCd(scan(straal: 298.5, scheef: .0075, druk: .972, cd: blauw, grond: tafel))!,
+      ]) {
+        final r = drukrand(n, (k) => k.$3 > 150 && k.$1 < 90);
+        expect(r.first, closeTo(drukTot, .006));
+        expect(r.last, closeTo(drukTot, .006));
+        expect(deel(n, plastic, van: .985, speling: 20), 1);
+      }
+    });
+  });
+
+  // 38 gewone cd's op de pc werden niet herkend, en hielden hun scheve rand (Jordy, Phil Collins, Lara Fabian).
+  group('ook herkend', () {
+    test('een cd die alle vier de kanten van de foto raakt: zijn rand valt daar net buiten beeld', () {
+      final n = rechteCd(foto(straal: 301.6));
+      expect(n, isNotNull);
+      expect(deel(n!, plastic, van: .985, speling: 20), 1);
+      expect(deel(n, wit, van: .2), 0);
+    });
+
+    test('een witte naaf op een wit deksel: dan telt waar de spiegel begint', () {
+      expect(rechteCd(foto(gat: wit, naaf: wit, naafMaat: .37)), isNotNull);
+    });
+
+    test('een grote plaat met een gat zo groot als van een single niet: dat is geen cd', () {
+      expect(rechteCd(foto(gat: wit, naaf: wit, naafMaat: .46)), isNull);
+    });
+
+    test('een cd die een beetje schuin lag, met het gat uit het midden', () {
+      final n = rechteCd(foto(naafX: .055 * 285));
+      expect(n, isNotNull);
+      final im = img.decodeImage(n!)!, m = im.width / 2;
+      for (final x in [-.16, .16]) {
+        final p = im.getPixel((m - .5 + x * m).round(), (m - .5).round());
+        expect((p.r - 210).abs() + (p.g - 210).abs() + (p.b - 214).abs(), lessThan(40), reason: 'de naaf ligt nu om het midden');
+      }
+    });
+
+    test('maar een foto die al goed ging, kiest daardoor geen verdere rand (Painted Lady)', () {
+      final n = rechteCd(foto(
+          straal: 280,
+          erop: (im) {
+            for (final p in im) {
+              final d = math.sqrt(math.pow(p.x - 300, 2) + math.pow(p.y - 300, 2));
+              if (d > 281 && d < 301.5) p.setRgb(40, 90, 50);
+            }
+          }))!;
+      expect(img.decodeImage(n)!.width * drukTot, closeTo(560, 8));
+    });
+
+    test('verder uit het midden is het een rondje in de druk', () => expect(rechteCd(foto(naafX: .078 * 285)), isNull));
   });
 
   test('een gekleurde band aan de buitenkant hoort bij de cd', () {
@@ -340,7 +684,7 @@ void main() {
     final n = rechteCd(b)!, im = img.decodeImage(n)!;
     expect(deel(n, wit, van: .2), 0);
     expect(im.width, im.height);
-    expect(im.width, closeTo(430, 8), reason: 'op de maat waarop hij gefotografeerd is');
+    expect(im.width * drukTot, closeTo(430, 8), reason: 'op de maat waarop hij gefotografeerd is');
   });
 
   test('zwart doek rond een witte cd', () {
@@ -375,8 +719,6 @@ void main() {
   });
 
   group('blijft zoals hij is', () {
-    test('een scan die al precies past', () => expect(rechteCd(foto(straal: 299.5)), isNull));
-
     test('een hoes', () {
       final im = img.Image(width: 600, height: 600);
       final toeval = math.Random(3);
@@ -461,7 +803,7 @@ void main() {
     final im = img.decodeImage(foto(w: 700, h: 560, mx: 395, my: 268, straal: 215))!;
     im.exif.imageIfd.orientation = 6;
     final n = img.decodeImage(rechteCd(img.encodeJpg(im))!)!;
-    expect(n.width, closeTo(430, 8));
+    expect(n.width * drukTot, closeTo(430, 8));
     // De gele druk stond onder het gat. Een kwartslag met de klok mee, en hij staat er links van.
     bool geel(double x, double y) {
       final p = n.getPixel((n.width * x).round(), (n.height * y).round());
