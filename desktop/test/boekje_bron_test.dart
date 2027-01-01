@@ -40,6 +40,24 @@ class NepMb extends MusicBrainzService {
   }
 }
 
+class NepDiscogs extends DiscogsService {
+  NepDiscogs() : super(AppSettings()..discogsToken = 'nep');
+  List<int> cds = const [];
+  DiscogsEdition? uitgave;
+  bool storing = false;
+  final niet = <int?>[];
+
+  @override
+  Future<List<int>> andereCds(String artist, String album, {int? niet}) async {
+    this.niet.add(niet);
+    if (storing) DiscogsService.transportErrors++;
+    return storing ? const [] : cds;
+  }
+
+  @override
+  Future<DiscogsEdition?> release(int id, {int? albumYear}) async => uitgave;
+}
+
 MbReleaseGroup groep(String id, String titel, {List<String> soort = const []}) =>
     MbReleaseGroup(id, titel, 'a', 'x', 'Album', secondaryTypes: soort);
 
@@ -90,5 +108,31 @@ void main() {
   test('een bron die niet antwoordt is geen "geen boekje"', () async {
     mb.storing = true;
     await expectLater(bron.persingen(const BoekjeVraag(artiest: 'a', album: 't', mbid: 'mijn')), throwsA(isA<BoekjeStoring>()));
+  });
+
+  group('Discogs: andere cd\'s van dezelfde plaat', () {
+    DiscogsVersion versie(int id, {String land = 'France'}) => DiscogsVersion(id, 'CD, Album', 'CD', 'l', 'c', land, '1995');
+
+    test('zonder je eigen uitgave en zonder Japan', () {
+      expect(DiscogsService.andereCdsUit([versie(1), versie(2, land: 'Japan'), versie(3), versie(4)], niet: 3).toSet(), {1, 4});
+    });
+
+    test('een antwoord zonder andere is leeg, geen antwoord is een storing', () async {
+      final d = NepDiscogs();
+      final b = ArchiefBron(mb, () => d);
+      const v = BoekjeVraag(artiest: 'a', album: 't');
+      expect(await b.discogsAndere(v, '12'), isEmpty);
+      expect(d.niet, [12]);
+      d.cds = [8, 9];
+      expect(await b.discogsAndere(v, null), ['8', '9']);
+      d.storing = true;
+      await expectLater(b.discogsAndere(v, null), throwsA(isA<BoekjeStoring>()));
+      await expectLater(b.discogsScans('8'), throwsA(isA<BoekjeStoring>()), reason: 'een uitgave die bestaat hoort te antwoorden');
+    });
+
+    test('zonder sleutel van Discogs wordt er niets gevraagd', () async {
+      expect(await bron.discogsAndere(const BoekjeVraag(artiest: 'a', album: 't'), null), isEmpty);
+      expect(await bron.discogsScans('8'), isEmpty);
+    });
   });
 }

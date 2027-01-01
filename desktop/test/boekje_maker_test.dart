@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:debridmusic/boekje/boekje.dart';
@@ -62,6 +63,22 @@ class NepBron implements BoekjeBron {
   @override
   Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v) async =>
       bijDiscogs.isEmpty ? null : (id: '77', scans: bijDiscogs);
+
+  /// De andere cd's van dezelfde plaat bij Discogs.
+  Map<String, List<ScanAdres>> andereBijDiscogs = {};
+  final nietGevraagd = <String?>[];
+  @override
+  Future<List<String>> discogsAndere(BoekjeVraag v, String? niet) async {
+    nietGevraagd.add(niet);
+    return [...andereBijDiscogs.keys];
+  }
+
+  @override
+  Future<List<ScanAdres>> discogsScans(String id) async {
+    bekeken.add('discogs:$id');
+    return stuk.contains(id) ? throw BoekjeStoring(id) : andereBijDiscogs[id]!;
+  }
+
   @override
   Future<Uint8List?> haal(String url) async {
     gevraagd.add(url);
@@ -319,8 +336,11 @@ void main() {
     await Boekje.geen(DateTime.now()).schrijf(map);
     final f = File('${map.path}${Platform.pathSeparator}boekje.json');
     expect(await Boekje.lees(map), isNotNull);
-    f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..remove('regel')));
-    expect(await Boekje.lees(map), isNull);
+    // 2: toen keek de app bij Discogs naar één uitgave.
+    for (final oud in [null, 2]) {
+      f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = oud));
+      expect(await Boekje.lees(map), isNull);
+    }
   });
 
   test('een klein eigen boekje wint van een even groot van een ander', () async {
@@ -428,6 +448,106 @@ void main() {
     expect(b.bron, 'discogs:77');
     expect(b.bladen.length, 8);
     expect(b.bladen.every((x) => x!.helft == Helft.heel), isTrue, reason: 'een dubbele van 600 punten is 300 per bladzijde');
+  });
+
+  group('Discogs: de andere persingen van dezelfde plaat', () {
+    /// [bladen] losse bladzijden met een eigen voorkant.
+    List<ScanAdres> losse(NepBron bron, String naam, int bladen, {int voorkant = 1}) {
+      void zet(String n, int zaad) {
+        for (final s in ['k', 'g', 'v']) {
+          bron.data['$n.$s'] = plaat(zaad);
+        }
+      }
+
+      zet('$naam-voor', voorkant);
+      for (var i = 0; i < bladen; i++) {
+        zet('$naam-$i', 300 + naam.hashCode % 1000 + i);
+      }
+      return [
+        scan('$naam-voor', ScanSoort.voor),
+        for (var i = 0; i < bladen; i++) scan('$naam-$i', ScanSoort.boekje),
+      ];
+    }
+
+    late NepBron bron;
+    setUp(() => bron = metBoekje()..lijst = []);
+
+    // Dave – 20 Ans De Carrière (01-01-2027): de app koos de doos met drie cd's, met vijf bladzijden. Het hele boekje stond
+    // bij de losse cd.
+    test('DE KERN: te weinig bladzijden bij jouw uitgave, het hele boekje bij een andere', () async {
+      bron.bijDiscogs = losse(bron, 'doos', 4);
+      bron.andereBijDiscogs = {'88': losse(bron, 'cd', 15)};
+      final b = await maker(bron).maak(vraag, map);
+      expect(b.bron, 'discogs:88');
+      expect(b.bladen.length, 16);
+      expect(bron.nietGevraagd, ['77'], reason: 'je eigen uitgave niet nog eens');
+    });
+
+    test('ook als er bij jouw uitgave niets staat', () async {
+      bron.andereBijDiscogs = {'88': losse(bron, 'cd', 9)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:88');
+      expect(bron.nietGevraagd, [null]);
+    });
+
+    test('een andere hoes is een andere plaat', () async {
+      bron.bijDiscogs = losse(bron, 'doos', 4);
+      bron.andereBijDiscogs = {'88': losse(bron, 'cd', 15, voorkant: 9)};
+      expect((await maker(bron).maak(vraag, map)).bestaat, isFalse);
+    });
+
+    test('zonder voorkant is er niets te vergelijken: dan niet', () async {
+      bron.andereBijDiscogs = {'88': losse(bron, 'cd', 15)..removeAt(0)};
+      expect((await maker(bron).maak(vraag, map)).bestaat, isFalse);
+    });
+
+    test('het volledigste wint, en jouw uitgave bij gelijk', () async {
+      bron.bijDiscogs = losse(bron, 'doos', 6);
+      bron.andereBijDiscogs = {'88': losse(bron, 'a', 9), '99': losse(bron, 'b', 15), '66': losse(bron, 'c', 11)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:99');
+      map.deleteSync(recursive: true);
+      map.createSync();
+      bron.andereBijDiscogs = {'88': losse(bron, 'a', 6)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:77');
+    });
+
+    test('jouw uitgave is heel: naar de andere wordt niet gekeken', () async {
+      bron.bijDiscogs = losse(bron, 'doos', 11);
+      bron.andereBijDiscogs = {'88': losse(bron, 'cd', 15)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:77');
+      expect(bron.nietGevraagd, isEmpty);
+    });
+
+    test('hoogstens drie andere: elke vraag telt mee in wat Discogs per minuut toelaat', () async {
+      bron.andereBijDiscogs = {for (var i = 0; i < 6; i++) '$i': losse(bron, 'p$i', 2)};
+      await maker(bron).maak(vraag, map);
+      expect(bron.bekeken, ['discogs:0', 'discogs:1', 'discogs:2']);
+    });
+
+    test('antwoordt een andere niet en is er verder niets, dan is het geen "geen boekje"', () async {
+      bron.bijDiscogs = losse(bron, 'doos', 4);
+      bron.andereBijDiscogs = {'88': losse(bron, 'cd', 15)};
+      bron.stuk.add('88');
+      await expectLater(maker(bron).maak(vraag, map), throwsA(isA<BoekjeStoring>()));
+      bron.bijDiscogs = losse(bron, 'doos', 6);
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:77', reason: 'wat er wel is, telt');
+    });
+  });
+
+  test('een foto van de cd tussen de bladzijden doet niet mee', () async {
+    final bron = metBoekje();
+    final cd = img.Image(width: 150, height: 150);
+    for (final p in cd) {
+      final r = math.sqrt(math.pow(p.x - 74.5, 2) + math.pow(p.y - 74.5, 2)) / 75;
+      final v = r > .96 || (r - .12).abs() < .02 ? 245 : 30;
+      p.setRgb(v, v, v);
+    }
+    for (final s in ['k', 'g', 'v']) {
+      bron.data['cd.$s'] = img.encodeJpg(cd);
+    }
+    bron.perPersing['eigen']!.insert(3, scan('cd', ScanSoort.boekje));
+    final b = await maker(bron).maak(vraag, map);
+    expect(b.bladen.length, 16);
+    expect(b.bladen.any((x) => x!.vol == 'cd.v'), isFalse);
   });
 
   test('een ander vastgezet nummer is een ander boekje; een persing die de app zelf vond niet', () {

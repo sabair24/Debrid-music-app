@@ -190,7 +190,8 @@ Uint8List _grijs(img.Image im) {
   return uit;
 }
 
-typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts});
+/// [cd]: dit is een foto van de schijf zelf.
+typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts, bool cd});
 
 /// Maat en grijswaarden van kleine kopieën, genoeg voor `stelSamen`. Null waar er geen beeld was.
 Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [for (final b in kopieen) b == null ? null : _bekijk(b)]);
@@ -216,6 +217,51 @@ Future<List<List<int>>> hoesStukken(Uint8List b, {bool rechts = false}) => Isola
 
 List<int> _vak(img.Image x) => _grijs(img.copyResize(x, width: 24, height: 24, interpolation: img.Interpolation.average));
 
+/// Ligt hier een cd op de scanner? Die heeft een cirkel rond het gat én een aan de rand, en die lopen allebei helemaal rond.
+///
+/// Gemeten op 01-01-2027 op 1500 bladzijden uit boekjes op de pc: 25 keer ja, 24 echte cd's en één bladzijde die als plaat
+/// getekend is. Van 36 scans die het archief zelf als schijf bewaart 28. `looksLikeDisc` (artwork.dart) zei op dezelfde
+/// bladzijden 47 keer ja, waarvan de helft gewone bladzijden waren, en miste een witte cd op wit.
+bool _isCd(img.Image im) {
+  const n = 128, hoeken = 48, sprong = 2.5;
+  if ((im.width / im.height - 1).abs() > .08) return false;
+  final k = img.copyResize(im, width: n, height: n, interpolation: img.Interpolation.average);
+  final l = [for (final p in k) p.luminanceNormalized * 255.0];
+  double licht(double x, double y) {
+    final x0 = x.floor().clamp(0, n - 2), y0 = y.floor().clamp(0, n - 2), p = y0 * n + x0;
+    final fx = (x - x0).clamp(0.0, 1.0), fy = (y - y0).clamp(0.0, 1.0);
+    return (l[p] * (1 - fx) + l[p + 1] * fx) * (1 - fy) + (l[p + n] * (1 - fx) + l[p + n + 1] * fx) * fy;
+  }
+
+  // Het deel van de cirkel met straal [r] waar het beeld dezelfde kant op verspringt.
+  double rond(double mx, double my, double r) {
+    var op = 0, neer = 0;
+    for (var i = 0; i < hoeken; i++) {
+      final c = math.cos(i * 2 * math.pi / hoeken), s = math.sin(i * 2 * math.pi / hoeken);
+      final d = licht(mx + (r + 1) * c, my + (r + 1) * s) - licht(mx + (r - 1) * c, my + (r - 1) * s);
+      if (d > sprong) op++;
+      if (d < -sprong) neer++;
+    }
+    return math.max(op, neer) / hoeken;
+  }
+
+  bool ergens(double mx, double my, int van, int tot, double genoeg) {
+    for (var r = van; r <= tot; r++) {
+      if (rond(mx, my, r.toDouble()) >= genoeg) return true;
+    }
+    return false;
+  }
+
+  // Zelden ligt een cd precies in het midden van de foto.
+  for (var dy = -4; dy <= 4; dy += 2) {
+    for (var dx = -4; dx <= 4; dx += 2) {
+      final x = (n - 1) / 2 + dx, y = (n - 1) / 2 + dy;
+      if (ergens(x, y, 54, 62, .88) && ergens(x, y, 5, 27, .9)) return true;
+    }
+  }
+  return false;
+}
+
 Kijk? _bekijk(Uint8List b) {
   try {
     final im = img.decodeImage(b);
@@ -227,6 +273,7 @@ Kijk? _bekijk(Uint8List b) {
       heel: _vak(im),
       links: _vak(img.copyCrop(im, x: 0, y: 0, width: half, height: im.height)),
       rechts: _vak(img.copyCrop(im, x: im.width - half, y: 0, width: half, height: im.height)),
+      cd: _isCd(im),
     );
   } catch (_) {
     return null;

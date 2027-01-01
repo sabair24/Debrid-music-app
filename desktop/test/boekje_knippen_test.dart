@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:debridmusic/boekje/knippen.dart';
@@ -119,6 +120,49 @@ void main() {
   zelfdeVoorElk('hier', knipHier);
   final ff = Ffmpeg().pad;
   zelfdeVoorElk('met ffmpeg', knipMetFfmpeg(ff ?? 'ffmpeg'), skip: ff == null ? 'geen ffmpeg op deze machine' : null);
+
+  group('een foto van de cd is geen bladzijde', () {
+    /// Een schijf van [vlak] op [achter], met cirkels op de [ringen] (deel van de halve breedte).
+    Uint8List schijf(int achter, int vlak, Map<double, int> ringen, {int naast = 0, int breed = 150}) {
+      final im = img.Image(width: breed, height: breed);
+      for (final p in im) {
+        final x = p.x - breed / 2 + .5 - naast, y = p.y - breed / 2 + .5;
+        final r = math.sqrt(x * x + y * y) / (breed / 2);
+        var v = r > .96 ? achter : vlak;
+        for (final e in ringen.entries) {
+          if ((r - e.key).abs() < .02) v = e.value;
+        }
+        p.setRgb(v, v, v);
+      }
+      return img.encodeJpg(im, quality: 85);
+    }
+
+    Future<bool> cd(Uint8List b) async => (await bekijkScans([b])).single!.cd;
+
+    // De cd van "20 Ans De Carrière" (Dave) is wit en ligt op wit: alleen dunne grijze cirkels verraden hem.
+    test('wit op wit, zwart op wit, en een paar punten naast het midden', () async {
+      expect(await cd(schijf(252, 248, {.12: 225, .32: 220, .95: 215})), isTrue);
+      expect(await cd(schijf(250, 25, {.12: 240, .3: 200})), isTrue);
+      expect(await cd(schijf(250, 25, {.12: 240, .3: 200}, naast: 3)), isTrue);
+    });
+
+    test('alleen een cirkel in het midden, of alleen een grote: dat is een ontwerp', () async {
+      expect(await cd(schijf(200, 200, {.12: 40, .3: 90})), isFalse);
+      expect(await cd(schijf(250, 90, const {})), isFalse);
+    });
+
+    test('een gewone bladzijde', () async {
+      expect(await cd(scan(150, 150)), isFalse);
+      expect(await cd(scan(150, 150, bed: 6)), isFalse);
+      expect(await cd(scan(300, 150)), isFalse);
+      final tekst = img.Image(width: 150, height: 150);
+      for (final p in tekst) {
+        final v = p.y % 8 < 4 && p.x > 14 && p.x < 136 && (p.x * 7 + p.y ~/ 8 * 13) % 11 < 7 ? 60 : 245;
+        p.setRgb(v, v, v);
+      }
+      expect(await cd(img.encodeJpg(tekst)), isFalse);
+    });
+  });
 
   test('kijken geeft maat en grijswaarden, en null bij een kapotte', () async {
     final uit = await bekijkScans([scan(250, 125), null, Uint8List.fromList(List.filled(900, 7))]);
