@@ -22,6 +22,15 @@ class NepMb extends MusicBrainzService {
   List<MbReleaseGroup> gevonden = const [];
   final gezocht = <String>[];
   bool storing = false;
+  final kunst = <String, List<MbImage>>{};
+  final kunstGevraagd = <String>[];
+
+  @override
+  Future<List<MbImage>> art(String mbid) async {
+    kunstGevraagd.add(mbid);
+    if (!kunst.containsKey(mbid)) MusicBrainzService.transportErrors++;
+    return kunst[mbid] ?? const [];
+  }
 
   @override
   Future<MbRelease?> release(String mbid) async {
@@ -103,6 +112,53 @@ void main() {
     };
     mb.gevonden = [groep('g', 't')];
     expect(await ids(BoekjeVraag(artiest: 'a', album: 't', mbid: 'mijn', hoes: Uint8List(1))), ['mijn', 'b']);
+  });
+
+  group('het digitale boekje', () {
+    MbImage beeld(String naam, List<String> soort) => MbImage('https://a/$naam', 'https://a/$naam-k', 'https://a/$naam-g', soort, false, false);
+    final pdf = beeld('boek.PDF', ['Booklet']), voor = beeld('voor.jpg', ['Front']);
+    const v = BoekjeVraag(artiest: 'a', album: 't', mbid: 'cd');
+
+    test('alleen van een bestand, met het adres van de pdf en van de hoes', () async {
+      mb.groepen = {
+        'g': [
+          uitgave('cd', 'g', scans: 12),
+          uitgave('kaal', 'g', formaat: 'Digital Media', scans: 1),
+          uitgave('zonder', 'g', formaat: 'Digital Media', scans: 2),
+          uitgave('met', 'g', formaat: 'Digital Media', scans: 2),
+          uitgave('jp', 'g', formaat: 'Digital Media', scans: 9, land: 'JP'),
+        ]
+      };
+      mb.kunst.addAll({
+        'zonder': [voor, beeld('achter.jpg', ['Back'])],
+        'met': [voor, pdf],
+      });
+      expect(await bron.digitaal(v), [(id: 'met', pdf: 'https://a/boek.PDF', voor: 'https://a/voor.jpg-k')]);
+      expect(mb.kunstGevraagd, unorderedEquals(['zonder', 'met']), reason: 'één afbeelding is alleen de hoes');
+      expect([for (final s in await bron.scans('met')) s.vol], ['https://a/voor.jpg'], reason: 'bij de scans hoort hij niet');
+    });
+
+    test('zonder persing op de titel, en na vier uitgaven is het genoeg', () async {
+      mb.groepen = {
+        'g': [for (var i = 0; i < 6; i++) uitgave('d$i', 'g', formaat: 'Digital Media', scans: 2)],
+      };
+      for (var i = 0; i < 6; i++) {
+        mb.kunst['d$i'] = [voor];
+      }
+      mb.gevonden = [groep('g', 't')];
+      expect(await bron.digitaal(const BoekjeVraag(artiest: 'a', album: 't')), isEmpty);
+      expect(mb.kunstGevraagd.length, 4);
+    });
+
+    test('een pdf die geen boekje is telt niet, en zwijgt het archief dan is dat geen nee', () async {
+      mb.groepen = {
+        'g': [uitgave('cd', 'g', scans: 12), uitgave('d', 'g', formaat: 'Digital Media', scans: 2)],
+      };
+      mb.kunst['d'] = [voor, beeld('poster.pdf', ['Poster'])];
+      expect(await bron.digitaal(v), isEmpty);
+      mb.kunst.clear();
+      await expectLater(bron.digitaal(v), throwsA(isA<BoekjeStoring>()));
+    });
   });
 
   test('een bron die niet antwoordt is geen "geen boekje"', () async {

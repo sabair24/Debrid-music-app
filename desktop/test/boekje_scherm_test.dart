@@ -21,6 +21,7 @@ Uint8List plaatje(int tint) => img.encodeJpg(img.fill(img.Image(width: 300, heig
 class NepDienst extends BoekjeDienst {
   NepDienst() : super(map: () => Directory('nergens'), maker: _GeenMaker());
   final gevraagd = <int>[];
+  final helemaal = <int>[];
   Completer<void>? poort;
   int gezorgd = 0;
   late final notifier = ValueNotifier(const BoekjeStand(bezig: true));
@@ -34,6 +35,7 @@ class NepDienst extends BoekjeDienst {
   @override
   Future<Uint8List?> blad(BoekjeVraag v, String albumId, int nr, {bool? klein}) async {
     gevraagd.add(nr);
+    if (klein == false) helemaal.add(nr);
     await poort?.future;
     return plaatje(nr * 10);
   }
@@ -142,6 +144,47 @@ void main() {
     wacht.complete();
     await laat(t);
     expect(dienst.gevraagd, [0], reason: 'bladzijde 9 ligt ver weg en is er klein al');
+  });
+
+  // Saber, 01-01-2027, buiten op mobiele data: "Op gsm is niet echt leesbaar?" Daar komt een bladzijde van 900 punten.
+  testWidgets('wie inzoomt krijgt de hele bladzijde, ook op mobiele data, en alleen die openligt', (t) async {
+    dienst.notifier.value = BoekjeStand(boekje: boekje());
+    await toon(t, const Size(915, 412), dpr: 2.6);
+    st(t).regelaar.naar(1);
+    await laat(t);
+    expect(dienst.helemaal, isEmpty);
+    st(t).zoom();
+    await laat(t);
+    expect(dienst.helemaal.toSet(), {1, 2});
+    expect(dienst.helemaal.length, 2, reason: 'één keer');
+  });
+
+  testWidgets('komt een bladzijde ernaast pas binnen als je al ingezoomd bent, dan niet helemaal', (t) async {
+    dienst.notifier.value = BoekjeStand(boekje: boekje(er: {0, 1, 2}), bezig: true);
+    await toon(t, const Size(915, 412), dpr: 2.6);
+    st(t).regelaar.naar(1);
+    await laat(t);
+    st(t).zoom();
+    await laat(t);
+    dienst.notifier.value = BoekjeStand(boekje: boekje());
+    await laat(t);
+    expect(dienst.gevraagd, containsAll([3, 4]));
+    expect(dienst.helemaal.toSet(), {1, 2});
+  });
+
+  testWidgets('bij een breed boekje wordt de hoes niet uitgerekt zolang de voorkant onderweg is', (t) async {
+    dienst.poort = Completer<void>();
+    final b = boekje();
+    dienst.notifier.value = BoekjeStand(boekje: b.met(breed: 4 / 3));
+    await toon(t, const Size(1180, 820));
+    final h = boek(t).beelden.first!;
+    expect(h.width / h.height, closeTo(4 / 3, .02));
+    final p = (await t.runAsync(() => h.toByteData()))!;
+    int rood(double x) => p.getUint8((h.height ~/ 2 * h.width + (h.width * x).round()) * 4);
+    expect(rood(.5), closeTo(200, 8), reason: 'de hoes in het midden');
+    expect((rood(.03) - 200).abs(), greaterThan(40), reason: 'ernaast niet');
+    dienst.poort!.complete();
+    await laat(t);
   });
 
   testWidgets('een ontbrekende bladzijde blijft wit papier en wordt niet gevraagd', (t) async {

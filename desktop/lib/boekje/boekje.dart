@@ -20,7 +20,11 @@ const kGeenBoekjeBlijft = Duration(days: 30);
 
 /// Gaat omhoog als een boekje anders samengesteld wordt: de pc kijkt dan elk boekje één keer na.
 /// 4: onderkanten van cd's en herhaalde reeksen eruit, verloren bladzijden en achterkanten erbij.
-const kBoekjeRegel = 4;
+/// 5: het digitale boekje gaat voor.
+const kBoekjeRegel = 5;
+
+/// Vanaf deze regel zijn scans goed samengesteld: dan hoeft er alleen nog naar een digitaal boekje gekeken te worden.
+const kSamenRegel = 4;
 
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
 const kZoekRegel = 3;
@@ -96,7 +100,7 @@ class Boekje {
   /// Breedte van een bladzijde, gedeeld door de hoogte.
   final double breed;
 
-  /// `mb:<persing>` of `discogs:<uitgave>`.
+  /// `mb:<persing>` of `discogs:<uitgave>`, of `pdf:<uitgave>`.
   final String bron;
 
   /// Alles geprobeerd: wat er nu niet is, komt niet meer.
@@ -122,6 +126,9 @@ class Boekje {
   final int regel;
 
   bool get bestaat => bladen.isNotEmpty;
+
+  /// Het officiële digitale boekje, geen scans.
+  bool get digitaal => bron.startsWith('pdf:');
   bool verlopen(DateTime nu) => !bestaat && nu.difference(gekeken) > kGeenBoekjeBlijft;
 
   Boekje met({

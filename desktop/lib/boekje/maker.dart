@@ -1,5 +1,6 @@
 /// Zoekt het boekje bij een album en maakt er bladzijden van.
 ///
+/// Is er een officieel digitaal boekje, dan dat: daar blijft elke letter leesbaar (Saber, 01-01-2027). Anders de scans van de cd.
 /// Eerst je eigen persing. Heeft die geen heel boekje, dan de persing met de meeste bladzijden en dezelfde hoes. Pas als het
 /// archief niets heeft, Discogs, op dezelfde manier: daar is een scan hoogstens 600 punten breed.
 library;
@@ -12,17 +13,30 @@ import '../voorrang.dart';
 import 'boekje.dart';
 import 'knippen.dart';
 import 'paren.dart';
+import 'pdf.dart';
 
 typedef Persing = ({String id, bool eigen, int aantal});
 
 /// Eén scan op drie maten: een kleine om te kijken, 1200 punten, en zoals hij opgestuurd is.
 typedef ScanAdres = ({String klein, String gewoon, String vol, ScanSoort soort});
 
+/// Een digitaal boekje bij uitgave [id]. [voor] is de hoes van die uitgave, leeg als die er niet bij staat.
+typedef DigitaalBoekje = ({String id, String pdf, String voor});
+
+/// Zo hoog worden de bladzijden van een digitaal boekje bewaard. Op 1400 zijn de kleinste letters van "Take Care" 9 punten, hier 15.
+const kDigitaalHoog = 2200;
+
+/// En zo hoog om te zien wat het is.
+const _kijkHoog = 500;
+
 /// Waar de scans vandaan komen. Alles hier gooit [BoekjeStoring] als de bron niet antwoordde, en geeft leeg of null als het er
 /// niet is.
 abstract interface class BoekjeBron {
   /// De persingen op cd: die van jou eerst, dan die met de meeste scans.
   Future<List<Persing>> persingen(BoekjeVraag v);
+
+  /// De digitale boekjes bij deze plaat.
+  Future<List<DigitaalBoekje>> digitaal(BoekjeVraag v);
   Future<List<ScanAdres>> scans(String persing);
   Future<({String id, List<ScanAdres> scans})?> discogs(BoekjeVraag v);
 
@@ -69,10 +83,19 @@ class Haast {
 }
 
 class BoekjeMaker {
-  BoekjeMaker({required this.bron, required this.knip, this.origineel = true, this.hoog = 1400, this.log});
+  BoekjeMaker({required this.bron, required this.knip, this.pdf, this.origineel = true, this.hoog = 1400, this.log});
 
   final BoekjeBron bron;
   final Knipper knip;
+
+  /// Null als dit toestel geen pdf kan lezen.
+  final PdfLezer? pdf;
+
+  /// De laatste pdf: eerst om te kijken, dan om te bewaren.
+  ({String url, Uint8List data})? _pdf;
+
+  /// Deze lukten op volle grootte niet. Tot de app opnieuw start is er dan geen digitaal boekje.
+  final _kapot = <String>{};
 
   /// Dubbele scans uit het origineel, dat al gauw 3 MB is. Een toestel neemt de kopie van 1200.
   final bool origineel;
@@ -101,9 +124,10 @@ class BoekjeMaker {
 
   /// Stelt het boekje opnieuw samen in [map], omdat [oud] van vóór een nieuwe regel is. Wat daar al van op schijf staat, wordt
   /// niet nog eens gehaald.
-  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap}) async {
+  /// [met]: wat [digitaal] al vond.
+  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap, Boekje? met}) async {
     if (await map.exists()) await map.delete(recursive: true);
-    var b = await _kies(v);
+    var b = met ?? await _kies(v);
     if (!b.bestaat) return b;
     await map.create(recursive: true);
     final al = <int>{};
@@ -123,7 +147,7 @@ class BoekjeMaker {
   Future<Boekje> _kies(BoekjeVraag v) async {
     final eerst = Versheid(_oudeLijst);
     final b = await eerst.run(() => _zoek(v));
-    if (!eerst.oud || b.bladen.length >= _heelBoekje) return b;
+    if (!eerst.oud || b.digitaal || b.bladen.length >= _heelBoekje) return b;
     try {
       final vers = await Versheid(_oudeLijst, vers: true).run(() => _zoek(v));
       return vers.bladen.length > b.bladen.length ? vers : b;
@@ -133,13 +157,124 @@ class BoekjeMaker {
     }
   }
 
+  /// Het digitale boekje van deze plaat, nog zonder bladzijden op schijf. Null als het er niet is, of een andere hoes heeft.
+  Future<Boekje?> digitaal(BoekjeVraag v) async {
+    if (pdf == null) return null;
+    final mijn = v.hoes == null ? const <List<int>>[] : await hoesStukken(v.hoes!);
+    for (final d in await bron.digitaal(v)) {
+      final b = _kapot.contains(d.pdf) ? null : await _bekijkPdf(d, v, mijn);
+      if (b != null) return b;
+    }
+    return null;
+  }
+
+  Future<Boekje?> _bekijkPdf(DigitaalBoekje d, BoekjeVraag v, List<List<int>> mijn) async {
+    if (mijn.isNotEmpty && d.voor.isNotEmpty) {
+      final voor = await bron.haal(d.voor);
+      if (voor != null && lijktHoes(await hoesStukken(voor), mijn) < _zelfdeHoes) return null;
+    }
+    return _uitPdf(d.pdf, _kijkHoog, (platen) async {
+      if (platen == null) return null;
+      final beelden = [for (final f in platen) await f.readAsBytes()];
+      final maten = [for (final k in await bekijkScans(beelden)) k == null || k.h == 0 ? 0.0 : k.w / k.h];
+      final breedEerst = maten.first > _omslagVanaf;
+      bool mijnHoes(List<List<int>> x) => mijn.isNotEmpty && lijktHoes(x, mijn) >= _zelfdeHoes;
+      final omslag = breedEerst && mijnHoes(await hoesStukken(beelden.first, rechts: true));
+      if (mijn.isNotEmpty && d.voor.isEmpty && !omslag && !mijnHoes(await hoesStukken(beelden.first))) return null;
+      final l = digitaalSamen(maten, omslag: omslag, hoes: v.hoes != null);
+      final breed = [for (final p in l) if (p != null && p.scan != kHoesScan) maten[p.scan] / (p.helft == Helft.heel ? 1 : 2)]..sort();
+      if (breed.length < kMinsteBladzijden) return null;
+      final nu = DateTime.now();
+      return Boekje(
+        bladen: [
+          for (final p in l)
+            if (p == null)
+              null
+            else if (p.scan == kHoesScan)
+              (vol: '', gewoon: '', helft: Helft.heel)
+            else
+              (vol: '${d.pdf}#${p.scan}', gewoon: '${d.pdf}#${p.scan}', helft: p.helft),
+        ],
+        breed: breed[breed.length ~/ 2],
+        bron: 'pdf:${d.id}',
+        klaar: false,
+        gekeken: nu,
+        versie: nu.millisecondsSinceEpoch,
+      );
+    });
+  }
+
+  /// Een eerste plaat die breder is dan dit kan de opengevouwen omslag zijn.
+  static const _omslagVanaf = 1.3;
+
+  /// Laat [werk] los op de platen van een pdf, en ruimt ze daarna op. Ze zijn er niet als hij niet te halen of te lezen is.
+  Future<T> _uitPdf<T>(String url, int hoog, Future<T> Function(List<File>? platen) werk) async {
+    if (_pdf?.url != url) {
+      _pdf = null;
+      final data = await bron.haal(url);
+      if (data != null) _pdf = (url: url, data: data);
+    }
+    final data = _pdf?.data;
+    if (data == null) return werk(null);
+    final tijdelijk = await Directory.systemTemp.createTemp('boekje_pdf');
+    try {
+      return await werk(await pdf!(data, tijdelijk, hoog));
+    } finally {
+      try {
+        await tijdelijk.delete(recursive: true);
+      } on FileSystemException {
+        // Windows houdt hem soms nog even vast; het is een tijdelijke map.
+      }
+    }
+  }
+
+  /// Zet de bladzijden van een digitaal boekje in [map].
+  Future<Boekje> _haalPdf(Boekje b, BoekjeVraag v, Directory map, void Function(Boekje)? opStand) async {
+    final url = b.bladen.nonNulls.map((h) => h.vol).firstWhere((u) => u.isNotEmpty).split('#').first;
+    final klaar = pdf == null
+        ? null
+        : await _uitPdf(url, kDigitaalHoog, (platen) async {
+            if (platen == null) return null;
+            final perPlaat = <String, List<int>>{};
+            for (final (i, h) in b.bladen.indexed) {
+              if (h != null && !b.er.contains(i)) (perPlaat[h.vol] ??= []).add(i);
+            }
+            var nu = b;
+            for (final MapEntry(key: vol, value: nrs) in perPlaat.entries) {
+              final nr = vol.isEmpty ? -1 : int.parse(vol.split('#').last);
+              final data = nr < 0 ? v.hoes : await platen.elementAtOrNull(nr)?.readAsBytes();
+              final naar = {for (final i in nrs) b.bladen[i]!.helft: Boekje.blad(map, i)};
+              if (data == null || await knip(data, naar, kDigitaalHoog) == null) return null;
+              nu = nu.met(er: {...nu.er, ...nrs}, scherp: {...nu.scherp, ...nrs});
+              opStand?.call(nu);
+            }
+            return nu.met(klaar: true);
+          });
+    _pdf = null;
+    if (klaar == null) {
+      _kapot.add(url);
+      await _ruim(map);
+      throw const BoekjeStoring('pdf');
+    }
+    await klaar.schrijf(map);
+    opStand?.call(klaar);
+    return klaar;
+  }
+
   Future<Boekje> _zoek(BoekjeVraag v) async {
     final nu = DateTime.now();
+    // Eén bron die niet antwoordt houdt de andere niet tegen. Is er dan toch niets, dan is het geen "geen boekje".
+    BoekjeStoring? storing;
+    try {
+      if (await digitaal(v) case final d?) return d;
+    } on BoekjeStoring catch (e) {
+      storing = e;
+    }
+    // Zweeg het archief over het digitale boekje, dan kijkt de pc dit later nog eens na.
+    final regel = storing == null ? kBoekjeRegel : kSamenRegel;
     final hoes = v.hoes == null ? null : (await bekijkScans([v.hoes])).single;
     final persingen = await bron.persingen(v);
     _Keuze? beste;
-    // Eén persing die niet antwoordt houdt de andere niet tegen. Is er dan toch niets, dan is het geen "geen boekje".
-    BoekjeStoring? storing;
     Future<_Keuze?> weeg(Persing p) async {
       try {
         return await _weeg('mb:${p.id}', await bron.scans(p.id), hoes, hoesBeeld: v.hoes);
@@ -191,6 +326,7 @@ class BoekjeMaker {
       klaar: false,
       gekeken: nu,
       versie: nu.millisecondsSinceEpoch,
+      regel: regel,
     );
   }
 
@@ -274,6 +410,7 @@ class BoekjeMaker {
   /// originelen. Gaat het boekje pas onderweg open, dan komen die kopieën er alsnog tussendoor: een origineel is soms 23 MB, en
   /// het archief deed daar meer dan een minuut over.
   Future<Boekje> _haal(Boekje begin, BoekjeVraag v, Directory map, void Function(Boekje)? opStand, Haast haast) async {
+    if (begin.digitaal) return _haalPdf(begin, v, map, opStand);
     var b = begin;
     final leeg = <int>{};
     BoekjeStoring? storing;

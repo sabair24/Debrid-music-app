@@ -317,3 +317,37 @@ Samenstelling stelSamen(List<Scan> scans, {List<int> hoes = const [], bool eerst
   }
   return Samenstelling(uit, weg, gaten);
 }
+
+/// De bladzijden van een digitaal boekje, uit de verhouding (breedte door hoogte) van elke plaat. Dat staat al op volgorde: alleen
+/// een plaat van twee bladzijden naast elkaar gaat doormidden. Met [omslag] is de eerste plaat de opengevouwen omslag. Begint het
+/// met een andere dubbele, dan komt met [hoes] die van het album ervoor.
+List<Bladzijde?> digitaalSamen(List<double> maten, {bool omslag = false, bool hoes = true}) {
+  final goed = [for (final (i, m) in maten.indexed) if (m > 0) i];
+  if (goed.isEmpty) return const [];
+  final smalst = goed.map((i) => maten[i]).reduce(math.min);
+  // Een breed scherm is 1,78 en blijft heel.
+  bool dubbel(int i) => (maten[i] > 1.9 && maten[i] < 2.2) || (maten[i] / smalst - 2).abs() < .16;
+  final uit = <Bladzijde?>[], dicht = omslag && dubbel(goed.first);
+  if (dicht) uit.add((scan: goed.first, helft: Helft.rechts));
+  for (final i in dicht ? goed.skip(1) : goed) {
+    if (!dubbel(i)) {
+      uit.add((scan: i, helft: Helft.heel));
+      continue;
+    }
+    // Links begint op een oneven plek: 1 en 2 liggen naast elkaar.
+    if (uit.isEmpty) {
+      uit.add(hoes ? (scan: kHoesScan, helft: Helft.heel) : null);
+    } else if (uit.length.isEven) {
+      uit.add(null);
+    }
+    uit
+      ..add((scan: i, helft: Helft.links))
+      ..add((scan: i, helft: Helft.rechts));
+  }
+  if (dicht) {
+    if (uit.length.isEven) uit.add(null);
+    uit.add((scan: goed.first, helft: Helft.links));
+  }
+  if (uit.length.isOdd) uit.add(null);
+  return uit;
+}

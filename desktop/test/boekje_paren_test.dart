@@ -218,6 +218,42 @@ void main() {
 
   // Gemeten op 31-12-2026 bij 13 echte boekjes: Dangerous stond er twee keer in, een keer gescand en een keer met de hand
   // gefotografeerd. Per spread leek dat .4 tot .7, evenveel als gewone tekstbladzijden onderling (.74). De reeks verraadt het.
+  group('een digitaal boekje', () {
+    String plek(List<double> maten, {bool omslag = false, bool hoes = true}) => digitaalSamen(maten, omslag: omslag, hoes: hoes)
+        .map((p) => p == null ? '-' : p.scan == kHoesScan ? 'hoes' : '${p.scan}${{Helft.links: 'l', Helft.rechts: 'r'}[p.helft] ?? ''}')
+        .join(' ');
+
+    // "Take Care" heeft er acht, "Feels Like Home" zeven: allemaal even breed.
+    test('brede bladzijden staan op volgorde, en het worden er altijd een even aantal', () {
+      expect(plek(List.filled(8, 1056 / 793)), '0 1 2 3 4 5 6 7');
+      expect(plek(List.filled(7, 1056 / 793)), '0 1 2 3 4 5 6 -');
+      expect(plek(List.filled(4, 16 / 9)), '0 1 2 3', reason: 'een breed scherm is geen twee bladzijden');
+    });
+
+    test('twee bladzijden naast elkaar gaan doormidden en liggen naast elkaar', () {
+      expect(plek([1, 2, 2, 1]), '0 1l 1r 2l 2r 3');
+      expect(plek([1, 1, 2, 2, 1]), '0 1 - 2l 2r 3l 3r 4');
+      expect(plek([.707, 1.414, 1.414, .707]), '0 1l 1r 2l 2r 3', reason: 'ook staande bladzijden');
+      expect(plek([1.33, 2.66, 1.33]), '0 1l 1r 2');
+    });
+
+    test('begint het met de opengevouwen omslag, dan is links de achterkant', () {
+      expect(plek([2, 2, 2], omslag: true), '0r 1l 1r 2l 2r 0l');
+      expect(plek([2, 2, 1], omslag: true), '0r 1l 1r 2 - 0l');
+    });
+
+    test('begint het midden in het boekje, dan komt je eigen hoes ervoor', () {
+      expect(plek([2, 2, 1]), 'hoes 0l 0r 1l 1r 2');
+      expect(plek([2, 2, 1], hoes: false), '- 0l 0r 1l 1r 2');
+    });
+
+    test('een plaat van meer dan twee bladzijden breed blijft heel, en zonder maat valt hij weg', () {
+      expect(plek([]), '');
+      expect(plek([1, 3, 1, 1]), '0 1 2 3');
+      expect(plek([1, 0, 1, 1, 1]), '0 2 3 4');
+    });
+  });
+
   group('dezelfde scan twee keer', () {
     /// [a], voor een deel overtekend met iets anders: zo lijkt een slordige foto op de nette scan.
     List<int> foto(List<int> a, int zaad) {
