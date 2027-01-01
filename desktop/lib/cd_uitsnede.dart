@@ -10,7 +10,7 @@
 ///
 /// Gemeten op 01-01-2027 op alle 1976 cd-foto's van de pc, met het oog nagekeken: 764 waren al uitgeknipt (TheAudioDB), van
 /// de andere 1212 worden er 1021 netter, en 191 passen al of zijn niet zeker. De drempels staan bij de regel waar ze over
-/// gaan.
+/// gaan. In de echte app bleef bij Gipsy Kings nog een oranje boogje over ([_zonderPlastic]); dat raakt 3 van die 1976.
 library;
 
 import 'dart:convert';
@@ -20,7 +20,8 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 /// Het merk in een bijgesneden foto, als opmerking in de jpg zelf. Zo gaat het overal mee: naar schijf, naar de gsm, door
-/// een isolate. Zonder merk zou een toestel de foto van de pc nog eens bijsnijden, en dan op de eerste ring in de druk.
+/// een isolate. Zonder merk zou een toestel de foto van de pc nog eens bijsnijden, en dan op de eerste ring in de druk. Het
+/// merk blijft hetzelfde als de regel verandert: een toestel heeft de scan niet, en kan het niet overdoen.
 final _merk = ascii.encode('cd-uitsnede 1');
 
 /// Is deze foto al bijgesneden?
@@ -194,7 +195,7 @@ _Gevonden? _vanuit(_Beeld b, double cx, double cy) {
         r,
   ];
   if (ringen.isEmpty) return null;
-  final rand = _buitenrand(s, ringen), p = rand.p, straal = p[0];
+  final rand = _zonderPlastic(s, ringen, _buitenrand(s, ringen)), p = rand.p, straal = p[0];
 
   double gewicht(_Ring r) => r.dekking * math.min(r.kracht, 80);
   // Het gat, vanuit zijn eigen midden. Een paar keer verplaatsen: wie er een paar punten naast kijkt, ziet twee ringen dicht bij
@@ -255,6 +256,22 @@ _Ring _buitenrand(_Stralen s, List<_Ring> ringen) {
   return ringen[k];
 }
 
+/// Buiten de druk is een cd nog een paar millimeter doorzichtig. Schijnt daar een GEKLEURDE ondergrond doorheen, dan houdt de cd
+/// op waar de druk ophoudt: bij Gipsy Kings draaide er anders een oranje boogje mee.
+_Ring _zonderPlastic(_Stralen s, List<_Ring> ringen, _Ring rand) {
+  final straal = rand.p[0], grond = _midden(s.zone((i, r) => r >= _straalOp(rand.p, i) + 2));
+  if (grond == null || _bont(grond) < 35) return rand;
+  double erdoor(List<int> zone) => zone.isEmpty ? 0 : zone.where((k) => _zelfdeTint(_kleur(k), grond)).length / zone.length;
+  // De buitenste ring waar vlak binnen niets van de tafel te zien is: daar houdt de druk op.
+  for (final r in ringen.reversed) {
+    final d = r.p[0] / straal;
+    if (d >= .99 || d < .94) continue;
+    if (erdoor(s.zone((i, q) => q <= _straalOp(r.p, i) - 1.2 && q >= _straalOp(r.p, i) - 4.2)) > .02) continue;
+    return erdoor(s.zone((i, q) => q >= _straalOp(r.p, i) + 1.2 && q <= _straalOp(rand.p, i) - 1.5)) >= .15 ? r : rand;
+  }
+  return rand;
+}
+
 /// Het gat, ruimer als een GEKLEURDE ondergrond door de doorzichtige naaf schijnt: dan loopt het tot waar de druk begint.
 /// Een wit deksel of zwart doek door de naaf heen ziet eruit als een naaf, en blijft.
 double _gat(_Beeld b, _Stralen s, List<double> p, List<_Ring> naven, double gx, double gy) {
@@ -273,8 +290,7 @@ double _gat(_Beeld b, _Stralen s, List<double> p, List<_Ring> naven, double gx, 
   if (gat == null || ring == null || cd == null || ondergrond == null) return _kGat;
   if (_bont(gat) < 35 || _bont(ondergrond) < 35) return _kGat;
   if (_verschil(ring, gat) >= _verschil(ring, cd)) return _kGat;
-  final tint = ((_tint(gat) - _tint(ondergrond) + 540) % 360 - 180).abs();
-  return tint < 40 ? d * 1.05 : _kGat;
+  return _tintVerschil(gat, ondergrond) < 40 ? d * 1.05 : _kGat;
 }
 
 typedef _Kleur = (double, double, double);
@@ -284,6 +300,13 @@ double _lang(double x, double y) => math.sqrt(x * x + y * y);
 double _bont(_Kleur k) => math.max(k.$1, math.max(k.$2, k.$3)) - math.min(k.$1, math.min(k.$2, k.$3));
 
 double _tint(_Kleur k) => math.atan2(math.sqrt(3) * (k.$2 - k.$3), 2 * k.$1 - k.$2 - k.$3) * 180 / math.pi;
+
+double _tintVerschil(_Kleur a, _Kleur b) => ((_tint(a) - _tint(b) + 540) % 360 - 180).abs();
+
+/// Is [a] duidelijk gekleurd, en in de tint van [b]?
+bool _zelfdeTint(_Kleur a, _Kleur b) => _bont(a) >= 30 && _tintVerschil(a, b) < 40;
+
+_Kleur _kleur(int k) => (((k >> 16) & 255).toDouble(), ((k >> 8) & 255).toDouble(), (k & 255).toDouble());
 
 double _verschil(_Kleur? a, _Kleur? b) => a == null || b == null
     ? 999

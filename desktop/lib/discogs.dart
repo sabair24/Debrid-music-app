@@ -2947,7 +2947,7 @@ extension DiscogsArtwork on DiscogsService {
 
   /// De bijgesneden cd ([rechteCd]) naast de scan `disc`. Leeg: bekeken, en er viel niets bij te snijden. Het cijfer hoort
   /// bij de regel: gaat die vooruit, dan wordt alles één keer opnieuw bekeken.
-  static const _kCdRecht = 'disc-recht1';
+  static const _kCdRecht = 'disc-recht2', _kCdOud = ['disc-recht1'];
 
   /// Hoe er gesneden wordt. Buiten de tekendraad: een grote scan kost op een gsm een seconde of meer.
   static Future<Uint8List?> Function(Uint8List) snijCd = (b) => compute(rechteCd, b);
@@ -2974,6 +2974,10 @@ extension DiscogsArtwork on DiscogsService {
       final tijdelijk = File('${recht.path}.nieuw');
       await tijdelijk.writeAsBytes(n ?? const []);
       await tijdelijk.rename(recht.path);
+      for (final naam in _kCdOud) {
+        final oud = File('${dir.path}${Platform.pathSeparator}$naam');
+        if (await oud.exists()) await oud.delete();
+      }
       final al = _gelezen[dir.path];
       // De hoes en de achterkant houden hun eigen object ([_gelezen]): anders flitsen ze.
       if (n != null && al != null) {

@@ -177,6 +177,16 @@ void main() {
     expect(img.decodeJpg(klein)!.width, lessThan(1100));
   });
 
+  // 3.9.863 sneed Gipsy Kings bij met nog een oranje boogje eraan. Die uitkomst mag niet blijven staan.
+  test('wat met een oudere regel gesneden is, wordt opnieuw gedaan en opgeruimd', () async {
+    final d = dienst.artMap('Artiest', 'Oud', 1, null, null, const {})..createSync(recursive: true);
+    File('${d.path}/disc').writeAsBytesSync(jpg(3));
+    File('${d.path}/disc-recht1').writeAsBytesSync(metCdMerk(jpg(50)));
+    expect(await DiscogsArtwork.snijAlleCds(pauze: Duration.zero), (bekeken: 1, netter: 1));
+    expect(gesneden, [3], reason: 'vanaf de scan zelf, niet vanaf de oude uitsnede');
+    expect([for (final f in d.listSync()) f.uri.pathSegments.last]..sort(), ['disc', 'disc-recht2']);
+  });
+
   test('de ronde doet alles wat er al lag, één keer, en slaat over wat stuk is', () async {
     for (final n in [3, 4, 9]) {
       final d = dienst.artMap('Artiest', 'Plaat $n', 1, null, null, const {})..createSync(recursive: true);
