@@ -86,6 +86,8 @@ void main() {
     expect(deel(n, oranje), 0);
     expect(deel(n, grijs, van: .9), greaterThan(.98), reason: 'tot aan de rand de cd');
     expect(deel(n, grijs, tot: .2), greaterThan(.98), reason: 'tot aan het gat de cd');
+    final hoek = img.decodeImage(n)!.getPixel(3, 3);
+    expect(hoek.b, greaterThan(hoek.r), reason: 'voorbij de rand de kleur van de cd, voor het zachte randje van het scherm');
   });
 
   // Zijn eigen foto, op de echte pc bekeken: de cd was recht, maar door het plastic buiten de druk scheen de tafel.
@@ -191,6 +193,146 @@ void main() {
     final n = rechteCd(b)!;
     expect(deel(n, oranje, van: .2), 0);
     expect(deel(n, grijs, van: .9), greaterThan(.98));
+  });
+
+  // Op de echte pc: bij Gipsy Kings boog "THE ESSENTIAL" mee, omdat de hele cd naar het gat toe getrokken werd. Saber: "zonder
+  // natuurlijk iets te veranderen aan het origineel".
+  group('wat recht op de cd staat, blijft recht', () {
+    /// Een zwarte streep op de cd, op [ver] van het midden (in delen van de straal), onder een hoek van [graden].
+    void Function(img.Image) streep(double mx, double my, double straal, {double ver = .33, double graden = 0}) => (im) {
+          final c = math.cos(graden * math.pi / 180), s = math.sin(graden * math.pi / 180);
+          for (final p in im) {
+            final x = (p.x - mx) * c + (p.y - my) * s, y = (p.y - my) * c - (p.x - mx) * s;
+            if (x.abs() < .62 * straal && (y + ver * straal).abs() < 2.5) p.setRgb(0, 0, 0);
+          }
+        };
+
+    /// Hoe ver de streep hoogstens van een rechte lijn afwijkt, in delen van de straal.
+    double bocht(Uint8List b) {
+      final im = img.decodeImage(b)!, xs = <double>[], ys = <double>[];
+      for (var x = 0; x < im.width; x++) {
+        var som = 0.0, n = 0;
+        for (var y = 0; y < im.height; y++) {
+          final ver = math.sqrt(math.pow(x - im.width / 2, 2) + math.pow(y - im.height / 2, 2)) / (im.width / 2);
+          if (ver < .26 || ver > .9 || im.getPixel(x, y).luminanceNormalized > .2) continue;
+          som += y;
+          n++;
+        }
+        if (n < 2) continue;
+        xs.add(x.toDouble());
+        ys.add(som / n);
+      }
+      expect(xs.length, greaterThan(im.width * .3), reason: 'de streep is te zien');
+      // Aan de uiteinden van een schuine streep ligt er maar een hoekje in de kolom.
+      for (final l in [xs, ys]) {
+        l
+          ..removeRange(0, 8)
+          ..length -= 8;
+      }
+      double midden(List<double> l) => l.reduce((a, b) => a + b) / l.length;
+      final mx = midden(xs), my = midden(ys);
+      var teller = 0.0, noemer = 0.0;
+      for (final (i, x) in xs.indexed) {
+        teller += (x - mx) * (ys[i] - my);
+        noemer += (x - mx) * (x - mx);
+      }
+      final helling = teller / noemer;
+      return [for (final (i, x) in xs.indexed) (ys[i] - my - helling * (x - mx)).abs()].reduce(math.max) / (im.width / 2);
+    }
+
+    test('DE KERN: ook als de tafel door de naaf schijnt', () {
+      final n = rechteCd(foto(
+          mx: 290, my: 294, straal: 280, grond: oranje, cd: grijs, gat: oranje, naaf: oranje, erop: streep(290, 294, 280)))!;
+      expect(deel(n, oranje), 0);
+      expect(deel(n, grijs, tot: .2), greaterThan(.98), reason: 'tot aan het gat de cd');
+      expect(bocht(n), lessThan(.006));
+    });
+
+    test('en op een schuine foto', () {
+      final n = rechteCd(foto(straal: 270, cd: grijs, naafX: 9, naafY: -6, erop: streep(300, 300, 270)))!;
+      expect(bocht(n), lessThan(.006));
+      expect(deel(n, wit, van: .3), 0, reason: 'de rand blijft liggen');
+    });
+
+    test('en als de cd er ovaal op staat', () {
+      final rond = img.decodeJpg(foto(straal: 270, cd: grijs, erop: streep(300, 300, 270, graden: 40)))!;
+      final plat = img.encodeJpg(
+          img.copyResize(rond, width: 600, height: 572, interpolation: img.Interpolation.cubic),
+          quality: 95);
+      final n = rechteCd(plat)!;
+      expect(deel(n, wit, van: .2), 0);
+      expect(bocht(n), lessThan(.006));
+    });
+
+    test('en overhoeks ovaal', () {
+      final rond = img.decodeJpg(foto(straal: 270, cd: grijs, erop: streep(300, 300, 270)))!;
+      final plat = img.Image(width: 600, height: 600);
+      for (final p in plat) {
+        // Langs de ene diagonaal 3 % langer, langs de andere 3 % korter.
+        final x = p.x - 300, y = p.y - 300;
+        final q = rond.getPixelInterpolate((300 + x - .031 * y).clamp(0, 599), (300 + y - .031 * x).clamp(0, 599));
+        p.setRgb(q.r, q.g, q.b);
+      }
+      final n = rechteCd(img.encodeJpg(plat, quality: 95))!;
+      expect(deel(n, wit, van: .2), 0);
+      expect(bocht(n), lessThan(.006));
+    });
+  });
+
+  group('de tafel schijnt door de naaf', () {
+    Uint8List metNaaf(void Function(img.Image im) erop) =>
+        foto(mx: 290, my: 294, straal: 280, grond: oranje, cd: grijs, gat: oranje, naaf: oranje, erop: erop);
+
+    test('ook van een naaf die er ovaal op staat blijft geen streepje over', () {
+      final n = rechteCd(metNaaf((im) {
+        for (final p in im) {
+          final x = (p.x - 290) / (.172 * 280), y = (p.y - 294) / (.19 * 280);
+          if (x * x + y * y < 1) p.setRgb(oranje.$1, oranje.$2, oranje.$3);
+        }
+      }))!;
+      expect(deel(n, oranje), 0);
+      expect(deel(n, grijs, tot: .2), greaterThan(.98));
+    });
+
+    test('en daar ligt een egale kleur, geen straaltjes', () {
+      // Een cd met korrel, zoals elke foto.
+      final toeval = math.Random(1);
+      final n = rechteCd(metNaaf((im) {
+        for (final p in im) {
+          if (p.b < p.r) continue;
+          final k = toeval.nextInt(60) - 30;
+          p.setRgb((p.r + k).clamp(0, 255), (p.g + k).clamp(0, 255), (p.b + k).clamp(0, 255));
+        }
+      }))!;
+      final ring = [for (final p in zichtbaar(n)) if (p.$1 > .145 && p.$1 < .155) p.$2.$2];
+      expect(ring.reduce(math.max) - ring.reduce(math.min), lessThan(12));
+    });
+
+    test('en die kleur is die van dezelfde kant', () {
+      const donker = (112, 122, 130);
+      final n = img.decodeImage(rechteCd(metNaaf((im) {
+        for (final p in im) {
+          if (p.x < 290 && p.b > p.r && math.sqrt(math.pow(p.x - 290, 2) + math.pow(p.y - 294, 2)) < 276) {
+            p.setRgb(donker.$1, donker.$2, donker.$3);
+          }
+        }
+      }))!)!;
+      num op(double graden) => n
+          .getPixel((n.width * (.5 + .075 * math.cos(graden * math.pi / 180))).round(),
+              (n.height * (.5 + .075 * math.sin(graden * math.pi / 180))).round())
+          .g;
+      for (final g in [120.0, 180.0, 240.0]) {
+        expect(op(g), closeTo(donker.$2, 12), reason: 'links, $g graden');
+        expect(op(g + 180), closeTo(grijs.$2, 12), reason: 'rechts, ${g + 180} graden');
+      }
+    });
+
+    test('en letters vlak bij het gat komen er niet in spiegelbeeld naast', () {
+      final n = rechteCd(metNaaf((im) =>
+          img.fillRect(im, x1: 255, y1: 294 + 60, x2: 325, y2: 294 + 70, color: img.ColorRgb8(0, 0, 0))))!;
+      expect(deel(n, zwart, tot: .3), greaterThan(0), reason: 'de letters zelf staan er');
+      expect(deel(n, grijs, tot: .2), greaterThan(.98));
+    });
   });
 
   test('een cd die klein en scheef in de foto ligt, vult daarna het hele rondje', () {

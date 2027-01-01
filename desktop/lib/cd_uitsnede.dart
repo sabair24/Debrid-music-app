@@ -81,32 +81,60 @@ typedef _Vorm = ({double mx, double my, double straal, double e, double f, doubl
 /// Het gat van een cd: 15 op 120 mm. Zo tekent `_DiscClipper` (main.dart) het ook.
 const _kGat = 15 / 120;
 
+/// De foto zoals hij recht van boven genomen zou zijn. Elke rechte lijn op de cd blijft recht: er wordt alleen gekanteld en
+/// verschoven, zoals een camera dat doet. Vóór 01-01-2027 schoof elk punt langs zijn straal, en boog de tekst mee.
 img.Image _uitsnede(img.Image im, _Vorm v) {
   final bron = im.getBytes(order: img.ChannelOrder.rgb), w = im.width, h = im.height;
   final n = (2 * v.straal).round().clamp(64, 2400);
   final uit = Uint8List(n * n * 3);
   // Net binnen de rand: het randje zelf is half ondergrond.
   const binnen = .985;
+  // Waar het gat ligt als de rand een zuiver rondje is: de kanteling brengt het midden daarheen, en laat de rand liggen (op een
+  // duizendste na, want verder dan .045 ligt het gat nooit).
+  final xx = (v.straal + v.e) * binnen, yy = (v.straal - v.e) * binnen, xy = v.f * binnen, det = xx * yy - xy * xy;
+  final hx = ((v.gx - v.mx) * yy - (v.gy - v.my) * xy) / det, hy = ((v.gy - v.my) * xx - (v.gx - v.mx) * xy) / det;
+  final kleur = Float64List(3);
+  // De kleur op [r] van het midden, in de richting ([c], [s]).
+  void lees(double r, double c, double s) {
+    final ux = r * c, uy = r * s, diep = 1 + ux * hx + uy * hy, px = (ux + hx) / diep, py = (uy + hy) / diep;
+    final bx = (v.mx + xx * px + xy * py).clamp(0.0, w - 1.001), by = (v.my + xy * px + yy * py).clamp(0.0, h - 1.001);
+    final x0 = bx.toInt(), y0 = by.toInt(), fx = bx - x0, fy = by - y0, p = (y0 * w + x0) * 3, q = p + w * 3;
+    for (var k = 0; k < 3; k++) {
+      final boven = bron[p + k] + (bron[p + 3 + k] - bron[p + k]) * fx;
+      final onder = bron[q + k] + (bron[q + 3 + k] - bron[q + k]) * fx;
+      kleur[k] = boven + (onder - boven) * fy;
+    }
+  }
+
+  // Waar de tafel door de naaf schijnt, loopt de kleur van de druk ernaast door tot het gat: per graad, egaal over 15 graden
+  // aan elke kant.
+  final naaf = v.gat > _kGat ? Float64List(360 * 3) : null;
+  if (naaf != null) {
+    for (var i = 0; i < 360; i++) {
+      for (var ring = 0; ring < 3; ring++) {
+        lees(v.gat + .004 * ring, math.cos(i * math.pi / 180), math.sin(i * math.pi / 180));
+        for (var j = i - 15; j <= i + 15; j++) {
+          for (var k = 0; k < 3; k++) {
+            naaf[j % 360 * 3 + k] += kleur[k] / (3 * 31);
+          }
+        }
+      }
+    }
+  }
   var o = 0;
   for (var y = 0; y < n; y++) {
     for (var x = 0; x < n; x++) {
       final dx = (x - n / 2 + .5) / (n / 2), dy = (y - n / 2 + .5) / (n / 2);
       final ver = math.sqrt(dx * dx + dy * dy), c = ver == 0 ? 1.0 : dx / ver, s = ver == 0 ? 0.0 : dy / ver;
       // Voorbij de rand de kleur van de rand: daar mengt het scherm zijn zachte randje mee.
-      final r = math.min(ver, 1.0);
-      // Het gat en de rand hebben op een schuine foto elk hun eigen midden. Van het ene loopt het geleidelijk naar het andere.
-      final deel = ((1 - r) / (1 - _kGat)).clamp(0.0, 1.0);
-      final straal = (v.gat + (r - _kGat) * (1 - v.gat) / (1 - _kGat)) *
-          (v.straal + v.e * (c * c - s * s) + v.f * 2 * s * c) *
-          binnen;
-      final bx = (v.gx * deel + v.mx * (1 - deel) + straal * c).clamp(0.0, w - 1.001);
-      final by = (v.gy * deel + v.my * (1 - deel) + straal * s).clamp(0.0, h - 1.001);
-      final x0 = bx.toInt(), y0 = by.toInt(), fx = bx - x0, fy = by - y0;
-      final p = (y0 * w + x0) * 3, q = p + w * 3;
+      if (naaf == null || ver >= v.gat) {
+        lees(math.min(ver, 1.0), c, s);
+      } else {
+        final i = (math.atan2(s, c) * 180 / math.pi).round() % 360 * 3;
+        kleur.setRange(0, 3, naaf, i);
+      }
       for (var k = 0; k < 3; k++) {
-        final boven = bron[p + k] + (bron[p + 3 + k] - bron[p + k]) * fx;
-        final onder = bron[q + k] + (bron[q + 3 + k] - bron[q + k]) * fx;
-        uit[o++] = (boven + (onder - boven) * fy).round();
+        uit[o++] = kleur[k].round();
       }
     }
   }
@@ -290,7 +318,8 @@ double _gat(_Beeld b, _Stralen s, List<double> p, List<_Ring> naven, double gx, 
   if (gat == null || ring == null || cd == null || ondergrond == null) return _kGat;
   if (_bont(gat) < 35 || _bont(ondergrond) < 35) return _kGat;
   if (_verschil(ring, gat) >= _verschil(ring, cd)) return _kGat;
-  return _tintVerschil(gat, ondergrond) < 40 ? d * 1.05 : _kGat;
+  // Ruim erbuiten: schuin gefotografeerd is een naaf ovaal, en één streepje tafel valt op.
+  return _tintVerschil(gat, ondergrond) < 40 ? d * 1.11 : _kGat;
 }
 
 typedef _Kleur = (double, double, double);
