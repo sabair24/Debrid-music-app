@@ -95,6 +95,7 @@ import 'verzamelvoorstel.dart';
 import 'verzamelingen.dart';
 import 'verzamelvoorstellen.dart';
 import 'verzamelvraag.dart';
+import 'ui/cd_uit_hoes.dart';
 import 'ui/disco_tegel.dart';
 import 'ui/hoezen_kiezen.dart';
 import 'ui/draaihoes.dart';
@@ -11718,33 +11719,32 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
     final artSize =
         narrow ? (available / (1 + discTravelFactor(context))).clamp(120.0, 260.0) : kAlbumKopHoes;
 
-    final art = AlbumArt(
+    final bib = context.watch<LibraryStore>(), speelt = _albumIsPlaying(context);
+    AlbumArt art({required bool uit}) => AlbumArt(
             artist: album.artist,
             album: album.title,
             titels: [for (final t in album.tracks) t.title],
-            identity: context.watch<LibraryStore>().uidOf(album),
+            identity: bib.uidOf(album),
             plaat: album.plaat,
             jaar: album.plaat == null ? null : album.year,
             // Het label van de tegel waar je vandaan kwam: de hoes groeit door in plaats van dat
             // het ene scherm hard door het andere vervangen wordt. Zelfde uid als in AlbumCard.
-            heroTag: widget.heroTag ?? 'hoes:${context.watch<LibraryStore>().uidOf(album)}',
+            heroTag: widget.heroTag ?? 'hoes:${bib.uidOf(album)}',
             size: artSize,
             fallback: album.cover,
             chosen: album.correctedCover,
             // Jouw eigen keuze eerst, dan de persing waar de hoes van deze plaat al vandaan kwam.
             // Dat tweede is wat dit scherm en het speelscherm op hetzelfde beeld houdt — zie
             // [persingUitHerkomst].
-            pinned: context.watch<LibraryStore>().pinnedRelease(album) ??
-                persingUitHerkomst(album.resolvedFrom).release,
+            pinned: bib.pinnedRelease(album) ?? persingUitHerkomst(album.resolvedFrom).release,
             // Your own choice still wins; otherwise the pressing this page is describing. Without
             // that the art searched on its own and was steered by the FILE count — three files of a
             // sixteen-track album ruled out every pressing over seven, so it found the single.
-            pinnedMbid: context.watch<LibraryStore>().pinnedMbid(album) ??
-                persingUitHerkomst(album.resolvedFrom).mbid ??
-                _officialMbid,
+            pinnedMbid: bib.pinnedMbid(album) ?? persingUitHerkomst(album.resolvedFrom).mbid ?? _officialMbid,
             trackCount: _official.isNotEmpty ? _official.length : album.tracks.length,
-            playing: _albumIsPlaying(context),
-            roles: context.watch<LibraryStore>().albumArtRoles(album.artist, album.title, plaat: album.plaat),
+            playing: uit && speelt,
+            uitgeschoven: uit && !speelt,
+            roles: bib.albumArtRoles(album.artist, album.title, plaat: album.plaat),
             // De hoes die hier uiteindelijk getekend wordt, is ook de hoes waar de achtergrond zijn
             // kleur uit haalt. Vandaar via deze terugroep en niet uit album.cover: dit widget kiest
             // zelf tussen jouw gekozen scan, de gepinde persing en het bestand, en de was moet bij het
@@ -11760,8 +11760,18 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
             // hoes ([HoesSpiegel]).
             spiegel: true,
           );
-    // Twee tikken draaien de hoes om; een gewone tik doet hier niets, dus er hoeft niets te wachten.
-    final hoes = isTv ? art : DubbelTikVlak(onDubbel: () => _draai.draai(heeftAchterkant: _heeftAchter), child: art);
+    final reis = artSize * discTravelFactor(context);
+    final hoes = isTv
+        ? art(uit: speelt)
+        : CdUitHoes(
+            maat: artSize,
+            reis: reis,
+            plek: (t) => hoesEnSchijfX(t, reis: reis),
+            speelt: speelt,
+            draai: _draai,
+            onDubbel: () => _draai.draai(heeftAchterkant: _heeftAchter),
+            bouw: (uit) => art(uit: uit),
+          );
 
     final details = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -46096,7 +46106,21 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
     }
   }
 
+  /// Draait de cd een kwartslag mee met het uitschuiven? Met de hand wel, bij afspelen niet: dan draait hij al.
+  ///
+  /// Dat verviel in één beeld zodra je wegging of op Afspelen drukte, en dan versprong de cd 90 graden. Nu houdt hij bij elke wissel
+  /// de stand die hij had ([_vast]), en draait hij bij het teruggaan gewoon mee terug.
+  bool _slag = false;
+  double _vast = 0;
+  double get _slagNu => .25 * Curves.easeOutCubic.transform(_slide.value);
+  void _zetSlag(bool aan) {
+    if (aan == _slag) return;
+    _vast += aan ? -_slagNu : _slagNu;
+    _slag = aan;
+  }
+
   void _sync() {
+    if (widget.playing || widget.uitgeschoven) _zetSlag(!widget.playing);
     // Omgedraaid: de achterkant staat voor. Een cd die daarachter doordraait kost zestig beelden per
     // seconde die niemand ziet, dus hij schuift terug en staat stil tot de hoes weer omkeert — en
     // pas weer uit als hij helemaal terug is ([DraaiHoesController.voorInRust]).
@@ -46373,12 +46397,7 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
     final spinningDisc = AnimatedBuilder(
       animation: Listenable.merge([_spin, _slide]),
       builder: (_, child) => Transform.rotate(
-        angle: (_spin.value +
-                (widget.uitgeschoven && !widget.playing
-                    ? .25 * Curves.easeOutCubic.transform(_slide.value)
-                    : 0)) *
-            2 *
-            math.pi,
+        angle: (_spin.value + _vast + (_slag ? _slagNu : 0)) * 2 * math.pi,
         child: child,
       ),
       child: gedraaid,

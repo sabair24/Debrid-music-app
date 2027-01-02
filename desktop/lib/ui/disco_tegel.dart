@@ -8,7 +8,8 @@ import 'cd_schuif.dart';
 import 'kleuren.dart';
 import 'tegel.dart' show HoesBouwer;
 
-/// Op een aanraakscherm haalt één tik de cd uit de hoes en opent de tweede de plaat ([CdSchuif]); met een muis opent een klik meteen.
+/// Op een aanraakscherm haalt één tik de cd uit de hoes en opent de tweede de plaat ([CdSchuif]); met een muis komt hij eruit bij het
+/// aanwijzen, en opent een klik meteen.
 class DiscoTegel extends StatefulWidget {
   const DiscoTegel(
       {super.key, required this.hoes, required this.titel, required this.onder, required this.onTap, this.schijf, this.voorladen});
@@ -40,7 +41,14 @@ class _DiscoTegelState extends State<DiscoTegel> with CdSchuif {
   // meegroeide. Groeien en geen ring: een lijn om een hoes is een kader om precies datgene waar je naar kijkt -- zie
   // [Pressable.ringOnFocus].
   @override
-  Widget build(BuildContext context) => voelt(Pressable(
+  Widget build(BuildContext context) => MouseRegion(
+        // Zoals elke andere albumtegel (Saber, 02-01-2027: "ja doe maar").
+        onEnter: (_) => muisErop(),
+        onExit: (_) => muisEraf(),
+        child: voelt(_tegel()),
+      );
+
+  Widget _tegel() => Pressable(
         onPressed: () => isTik ? tik(widget.onTap) : widget.onTap(),
         borderRadius: BorderRadius.circular(12),
         ringOnFocus: false,
@@ -62,5 +70,5 @@ class _DiscoTegelState extends State<DiscoTegel> with CdSchuif {
               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
           Text(widget.onder, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kGedempt, fontSize: 11)),
         ]),
-      ));
+      );
 }
