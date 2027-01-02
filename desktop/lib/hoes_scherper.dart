@@ -6,7 +6,7 @@
 /// tot 3000.
 ///
 /// **Alleen hetzelfde beeld.** Een hoes wordt vervangen door precies dezelfde, groter. Zo kan er nooit een verkeerde hoes
-/// komen, en blijft wat je zelf koos jouw keuze.
+/// komen, en blijft wat je zelf koos jouw keuze. Lijkt een grotere er alleen op, dan kiest Saber zelf ([HoesKeuze]).
 library;
 
 import 'dart:async';
@@ -18,7 +18,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 import 'beeldmaat.dart';
-import 'cachesleutel.dart' show fnv1aBytes, fnv1aVan;
+import 'enrichment.dart' show CoverEnricher;
 import 'models.dart';
 import 'organize.dart' show normKey;
 
@@ -99,6 +99,46 @@ HoesGelijkenis? hoesGelijkenis(Uint8List a, Uint8List b) {
 /// een sticker 71. Liever een hoes gemist dan een andere uitgave getoond.
 bool zelfdeBeeld(HoesGelijkenis? g) => g != null && g.tekening >= .99 && g.kleur <= 12 && g.ergste <= 28;
 
+/// Dezelfde hoes, maar niet precies: een eigen scan naast die van Apple, andere kleuren, een andere uitsnede, een sticker. De grotere
+/// is dan niet altijd de mooiste (Alabina kreeg streepjes, Khaled werd donkerder), dus daar kiest Saber zelf (02-01-2027). Gemeten op
+/// dezelfde 191 paren: vanaf .80 is het nog hetzelfde ontwerp.
+bool lijktErop(HoesGelijkenis? g) => g != null && g.tekening >= .8;
+
+/// Een grotere hoes die op de jouwe lijkt, en wacht tot jij kiest.
+class HoesKeuze {
+  const HoesKeuze(
+      {required this.sleutel,
+      required this.artiest,
+      required this.titel,
+      required this.merk,
+      required this.maat,
+      required this.url,
+      required this.groot});
+
+  /// Het album ([HoesScherper.sleutelVan]), en het merk van de hoes die het toen had.
+  final String sleutel, artiest, titel, merk;
+
+  /// Zoals Apple haar noemt; op maat met [appleHoes].
+  final String url;
+  final int maat, groot;
+
+  Map<String, dynamic> toJson() => {'k': sleutel, 'a': artiest, 't': titel, 'h': merk, 'm': maat, 'u': url, 'g': groot};
+
+  static HoesKeuze? uit(Object? j) => switch (j) {
+        {
+          'k': final String k,
+          'a': final String a,
+          't': final String t,
+          'h': final String h,
+          'm': final int m,
+          'u': final String u,
+          'g': final int g
+        } =>
+          HoesKeuze(sleutel: k, artiest: a, titel: t, merk: h, maat: m, url: u, groot: g),
+        _ => null,
+      };
+}
+
 img.Image? _lees(Uint8List b) {
   try {
     final im = img.decodeImage(b);
@@ -154,8 +194,8 @@ double _verband(List<double> a, List<double> b) {
   return sa == 0 || sb == 0 ? 0 : s / math.sqrt(sa * sb);
 }
 
-/// Hetzelfde merk als `CoverEnricher.hoesMerk`.
-String hoesMerkVan(Uint8List b) => fnv1aBytes(b, fnv1aVan(b.length.toString())).toRadixString(16);
+/// Eén keer uitgerekend per hoes, en gedeeld met de catalogus.
+String hoesMerkVan(Uint8List b) => CoverEnricher.hoesMerk(b);
 
 /// Loopt op de pc je hele bibliotheek af, de kleinste hoes eerst.
 class HoesScherper {
@@ -164,6 +204,7 @@ class HoesScherper {
     required this.zoek,
     required this.haal,
     required this.neem,
+    required this.zet,
     required this.map,
     this.gelijk = _hier,
     bool Function()? mag,
@@ -179,6 +220,9 @@ class HoesScherper {
   final Future<List<AppleAlbum>?> Function(String vraag) zoek;
   final Future<Uint8List?> Function(String url) haal;
   final Future<void> Function(Album a, Uint8List hoes, String bron) neem;
+
+  /// Zoals jij een hoes kiest.
+  final Future<void> Function(Album a, Uint8List hoes) zet;
   final Future<HoesGelijkenis?> Function(Uint8List a, Uint8List b) gelijk;
   final String Function() map;
   final bool Function() mag;
@@ -213,31 +257,58 @@ class HoesScherper {
 
   static void vergeetVoorToets() => _eerder.clear();
 
-  bool _gelezen = false, _bezig = false;
+  /// Waar jij nog tussen kiest, per album. En de grotere die je niet wilde: merk van je eigen hoes, en het adres.
+  final _keuzes = <String, HoesKeuze>{};
+  final _nee = <String>{};
+  static String _neeSleutel(HoesKeuze k) => '${k.merk}|${k.url}';
+
+  /// Wat je deze sessie koos, om het terug te draaien.
+  final _gekozen = <String, HoesKeuze>{};
+
+  /// Er is een vraag bij of af.
+  void Function()? bijKeuze;
+
+  /// Hoger zodra een ronde anders kijkt: wat een oudere zonder uitkomst liet, wordt dan opnieuw bekeken.
+  static const _regel = 2;
+
+  bool _bezig = false;
   File get _bestand => File('${map()}${Platform.pathSeparator}hoes_scherper.json');
 
-  Future<void> lees() async {
-    if (_gelezen) return;
-    _gelezen = true;
+  Future<void>? _leest;
+  Future<void> lees() => _leest ??= _doeLees();
+
+  Future<void> _doeLees() async {
     try {
       final j = jsonDecode(await _bestand.readAsString()) as Map<String, dynamic>;
       for (final e in (j['gezien'] as Map<String, dynamic>).entries) {
         final v = e.value as List;
+        if (j['regel'] != _regel && v.length < 3) continue;
         _gezien[e.key] = (v[0] as String, v[1] as int, v.length > 2 ? v[2] as String : null);
       }
       for (final e in (j['eerder'] as Map<String, dynamic>).entries) {
         final v = e.value as List;
         onthoud(e.key, v[0] as String, v[1] as int);
       }
+      for (final k in (j['keuze'] as List? ?? const []).map(HoesKeuze.uit).nonNulls) {
+        _keuzes[k.sleutel] = k;
+      }
+      _nee.addAll((j['nee'] as List? ?? const []).cast<String>());
     } catch (_) {/* dan kijkt hij alles nog eens na */}
   }
 
-  Future<void> _bewaar() async {
+  /// Eén tegelijk: een ronde en een keuze van jou schrijven allebei.
+  Future<void> _schrijft = Future.value();
+  Future<void> _bewaar() => _schrijft = _schrijft.then((_) => _schrijf());
+
+  Future<void> _schrijf() async {
     try {
       final tmp = File('${_bestand.path}.nieuw');
       await tmp.writeAsString(jsonEncode({
+        'regel': _regel,
         'gezien': {for (final e in _gezien.entries) e.key: [e.value.$1, e.value.$2, ?e.value.$3]},
         'eerder': {for (final e in _eerder.entries) e.key: [e.value.$1, e.value.$2]},
+        'keuze': [for (final k in _keuzes.values) k.toJson()],
+        'nee': [..._nee],
       }));
       await tmp.rename(_bestand.path);
     } catch (e) {
@@ -245,7 +316,7 @@ class HoesScherper {
     }
   }
 
-  static String _sleutel(Album a) => '${normKey(a.artist)}|${normKey(a.title)}${a.plaat == null ? '' : '|${a.plaat}'}';
+  static String sleutelVan(Album a) => '${normKey(a.artist)}|${normKey(a.title)}${a.plaat == null ? '' : '|${a.plaat}'}';
   static int _maat(Uint8List b) => switch (imageSize(b)) { final m? => math.min(m.w, m.h), null => 0 };
 
   Future<({int beter, int gezien, int over})> ronde() async {
@@ -255,12 +326,18 @@ class HoesScherper {
     try {
       await lees();
       final werk = <({Album a, int maat})>[];
-      for (final a in albums()) {
+      // Elk merk kost een halve milliseconde, en het zijn er 1700: tussendoor mag het scherm tekenen.
+      final beurt = Stopwatch()..start();
+      for (final a in [...albums()]) {
+        if (beurt.elapsedMilliseconds >= 6) {
+          await Future<void>.delayed(Duration.zero);
+          beurt.reset();
+        }
         final h = a.cover;
         if (h == null) continue;
         final m = _maat(h);
         if (m < 32 || m >= kHoesKlaar) continue;
-        final al = _gezien[_sleutel(a)];
+        final al = _gezien[sleutelVan(a)];
         if (al != null) {
           final merk = hoesMerkVan(h);
           // Je zette de oude terug.
@@ -298,21 +375,30 @@ class HoesScherper {
 
   /// Scherper geworden? Null: geen antwoord, dus later opnieuw.
   Future<bool?> _een(Album a, int maat) async {
-    final h = a.cover!, sleutel = _sleutel(a), merk = hoesMerkVan(h);
+    final h = a.cover!, sleutel = sleutelVan(a), merk = hoesMerkVan(h);
     final l = await zoek('${a.artist} ${a.title.replaceAll(_haakjes, '')}'.trim());
     if (l == null) return null;
-    ({AppleAlbum album, double tekening})? beste;
+    ({AppleAlbum album, double tekening})? beste, bijna;
     for (final k in appleKandidaten(l, a.artist, a.title)) {
       final klein = await haal(appleHoes(k.hoes, 300));
       if (klein == null) continue;
       final g = await gelijk(h, klein);
-      if (zelfdeBeeld(g) && g!.tekening > (beste?.tekening ?? 0)) beste = (album: k, tekening: g.tekening);
+      if (zelfdeBeeld(g)) {
+        if (g!.tekening > (beste?.tekening ?? 0)) beste = (album: k, tekening: g.tekening);
+      } else if (lijktErop(g) && g!.tekening > (bijna?.tekening ?? 0) && !_nee.contains('$merk|${k.hoes}')) {
+        bijna = (album: k, tekening: g.tekening);
+      }
     }
     var groot = h;
     if (beste != null) {
       final b = await haal(appleHoes(beste.album.hoes, kHoesTot));
       if (b == null) return null;
       if (_maat(b) >= maat * _scheelt) groot = b;
+    }
+    if (identical(groot, h)) {
+      if (!await _legVoor(a, sleutel, merk, maat, bijna?.album)) return null;
+    } else {
+      _keuzes.remove(sleutel);
     }
     // Intussen kan er een andere gekozen zijn.
     final gekozen = identical(groot, h) || !identical(a.cover, h);
@@ -325,10 +411,98 @@ class HoesScherper {
     return true;
   }
 
+  /// Legt [bij] voor als ze echt groter is. False: geen antwoord, dus later opnieuw.
+  Future<bool> _legVoor(Album a, String sleutel, String merk, int maat, AppleAlbum? bij) async {
+    final had = _keuzes.remove(sleutel);
+    if (bij != null) {
+      final b = await haal(appleHoes(bij.hoes, kHoesTot));
+      if (b == null) return false;
+      final groot = _maat(b);
+      if (groot >= maat * _scheelt) {
+        _keuzes[sleutel] =
+            HoesKeuze(sleutel: sleutel, artiest: a.artist, titel: a.title, merk: merk, maat: maat, url: bij.hoes, groot: groot);
+      }
+    }
+    if (had?.url != _keuzes[sleutel]?.url) bijKeuze?.call();
+    return true;
+  }
+
+  /// Waar jij tussen kiest, de kleinste hoes eerst. Koos je intussen al een andere, dan vervalt de vraag.
+  List<HoesKeuze> keuzes() {
+    if (_keuzes.isEmpty) return const [];
+    final titels = {for (final k in _keuzes.values) k.titel};
+    final op = {for (final a in albums()) if (titels.contains(a.title)) sleutelVan(a): a};
+    return [for (final k in _keuzes.values) if (_geldt(k, op[k.sleutel])) k]
+      ..sort((x, y) => x.maat != y.maat ? x.maat - y.maat : x.sleutel.compareTo(y.sleutel));
+  }
+
+  bool _geldt(HoesKeuze k, Album? a) => switch (a?.cover) { final h? => hoesMerkVan(h) == k.merk, null => false };
+
+  /// Wat het keuzescherm vraagt, hier of op een ander toestel: `op` is `lijst`, `groter`, `houd` of `terug`, `k` het album.
+  Future<Map<String, dynamic>> antwoord(Map<String, dynamic> q) async {
+    await lees();
+    final k = '${q['k'] ?? ''}';
+    final ok = switch (q['op']) {
+      'groter' => await _neemGroter(k),
+      'houd' => _houdEigen(k),
+      'terug' => await _draaiTerug(k),
+      _ => true,
+    };
+    if (ok && k.isNotEmpty) {
+      await _bewaar();
+      bijKeuze?.call();
+    }
+    return {'ok': ok, 'lijst': [for (final x in keuzes()) x.toJson()]};
+  }
+
+  HoesKeuze? _geldig(String sleutel) => switch (_keuzes[sleutel]) { final k? when _geldt(k, _album(k)) => k, _ => null };
+  Album? _album(HoesKeuze k) => albums().where((a) => a.title == k.titel && sleutelVan(a) == k.sleutel).firstOrNull;
+
+  Future<bool> _neemGroter(String sleutel) async {
+    final k = _geldig(sleutel);
+    if (k == null) return false;
+    final b = await haal(appleHoes(k.url, kHoesTot));
+    // Ophalen duurt even: intussen kan de bibliotheek opnieuw gebouwd zijn.
+    final a = _geldig(sleutel) == null ? null : _album(k);
+    if (b == null || a == null) return false;
+    await _bewaarOud(sleutel, k.merk, a.cover!);
+    await zet(a, b);
+    _keuzes.remove(sleutel);
+    _gekozen[sleutel] = k;
+    _gezien[sleutel] = (hoesMerkVan(b), klok().millisecondsSinceEpoch, k.merk);
+    log?.call('${k.artiest} – ${k.titel}: jij koos de grotere, ${k.maat} → ${_maat(b)} punten');
+    return true;
+  }
+
+  bool _houdEigen(String sleutel) {
+    final k = _geldig(sleutel);
+    if (k == null) return false;
+    _nee.add(_neeSleutel(k));
+    _gekozen[sleutel] = _keuzes.remove(sleutel)!;
+    log?.call('${k.artiest} – ${k.titel}: jij hield je eigen hoes');
+    return true;
+  }
+
+  Future<bool> _draaiTerug(String sleutel) async {
+    final k = _gekozen[sleutel], a = k == null ? null : _album(k);
+    if (k == null || a == null) return false;
+    if (!_nee.remove(_neeSleutel(k))) {
+      try {
+        await zet(a, await _oudeHoes(k.merk).readAsBytes());
+      } on FileSystemException catch (e) {
+        log?.call('$sleutel: oude hoes niet terug: $e');
+        return false;
+      }
+    }
+    _keuzes[sleutel] = _gekozen.remove(sleutel)!;
+    return true;
+  }
+
+  File _oudeHoes(String merk) => File([map(), 'hoes_kleiner', '$merk.jpg'].join(Platform.pathSeparator));
+
   Future<void> _bewaarOud(String sleutel, String merk, Uint8List b) async {
     try {
-      final d = await Directory('${map()}${Platform.pathSeparator}hoes_kleiner').create(recursive: true);
-      await File('${d.path}${Platform.pathSeparator}$merk.jpg').writeAsBytes(b);
+      await (await _oudeHoes(merk).create(recursive: true)).writeAsBytes(b);
     } catch (e) {
       log?.call('$sleutel: oude hoes niet bewaard: $e');
     }

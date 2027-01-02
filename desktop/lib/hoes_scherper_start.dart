@@ -20,6 +20,7 @@ HoesScherper startHoesScherper(LibraryStore library, AppSettings settings, {requ
     haal: enricher.downloadImage,
     gelijk: hoesGelijkenisBuitenDeTekendraad,
     neem: (a, b, bron) => library.neemScherpereHoes(a, b, bron, settings),
+    zet: (a, b) => library.setAlbumCover(a, settings, b),
     map: () => library.configDir,
     mag: () => !library.scanning,
     log: log,

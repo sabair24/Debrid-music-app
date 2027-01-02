@@ -3186,6 +3186,9 @@ class LibraryStore extends ChangeNotifier {
       if (artistKey(a.artist) != artistKey(artist) || normKey(a.title) != normKey(album)) continue;
       if (a.plaat != plaat) continue;
       if (a.correctedCover != null) continue;
+      // Op een toestel: de pc heeft er een die vaststaat ([pcKoosHoes]), en die ligt hier al. Zonder dit stond na een bezoek aan de
+      // albumpagina de hoes van Deezer op de tegel, tot de app herstartte (Khaled, 02-01-2027).
+      if ((_remoteAlbums[a]?.artTag ?? '').isNotEmpty) continue;
       // **Een persing die JIJ hebt vastgezet wint van elke andere.**
       //
       // Dit ontbrak, en het is de klacht: "waarom blijft hij mijn fronthoes veranderen? Dit had ik

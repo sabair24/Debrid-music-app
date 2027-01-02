@@ -158,6 +158,7 @@ void main() {
             genomen.add((a.title, b.length, bron));
             a.resolvedCover = b;
           },
+          zet: (a, b) async => a.correctedCover = b,
           map: () => map.path,
           mag: mag,
           adem: Duration.zero,
@@ -248,6 +249,7 @@ void main() {
           },
           haal: (u) async => net[u],
           neem: (a, b, _) async => a.resolvedCover = b,
+          zet: (a, b) async => a.correctedCover = b,
           map: () => map.path,
           adem: Duration.zero);
       expect((await s.ronde()).gezien, 2);

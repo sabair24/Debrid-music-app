@@ -129,6 +129,23 @@ void main() {
       await verbind();
     });
 
+    // Khaled, 02-01-2027: na een bezoek aan de albumpagina stond op de tegel de donkere hoes van Deezer, tot de app herstartte.
+    test('wat dit toestel zelf vindt, komt niet op de tegel in de plaats van jouw keuze op de pc', () async {
+      final tegel = toestel.albums.single.cover;
+      for (final van in ['dz:1', 'rel:5', null]) {
+        expect(toestel.adoptAlbumCover('Lady Gaga', 'MAYHEM', beeld(77), from: van, settings: s), isFalse, reason: '$van');
+        expect(toestel.albums.single.cover, tegel, reason: '$van');
+      }
+    });
+
+    test('heeft de pc geen vaste hoes, dan mag een gevonden hoes wel op de tegel', () async {
+      thuis = pc()..albums.single.embeddedCover = beeld(30);
+      await verbind();
+      expect(toestel.pcKoosHoes('Lady Gaga', 'MAYHEM'), isFalse);
+      expect(toestel.adoptAlbumCover('Lady Gaga', 'MAYHEM', beeld(77), from: 'dz:1', settings: s), isTrue);
+      expect(toestel.albums.single.cover, beeld(77));
+    });
+
     test('DE KERN: de grote hoes is die van de pc, en hij wordt één keer gehaald', () async {
       expect(toestel.pcKoosHoes('Lady Gaga', 'MAYHEM'), isTrue);
       final een = await toestel.groteHoes('Lady Gaga', 'MAYHEM');

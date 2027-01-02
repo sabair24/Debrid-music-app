@@ -197,8 +197,12 @@ class _VinylGlansSchilder extends CustomPainter {
 
 /// Een zwarte plaat met groeven en de hoes als etiket.
 class GetekendVinyl extends StatelessWidget {
-  const GetekendVinyl({super.key, required this.label, required this.maat});
-  final Uint8List label;
+  const GetekendVinyl({super.key, required Uint8List this.label, required this.maat}) : beeld = null;
+
+  /// Met een hoes van het net als etiket.
+  const GetekendVinyl.van(ImageProvider this.beeld, {super.key, required this.maat}) : label = null;
+  final Uint8List? label;
+  final ImageProvider? beeld;
   final double maat;
 
   @override
@@ -207,11 +211,11 @@ class GetekendVinyl extends StatelessWidget {
         child: Stack(alignment: Alignment.center, children: [
           const CustomPaint(size: Size.infinite, painter: _VinylSchilder()),
           ClipOval(
-            child: Image.memory(label,
+            child: Image(
+                image: beeld ?? ResizeImage(MemoryImage(label!), width: (maat * kSchijfEtiket * 2).round().clamp(32, 800)),
                 width: maat * kSchijfEtiket,
                 height: maat * kSchijfEtiket,
                 fit: BoxFit.cover,
-                cacheWidth: (maat * kSchijfEtiket * 2).round().clamp(32, 800),
                 errorBuilder: (_, __, ___) => const SizedBox()),
           ),
           Container(

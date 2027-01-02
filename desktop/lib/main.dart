@@ -95,6 +95,8 @@ import 'verzamelvoorstel.dart';
 import 'verzamelingen.dart';
 import 'verzamelvoorstellen.dart';
 import 'verzamelvraag.dart';
+import 'ui/disco_tegel.dart';
+import 'ui/hoezen_kiezen.dart';
 import 'ui/draaihoes.dart';
 import 'ui/tv_onderschrift.dart';
 import 'ui/tv_rij.dart';
@@ -163,6 +165,8 @@ import 'editions.dart';
 import 'connectivity.dart';
 import 'enrichment.dart';
 import 'hoes_in_bestand.dart';
+import 'hoes_keuze.dart' show HoesKeuzes;
+import 'hoes_scherper.dart' show HoesScherper;
 import 'hoes_scherper_start.dart' show startHoesScherper;
 import 'haperlog.dart';
 import 'facts_warmer.dart';
@@ -4296,7 +4300,12 @@ Future<void> main([List<String> args = const []]) async {
         speeltNu: ergensInGebruik);
     // Elke hoes zo scherp als hij bestaat (Saber, 02-01-2027: "ik wil altijd de beste, de app moet dat automatisch doen").
     if (mode.owner) {
-      startHoesScherper(library, settings, log: WarmLog('$logDir${Platform.pathSeparator}hoes_scherper.log').line);
+      final scherper =
+          startHoesScherper(library, settings, log: WarmLog('$logDir${Platform.pathSeparator}hoes_scherper.log').line);
+      // Lijkt een grotere er alleen op, dan kies jij (Saber, 02-01-2027), hier of op een ander toestel.
+      HoesKeuzes.nu.vraag = scherper.antwoord;
+      scherper.bijKeuze = () => unawaited(HoesKeuzes.nu.ververs());
+      unawaited(HoesKeuzes.nu.ververs());
     }
     Future<void> laatAllesLos(List<String> paden) async {
       await veger.laatLos(paden);
@@ -10222,11 +10231,14 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> with WasHouder<AlbumD
   ItemMenu _albumKopMenu() {
     final lib = context.read<LibraryStore>();
     final lokaal = !lib.isRemote;
+    final sleutel = HoesScherper.sleutelVan(album);
     return ItemMenu(
       titel: album.title,
       ondertitel: album.artist,
       blokken: [
         [
+          if (HoesKeuzes.nu.lijst.any((k) => k.sleutel == sleutel))
+            MenuRegel(Icons.photo_size_select_large_rounded, 'Grotere hoes bekijken…', () => openHoezenKiezen(context, alleen: sleutel)),
           if (!album.isSingle)
             MenuRegel(Icons.photo_library_outlined, 'Uitgave kiezen…', () async {
               final picked = await showDialog<bool>(context: context, builder: (_) => ReleaseGallery(album));
@@ -18671,34 +18683,101 @@ class _KlaarStrook extends StatelessWidget {
       builder: (context, _, __) {
         final n = klaarOmTeKiezen(lib.tracks).length;
         if (n == 0) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(kGoot, kRuimte12, kGoot, kRuimte4),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(kRuimte16, kRuimte12, kRuimte12, kRuimte12),
-            decoration: BoxDecoration(
-              color: kAccent2.withValues(alpha: .10),
-              borderRadius: BorderRadius.circular(kHoek12),
-              border: Border.all(color: kAccent2.withValues(alpha: .35)),
-            ),
-            child: Wrap(
-              spacing: kRuimte12,
-              runSpacing: kRuimte8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(Icons.fact_check_rounded, color: kAccent2),
-                Text(n == 1 ? '1 kopie wacht op je keuze' : '$n kopieën wachten op je keuze', style: kTekstNormaal),
-                FilledButton(
-                  key: const ValueKey('klaar-strook-knop'),
-                  onPressed: () => openKlaarOmTeKiezen(context),
-                  child: const Text('Kiezen'),
-                ),
-              ],
-            ),
-          ),
-        );
+        return _keuzeStrook(
+            icoon: Icons.fact_check_rounded,
+            tekst: n == 1 ? '1 kopie wacht op je keuze' : '$n kopieën wachten op je keuze',
+            knop: const ValueKey('klaar-strook-knop'),
+            kiezen: () => openKlaarOmTeKiezen(context));
       },
     );
   }
+}
+
+Widget _keuzeStrook({required IconData icoon, required String tekst, required Key knop, required VoidCallback kiezen}) => Padding(
+      padding: const EdgeInsets.fromLTRB(kGoot, kRuimte12, kGoot, kRuimte4),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(kRuimte16, kRuimte12, kRuimte12, kRuimte12),
+        decoration: BoxDecoration(
+          color: kAccent2.withValues(alpha: .10),
+          borderRadius: BorderRadius.circular(kHoek12),
+          border: Border.all(color: kAccent2.withValues(alpha: .35)),
+        ),
+        child: Wrap(
+          spacing: kRuimte12,
+          runSpacing: kRuimte8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Icon(icoon, color: kAccent2),
+            Text(tekst, style: kTekstNormaal),
+            FilledButton(key: knop, onPressed: kiezen, child: const Text('Kiezen')),
+          ],
+        ),
+      ),
+    );
+
+/// De hoezen waar jij tussen kiest; een toestel vraagt ze aan de pc.
+HoesKeuzes _hoesKeuzes(LibraryStore lib) {
+  final h = HoesKeuzes.nu;
+  if (lib.isRemote) {
+    h.vraag = (q) async {
+      try {
+        return await lib.remote!.ask('/api/hoezenkeuze', q);
+      } on RemoteException catch (e) {
+        // Een pc van voor 3.9.870 kent dit niet: niets te kiezen, en niet blijven vragen.
+        if (q['op'] == 'lijst' && e.statusCode != null) return const {'ok': false, 'lijst': <Object>[]};
+        rethrow;
+      }
+    };
+  }
+  return h;
+}
+
+/// Je eigen hoes naast een grotere die erop lijkt (Saber, 02-01-2027: "laat mij kiezen in een scherm"). [alleen]: één album.
+void openHoezenKiezen(BuildContext context, {String? alleen}) => Navigator.of(context, rootNavigator: true).push(volleRoute<void>((c) {
+      final lib = c.watch<LibraryStore>();
+      return HoezenKiezenScherm(
+        keuzes: _hoesKeuzes(lib),
+        alleen: alleen,
+        eigenHoes: (k) {
+          final a = lib.albums
+              .where((a) => a.title == k.titel && a.artist == k.artiest && HoesScherper.sleutelVan(a) == k.sleutel)
+              .firstOrNull;
+          return spiegelVan(a == null ? null : lib.hoesVan(a));
+        },
+      );
+    }));
+
+/// Op Start zolang er grotere hoezen klaarliggen die niet precies dezelfde zijn als de jouwe.
+class HoesKeuzeStrook extends StatefulWidget {
+  const HoesKeuzeStrook({super.key});
+
+  @override
+  State<HoesKeuzeStrook> createState() => _HoesKeuzeStrookState();
+}
+
+class _HoesKeuzeStrookState extends State<HoesKeuzeStrook> {
+  late HoesKeuzes _keuzes;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keuzes = _hoesKeuzes(context.watch<LibraryStore>());
+    unawaited(_keuzes.ververs(minstens: const Duration(minutes: 5)));
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _keuzes,
+        builder: (context, _) {
+          final n = _keuzes.lijst.length;
+          if (n == 0) return const SizedBox.shrink();
+          return _keuzeStrook(
+              icoon: Icons.photo_library_outlined,
+              tekst: n == 1 ? '1 hoes bestaat groter, maar net anders' : '$n hoezen bestaan groter, maar net anders',
+              knop: const ValueKey('hoeskeuze-strook-knop'),
+              kiezen: () => openHoezenKiezen(context));
+        },
+      );
 }
 
 /// Het label "twijfel" naast de kwaliteit van een nummer (twijfel.dart), of "cd klaar" bij een kopie die je vroeg. Tik
@@ -30184,6 +30263,7 @@ class _HomeStartViewState extends State<HomeStartView> {
         ),
         // Kopieën die op je keuze wachten (studio, cd, vinyl, twijfel): bovenaan, en alleen als er iets wacht.
         const _KlaarStrook(),
+        const HoesKeuzeStrook(),
         // Boven de hitlijsten, want dit is het snelste wat je hier kunt doen: één zin en er speelt
         // muziek. Alles eronder vraagt eerst dat je ergens doorheen bladert.
         const Padding(
@@ -41394,7 +41474,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
                           crossAxisSpacing: 14,
                           childAspectRatio: .74),
                       delegate: SliverChildBuilderDelegate(
-                          (_, i) => _discoCard(blok.rijen[i], bezit.contains(blok.rijen[i].key)),
+                          (_, i) => _discoCard(blok.rijen[i], bezit.contains(blok.rijen[i].key), mine),
                           childCount: n),
                     ),
                     if (knop)
@@ -41672,7 +41752,7 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
         _liedBlokken([
           (
             'Platen die zo heten',
-            [for (final r in opTitel) () => _discoCard(r, mine.any((a) => discoKey(a.title) == r.key))],
+            [for (final r in opTitel) () => _discoCard(r, mine.any((a) => discoKey(a.title) == r.key), mine)],
           ),
         ]),
     ];
@@ -42098,10 +42178,10 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
     final al = CatalogAlbum(0, p.titel, p.hoes, p.jaarVan?.toString(), 0, p.vorm == VinylVorm.lp ? 'album' : 'single',
         origin: p.master != null ? CatalogRef.discogsMaster(p.master!) : CatalogRef.discogsRelease(p.release!),
         vinyl: true);
-    return _albumCard(al, opVinyl, vinylOnderregel(p));
+    return _albumCard(al, owned: opVinyl, onder: vinylOnderregel(p));
   }
 
-  Widget _discoCard(DiscoRelease r, bool owned) {
+  Widget _discoCard(DiscoRelease r, bool owned, List<Album> mine) {
     final al = r.toCatalogAlbum();
     // Het merkje: welke catalogi deze plaat kennen. Alleen tonen als het iets toevoegt — bij één bron
     // zegt het niets, en drie letters onder elke tegel is ruis.
@@ -42115,80 +42195,72 @@ class _ArtistBrowsePageState extends State<ArtistBrowsePage> {
               DiscoSource.discogs => 'DG',
             }).join('·')
         : null;
-    return Stack(children: [
-      _albumCard(al, owned),
-      if (merk != null)
-        Positioned(
-          left: 6,
-          top: 6,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: .55),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Text(merk, style: const TextStyle(fontSize: 9, color: Colors.white70)),
-          ),
-        ),
-    ]);
+    final eigen = owned && !isTv ? mine.where((a) => discoKey(a.title) == r.key).firstOrNull : null;
+    return _albumCard(al, owned: owned, merk: merk, eigen: eigen);
   }
 
-  Widget _albumCard(CatalogAlbum al, [bool owned = false, String? onder]) {
+  Widget _albumCard(CatalogAlbum al, {bool owned = false, String? onder, String? merk, Album? eigen}) {
     final sub = onder ?? [
       if (al.year != null) al.year!,
       if (al.isSingle) 'Single' else if (al.trackCount > 0) telNummers(al.trackCount),
     ].join(' · ');
-    // Een [Pressable] en geen kale InkWell: die tekent op een tv het antwoord op "waar sta ik".
-    // Zonder dit gaf dit raster geen enkel teken -- twee afdrukken vóór en ná een pijltoets
-    // verschilden 0,00 (Shield, 12-09-2026), terwijl de rij "Klinkt als" ernaast wel meegroeide.
-    // Groeien en geen ring: een lijn om een hoes is een kader om precies datgene waar je naar kijkt
-    // -- zie [Pressable.ringOnFocus].
-    return Pressable(
-      onPressed: () => openPagina(context, (_) => AlbumBrowsePage(widget.artist.name, al)),
-      borderRadius: BorderRadius.circular(12),
-      ringOnFocus: false,
-      schaduwOpFocus: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (_, c) => Stack(children: [
-                // Zonder hoes geen grijs vak met een schijfje maar de titel zelf, op een eigen kleur.
-                // Zie [PlaatTegel] voor waarom.
-                // Schaduw en spiegeling zoals elke albumtegel (Saber, 19-10-2026); zonder hoes geen
-                // spiegeling van de titeltegel.
-                TegelLicht(
-                  maat: c.maxWidth,
-                  spiegel: spiegelVanUrl(al.cover),
-                  child: _netCover(al.cover,
-                      size: c.maxWidth,
-                      zonder: PlaatTegel(titel: al.title, jaar: al.year, maat: c.maxWidth)),
-                ),
-                // Which of the discography you already hold — so the gap in the collection is the
-                // thing you can see, rather than something to work out by comparing two lists.
-                if (owned)
-                  Positioned(
-                    right: 5,
-                    top: 5,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: _bg.withValues(alpha: .72),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(Icons.check_circle_rounded, size: 15, color: _accent2),
-                    ),
-                  ),
-              ]),
+    return DiscoTegel(
+      titel: al.title,
+      onder: sub,
+      onTap: () => openPagina(context, (_) => AlbumBrowsePage(widget.artist.name, al)),
+      schijf: _discoSchijf(al, eigen),
+      voorladen: eigen == null ? null : () => voorladenVan(context, eigen),
+      hoes: (maat) => Stack(children: [
+        // Zonder hoes geen grijs vak met een schijfje maar de titel zelf, op een eigen kleur.
+        // Zie [PlaatTegel] voor waarom.
+        // Schaduw en spiegeling zoals elke albumtegel (Saber, 19-10-2026); zonder hoes geen
+        // spiegeling van de titeltegel.
+        TegelLicht(
+          maat: maat,
+          spiegel: spiegelVanUrl(al.cover),
+          child: _netCover(al.cover, size: maat, zonder: PlaatTegel(titel: al.title, jaar: al.year, maat: maat)),
+        ),
+        // Which of the discography you already hold — so the gap in the collection is the
+        // thing you can see, rather than something to work out by comparing two lists.
+        if (owned)
+          Positioned(
+            right: 5,
+            top: 5,
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: _bg.withValues(alpha: .72),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.check_circle_rounded, size: 15, color: _accent2),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(al.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _muted, fontSize: 11)),
-        ],
-      ),
+        // In de hoes zelf, anders blijft het staan als die voor de cd opzij gaat.
+        if (merk != null)
+          Positioned(
+            left: 6,
+            top: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: .55),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(merk, style: const TextStyle(fontSize: 9, color: Colors.white70)),
+            ),
+          ),
+      ]),
     );
+  }
+
+  /// Wat er op een aanraakscherm uit de hoes komt: jouw eigen cd als je de plaat hebt, anders een getekende met de hoes erop, en uit
+  /// een lp een zwarte plaat.
+  HoesBouwer? _discoSchijf(CatalogAlbum al, Album? eigen) {
+    if (eigen?.cover != null) return (maat) => _TegelCd(album: eigen!, maat: maat);
+    final beeld = spiegelVanUrl(al.cover);
+    if (beeld == null) return null;
+    if (al.vinyl) return (maat) => GetekendVinyl.van(ResizeImage(beeld, width: decodeWidth(maat / .96)), maat: maat);
+    return (maat) => TegelSchijf.van(beeld, maat: maat, decodeerBreedte: decodeWidth(maat / .96));
   }
 
   /// Een sectiekop op deze pagina: groot, in hoofdletters, met een haarlijn erboven.

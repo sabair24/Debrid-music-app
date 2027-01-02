@@ -29,6 +29,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../tv.dart';
+import 'cd_schuif.dart';
 import 'draaihoes.dart';
 import 'kantel_hoes.dart';
 import 'kleuren.dart';
@@ -138,9 +139,13 @@ const kTegelSchijfUit = .22;
 /// Lichter dan de zwarte schijf van Nu speelt, met opzet: op de donkere achtergrond van het raster
 /// was een zwarte schijf die er een stuk uit schuift nauwelijks te zien (voorbeeld van 17-10-2026).
 class TegelSchijf extends StatelessWidget {
-  const TegelSchijf({super.key, required this.etiket, required this.maat, this.decodeerBreedte});
+  const TegelSchijf({super.key, required Uint8List this.etiket, required this.maat, this.decodeerBreedte}) : beeld = null;
 
-  final Uint8List etiket;
+  /// Met een hoes van het net als etiket.
+  const TegelSchijf.van(ImageProvider this.beeld, {super.key, required this.maat, this.decodeerBreedte}) : etiket = null;
+
+  final Uint8List? etiket;
+  final ImageProvider? beeld;
   final double maat;
 
   /// Op welke breedte het etiket gedecodeerd wordt. Geef de breedte van de hoes zelf mee: dan is het
@@ -178,11 +183,12 @@ class TegelSchijf extends StatelessWidget {
           ),
         ),
         ClipOval(
-          child: Image.memory(etiket,
+          child: Image(
+              image: ResizeImage(beeld ?? MemoryImage(etiket!),
+                  width: decodeerBreedte ?? (label * MediaQuery.devicePixelRatioOf(context)).round()),
               width: label,
               height: label,
               fit: BoxFit.cover,
-              cacheWidth: decodeerBreedte ?? (label * MediaQuery.devicePixelRatioOf(context)).round(),
               errorBuilder: (_, __, ___) => const SizedBox()),
         ),
         Container(
@@ -343,7 +349,8 @@ class AlbumTegel extends StatefulWidget {
   final Object? heroTag;
 
   /// Twee tikken draaien de hoes om (16-10-2026). Een gewone tik wacht dan [kTweedeTik]; zonder
-  /// [draaibaar] verandert er niets en opent een tik meteen. Nooit op een tv.
+  /// [draaibaar] verandert er niets en opent een tik meteen. Nooit op een tv, en niet met een vinger als er een [schijf] is: dan
+  /// haalt de eerste tik de cd eruit en opent de tweede (Saber, 02-01-2027).
   final bool draaibaar;
 
   /// Haalt de achterkant op bij de eerste dubbeltik (van schijf). Null of niets gevonden = wiebelen.
@@ -353,31 +360,14 @@ class AlbumTegel extends StatefulWidget {
   State<AlbumTegel> createState() => _AlbumTegelState();
 }
 
-class _AlbumTegelState extends State<AlbumTegel> {
+class _AlbumTegelState extends State<AlbumTegel> with CdSchuif {
   bool _aan = false;
-
-  /// Staat de MUIS erop (niet de selectie van een tv): alleen dan schuift de cd uit en komt de knop.
-  bool _muis = false;
 
   final _draai = DraaiHoesController();
   final _tikken = TweeTikken();
   Uint8List? _achter;
   bool _zoekt = false;
   Future<void>? _voorladen;
-
-  /// De cd schuift nog terug: tot dan blijft hij zichtbaar. Daarna tekent hij niets meer — hij ligt
-  /// in rust achter een dichte hoes, en zijn wazige schaduw werd anders in elk beeld van elke tegel
-  /// gerasterd.
-  bool _schijfTerug = false;
-  Timer? _terugKlok;
-
-  /// De cd en de afspeelknop bestaan pas na de eerste keer aanwijzen. Daarvoor zijn ze nergens voor
-  /// nodig, en een rij van twaalf nieuwe tegels bouwde ze anders allemaal tegelijk mee in het beeld
-  /// waarin de rij in zicht scrolde (warmte.log, 17-10-2026: pieken van 24 ms bouwen).
-  bool _extraGebouwd = false;
-
-  /// Staat de muis er nu werkelijk op? [_muis] volgt een beeld later bij het eerste aanwijzen.
-  bool _erop = false;
 
   /// De eerste keer dat de muis erop komt: [AlbumTegel.voorladen], één keer per tegel. Klaar zodra
   /// de scans van schijf in het geheugen liggen; de achterkant decodeert daarna verder, daar wacht de
@@ -396,27 +386,11 @@ class _AlbumTegelState extends State<AlbumTegel> {
     } catch (_) {/* niets klaar is geen fout: dan haalt de dubbeltik hem zoals vroeger */}
   }
 
-  /// Hoe lang het eerste aanwijzen hooguit op de scans wacht voor de cd uitschuift.
-  static const kCdWacht = Duration(milliseconds: 250);
+  @override
+  bool get heeftCd => widget.schijf != null;
 
-  /// De cd en de afspeelknop bouwen, na de scans.
-  ///
-  /// **Eerst de scans, dan de cd.** Zonder dit werd de cd gebouwd voor er iets van schijf gelezen
-  /// was: hij schoof uit als getekende zilveren schijf, en de echte cd vaagde er pas daarna overheen
-  /// (Saber, 18-10-2026: "niet direct laden"). Nu ligt de scan in het geheugen voor de cd bestaat, en
-  /// staat hij er vanaf zijn eerste beeld. Hooguit [kCdWacht]: een trage schijf houdt het uitschuiven
-  /// niet tegen, dan gaat het zoals vroeger.
-  Future<void> _bouwExtra() async {
-    try {
-      await _laadVoor().timeout(kCdWacht);
-    } catch (_) {/* te traag of mislukt: dan zonder */}
-    if (!mounted || _extraGebouwd) return;
-    setState(() => _extraGebouwd = true);
-    // Eerst bouwen in rust, en een beeld later pas uit: anders heeft het uitschuiven geen beginstand.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _erop) setState(() => _muis = true);
-    });
-  }
+  @override
+  Future<void>? cdKlaarleggen() => widget.schijf != null && widget.voorladen != null && !isTv ? _laadVoor() : null;
 
   bool get _draaien => widget.draaibaar && !isTv;
 
@@ -438,7 +412,6 @@ class _AlbumTegelState extends State<AlbumTegel> {
 
   @override
   void dispose() {
-    _terugKlok?.cancel();
     _draai.voorInRust.removeListener(_opRust);
     _draai.dispose();
     _tikken.dispose();
@@ -525,50 +498,21 @@ class _AlbumTegelState extends State<AlbumTegel> {
     // De muis op de hoes: de cd schuift er een stuk rechts uit (zoals in de lijst op de artiestpagina)
     // en er komt een ronde afspeelknop op. Niet zolang de achterkant voor staat.
     //
-    // De hoes gaat zelf de helft van de weg naar links. In een raster tekent de tegel rechts ervan
-    // later, en die dekte een cd die alleen naar rechts schoof voor het grootste deel af; zo blijft
-    // hij binnen de eigen cel plus de tussenruimte.
-    final uit = _muis && _draai.voorInRust.value;
+    final uit = cdUit && _draai.voorInRust.value;
     // De knoppen: bij het aanwijzen, of altijd ([AlbumTegel.knoppenAltijd], [AlbumTegel.knopAltijd]).
-    final speelZien = uit || widget.knoppenAltijd;
-    final knopZien = uit || widget.knoppenAltijd || widget.knopAltijd;
+    // Niet na de tik van een vinger: dan lag er een afspeelknop onder de tweede.
+    final wijst = uit && !doorVinger;
+    final speelZien = wijst || widget.knoppenAltijd;
+    final knopZien = wijst || widget.knoppenAltijd || widget.knopAltijd;
     final rondje = (maat * .26).clamp(34.0, 52.0);
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        if (schijf != null && _extraGebouwd)
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.easeOutBack,
-            left: uit ? maat * kTegelSchijfUit / 2 : maat * .02,
-            top: maat * .02,
-            width: maat * .96,
-            height: maat * .96,
-            // Opgebouwd maar onzichtbaar in rust: zo schuift hij vloeiend uit (de animatie heeft een
-            // beginstand) en kost hij niets zolang hij achter de hoes ligt. Opacity 0 tekent niets.
-            child: Visibility(
-              visible: uit || _schijfTerug,
-              maintainState: true,
-              maintainAnimation: true,
-              maintainSize: true,
-              child: IgnorePointer(
-              child: AnimatedRotation(
-                turns: uit ? .12 : 0,
-                duration: const Duration(milliseconds: 420),
-                curve: Curves.easeOutCubic,
-                child: schijf(maat * .96),
-              ),
-            ),
-            ),
-          ),
-        AnimatedSlide(
-          // Alleen opzij als er een cd uitschuift: zonder cd schoof de hoes voor niets naar links.
-          offset: Offset(uit && schijf != null ? -kTegelSchijfUit / 2 : 0, 0),
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOutBack,
-          child: Stack(clipBehavior: Clip.none, children: [
+    return CdAchterHoes(
+      maat: maat,
+      uit: uit,
+      terug: cdTerug,
+      schijf: cdGebouwd ? schijf : null,
+      child: Stack(clipBehavior: Clip.none, children: [
         metSchaduw,
-        if (speel != null && (_extraGebouwd || widget.knoppenAltijd))
+        if (speel != null && (cdGebouwd || widget.knoppenAltijd))
           Positioned(
             right: maat * .06,
             bottom: maat * .06,
@@ -586,7 +530,7 @@ class _AlbumTegelState extends State<AlbumTegel> {
               ),
             ),
           ),
-        if (knop != null && (_extraGebouwd || widget.knoppenAltijd || widget.knopAltijd))
+        if (knop != null && (cdGebouwd || widget.knoppenAltijd || widget.knopAltijd))
           Positioned(
             left: maat * .06,
             bottom: maat * .06,
@@ -601,9 +545,7 @@ class _AlbumTegelState extends State<AlbumTegel> {
               ),
             ),
           ),
-          ]),
-        ),
-      ],
+      ]),
     );
   }
 
@@ -613,41 +555,21 @@ class _AlbumTegelState extends State<AlbumTegel> {
     final tegel = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) {
-        _terugKlok?.cancel();
-        _erop = true;
-        if (_extraGebouwd) {
-          setState(() => _aan = _muis = true);
-        } else if (widget.schijf != null && widget.voorladen != null && !isTv) {
-          // De tegel licht meteen op; de cd komt zodra zijn scan er is ([_bouwExtra]).
-          setState(() => _aan = true);
-          unawaited(_bouwExtra());
-        } else {
-          // Eerst bouwen in rust, en een beeld later pas uit: anders heeft het uitschuiven geen
-          // beginstand en staat de cd er meteen.
-          setState(() {
-            _aan = true;
-            _extraGebouwd = true;
-          });
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _erop) setState(() => _muis = true);
-          });
-        }
+        // De tegel licht meteen op; de cd komt zodra zijn scan er is.
+        setState(() => _aan = true);
+        muisErop();
         unawaited(_laadVoor());
       },
       onExit: (_) {
-        _erop = false;
-        _terugKlok?.cancel();
-        _terugKlok = Timer(const Duration(milliseconds: 460), () {
-          if (mounted) setState(() => _schijfTerug = false);
-        });
-        setState(() {
-          _aan = _muis = false;
-          _schijfTerug = true;
-        });
+        setState(() => _aan = false);
+        muisEraf();
       },
       child: Pressable(
-        // Wacht op een mogelijke tweede tik alleen als er iets te draaien valt.
-        onPressed: _draaien ? () => _tikken.enkel(widget.onTap) : widget.onTap,
+        onPressed: () {
+          if (isTik) return tik(widget.onTap);
+          // Wacht op een mogelijke tweede tik alleen als er iets te draaien valt.
+          _draaien ? _tikken.enkel(widget.onTap) : widget.onTap();
+        },
         onLongPress: widget.onLongPress,
         onSecondaryTap: widget.onSecondaryTap,
         borderRadius: BorderRadius.circular(kHoek12),
@@ -697,7 +619,15 @@ class _AlbumTegelState extends State<AlbumTegel> {
         ),
       ),
     );
-    final metTikken = _draaien ? DubbelTikVlak(tikken: _tikken, onDubbel: _dubbel, child: tegel) : tegel;
+    // Een vinger opent met zijn tweede tik ([CdSchuif]); omdraaien kan dan op de albumpagina.
+    final metTikken = voelt(_draaien
+        ? DubbelTikVlak(
+            tikken: _tikken,
+            onDubbel: () {
+              if (!isTik) unawaited(_dubbel());
+            },
+            child: tegel)
+        : tegel);
     return vast == null ? metTikken : SizedBox(width: vast, child: metTikken);
   }
 }
