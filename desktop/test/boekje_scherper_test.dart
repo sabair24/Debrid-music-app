@@ -89,6 +89,9 @@ class NepMaker implements BoekjeMaker {
   }
 
   @override
+  Future<Boekje> ofDeScan(BoekjeVraag v, Boekje d) async => d;
+
+  @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 

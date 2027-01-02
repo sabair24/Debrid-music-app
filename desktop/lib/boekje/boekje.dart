@@ -24,7 +24,9 @@ const kGeenBoekjeBlijft = Duration(days: 30);
 /// 6: een boekje van een andere plaat gaat weg.
 /// 7: altijd het scherpste dat er bestaat, ook van wie de cd helemaal inscande, en bewaard op [kBesteHoogte].
 /// 8: op volle grootte, en heeft jouw hoes geen boekje, dan dat van een andere hoes van hetzelfde album.
-const kBoekjeRegel = 8;
+/// 9: een digitaal blaadje wint niet meer van het hele boekje van de cd. Wat van de scans komt hoeft hiervoor niet over: [kScanRegel].
+const kBoekjeRegel = 9;
+const kScanRegel = 8;
 
 /// Vanaf deze regel is er geen bladzijde meer verloren gegaan. Dan hoeft een boekje alleen nog opnieuw als er een digitaal is, of
 /// als `kijkNa` er iets in vindt dat er niet hoort.
@@ -58,6 +60,12 @@ double minstensHoog(String oud, String nieuw, int hoogte) =>
 /// Hoeveel bladzijden er minstens moeten zijn om een boekje van [nu] bladzijden in te ruilen. Wat je nu kunt lezen, moet er straks
 /// ook zijn. Is het klein, dan mag er een blad minder zijn.
 int minstensBladzijden(int nu, int hoogte) => hoogte < kKleineBladzijde ? (nu * .75).ceil() : nu;
+
+/// Geeft een scan van [scan] bladzijden, [hoogte] hoog, duidelijk meer te lezen dan het digitale boekje [d]? Een digitaal boekje gaat
+/// voor (Saber, 01-01-2027), maar bij "Thriller" is het een blaadje van vier, en heeft de cd er vierentwintig (02-01-2027).
+/// Een brede digitale bladzijde is een opengevouwen blad: de zeven van "Feels Like Home" zijn samen de twaalf van de cd.
+bool scanIsVoller(int scan, int hoogte, Boekje d) =>
+    hoogte >= kKleineBladzijde && d.bladen.nonNulls.length * (d.breed > 1.2 ? 2 : 1) < scan * .75;
 
 /// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
 class BoekjeStoring implements Exception {
@@ -164,6 +172,9 @@ class Boekje {
 
   /// Het officiële digitale boekje, geen scans.
   bool get digitaal => bron.startsWith('pdf:');
+
+  /// Al nagekeken volgens de laatste regel die ervoor telt.
+  bool get bij => regel == kBoekjeRegel || (regel == kScanRegel && !digitaal);
   bool verlopen(DateTime nu) => !bestaat && nu.difference(gekeken) > kGeenBoekjeBlijft;
 
   Boekje met({

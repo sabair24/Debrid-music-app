@@ -264,7 +264,7 @@ class BoekjeDienst {
     if (pc == null && !keurt(v) && !zweeg(v) && _oud(stand(v).value.boekje)) unawaited(_keurGeopend(v));
   }
 
-  static bool _oud(Boekje? b) => b != null && b.klaar && b.regel != kBoekjeRegel;
+  static bool _oud(Boekje? b) => b != null && b.klaar && !b.bij;
 
   /// Wat er ligt blijft intussen leesbaar. Lukt het niet, dan doet de ronde het later.
   Future<void> _keurGeopend(BoekjeVraag v) async {
@@ -276,10 +276,11 @@ class BoekjeDienst {
   }
 
   /// Moet dit als eerste nagekeken worden? Wat er van vóór de laatste regel ligt past niet bij je hoes of is niet te lezen, of iemand
-  /// scande de cd in en jij hebt er een klein boekje van, of geen.
+  /// scande de cd in en jij hebt er een klein boekje van, of geen. Of het is een digitaal boekje, en de cd heeft er misschien meer.
   Future<bool> verdacht(BoekjeVraag v) async {
     final b = await kijk(v);
-    if (b == null || !_oud(b) || b.digitaal) return false;
+    if (b == null || !_oud(b)) return false;
+    if (b.digitaal) return true;
     if (b.bestaat && (_pastNiet['${v.sleutel}|${b.versie}|${v.hoes?.length}'] ??= !await _jouwVoorkant(b, v, _plek(v)))) return true;
     final hoogte = await _hoogte(b, _plek(v));
     if (b.bestaat && hoogte < kTeKlein) return true;
@@ -301,7 +302,7 @@ class BoekjeDienst {
 
   Future<void> _keur(BoekjeVraag v) async {
     final b = await kijk(v);
-    if (b == null || !b.klaar || b.regel == kBoekjeRegel) return;
+    if (b == null || !b.klaar || b.bij) return;
     final map = _plek(v), er = b.er.toList()..sort();
     final hoogte = await _hoogte(b, map);
     // Zwijgt er iemand die iets beters kan hebben, dan later nog eens.
@@ -319,14 +320,32 @@ class BoekjeDienst {
     } on BoekjeStoring {
       if (!ingescand) rethrow;
     }
+    // Een digitaal blaadje komt niet in de plaats van het hele boekje van de cd, en maakt er plaats voor.
+    Boekje? beter;
+    if (digitaal != null && b.bestaat && !b.digitaal && scanIsVoller(er.length, hoogte, digitaal)) {
+      digitaal = null;
+    } else if (digitaal != null) {
+      final k = await maker.ofDeScan(v, digitaal);
+      later |= k.regel != kBoekjeRegel;
+      if (!k.digitaal) {
+        (beter, digitaal) = (k, null);
+      } else if (!listEquals(k.bladen, b.bladen) || hoogte * kScheeltEcht < kBesteHoogte) {
+        digitaal = k;
+      } else {
+        final zelfde = b.met(regel: later ? kSamenRegel : kBoekjeRegel);
+        await zelfde.schrijf(map);
+        stand(v).value = BoekjeStand(boekje: zelfde);
+        return;
+      }
+    }
+    final voller = beter != null;
     final samen = b.bestaat && b.regel < kSamenRegel;
-    final weg = digitaal != null || !b.bestaat
+    final weg = digitaal != null || voller || !b.bestaat
         ? 0
         : await kijkNa([for (final i in er) (blad: Boekje.blad(map, i), helft: b.bladen[i]!.helft, vol: b.bladen[i]!.vol)]);
-    final vreemd = digitaal == null && b.bestaat && !b.digitaal && !await _jouwVoorkant(b, v, map);
+    final vreemd = digitaal == null && !voller && b.bestaat && !b.digitaal && !await _jouwVoorkant(b, v, map);
     // Het scherpste dat er bestaat. Had je er geen, dan is dertig dagen later weer zoeken genoeg, behalve als iemand hem inscande.
-    Boekje? beter;
-    if (digitaal == null && (b.bestaat ? hoogte < kHoogGenoeg : ingescand)) {
+    if (digitaal == null && !voller && (b.bestaat ? hoogte < kHoogGenoeg : ingescand)) {
       final k = await maker.kies(v);
       final genoeg = k.bladen.nonNulls.length >= minstensBladzijden(er.length - weg, hoogte);
       if (k.bestaat && k.hoog >= minstensHoog(b.bron, k.bron, hoogte) && genoeg) {
@@ -348,7 +367,7 @@ class BoekjeDienst {
             n.er.length >= minstensBladzijden(er.length - weg, hoogte);
         final evenGoed = hoogteNieuw >= hoogte * .9 && n.er.length >= er.length - weg;
         final ruil = n.bestaat
-            ? scherper || anders && (n.digitaal || vreemd && n.bron != b.bron || (weg > 0 || samen) && evenGoed)
+            ? scherper || anders && (n.digitaal || voller && scanIsVoller(n.er.length, hoogteNieuw, b) || vreemd && n.bron != b.bron || (weg > 0 || samen) && evenGoed)
             : vreemd;
         if (ruil && !n.bestaat) await n.schrijf(nieuw);
         if (ruil) {
@@ -638,7 +657,7 @@ class BoekjeVeeg {
     for (final v in lijst) {
       final b = await dienst.kijk(v);
       if (b == null || !b.klaar) continue;
-      final keur = b.regel != kBoekjeRegel && over < _storingenOpRij;
+      final keur = !b.bij && over < _storingenOpRij;
       if (!keur && !dienst.kanScherper(b)) continue;
       if (!mag()) return over + 1;
       if (keur) {

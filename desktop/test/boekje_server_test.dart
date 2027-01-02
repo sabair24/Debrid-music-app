@@ -259,7 +259,7 @@ void main() {
       final id = mac.uidOf(opMac()), v = boekjeVraag(library, dummy());
       await BoekjeDienst.vast!.zorg(v, '');
       final plek = Directory('${map.path}/pc/${v.sleutel}');
-      await (await Boekje.lees(plek))!.met(regel: kBoekjeRegel - 1).schrijf(plek);
+      await (await Boekje.lees(plek))!.met(regel: kScanRegel - 1).schrijf(plek);
       BoekjeDienst.vast = BoekjeDienst(map: () => Directory('${map.path}/pc'), maker: maker);
       final wacht = maker.wacht = Completer<void>();
       expect((await client.boekje(id, openen: false))!.keys, isNot(contains('verscherpt')), reason: 'een knop is geen openen');
@@ -278,7 +278,7 @@ void main() {
       final id = mac.uidOf(opMac()), v = boekjeVraag(library, dummy());
       await BoekjeDienst.vast!.zorg(v, '');
       final plek = Directory('${map.path}/pc/${v.sleutel}');
-      await (await Boekje.lees(plek))!.met(regel: kBoekjeRegel - 1).schrijf(plek);
+      await (await Boekje.lees(plek))!.met(regel: kScanRegel - 1).schrijf(plek);
       BoekjeDienst.vast = BoekjeDienst(map: () => Directory('${map.path}/pc'), maker: maker);
       maker.storing = true;
       await client.boekje(id, openen: true);
