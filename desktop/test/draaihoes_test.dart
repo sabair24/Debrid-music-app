@@ -203,7 +203,7 @@ void main() {
     // De bibliotheekpagina en Nu speelt draaien de hoes met cd (AlbumArt).
     expect('draai: isTv ? null : _draai,'.allMatches(main).length, 1, reason: 'de albumpagina; Nu speelt draait sinds 16-10-2026 ook op een tv');
     expect(main, contains('                    draai: _draai,\n                    uitgelicht: isTv && _opHoes,'));
-    expect(main, contains('final hoes = isTv ? art : DubbelTikVlak(onDubbel: () => _draai.draai(heeftAchterkant: _heeftAchter), child: art);'));
+    expect(main, contains('            onDubbel: () => _draai.draai(heeftAchterkant: _heeftAchter),\n            bouw: (uit) => art(uit: uit),'));
     expect(main, contains('onDubbel: () => _draai.draai(heeftAchterkant: _achterNu != null),'));
     // Eén tik in Nu speelt wacht op een mogelijke tweede, en vergroot wat er voor staat.
     expect(main, contains('_tikken.enkel(() {'));

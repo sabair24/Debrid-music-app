@@ -35,7 +35,10 @@ const double _tweedeTikAfstand = 48;
 /// Komt er binnen [kTweedeTik] na het loslaten een tweede neerdruk op dezelfde plek, dan vervalt de
 /// gewone tik en volgt de dubbeltik bij het loslaten van de tweede.
 class TweeTikken {
-  TweeTikken({this.wacht = kTweedeTik, DateTime Function()? klok}) : _klok = klok ?? DateTime.now;
+  TweeTikken({this.wacht = kTweedeTik, DateTime Function()? klok}) : _klok = klok ?? klokVoorToets;
+
+  @visibleForTesting
+  static DateTime Function() klokVoorToets = DateTime.now;
 
   final Duration wacht;
   final DateTime Function() _klok;
@@ -47,14 +50,14 @@ class TweeTikken {
   DateTime? _dubbelOp;
 
   /// Is er net een dubbeltik geweest of loopt de tweede nog? Dan hoort een gewone tik niet te komen.
-  bool get _slik {
+  bool get hoortBijDubbel {
     final d = _dubbelOp;
     return _tweede || (d != null && _klok().difference(d) < const Duration(milliseconds: 80));
   }
 
   /// Een gewone tik, die wacht tot zeker is dat er geen tweede komt.
   void enkel(VoidCallback doe) {
-    if (_slik) return;
+    if (hoortBijDubbel) return;
     _enkel?.cancel();
     _enkel = Timer(wacht, () {
       _enkel = null;
