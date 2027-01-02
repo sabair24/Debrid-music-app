@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:image/image.dart' as img;
 
+import 'hoes_scherper.dart' show HoesGelijkenis, hoesGelijkenis;
+
 /// De kleur waar een hoes naar neigt, als ARGB — of null als er niets uitspringt.
 ///
 /// Voor de was achter een albumpagina. Een plat gemiddelde over alle pixels is hiervoor onbruikbaar:
@@ -355,6 +357,10 @@ int decodeWidth(double logicalSize) {
 
 /// De vorige zware beeldberekening, wat voor eentje het ook was. Zie [_opDeRij].
 Future<void> _vorigeBeeldberekening = Future<void>.value();
+
+/// [hoesGelijkenis], buiten de tekendraad en op dezelfde rij als de rest. Zie [_opDeRij].
+Future<HoesGelijkenis?> hoesGelijkenisBuitenDeTekendraad(Uint8List a, Uint8List b) =>
+    _opDeRij(() => Isolate.run(() => hoesGelijkenis(a, b)));
 
 /// Eén zware beeldberekening tegelijk, over ALLE soorten heen.
 ///

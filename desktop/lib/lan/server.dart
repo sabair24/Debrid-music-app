@@ -33,6 +33,7 @@ import '../flac_tags.dart' show readFlacTags;
 import '../opdracht_herkomst.dart';
 import '../versie_acties.dart';
 import '../versies.dart' show VersieBereik, versies;
+import '../hoes_scherper.dart' show HoesScherper;
 import '../library.dart';
 import '../models.dart';
 import '../musicbrainz.dart';
@@ -4902,7 +4903,15 @@ class LanServer {
     // bytes voor nodig. Stond dit erna, dan betaalde de pc voor elk leeg antwoord een volledige
     // decode plus hercodering: een telefoon die opstart vraagt elke hoes na, dat zijn 544 lege 304's,
     // en dat was gemeten 292 ms per stuk in plaats van 2.
-    if (req.headers.value(HttpHeaders.ifNoneMatchHeader) == etag) {
+    final heeft = req.headers.value(HttpHeaders.ifNoneMatchHeader);
+    // Werd de hoes intussen alleen scherper, en was ze al groot genoeg voor dit plafond, dan ligt daar al hetzelfde beeld
+    // (hoes_scherper.dart). Zonder dit haalde elk toestel honderden tegels opnieuw, ook over mobiele data.
+    bool zelfdeTegel() =>
+        plafond != null &&
+        heeft != null &&
+        heeft.endsWith('-w$plafond"') &&
+        (HoesScherper.maatVan(merk, hoesMerkZonderPlafond(heeft.replaceAll('"', ''))!) ?? 0) >= plafond;
+    if (heeft == etag || zelfdeTegel()) {
       res.statusCode = HttpStatus.notModified;
       res.headers.set(HttpHeaders.etagHeader, etag);
       return res.close();

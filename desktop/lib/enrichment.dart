@@ -1194,6 +1194,49 @@ class CoverEnricher {
     });
   }
 
+  /// Dezelfde digitale voorkant, groter (hoes_scherper.dart). Ligt er een andere dan [was], dan blijft die: twee uitgaven van een
+  /// album delen hier soms één naam.
+  Future<void> zetDigitaal(Album a, Uint8List was, Uint8List bytes, String bron) async {
+    final artist = _cleanArtist(a.artist), album = _cleanAlbum(a.title);
+    if (album.isEmpty) return;
+    final sleutel = fnv1a('${artist.toLowerCase()}|${album.toLowerCase()}${a.plaat == null ? '' : '|${a.plaat}'}');
+    final sep = Platform.pathSeparator;
+    final img = File('${digitaalDir.path}$sep$sleutel.jpg'), van = File('${digitaalDir.path}$sep$sleutel.from');
+    try {
+      if (await img.exists() && hoesMerk(await img.readAsBytes()) != hoesMerk(was)) return;
+      await digitaalDir.create(recursive: true);
+      await img.writeAsBytes(bytes);
+      await van.writeAsString(bron);
+      _onthoudDigitaal(sleutel, (bytes: bytes, bron: bron));
+    } catch (_) {/* dan toont Nu speelt de kleinere, zoals voorheen */}
+  }
+
+  /// De hoes van [a] zoals de pc hem toont, op volle grootte: alleen op een toestel ([LibraryStore.groteHoes]).
+  Directory get groteDir => Directory(_dir('grotehoes'));
+  File _grootFile(Album a) => File('${groteDir.path}${Platform.pathSeparator}${keyFor(a)}.jpg');
+
+  Future<({Uint8List bytes, String merk})?> bewaardeGrote(Album a) async {
+    try {
+      final f = _grootFile(a), m = File('${f.path}.merk');
+      if (!await f.exists() || !await m.exists()) return null;
+      final merk = (await m.readAsString()).trim(), b = await f.readAsBytes();
+      return merk.isEmpty || b.length < 100 ? null : (bytes: b, merk: merk);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> bewaarGrote(Album a, Uint8List bytes, String merk) async {
+    try {
+      await groteDir.create(recursive: true);
+      final f = _grootFile(a), m = File('${f.path}.merk');
+      // Eerst het oude merk weg: een half geschreven beeld mag niet "bij" heten.
+      if (await m.exists()) await m.delete();
+      await f.writeAsBytes(bytes);
+      await m.writeAsString(merk);
+    } catch (_) {/* een volle schijf: volgende keer opnieuw van de pc */}
+  }
+
   /// De hoes van de originele uitgave van een van [titels] — zie [albumsVanNummer] en [kiesOrigineleUitgave].
   /// Gemeten op 21-10-2026: "Jordy Dur Dur D'être Bébé" geeft bij Deezer "Pochette Surprise" (album, 1992) en
   /// twee karaokeversies.

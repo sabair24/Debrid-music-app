@@ -32,6 +32,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:debridmusic/enrichment.dart';
+import 'package:debridmusic/hoes_scherper.dart';
 import 'package:debridmusic/lan/pairing.dart';
 import 'package:debridmusic/lan/server.dart';
 import 'package:debridmusic/lan/state_store.dart';
@@ -163,6 +164,34 @@ void main() {
     final res = await haal(cat.id, merk: 'onzin');
     expect(res.statusCode, 200);
     expect(res.bodyBytes, clown);
+  });
+
+  group('dezelfde hoes, intussen scherper (hoes_scherper.dart)', () {
+    Future<http.Response> tegel(String ref, String merk, {int w = 1024}) => http.get(
+        basis.replace(path: '/art/$ref', queryParameters: {'w': '$w'}),
+        headers: {'Authorization': 'Bearer $token', 'If-None-Match': '"$merk"'});
+
+    for (final (wat, maat, w, mee) in [
+      ('was hij al groot genoeg voor een tegel, dan komt er niets over de lijn', 1200, 1024, 304),
+      ('was hij kleiner dan een tegel, dan wel', 700, 1024, 200),
+      ('voor Nu speelt ook', 1200, 2048, 200),
+    ]) {
+      test(wat, () async {
+        addTearDown(HoesScherper.vergeetVoorToets);
+        final nieuw = CoverEnricher.hoesMerk(juiste);
+        HoesScherper.onthoud(nieuw, CoverEnricher.hoesMerk(clown), maat);
+        library.albums.first.correctedCover = juiste;
+        final res = await tegel((await uitCatalogus()).id, '${CoverEnricher.hoesMerk(clown)}-w$w', w: w);
+        expect(res.statusCode, mee);
+        expect(res.headers['etag'], '"$nieuw-w$w"', reason: 'het toestel weet dan dat het bij is');
+      });
+    }
+
+    test('een andere hoes blijft een andere hoes', () async {
+      library.albums.first.correctedCover = juiste;
+      final res = await tegel((await uitCatalogus()).id, '${CoverEnricher.hoesMerk(clown)}-w1024');
+      expect(res.statusCode, 200);
+    });
   });
 
   test('een bewuste keuze en de bytes die eruit komen dragen hetzelfde merkteken', () async {

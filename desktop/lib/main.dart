@@ -163,6 +163,7 @@ import 'editions.dart';
 import 'connectivity.dart';
 import 'enrichment.dart';
 import 'hoes_in_bestand.dart';
+import 'hoes_scherper_start.dart' show startHoesScherper;
 import 'haperlog.dart';
 import 'facts_warmer.dart';
 import 'ffmpeg.dart';
@@ -217,7 +218,7 @@ import 'artiest_liedjes_dienst.dart' show ArtiestLiedjesDienst;
 import 'artiestwie_buffers.dart';
 import 'artiestfoto.dart';
 import 'artiestfoto_haler.dart';
-import 'artwork.dart' show decodeWidth, kleurBuitenDeTekendraad;
+import 'artwork.dart' show decodeWidth, kHoesPlafond, kleurBuitenDeTekendraad;
 import 'beeldvorm.dart';
 import 'fps_probe.dart';
 import 'jaarlint.dart';
@@ -2248,6 +2249,7 @@ Future<void> main([List<String> args = const []]) async {
           houd: (map) => gezienVoor(map, hier));
       // Van de boekjes blijft wat je het laatst bekeek; de pc heeft ze allemaal.
       await snoeiMap(Directory('$appDir${Platform.pathSeparator}boekjes'), maxBytes: kBoekjesToestel, perMap: true);
+      await snoeiMap(CoverEnricher(settings).groteDir, maxBytes: kGroteHoezenToestel);
     }
 
     Timer(const Duration(minutes: 2), () => unawaited(snoeiScansHier()));
@@ -4292,6 +4294,10 @@ Future<void> main([List<String> args = const []]) async {
         enabled: mode.owner,
         bezigElders: () => veger.bezig || echtVeger.bezig,
         speeltNu: ergensInGebruik);
+    // Elke hoes zo scherp als hij bestaat (Saber, 02-01-2027: "ik wil altijd de beste, de app moet dat automatisch doen").
+    if (mode.owner) {
+      startHoesScherper(library, settings, log: WarmLog('$logDir${Platform.pathSeparator}hoes_scherper.log').line);
+    }
     Future<void> laatAllesLos(List<String> paden) async {
       await veger.laatLos(paden);
       await echtVeger.laatLos(paden);
@@ -45863,6 +45869,7 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
         pinned: widget.pinned,
         pinnedMbid: widget.pinnedMbid,
         roles: widget.roles);
+    unawaited(_laadGroot());
     _load();
     _sync();
     _zetVolgendeKlaar();
@@ -45880,6 +45887,36 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
   /// De achterkant die al gemeld en voorgeladen is, zodat dat één keer per beeld gebeurt.
   Uint8List? _gemeldAchter;
 
+  /// De hoes zoals de pc hem toont, op volle grootte ([LibraryStore.groteHoes]), en of hij voorgaat op wat dit toestel zelf vindt
+  /// ([LibraryStore.pcKoosHoes]). Alleen op een toestel; een hoes die je in dit scherm zelf aanwees gaat voor.
+  Uint8List? _groot;
+  bool _pcKoos = false;
+
+  /// Hoe breed de hoes hier getekend wordt: voor minder dan een bewaarde tegel hoeft er niets gehaald te worden.
+  bool get _wilGroot => decodeWidth(widget.size) > kHoesPlafond * .6 && (widget.roles['front'] ?? '').isEmpty;
+
+  /// Welke hoes vooraan ligt. [zelf]: die van de uitgave, of de digitale die dit toestel vond. Koos de pc niets, dan gaat die voor:
+  /// wat in het muziekbestand zit, is vaak kleiner.
+  Uint8List? _vooraan(Uint8List? zelf) => _pcKoos
+      ? _groot ?? widget.chosen ?? widget.fallback ?? zelf
+      : widget.chosen ?? zelf ?? _groot ?? widget.fallback;
+
+  static LibraryStore? _bib(BuildContext c) => Provider.of<LibraryStore?>(c, listen: false);
+
+  Future<void> _laadGroot() async {
+    final bib = _bib(context), artist = widget.artist, album = widget.album, plaat = widget.plaat;
+    if (bib == null || !bib.isRemote) return;
+    _pcKoos = (widget.roles['front'] ?? '').isEmpty && bib.pcKoosHoes(artist, album, plaat: plaat);
+    if (!_wilGroot) return;
+    try {
+      final b = await bib.groteHoes(artist, album, plaat: plaat, net: !(DiscogsArtwork.zuinig?.call() ?? false));
+      if (b == null || !mounted || artist != widget.artist || album != widget.album || plaat != widget.plaat) return;
+      if (identical(b, _groot)) return;
+      setState(() => _groot = b);
+      widget.onFront?.call(_vooraan(_art?.front));
+    } catch (_) {/* dan blijft de hoes van de tegel staan */}
+  }
+
   /// Welke volgende plaat er al klaargezet is, zodat 4 hertekeningen per seconde niet 4 keer lezen.
   String? _klaargezet;
 
@@ -45896,6 +45933,7 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
     _klaargezet = sleutel;
     final dienst = DiscogsService(context.read<AppSettings>());
     final s = widget.size;
+    final bib = _bib(context), groot = bib != null && bib.isRemote && _wilGroot && (v.roles['front'] ?? '').isEmpty;
     unawaited(() async {
       try {
         final art = await dienst.cachedReleaseArt(v.artist, v.album,
@@ -45905,7 +45943,11 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
             roles: v.roles,
             plaat: v.plaat,
             jaar: v.jaar);
-        final f = art?.front, d = art?.disc;
+        final vanPc = groot
+            ? await bib.groteHoes(v.artist, v.album, plaat: v.plaat, net: !(DiscogsArtwork.zuinig?.call() ?? false))
+            : null;
+        final koos = groot && bib.pcKoosHoes(v.artist, v.album, plaat: v.plaat);
+        final f = koos ? vanPc ?? art?.front : art?.front ?? vanPc, d = art?.disc;
         if (f != null && mounted) {
           await precacheImage(ResizeImage(MemoryImage(f), width: decodeWidth(s)), context);
         }
@@ -45945,6 +45987,8 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
       // zie je een lichte verspringing als je naar het volgende liedje gaat" — eerst de hoes uit
       // het bestand met een getekende schijf, een tel later de scans. Zie
       // [DiscogsService.artInGeheugen].
+      _groot = _wilGroot ? _bib(context)?.groteHoesInGeheugen(widget.artist, widget.album, plaat: widget.plaat) : null;
+      unawaited(_laadGroot());
       final klaar = DiscogsService(context.read<AppSettings>()).artInGeheugen(
           widget.artist, widget.album,
           expectedTracks: widget.trackCount,
@@ -45965,6 +46009,9 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
       // the disc vanished and the sleeve fell back to the file's own cover, which read as the app
       // losing the choice that was just made.
       _load();
+    } else if (!identical(old.fallback, widget.fallback)) {
+      // De bibliotheek is er nu pas, of de pc kreeg een andere hoes.
+      unawaited(_laadGroot());
     }
     if (old.playing != widget.playing || old.uitgeschoven != widget.uitgeschoven) _sync();
     // Wijs je in een lijst de volgende plaat aan, dan hoort die er ook uit te komen — niet er al
@@ -46100,7 +46147,7 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
         context.read<LibraryStore>().adoptAlbumCover(artist, album, front,
             from: from, settings: context.read<AppSettings>(), plaat: widget.plaat);
       }
-      widget.onFront?.call(widget.chosen ?? front ?? widget.fallback);
+      widget.onFront?.call(_vooraan(front));
     } catch (_) {/* no artwork is not an error worth showing */}
   }
 
@@ -46120,7 +46167,7 @@ class _AlbumArtState extends State<AlbumArt> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final s = widget.size;
-    final front = widget.chosen ?? _art?.front ?? widget.fallback;
+    final front = _vooraan(_art?.front);
     final disc = _art?.disc;
     // How far the disc comes out. Started at .42 — enough to see it, not enough to enjoy it — so
     // it now clears the sleeve by a good margin while the label still sits behind the card.
