@@ -1,6 +1,6 @@
 // De tegels in Albums en in de discografie op een aanraakscherm: één tik haalt de cd uit de hoes, de tweede opent het album
-// (Saber, 02-01-2027: "ja" op "ook bij de tegels in Albums en in de discografie?"). Met een muis en op een tv blijft alles zoals
-// het was.
+// (Saber, 02-01-2027: "ja" op "ook bij de tegels in Albums en in de discografie?"). Met een muis komt
+// de cd eruit bij het aanwijzen, en op een tv blijft alles zoals het was.
 import 'dart:typed_data';
 import 'dart:ui' show SemanticsAction;
 
@@ -18,10 +18,9 @@ const _albums = 'Albums', _disco = 'discografie';
 void main() {
   late List<String> open, omgedraaid, gespeeld, geladen;
 
-  Widget vak(double m) => SizedBox.square(dimension: m, child: const ColoredBox(color: Colors.teal));
-
   Widget tegel(String soort, String naam, {bool cd = true}) {
     Widget schijf(double m) => SizedBox.square(key: ValueKey('cd-$naam'), dimension: m, child: const ColoredBox(color: Colors.grey));
+    Widget vak(double m) => SizedBox.square(key: ValueKey('hoes-$naam'), dimension: m, child: const ColoredBox(color: Colors.teal));
     Future<Uint8List?> laad() async {
       geladen.add(naam);
       return null;
@@ -199,21 +198,37 @@ void main() {
     expect(open, ['A']);
   });
 
-  testWidgets('met een muis komen de cd en de afspeelknop er nog altijd uit', (t) async {
-    await bouw(t, _albums);
-    final muis = await t.createGesture(kind: PointerDeviceKind.mouse);
-    await muis.addPointer(location: const Offset(400, 800));
-    addTearDown(muis.removePointer);
-    await muis.moveTo(hoes(t, 'A'));
-    await t.pump(const Duration(milliseconds: 300));
-    await t.pumpAndSettle();
-    expect(buiten(t, 'A'), isTrue);
-    final knop = find.byKey(const ValueKey('tegel-afspelen')).hitTestable();
-    expect(knop, findsOneWidget);
-    await muis.moveTo(const Offset(400, 800));
-    await t.pumpAndSettle(const Duration(milliseconds: 600));
-    expect(buiten(t, 'A'), isFalse);
-  });
+  for (final soort in [_albums, _disco]) {
+    testWidgets('$soort: met een muis komt de cd eruit als je de tegel aanwijst, en gaat hij terug als je weggaat', (t) async {
+      await bouw(t, soort);
+      final muis = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await muis.addPointer(location: const Offset(400, 800));
+      addTearDown(muis.removePointer);
+      for (final naam in ['A', 'B']) {
+        await muis.moveTo(hoes(t, naam));
+        await t.pump(const Duration(milliseconds: 300));
+        await t.pumpAndSettle(const Duration(milliseconds: 600));
+        expect((buiten(t, 'A'), buiten(t, 'B')), (naam == 'A', naam == 'B'));
+      }
+      expect(geladen, ['A', 'B'], reason: 'de scans worden gelezen voor de cd uitschuift');
+      if (soort == _albums) expect(find.byKey(const ValueKey('tegel-afspelen')).hitTestable(), findsOneWidget);
+      await muis.moveTo(const Offset(400, 800));
+      await t.pumpAndSettle(const Duration(milliseconds: 600));
+      expect((buiten(t, 'A'), buiten(t, 'B')), (false, false));
+      expect(open, isEmpty);
+    });
+
+    testWidgets('$soort: zonder cd blijft de hoes liggen onder de muis', (t) async {
+      await bouw(t, soort, cd: false);
+      final muis = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await muis.addPointer(location: const Offset(400, 800));
+      addTearDown(muis.removePointer);
+      final was = t.getCenter(find.byKey(const ValueKey('hoes-A'))).dx;
+      await muis.moveTo(hoes(t, 'A'));
+      await t.pumpAndSettle(const Duration(milliseconds: 600));
+      expect(t.getCenter(find.byKey(const ValueKey('hoes-A'))).dx, closeTo(was, .5));
+    });
+  }
 
   testWidgets('zonder cd draaien twee tikken de hoes nog altijd om', (t) async {
     await bouw(t, _albums, cd: false);
