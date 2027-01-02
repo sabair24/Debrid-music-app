@@ -173,7 +173,7 @@ class BoekjeMaker {
   Future<Boekje> _kies(BoekjeVraag v, {bool snel = false}) async {
     final eerst = Versheid(_oudeLijst);
     final b = await eerst.run(() => _zoek(v, snel: snel));
-    if (!eerst.oud || b.digitaal || b.bladen.length >= _heelBoekje) return b;
+    if (!eerst.oud || b.bladen.length >= _heelBoekje) return b;
     try {
       final vers = await Versheid(_oudeLijst, vers: true).run(() => _zoek(v, snel: snel));
       return vers.bladen.length > b.bladen.length ? vers : b;
@@ -364,14 +364,29 @@ class BoekjeMaker {
   int get _streef => origineel ? kHoogGenoeg : kKleineBladzijde;
 
   Future<Boekje> _zoek(BoekjeVraag v, {bool snel = false}) async {
-    final nu = DateTime.now();
-    // Eén bron die niet antwoordt houdt de andere niet tegen. Is er dan toch niets, dan is het geen "geen boekje".
     BoekjeStoring? storing;
     try {
-      if (await digitaal(v) case final d?) return d;
+      if (await digitaal(v) case final d?) return snel ? d.met(regel: kSamenRegel) : await ofDeScan(v, d);
     } on BoekjeStoring catch (e) {
       storing = e;
     }
+    return _zoekScan(v, snel: snel, storing: storing);
+  }
+
+  /// Het digitale boekje [d], of de scans van de cd als daar duidelijk meer in staat ([scanIsVoller]).
+  Future<Boekje> ofDeScan(BoekjeVraag v, Boekje d) async {
+    try {
+      final s = await _zoekScan(v);
+      return scanIsVoller(s.bladen.nonNulls.length, s.hoog, d) ? s : d.met(regel: s.regel);
+    } on BoekjeStoring {
+      return d.met(regel: kSamenRegel);
+    }
+  }
+
+  /// Het beste boekje uit de scans. Eén bron die niet antwoordt houdt de andere niet tegen. Is er dan toch niets, dan is het geen
+  /// "geen boekje". Met [storing] zweeg het archief al over een digitaal boekje.
+  Future<Boekje> _zoekScan(BoekjeVraag v, {bool snel = false, BoekjeStoring? storing}) async {
+    final nu = DateTime.now();
     // Zweeg er iemand die een beter boekje kan hebben, dan kijkt de pc dit later nog eens na.
     var regel = storing == null ? kBoekjeRegel : kSamenRegel;
     void stoort(BoekjeStoring e) {
