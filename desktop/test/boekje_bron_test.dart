@@ -110,6 +110,32 @@ void main() {
     expect(await ids(const BoekjeVraag(artiest: 'a', album: album, mbid: 'manila')), isEmpty, reason: 'zonder hoes valt niets te vergelijken');
   });
 
+  // Saber, 02-01-2027: "boekje van Jon secada, kan die scherper". Er zijn twee platen die zo heten, en alleen de eerste telde.
+  test('heten twee platen hetzelfde, dan telt ook de tweede, en je hoes beslist', () async {
+    mb.groepen = {
+      '88': [uitgave('lp', '88', formaat: '12" Vinyl', scans: 1, titel: 'Jon Secada')],
+      '92': [
+        uitgave('cd', '92', scans: 11, titel: 'Jon Secada'),
+        uitgave('bestand', '92', formaat: 'Digital Media', scans: 2, titel: 'Jon Secada'),
+      ],
+      'los': [uitgave('single', 'los', scans: 9, titel: 'Jon Secada')],
+      'ander': [uitgave('ander', 'ander', scans: 9, titel: 'Heart, Soul & a Voice')],
+    };
+    mb.kunst['bestand'] = [MbImage('https://a/b.pdf', '', '', const ['Booklet'], false, false)];
+    mb.gevonden = [
+      groep('88', 'Jon Secada'),
+      groep('ander', 'Heart, Soul & a Voice'),
+      groep('92', 'Jon Secada'),
+      const MbReleaseGroup('los', 'Jon Secada', 'a', 'x', 'Single'),
+    ];
+    final met = BoekjeVraag(artiest: 'Jon Secada', album: 'Jon Secada', hoes: Uint8List(1));
+    expect(await ids(met), ['cd']);
+    expect([for (final d in await bron.digitaal(met)) d.id], ['bestand']);
+    const zonder = BoekjeVraag(artiest: 'Jon Secada', album: 'Jon Secada');
+    expect(await ids(zonder), isEmpty, reason: 'zonder hoes weet niemand welke van de twee het is');
+    expect(await bron.digitaal(zonder), isEmpty);
+  });
+
   // Saber, 01-01-2027: "Verkeerde boekje, je hebt album janet en janet. (met een punt) blijkbaar".
   group('hangt je album aan een andere plaat', () {
     setUp(() {

@@ -1,21 +1,27 @@
-/// De scans van een boekje bij MusicBrainz en het archief met hoezen, en als laatste bij Discogs.
+/// De scans van een boekje bij MusicBrainz en het archief met hoezen, van wie zijn cd's inscant, en als laatste bij Discogs.
 library;
 
+import 'dart:io';
 import 'dart:typed_data';
 
 import '../album_facts_resolver.dart' show zoekTitelsVoorFeiten;
 import '../artwork.dart' show rollenBuitenDeTekendraad;
+import '../beeldmaat.dart' show imageSize;
 import '../discogs.dart';
 import '../musicbrainz.dart';
+import '../paths.dart' show appDir;
 import '../release_format.dart' show zonderJapansePersingen;
 import '../editions.dart' show ScanBron, scanBronVan;
 import '../zelfde_plaat.dart';
 import 'boekje.dart';
+import 'ingescand.dart';
 import 'maker.dart';
 import 'paren.dart';
 
 class ArchiefBron implements BoekjeBron {
   ArchiefBron(this.mb, this.discogsDienst);
+
+  late final _inscans = Inscans(haal: haal, plek: () => File('$appDir${Platform.pathSeparator}ingescande_cds.json'));
 
   final MusicBrainzService mb;
   final DiscogsService Function() discogsDienst;
@@ -57,8 +63,9 @@ class ArchiefBron implements BoekjeBron {
           catno = kaal(u.catno);
         }
       }
-      final ander = await _opTitel(v);
-      if (ander != null && ander.id != groep) alle.addAll(await uit(ander.id, zeker: ander.zeker));
+      for (final ander in await _opTitel(v)) {
+        if (ander.id != groep) alle.addAll(await uit(ander.id, zeker: ander.zeker));
+      }
     }
     return rangschik(alle);
   }
@@ -82,14 +89,30 @@ class ArchiefBron implements BoekjeBron {
   /// Met minder scans is er zeker geen boekje.
   static const _minsteScans = 3;
 
-  /// [zeker]: hij heet zoals jouw album.
-  Future<({String id, bool zeker})?> _opTitel(BoekjeVraag v) async {
+  /// Zoveel platen met dezelfde naam zijn het vragen waard.
+  static const _zelfdeNaam = 3;
+
+  /// [zeker]: hij heet zoals jouw album, en er is geen tweede die zo heet. Van Jon Secada zijn er twee "Jon Secada": een lp uit
+  /// 1988 en de cd van 1992. De eerste kwam altijd bovenaan, en daar is geen boekje van (02-01-2027).
+  Future<List<({String id, bool zeker})>> _opTitel(BoekjeVraag v) async {
     for (final titel in zoekTitelsVoorFeiten(v.album)) {
       final l = await _of('groepen', () => mb.searchReleaseGroups(titel, artist: v.artiest), (l) => l.isEmpty);
-      final g = MusicBrainzService.pickReleaseGroup(l, single: false, titel: titel);
-      if (g != null) return (id: g.mbid, zeker: zelfdePlaatTitel(v.album, g.title));
+      final alle = MusicBrainzService.rangschikGroepen(l, single: false, titel: titel);
+      if (alle.isEmpty) continue;
+      int rang(MbReleaseGroup g) => MusicBrainzService.titelRang(g.title, titel);
+      final beste = rang(alle.first);
+      final namen = [
+        alle.first,
+        if (beste < 2)
+          for (final g in alle.skip(1))
+            if (rang(g) == beste && g.primaryType == alle.first.primaryType) g,
+      ];
+      return [
+        for (final g in namen.take(_zelfdeNaam))
+          (id: g.mbid, zeker: namen.length == 1 && zelfdePlaatTitel(v.album, g.title)),
+      ];
     }
-    return null;
+    return const [];
   }
 
   /// Een uitgave als bestand met één afbeelding heeft alleen een hoes. Meer dan vier keer vragen is het niet waard: van 59 albums
@@ -99,13 +122,16 @@ class ArchiefBron implements BoekjeBron {
   @override
   Future<List<DigitaalBoekje>> digitaal(BoekjeVraag v) async {
     final (:eigen, :jouw) = await _eigen(v);
-    var groep = jouw ? eigen?.releaseGroupId ?? '' : '';
-    if (groep.isEmpty) {
-      final g = await _opTitel(v);
-      if (g == null || !g.zeker && v.hoes == null) return const [];
-      groep = g.id;
-    }
-    final alle = zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty), (r) => r.country);
+    final groep = jouw ? eigen?.releaseGroupId ?? '' : '';
+    final groepen = [
+      if (groep.isNotEmpty) groep else
+        for (final g in await _opTitel(v))
+          if (g.zeker || v.hoes != null) g.id,
+    ];
+    final alle = [
+      for (final g in groepen)
+        ...zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(g), (l) => l.isEmpty), (r) => r.country),
+    ];
     final kans = [
       for (final r in alle)
         if (r.format.toLowerCase().contains('digital media') && (r.scanStand?.aantal ?? 0) >= _minsteDigitaal) r,
@@ -188,6 +214,20 @@ class ArchiefBron implements BoekjeBron {
                           : ScanSoort.anders
         ),
     ];
+  }
+
+  @override
+  Future<List<Inscan>> inscans(BoekjeVraag v) => _inscans.zoek(v.artiest, v.album);
+
+  @override
+  Future<List<ScanAdres>> inscan(String id) => _inscans.scans(id);
+
+  @override
+  Future<({int w, int h})?> maat(String url) async {
+    if (url.contains('/iiif/')) return _inscans.maat(url);
+    if (scanBronVan(url) != ScanBron.discogs) return mb.maatVan(url);
+    final b = await discogsDienst().fetchImage(url);
+    return b == null ? null : imageSize(b);
   }
 
   @override

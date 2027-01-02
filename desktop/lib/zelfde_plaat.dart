@@ -20,14 +20,14 @@ bool zelfdePlaatTitel(String mijn, String hunne) {
   if (a == b) return true;
   final x = _delen(a), y = _delen(b);
   if (x.isNotEmpty && y.isNotEmpty && !(x.length == y.length && x.containsAll(y))) return false;
-  return _vormen(mijn).intersection(_vormen(hunne)).isNotEmpty;
+  return plaatVormen(mijn).intersection(plaatVormen(hunne)).isNotEmpty;
 }
 
 /// "Volume 2" telt, "2015 Remaster" niet.
 Set<String> _delen(String s) => {for (final m in RegExp(r'\b\d{1,3}\b').allMatches(s)) m[0]!};
 
 /// De titel met en zonder wat er achter staat. Twee platen op één cd heten "This Time I'm Swingin'! / Pretty Baby".
-Set<String> _vormen(String titel) => {
+Set<String> plaatVormen(String titel) => {
       for (final t in {titel, ...titel.split(' / ')})
         for (final v in [t, ...zoekTitelsVoorFeiten(t)])
           if (normKey(v).isNotEmpty) normKey(v),

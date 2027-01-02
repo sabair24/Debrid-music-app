@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'beeldmaat.dart' show imageSize;
 import 'editions.dart';
 import 'organize.dart' show isAansprekingVan, isBeeldFormaat, normKey;
 import 'release_format.dart';
@@ -1682,6 +1683,31 @@ class MusicBrainzService {
       }
     }
     return (data: null, storing: true);
+  }
+
+  /// Hoe groot een scan is. Dat staat vooraan in het bestand: zodra het er is, hangt de app op. Null als het niet te zien is.
+  Future<({int w, int h})?> maatVan(String url) async {
+    final c = http.Client();
+    try {
+      final r = await c
+          .send(http.Request('GET', Uri.parse(url))..headers['User-Agent'] = _ua)
+          .timeout(const Duration(seconds: 20));
+      if (r.statusCode != 200) return null;
+      final b = BytesBuilder();
+      var kijk = 16 * 1024;
+      await for (final stuk in r.stream.timeout(const Duration(seconds: 20))) {
+        b.add(stuk);
+        if (b.length < kijk) continue;
+        final m = imageSize(b.toBytes());
+        if (m != null || b.length > 2 * 1024 * 1024) return m;
+        kijk = b.length * 2;
+      }
+      return b.length > 30 ? imageSize(b.toBytes()) : null;
+    } catch (_) {
+      return null;
+    } finally {
+      c.close();
+    }
   }
 
   Future<Uint8List?> _haalTot(String url, int maxBytes) async {

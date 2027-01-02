@@ -22,7 +22,8 @@ const kGeenBoekjeBlijft = Duration(days: 30);
 /// 4: onderkanten van cd's en herhaalde reeksen eruit, verloren bladzijden en achterkanten erbij.
 /// 5: het digitale boekje gaat voor, en een bladzijde die twee keer gescand is staat er één keer in.
 /// 6: een boekje van een andere plaat gaat weg.
-const kBoekjeRegel = 6;
+/// 7: altijd het scherpste dat er bestaat, ook van wie de cd helemaal inscande, en bewaard op [kBesteHoogte].
+const kBoekjeRegel = 7;
 
 /// Vanaf deze regel is er geen bladzijde meer verloren gegaan. Dan hoeft een boekje alleen nog opnieuw als er een digitaal is, of
 /// als `kijkNa` er iets in vindt dat er niet hoort.
@@ -30,6 +31,30 @@ const kSamenRegel = 4;
 
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
 const kZoekRegel = 3;
+
+/// Zo hoog wordt een bladzijde hoogstens bewaard. Op 1400 zijn de kleinste letters van "Take Care" 9 punten, hier 15.
+const kBesteHoogte = 2200;
+
+/// Vanaf hier valt er niets meer te winnen.
+const kHoogGenoeg = 1850;
+
+/// Lager dan dit is een bladzijde klein: je leest hem niet vlot.
+const kKleineBladzijde = 900;
+
+/// En hieronder is er van kleine letters niets over.
+const kTeKlein = 450;
+
+/// Zoveel keer hoger moet een bladzijde zijn om een boekje ervoor in te ruilen.
+const kScheeltEcht = 1.2;
+
+/// Hoe hoog een boekje van [nieuw] moet zijn om dat van [oud] te vervangen, dat [hoogte] hoog is. Discogs verkleint elke scan en
+/// perst hem samen: even hoog is ergens anders al een stuk scherper (Jon Secada, 02-01-2027: 594 tegen 700).
+double minstensHoog(String oud, String nieuw, int hoogte) =>
+    oud.startsWith('discogs:') && !nieuw.startsWith('discogs:') ? hoogte.toDouble() : hoogte * kScheeltEcht;
+
+/// Hoeveel bladzijden er minstens moeten zijn om een boekje van [nu] bladzijden in te ruilen. Wat je nu kunt lezen, moet er straks
+/// ook zijn. Is het klein, dan mag er een blad minder zijn.
+int minstensBladzijden(int nu, int hoogte) => hoogte < kKleineBladzijde ? (nu * .75).ceil() : nu;
 
 /// Geen enkele bron antwoordde. Dat is geen "er is geen boekje".
 class BoekjeStoring implements Exception {
@@ -81,6 +106,7 @@ class Boekje {
     this.helder = const {},
     this.helderKlaar = false,
     this.regel = kBoekjeRegel,
+    this.hoog = 0,
   });
 
   /// Niets gevonden, op [gekeken].
@@ -94,6 +120,7 @@ class Boekje {
         helder = const {},
         helderKlaar = true,
         regel = kBoekjeRegel,
+        hoog = 0,
         versie = 0;
 
   /// Twee per blad. Null is een lege bladzijde.
@@ -102,7 +129,7 @@ class Boekje {
   /// Breedte van een bladzijde, gedeeld door de hoogte.
   final double breed;
 
-  /// `mb:<persing>` of `discogs:<uitgave>`, of `pdf:<uitgave>`.
+  /// `mb:<persing>` of `discogs:<uitgave>`, `ia:<map>` van wie de cd inscande, of `pdf:<uitgave>`.
   final String bron;
 
   /// Alles geprobeerd: wat er nu niet is, komt niet meer.
@@ -126,6 +153,9 @@ class Boekje {
 
   /// Volgens welke [kBoekjeRegel] dit is samengesteld.
   final int regel;
+
+  /// Hoe hoog de bladzijden bij de bron zijn. Alleen als het net gekozen is; op schijf staat het aan de bladzijden zelf.
+  final int hoog;
 
   bool get bestaat => bladen.isNotEmpty;
 
@@ -153,7 +183,8 @@ class Boekje {
       scherp: scherp ?? this.scherp,
       helder: helder ?? this.helder,
       helderKlaar: helderKlaar ?? this.helderKlaar,
-      regel: regel ?? this.regel);
+      regel: regel ?? this.regel,
+      hoog: hoog);
 
   static File blad(Directory map, int nr) => File('${map.path}${Platform.pathSeparator}${nr.toString().padLeft(2, '0')}.jpg');
 

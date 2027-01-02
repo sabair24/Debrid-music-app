@@ -89,6 +89,28 @@ class NepBron implements BoekjeBron {
     return stuk.contains('digitaal') ? throw const BoekjeStoring('digitaal') : digitale;
   }
 
+  /// Zo hoog is een scan, aan zijn naam te zien. Wat er niet in staat is scherp genoeg.
+  final hoog = <String, int>{};
+  @override
+  Future<({int w, int h})?> maat(String url) async {
+    final h = hoog.entries.where((e) => url.startsWith(e.key)).firstOrNull?.value ?? 2800;
+    return h == 0 ? null : (w: h, h: h);
+  }
+
+  /// De ingescande cd's op het Internet Archive.
+  Map<String, List<ScanAdres>> ingescand = {};
+  bool inscanZeker = true;
+  int inscansGevraagd = 0;
+  @override
+  Future<List<Inscan>> inscans(BoekjeVraag v) async {
+    inscansGevraagd++;
+    if (stuk.contains('inscans')) throw const BoekjeStoring('inscans');
+    return [for (final id in ingescand.keys) (id: id, zeker: inscanZeker)];
+  }
+
+  @override
+  Future<List<ScanAdres>> inscan(String id) async => stuk.contains(id) ? throw BoekjeStoring(id) : ingescand[id]!;
+
   @override
   Future<Uint8List?> haal(String url) async {
     gevraagd.add(url);
@@ -224,8 +246,8 @@ void main() {
     expect(b.bron, 'mb:eigen');
     expect(b.breed, closeTo(1, .02));
     expect(bron.gevraagd.toSet().length, bron.gevraagd.length, reason: 'niets dubbel gehaald');
-    expect(bron.gevraagd.where((u) => u.endsWith('.g')), ['voor.g'], reason: 'los: de kopie van 1200, dubbel: het origineel');
-    expect(bron.gevraagd.where((u) => u.endsWith('.v')).length, 8);
+    expect(bron.gevraagd.where((u) => u.endsWith('.g')), isEmpty, reason: 'altijd het origineel');
+    expect(bron.gevraagd.where((u) => u.endsWith('.v')).length, 9);
     expect(bron.hoogst, 6);
     expect(standen.first, 0, reason: 'het scherm hoort meteen hoeveel bladzijden er zijn');
     expect(standen.last, 16);
@@ -283,7 +305,7 @@ void main() {
     test('blijft groter dan een scan: daar gaat het om', () async {
       boek = [for (var i = 0; i < 4; i++) plaat(70 + i, w: 1600, h: 1600)];
       await m().maak(vraag, map);
-      expect(hoogtes.last, kDigitaalHoog);
+      expect(hoogtes.last, kBesteHoogte);
       expect(img.decodeJpg(Boekje.blad(map, 2).readAsBytesSync())!.height, 1600);
     });
 
@@ -799,12 +821,342 @@ void main() {
     expect(Boekje.blad(oudMap, 0).existsSync(), isTrue, reason: 'het oude blijft tot het nieuwe er staat');
   });
 
+  // "Can't Take Me Home" van P!nk (Saber, 02-01-2027): het boekje was heel, maar elke bladzijde was 150 punten hoog. Scherper
+  // maken gaf strepen in plaats van letters. Op het Internet Archive stond hetzelfde boekje op 5600.
+  group('een boekje zo klein als een postzegel', () {
+    /// Je eigen persing is heel, maar elke scan is [hoog] punten.
+    NepBron klein({int hoog = 150}) {
+      final b = metBoekje();
+      for (final s in ['voor', 'omslag', 'd']) {
+        b.hoog[s] = hoog;
+      }
+      return b;
+    }
+
+    /// Dezelfde plaat ergens anders, met [n] losse bladzijden na de voorkant.
+    List<ScanAdres> elders(NepBron b, String naam, int n, {int voor = 1, int hoog = 2800}) {
+      b.hoog[naam] = hoog;
+      for (final s in ['k', 'g', 'v']) {
+        b.data['$naam-voor.$s'] = plaat(voor);
+        for (var i = 0; i < n; i++) {
+          b.data['$naam-$i.$s'] = plaat(200 + i);
+        }
+      }
+      return [scan('$naam-voor', ScanSoort.voor), for (var i = 0; i < n; i++) scan('$naam-$i', ScanSoort.boekje)];
+    }
+
+    test('DE KERN: dan komt het van wie de cd helemaal inscande', () async {
+      final bron = klein();
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      final b = await maker(bron).maak(vraag, map);
+      expect((b.bron, b.bladen.length, b.er.length), ('ia:Pink', 16, 16));
+      expect(b.bladen[1]!.vol, 'ia-0.v', reason: 'ook een losse bladzijde uit het origineel');
+    });
+
+    test('is je boekje scherp, dan wordt er niet verder gezocht', () async {
+      final bron = metBoekje();
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      final b = await maker(bron).maak(vraag, map);
+      expect((b.bron, bron.inscansGevraagd), ('mb:eigen', 0));
+    });
+
+    test('van 600 punten is ook nog klein', () async {
+      final bron = klein(hoog: 600);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'ia:Pink');
+    });
+
+    test('met een andere hoes is het een andere plaat', () async {
+      final bron = klein();
+      bron.ingescand = {'fout': elders(bron, 'fout', 15, voor: 9), 'goed': elders(bron, 'goed', 15)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'ia:goed');
+      bron.ingescand.remove('goed');
+      expect((await maker(bron).opnieuw(vraag, Directory('${map.path}/n'), oud: Boekje.geen(DateTime.now()), oudMap: map)).bron, 'mb:eigen');
+    });
+
+    test('een half boekje is geen ruil waard, een blad minder wel', () async {
+      final bron = klein();
+      bron.ingescand = {'half': elders(bron, 'half', 7)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
+      bron.ingescand = {'bijna': elders(bron, 'bijna', 13)};
+      expect((await maker(bron).opnieuw(vraag, Directory('${map.path}/n'), oud: Boekje.geen(DateTime.now()), oudMap: map)).bron, 'ia:bijna');
+    });
+
+    test('heeft het archief met hoezen niets, dan ook; Discogs hoeft dan niet', () async {
+      final bron = klein()..lijst = [];
+      bron.ingescand = {'Pink': elders(bron, 'ia', 9)};
+      final b = await maker(bron).maak(vraag, map);
+      expect((b.bron, b.bladen.length, bron.nietGevraagd.length), ('ia:Pink', 10, 0));
+    });
+
+    test('zonder eigen hoes telt alleen precies dezelfde artiest', () async {
+      const zonder = BoekjeVraag(artiest: 'Iemand', album: 'Iets', mbid: 'eigen');
+      final bron = klein()..inscanZeker = false;
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      expect((await maker(bron).maak(zonder, map)).bron, 'mb:eigen');
+      bron.inscanZeker = true;
+      expect((await maker(bron).opnieuw(zonder, Directory('${map.path}/n'), oud: Boekje.geen(DateTime.now()), oudMap: map)).bron, 'ia:Pink');
+    });
+
+    test('zwijgt het Internet Archive, dan heb je het kleine nog', () async {
+      for (final stuk in ['inscans', 'Pink']) {
+        final bron = klein()..stuk.add(stuk);
+        bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+        final b = await maker(bron).maak(vraag, Directory('${map.path}/$stuk')..createSync());
+        expect((b.bron, b.regel), ('mb:eigen', kSamenRegel), reason: 'en de pc kijkt later nog eens');
+      }
+    });
+
+    test('is MusicBrainz druk, dan hoeft dit daar niet op te wachten', () async {
+      final bron = klein()..stuk.addAll(['persingen', 'digitaal']);
+      bron.bijDiscogs = elders(bron, 'cogs', 15, hoog: 600);
+      await expectLater(maker(bron).maak(vraag, map), throwsA(isA<BoekjeStoring>()), reason: 'Discogs is pas de laatste keuze');
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      final b = await maker(bron).maak(vraag, map);
+      expect((b.bron, b.er.length, b.regel), ('ia:Pink', 16, kSamenRegel), reason: 'of er een digitaal is, ziet de pc later');
+    });
+
+    test('scande niemand hem in, dan de scherpste andere persing', () async {
+      final bron = klein();
+      bron.perPersing['groter'] = elders(bron, 'groter', 15, hoog: 600);
+      bron.lijst = [...bron.lijst, (id: 'groter', eigen: false, aantal: 16)];
+      expect((await maker(bron).maak(vraag, map)).bron, 'mb:groter');
+    });
+
+    test('of Discogs, maar alleen als dat echt scheelt', () async {
+      final bron = klein();
+      bron.bijDiscogs = elders(bron, 'cogs', 15, hoog: 600);
+      expect((await maker(bron).maak(vraag, map)).bron, 'discogs:77');
+      for (final n in ['voor', 'omslag', 'd']) {
+        bron.hoog[n] = 520;
+      }
+      expect((await maker(bron).opnieuw(vraag, Directory('${map.path}/n'), oud: Boekje.geen(DateTime.now()), oudMap: map)).bron, 'mb:eigen');
+    });
+
+    test('is het bij wie hem inscande amper scherper, dan blijft je eigen persing', () async {
+      final bron = klein(hoog: 1400);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15, hoog: 1600)};
+      expect((await maker(bron).kies(vraag)).bron, 'mb:eigen');
+    });
+
+    test('een andere persing die amper scherper is, of maar half, is geen ruil waard', () async {
+      for (final (naam, n, hoog) in [('amper', 15, 1600), ('half', 7, 2800), ('bladMinder', 13, 2800)]) {
+        final bron = klein(hoog: 1400);
+        bron.perPersing[naam] = elders(bron, naam, n, hoog: hoog);
+        bron.lijst = [...bron.lijst, (id: naam, eigen: false, aantal: 16)];
+        expect((await maker(bron).kies(vraag)).bron, 'mb:eigen', reason: naam);
+      }
+    });
+
+    // Saber, 02-01-2027: "zorg ervoor dat de app altijd de beste kwaliteit kiest die er bestaat".
+    test('ook van een goed boekje krijg je het scherpste dat er bestaat', () async {
+      final bron = klein(hoog: 1400);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      final b = await maker(bron).maak(vraag, map);
+      expect((b.bron, b.regel), ('ia:Pink', kBoekjeRegel));
+      bron.ingescand = {};
+      bron.perPersing['groter'] = elders(bron, 'groter', 15);
+      bron.lijst = [...bron.lijst, (id: 'groter', eigen: false, aantal: 16)];
+      expect((await maker(bron).kies(vraag)).bron, 'mb:groter');
+    });
+
+    test('wacht je erop, dan eerst wat er is als je dat kunt lezen; de pc zoekt het scherpste erna', () async {
+      final bron = klein(hoog: 1400);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      for (final haast in [Haast(leest: true), Haast(kijkt: true)]) {
+        final plek = Directory('${map.path}/${haast.nu}')..createSync();
+        final b = await maker(bron).maak(vraag, plek, haast: haast);
+        expect((b.bron, b.regel, bron.inscansGevraagd), ('mb:eigen', kSamenRegel, 0));
+      }
+      for (final n in ['voor', 'omslag', 'd']) {
+        bron.hoog[n] = 150;
+      }
+      final b = await maker(bron).maak(vraag, map, haast: Haast(leest: true));
+      expect((b.bron, b.regel), ('ia:Pink', kBoekjeRegel), reason: 'op een postzegel zit niemand te wachten');
+    });
+
+    test('een toestel zonder pc neemt genoegen met wat te lezen is', () async {
+      final bron = klein(hoog: 1000);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      final b = await maker(bron, origineel: false).maak(vraag, map);
+      expect((b.bron, b.bladen[1]!.vol.endsWith('.g')), ('mb:eigen', true));
+    });
+
+    test('is de maat niet te zien, dan verandert er niets', () async {
+      final bron = klein(hoog: 0);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+      expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
+    });
+
+    test('wat in de plaats komt moet bewijzen dat het scherper is; heb je niets, dan hoeft dat niet', () async {
+      final bron = klein(hoog: 1400);
+      bron.ingescand = {'Pink': elders(bron, 'ia', 15, hoog: 0)};
+      bron.perPersing['ander'] = elders(bron, 'ander', 15, hoog: 0);
+      bron.lijst = [...bron.lijst, (id: 'ander', eigen: false, aantal: 16)];
+      final b = await maker(bron).kies(vraag);
+      expect((b.bron, b.regel), ('mb:eigen', kSamenRegel), reason: 'en later kijkt de pc nog eens');
+      bron.lijst = [];
+      expect((await maker(bron).kies(vraag)).bron, 'ia:Pink');
+    });
+
+    group('en het lag er al:', () {
+      late NepBron bron;
+      var hoog = 150, hoogNieuw = 2200;
+      setUp(() {
+        bron = metBoekje();
+        (hoog, hoogNieuw) = (150, 2200);
+      });
+      BoekjeDienst dienst() => BoekjeDienst(
+          map: () => map,
+          maker: BoekjeMaker(bron: bron, knip: knipHier, pdf: (_, __, ___) async => null),
+          hoogteVan: (f) async => f.path.contains('.nieuw') ? hoogNieuw : hoog);
+      Directory plek(BoekjeVraag v) => Directory('${map.path}${Platform.pathSeparator}${v.sleutel}');
+
+      /// Van vóór de nieuwe regel: toen keek niemand hoe scherp het was.
+      Future<Boekje> eerst(BoekjeVraag v, {NepBron? met}) async {
+        final b = (await maker(met ?? bron).maak(v, plek(v))).met(regel: kBoekjeRegel - 1);
+        await b.schrijf(plek(v));
+        for (final s in ['voor', 'omslag', 'd']) {
+          bron.hoog[s] = hoog;
+        }
+        bron
+          ..bekeken.clear()
+          ..rondes = 0;
+        return b;
+      }
+
+      Future<Boekje> na(BoekjeVraag v) async {
+        await dienst().keur(v);
+        return (await Boekje.lees(plek(v)))!;
+      }
+
+      test('DE KERN: de pc wisselt het om', () async {
+        await eerst(vraag);
+        bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+        expect(await dienst().verdacht(vraag), isTrue, reason: 'en begint ermee');
+        final b = await na(vraag);
+        expect((b.bron, b.er.length, b.regel, b.klaar), ('ia:Pink', 16, kBoekjeRegel, true));
+      });
+
+      test('een scherp boekje blijft, zonder iets te vragen', () async {
+        hoog = 2000;
+        await eerst(vraag);
+        bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+        expect(await dienst().verdacht(vraag), isFalse);
+        final b = await na(vraag);
+        expect((b.bron, b.regel, bron.rondes, bron.inscansGevraagd), ('mb:eigen', kBoekjeRegel, 0, 0));
+      });
+
+      test('bestaat er niets scherpers, dan blijft het staan en wordt er niets opgehaald', () async {
+        hoog = 600;
+        final was = await eerst(vraag);
+        bron.gevraagd.clear();
+        expect(await dienst().verdacht(vraag), isFalse);
+        final b = await na(vraag);
+        expect((b.bron, b.regel, b.versie), ('mb:eigen', kBoekjeRegel, was.versie));
+        expect(bron.gevraagd.where((u) => !u.endsWith('.k')), isEmpty);
+      });
+
+      test('is dezelfde scan groter dan wat er ligt, dan komt elke bladzijde opnieuw', () async {
+        hoog = 1400;
+        final was = await eerst(vraag);
+        for (final s in ['voor', 'omslag', 'd']) {
+          bron.hoog[s] = 2800;
+        }
+        bron.gevraagd.clear();
+        final b = await na(vraag);
+        expect((b.bron, b.er.length, b.regel, b.versie == was.versie), ('mb:eigen', was.er.length, kBoekjeRegel, false));
+        expect({for (final h in b.bladen.nonNulls) h.vol}.difference({...bron.gevraagd, ''}), isEmpty);
+      });
+
+      test('een goed boekje gaat er geen bladzijde op achteruit voor wat scherpte', () async {
+        hoog = 1400;
+        await eerst(vraag);
+        bron.ingescand = {'Pink': elders(bron, 'ia', 13)};
+        expect((await na(vraag)).bron, 'mb:eigen');
+      });
+
+      test('is het nieuwe in het echt niet scherper, dan blijft het oude', () async {
+        hoogNieuw = 160;
+        await eerst(vraag);
+        bron.ingescand = {'Pink': elders(bron, 'ia', 17)};
+        final b = await na(vraag);
+        expect((b.bron, b.regel), ('mb:eigen', kBoekjeRegel));
+      });
+
+      test('had je er geen, dan krijg je het nu', () async {
+        final leeg = metBoekje()..lijst = [];
+        await eerst(vraag, met: leeg);
+        bron.lijst = [];
+        expect(await dienst().verdacht(vraag), isFalse);
+        expect(((await na(vraag)).bestaat, bron.rondes), (false, 0), reason: 'zonder scan wordt er niet gezocht');
+        await eerst(vraag, met: leeg..ingescand = {});
+        await Boekje.geen(DateTime.now()).met(regel: kBoekjeRegel - 1).schrijf(plek(vraag));
+        bron.ingescand = {'Pink': elders(bron, 'ia', 9)};
+        expect(await dienst().verdacht(vraag), isTrue);
+        final b = await na(vraag);
+        expect((b.bron, b.er.length), ('ia:Pink', 10));
+      });
+
+      test('is MusicBrainz druk, dan gaat het wisselen toch door', () async {
+        await eerst(vraag);
+        bron.stuk.addAll(['persingen', 'digitaal']);
+        await expectLater(na(vraag), throwsA(isA<BoekjeStoring>()));
+        bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
+        final b = await na(vraag);
+        expect((b.bron, b.er.length, b.regel), ('ia:Pink', 16, kSamenRegel));
+      });
+
+      // Jon Secada (Saber, 02-01-2027): 594 punten bij Discogs, 700 in het archief met hoezen, en dat was veel scherper.
+      test('een even hoge scan van ergens anders is scherper dan die van Discogs', () async {
+        (hoog, hoogNieuw) = (594, 600);
+        final discogs = metBoekje()..lijst = [];
+        discogs.bijDiscogs = elders(discogs, 'cogs', 15, hoog: 594);
+        expect((await eerst(vraag, met: discogs)).bron, 'discogs:77');
+        for (final s in ['voor', 'omslag', 'd']) {
+          bron.hoog[s] = 600;
+        }
+        final b = await na(vraag);
+        expect((b.bron, b.er.length, b.regel), ('mb:eigen', 16, kBoekjeRegel));
+      });
+
+      test('andersom moet Discogs echt groter zijn', () async {
+        (hoog, hoogNieuw) = (510, 600);
+        await eerst(vraag);
+        bron.bijDiscogs = elders(bron, 'cogs', 15, hoog: 600);
+        expect((await na(vraag)).bron, 'mb:eigen');
+      });
+
+      test('kon niet elke scan bekeken worden, dan later nog eens', () async {
+        hoog = 1400;
+        await eerst(vraag);
+        bron
+          ..ingescand = {'Pink': elders(bron, 'ia', 15)}
+          ..stuk.add('Pink');
+        final b = await na(vraag);
+        expect((b.bron, b.regel), ('mb:eigen', kSamenRegel));
+      });
+
+      test('zwijgt het Internet Archive, dan komt het later nog eens aan de beurt', () async {
+        await eerst(vraag);
+        bron.stuk.add('inscans');
+        expect(await dienst().verdacht(vraag), isTrue, reason: '150 punten is hoe dan ook te klein');
+        final b = await na(vraag);
+        expect((b.bron, b.regel == kBoekjeRegel), ('mb:eigen', false));
+      });
+    });
+  });
+
   group('nakijken: is dit wel het boekje van jouw plaat?', () {
+    /// Zo hoog zijn de bladzijden die er liggen.
+    var hoog = 2200, hoogNieuw = 2200;
+    tearDown(() => hoog = hoogNieuw = 2200);
+
     late NepBron bron;
     late BoekjeDienst dienst;
     setUp(() {
       bron = metBoekje();
-      dienst = BoekjeDienst(map: () => map, maker: maker(bron));
+      dienst = BoekjeDienst(map: () => map, maker: maker(bron), hoogteVan: (_) async => hoog);
     });
 
     /// Het boekje ligt er al, van voor de nieuwe regel.
@@ -813,7 +1165,7 @@ void main() {
       final plek = Directory('${map.path}${Platform.pathSeparator}${v.sleutel}');
       final b = (await Boekje.lees(plek))!.met(regel: kBoekjeRegel - 1);
       await b.schrijf(plek);
-      dienst = BoekjeDienst(map: () => map, maker: maker(bron));
+      dienst = BoekjeDienst(map: () => map, maker: maker(bron), hoogteVan: (f) async => f.path.contains('.nieuw') ? hoogNieuw : hoog);
       bron.gevraagd.clear();
       return b;
     }
@@ -905,7 +1257,7 @@ void main() {
       const nieuw = BoekjeVraag(artiest: 'Nog', album: 'Niets');
       final gezegd = <String>[];
       final veeg = BoekjeVeeg(
-          dienst: BoekjeDienst(map: () => map, maker: maker(bron), log: gezegd.add),
+          dienst: BoekjeDienst(map: () => map, maker: maker(bron), log: gezegd.add, hoogteVan: (_) async => hoog),
           vragen: () => [nieuw, anders],
           mag: () => gezegd.isEmpty,
           adem: Duration.zero);

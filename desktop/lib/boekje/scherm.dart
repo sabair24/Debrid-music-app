@@ -15,7 +15,6 @@ import '../ui/kantel_hoes.dart' show toestelZwaartekracht;
 import 'bladerboek.dart';
 import 'boekje.dart';
 import 'dienst.dart';
-import 'maker.dart' show kDigitaalHoog;
 import 'ritsel.dart';
 
 /// De achtergrond is hier altijd donker, ook in het lichte thema: de klok en de batterij van het toestel dus licht.
@@ -67,7 +66,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
   static const _vol = 1400;
 
   /// En ingezoomd: een digitaal boekje heeft meer te geven dan een scan.
-  static const _ingezoomd = kDigitaalHoog;
+  static const _ingezoomd = kBesteHoogte;
 
   final regelaar = BladerRegelaar();
   final kijker = TransformationController();
