@@ -1273,14 +1273,20 @@ void main() {
   group('nakijken: een digitaal blaadje', () {
     late NepBron bron;
     var hoog = 2800, bladen = 4, breed = 120;
+    final gelezen = <int>[];
     setUp(() {
       (hoog, bladen, breed) = (2800, 4, 120);
+      gelezen.clear();
       bron = metBoekje()
         ..digitale = const [(id: 'dig', pdf: 'boek.pdf', voor: 'dv')]
         ..data.addAll({'boek.pdf': Uint8List.fromList([1, 2, 3]), 'dv': plaat(1)});
     });
-    Future<List<File>?> lees(Uint8List pdf, Directory naar, int hoogte) async =>
-        [for (var i = 0; i < bladen; i++) File('${naar.path}/$i.png')..writeAsBytesSync(plaat(70 + i, w: breed))];
+    Future<List<File>?> lees(Uint8List pdf, Directory naar, int hoogte) async {
+      gelezen.add(hoogte);
+      // Met je eigen hoes voorop, zoals bij "Thriller": daaraan zie je dus niets verdachts.
+      return [for (var i = 0; i < bladen; i++) File('${naar.path}/$i.png')..writeAsBytesSync(plaat(i == 0 ? 1 : 70 + i, w: breed))];
+    }
+
     BoekjeMaker m() => BoekjeMaker(bron: bron, knip: knipHier, pdf: lees);
     BoekjeDienst dienst() => BoekjeDienst(map: () => map, maker: m(), hoogteVan: (_) async => hoog);
     final plek = '${vraag.sleutel}/';
@@ -1326,8 +1332,10 @@ void main() {
     test('is het heel, dan blijft het zoals het is', () async {
       (bladen, breed) = (8, 160);
       final was = await ligt();
+      gelezen.clear();
       final b = await na();
       expect((b.bron, b.regel, b.versie), ('pdf:dig', kBoekjeRegel, was.versie));
+      expect(gelezen, isNot(contains(kBesteHoogte)), reason: 'alleen bekeken, niet nog eens op volle grootte gemaakt');
     });
 
     test('zwijgt het archief over de scans, dan blijft het, en volgende keer weer', () async {
