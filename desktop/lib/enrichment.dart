@@ -1464,20 +1464,38 @@ class CoverEnricher {
     }
   }
 
+  /// Per hoes één schrijfbeurt tegelijk, op volgorde: een trage, eerdere zette anders de oude hoes over de nieuwe, en die zag je dan
+  /// na een herstart (02-01-2027).
+  static final _schrijft = <String, Future<void>>{};
+  static Future<void> _opVolgorde(File f, Future<void> Function() schrijf) {
+    final klaar = switch (_schrijft[f.path]) { final eerder? => eerder.then((_) => schrijf()), _ => schrijf() };
+    late final Future<void> beurt;
+    beurt = _schrijft[f.path] = klaar.then((_) {}, onError: (_) {}).whenComplete(() {
+      if (identical(_schrijft[f.path], beurt)) _schrijft.remove(f.path);
+    });
+    return klaar;
+  }
+
   /// Write down a sleeve that was traced to a specific pressing, so the next start knows it too.
   Future<void> saveResolvedCover(Album a, Uint8List bytes, String from) async {
     if (bytes.length <= 100 || from.trim().isEmpty) return;
+    final hoes = _resolvedFile(a), bron = _resolvedFromFile(a);
     try {
-      await resolvedDir.create(recursive: true);
-      await _resolvedFile(a).writeAsBytes(bytes);
-      await _resolvedFromFile(a).writeAsString(from.trim());
+      await _opVolgorde(hoes, () async {
+        await resolvedDir.create(recursive: true);
+        await hoes.writeAsBytes(bytes);
+        await bron.writeAsString(from.trim());
+      });
     } catch (_) {/* the cover is on the album in memory; this only costs the next start */}
   }
 
   /// Persist a user-picked cover for [a] (survives rescans; top display priority).
-  Future<void> saveFixedCover(Album a, Uint8List bytes) async {
-    await fixDir.create(recursive: true);
-    await _fixFile(a).writeAsBytes(bytes);
+  Future<void> saveFixedCover(Album a, Uint8List bytes) {
+    final hoes = _fixFile(a);
+    return _opVolgorde(hoes, () async {
+      await fixDir.create(recursive: true);
+      await hoes.writeAsBytes(bytes);
+    });
   }
 
   /// Carry a hand-picked cover — and a traced one — to the album's new name.

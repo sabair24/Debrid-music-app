@@ -65,6 +65,43 @@ void main() {
           reason: 'Nu speelt en de albumpagina tonen deze');
     });
 
+    // Onder last rood (02-01-2027): de schrijfbeurt van Deezer was nog bezig toen de grotere al op schijf stond.
+    for (final (naam, bewaar, lees) in [
+      (
+        'een gevonden hoes',
+        (CoverEnricher c, Album a, Uint8List b, String bron) => c.saveResolvedCover(a, b, bron),
+        (CoverEnricher c, Album a) async => (await c.resolvedCover(a))?.$1
+      ),
+      (
+        'een gekozen hoes',
+        (CoverEnricher c, Album a, Uint8List b, String _) => c.saveFixedCover(a, b),
+        (CoverEnricher c, Album a) => c.fixedCover(a)
+      ),
+    ]) {
+      test('$naam: een trage eerdere schrijfbeurt zet de oude niet over de nieuwe', () async {
+        final a = pc().albums.single, c = CoverEnricher(s), nieuw = beeld(10, 200);
+        for (var i = 0; i < 15; i++) {
+          final traag = bewaar(c, a, Uint8List(12000000), 'dz:1');
+          await bewaar(CoverEnricher(s), a, nieuw, 'ap:9');
+          await traag;
+          expect(await lees(c, a), nieuw, reason: 'beurt $i');
+          if (naam == 'een gevonden hoes') expect((await c.resolvedCover(a))?.$2, 'ap:9', reason: 'beurt $i');
+        }
+      });
+    }
+
+    test('mislukt een schrijfbeurt, dan hoor je dat, en lukt de volgende gewoon', () async {
+      final a = pc().albums.single, c = CoverEnricher(s), nieuw = beeld(10, 200);
+      // Een map op de plek van de hoes: schrijven kan dan niet.
+      final plek = Directory('${c.fixDir.path}/${c.keyFor(a)}.jpg')..createSync(recursive: true);
+      final mis = expectLater(c.saveFixedCover(a, beeld(11)), throwsA(isA<FileSystemException>()));
+      final ook = expectLater(c.saveFixedCover(a, beeld(12)), throwsA(isA<FileSystemException>()));
+      await (mis, ook).wait;
+      plek.deleteSync();
+      await c.saveFixedCover(a, nieuw);
+      expect(await c.fixedCover(a), nieuw);
+    });
+
     test('Deezer zet zijn kleinere niet meer terug', () async {
       final lib = pc(), groot = beeld(10, 200);
       lib.adoptAlbumCover('Lady Gaga', 'MAYHEM', beeld(10), from: 'dz:1', settings: s);
