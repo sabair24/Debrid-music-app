@@ -159,6 +159,9 @@ const kReleaseartToestel = 300 * 1024 * 1024;
 /// De grens voor `boekjes` op een toestel: 50 tot 100 boekjes.
 const kBoekjesToestel = 500 * 1024 * 1024;
 
+/// De grote hoezen van de pc (`grotehoes/`) op een toestel: zo'n zevenhonderd albums.
+const kGroteHoezenToestel = 300 * 1024 * 1024;
+
 /// En op een toestel dat de hele bibliotheek vooraf haalt (scans_vooraf.dart): de grens van de pc. De hele bibliotheek is
 /// ~0,9 GB; snoeien op 300 MB zou elke dag weggooien wat de nacht ervoor gehaald werd.
 const kReleaseartVooraf = 3 * 1024 * 1024 * 1024;

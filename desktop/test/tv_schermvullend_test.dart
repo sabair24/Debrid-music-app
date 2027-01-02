@@ -118,7 +118,8 @@ void main() {
   test('een tegel in de discografie laat zien dat hij de focus heeft', () {
     final a = hoofd.indexOf('Widget _albumCard(');
     expect(a, greaterThan(-1), reason: '_albumCard is hernoemd of verdwenen');
-    final kaart = hoofd.substring(a, a + 1600);
+    expect(hoofd.substring(a, a + 1600), contains('return DiscoTegel('));
+    final kaart = File('lib/ui/disco_tegel.dart').readAsStringSync();
     expect(kaart, contains('Pressable('),
         reason: 'een kale InkWell tekent op een tv geen ring en geen vergroting: je ziet dan niet '
             'waar de afstandsbediening staat');

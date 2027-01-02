@@ -4,9 +4,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 import 'package:debridmusic/flac_tags.dart';
 import 'package:debridmusic/hoes_in_bestand.dart';
+import 'package:debridmusic/hoes_scherper.dart';
 import 'package:debridmusic/library.dart';
 import 'package:debridmusic/models.dart';
 
@@ -416,6 +418,52 @@ void main() {
       expect(readFlacPicture(f).hoes, gekozen);
       weer.stop();
     });
+  });
+
+  group('dezelfde hoes, groter (hoes_scherper.dart)', () {
+    for (final (wat, zijde, kwaliteit) in [('gewoon', 1400, 60), ('boven de 2 MB', 1700, 100)]) {
+      test('$wat: je muziekbestanden blijven zoals ze zijn; een andere hoes gaat er wel in', () async {
+        HoesScherper.vergeetVoorToets();
+        final tags = _vorbis({'TITLE': 'x'}), klein = _jpeg(700, 700, 9000, zaad: 3), r = Random(5);
+        final ruis = img.Image(width: zijde, height: zijde);
+        for (final p in ruis) {
+          p.setRgb(r.nextInt(256), r.nextInt(256), r.nextInt(256));
+        }
+        final groot = img.encodeJpg(ruis, quality: kwaliteit);
+        expect(groot.length > kHoesInBestandMax, kwaliteit == 100);
+        final pad = schrijf('1.flac', _flac([(4, tags), (1, Uint8List(20000))], _audio(50000))).path;
+        final lib = LibraryStore()..configDirOverride = map.path;
+        Future<Uint8List?> ronde(Uint8List hoes) async {
+          final f = File(pad);
+          lib.albums = [
+            Album('MAYHEM', 'Lady Gaga', [
+              Track(
+                  path: pad,
+                  title: 'x',
+                  artist: 'Lady Gaga',
+                  album: 'MAYHEM',
+                  isFlac: true,
+                  sizeBytes: f.lengthSync(),
+                  addedMs: f.lastModifiedSync().millisecondsSinceEpoch)
+            ])
+              ..resolvedCover = hoes
+              ..resolvedFrom = 'dz:1',
+          ];
+          final v = HoesInBestandVeger(library: lib, tussenpoos: Duration.zero, startNa: const Duration(hours: 1));
+          await v.start();
+          await v.ronde();
+          v.stop();
+          return readFlacPicture(f).hoes;
+        }
+
+        expect(await ronde(klein), klein);
+        HoesScherper.onthoud(hoesMerkVan(groot), hoesMerkVan(klein), 700);
+        expect(await ronde(groot), klein, reason: 'hetzelfde beeld: niet herschrijven');
+        final anders = _jpeg(900, 900, 9500, zaad: 8);
+        expect(await ronde(anders), anders);
+        HoesScherper.vergeetVoorToets();
+      });
+    }
   });
 
   group('aangesloten', () {

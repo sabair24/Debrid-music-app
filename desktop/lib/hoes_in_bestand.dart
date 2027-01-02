@@ -37,6 +37,7 @@ import 'artwork.dart' show verkleindeHoesBuitenDeTekendraad;
 import 'cachesleutel.dart' show fnv1aBytes, fnv1aVan;
 import 'flac_tags.dart' show flacBegin;
 import 'hoes_in_bestand_anders.dart';
+import 'hoes_scherper.dart' show HoesScherper;
 import 'integriteit.dart' show bekendKapot;
 import 'lan/transcode.dart' show Transcoder;
 import 'library.dart';
@@ -559,6 +560,8 @@ class HoesInBestandVeger {
               await verkleindeHoesBuitenDeTekendraad(h.beeld, kHoesInBestandZijde) ?? h.beeld;
         }
         final merk = _merkVan[beeld] ??= _merk(beeld);
+        // Op de hoes zelf, niet op de verkleinde.
+        final eerder = HoesScherper.eerderVan(_merkVan[h.beeld] ??= _merk(h.beeld));
         // Even loslaten: 800 albums met elk ~200 KB hashen is anders één blok op de tekendraad.
         await Future<void>.delayed(Duration.zero);
         final nummers = <Track>[];
@@ -569,6 +572,8 @@ class HoesInBestandVeger {
             continue;
           }
           if (_isKlaar(t, merk)) continue;
+          // Hetzelfde beeld, kleiner: daarvoor hoeft geen heel bestand herschreven te worden (hoes_scherper.dart).
+          if (eerder.any((m) => _isKlaar(t, m))) continue;
           nummers.add(t);
         }
         if (nummers.isNotEmpty) {

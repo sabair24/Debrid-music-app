@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'hoes_scherper.dart' show AppleAlbum, appleAlbums;
 import 'radiolijst.dart' show besteTreffer;
 import 'recommend.dart' show RecTrack;
 
@@ -85,6 +86,17 @@ class ItunesZoeker {
   /// De liedjes voor [vraag], of null als Apple niet (bruikbaar) antwoordde.
   /// [aantal]: hoogstens 200; voor de versies van een nummer zijn het er honderd (nummer_versies.dart).
   Future<List<RecTrack>?> zoek(String vraag, {int aantal = 15}) async {
+    final j = await _vraag(vraag, 'song', aantal);
+    return j == null ? null : itunesNummers(j);
+  }
+
+  /// De albums voor [vraag], met hun hoes (hoes_scherper.dart). Null: geen antwoord.
+  Future<List<AppleAlbum>?> zoekAlbums(String vraag, {int aantal = 12}) async {
+    final j = await _vraag(vraag, 'album', aantal);
+    return j == null ? null : appleAlbums(j);
+  }
+
+  Future<Map<String, dynamic>?> _vraag(String vraag, String soort, int aantal) async {
     final klaar = Completer<void>();
     final vorige = _beurt;
     _beurt = klaar.future;
@@ -101,14 +113,14 @@ class ItunesZoeker {
     try {
       final u = Uri.https('itunes.apple.com', '/search', {
         'term': vraag,
-        'entity': 'song',
+        'entity': soort,
         'limit': '$aantal',
         'country': land,
       });
       final r = await (_client ?? http.Client()).get(u).timeout(const Duration(seconds: 10));
       if (r.statusCode != 200) return null;
       final j = jsonDecode(utf8.decode(r.bodyBytes));
-      return j is Map<String, dynamic> ? itunesNummers(j) : null;
+      return j is Map<String, dynamic> ? j : null;
     } catch (_) {
       return null;
     }

@@ -24,6 +24,7 @@ import '../cloud/device_identity.dart';
 import '../downloadbron.dart';
 import '../dsp_winkel.dart';
 import '../echtheid_oordelen.dart' show toonBitsVoor;
+import '../hoes_keuze.dart' show HoesKeuzes;
 import '../quality.dart' show depthRateLabel;
 import '../album_facts_resolver.dart';
 import '../enrichment.dart';
@@ -33,6 +34,7 @@ import '../flac_tags.dart' show readFlacTags;
 import '../opdracht_herkomst.dart';
 import '../versie_acties.dart';
 import '../versies.dart' show VersieBereik, versies;
+import '../hoes_scherper.dart' show HoesScherper;
 import '../library.dart';
 import '../models.dart';
 import '../musicbrainz.dart';
@@ -158,6 +160,8 @@ String? weigerVanBuiten(String pad, String methode) {
     '/api/aanbevolen',
     // "Genoeg" voor een plaat of artiest (twijfel.dart; Saber, 28-11-2026), ook onderweg.
     '/api/genoeg',
+    // Kiezen tussen je eigen hoes en een grotere (hoes_keuze.dart; Saber, 02-01-2027): een lijst en een antwoord, geen beelden.
+    '/api/hoezenkeuze',
     // Hoe groot je gekozen artiestfoto's echt zijn (artiestfoto_kast.dart): alleen getallen.
     '/api/artiestfotomaten',
     // Wie een artiest is (artiestwie.dart): nummers bij Deezer, MusicBrainz en Discogs. Ook onderweg, anders koos de gsm daar
@@ -1657,6 +1661,8 @@ class LanServer {
         return _soulseekZoekBeter(req);
       case '/api/genoeg':
         return _genoeg(req);
+      case '/api/hoezenkeuze':
+        return _hoezenKeuze(req);
       case '/api/twijfel':
         return _twijfel(req);
       case '/api/soulseek/berichten':
@@ -2824,6 +2830,15 @@ class LanServer {
     final album = '${body['album'] ?? ''}'.trim();
     final uit = await manager.zetGenoeg(artiest: artiest, album: album.isEmpty ? null : album, aan: body['aan'] == true);
     return _json(req.response, {'genoeg': uit.stand.toJson(), 'weg': uit.weg});
+  }
+
+  /// Wat er te kiezen valt tussen je eigen hoes en een grotere, en wat je koos ([HoesScherper.antwoord]).
+  Future<void> _hoezenKeuze(HttpRequest req) async {
+    final vraag = HoesKeuzes.nu.vraag;
+    if (vraag == null) return _unavailable(req, 'Deze pc zoekt geen grotere hoezen.');
+    final body = await _jsonBody(req);
+    if (body == null) return;
+    return _json(req.response, await vraag(body));
   }
 
   /// "Download in studio-kwaliteit / cd-kwaliteit / vinyl" vanaf een toestel: {trackIds, soort, album?}. De pc zoekt
@@ -4902,7 +4917,15 @@ class LanServer {
     // bytes voor nodig. Stond dit erna, dan betaalde de pc voor elk leeg antwoord een volledige
     // decode plus hercodering: een telefoon die opstart vraagt elke hoes na, dat zijn 544 lege 304's,
     // en dat was gemeten 292 ms per stuk in plaats van 2.
-    if (req.headers.value(HttpHeaders.ifNoneMatchHeader) == etag) {
+    final heeft = req.headers.value(HttpHeaders.ifNoneMatchHeader);
+    // Werd de hoes intussen alleen scherper, en was ze al groot genoeg voor dit plafond, dan ligt daar al hetzelfde beeld
+    // (hoes_scherper.dart). Zonder dit haalde elk toestel honderden tegels opnieuw, ook over mobiele data.
+    bool zelfdeTegel() =>
+        plafond != null &&
+        heeft != null &&
+        heeft.endsWith('-w$plafond"') &&
+        (HoesScherper.maatVan(merk, hoesMerkZonderPlafond(heeft.replaceAll('"', ''))!) ?? 0) >= plafond;
+    if (heeft == etag || zelfdeTegel()) {
       res.statusCode = HttpStatus.notModified;
       res.headers.set(HttpHeaders.etagHeader, etag);
       return res.close();

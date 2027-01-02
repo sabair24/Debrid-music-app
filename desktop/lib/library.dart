@@ -3186,6 +3186,9 @@ class LibraryStore extends ChangeNotifier {
       if (artistKey(a.artist) != artistKey(artist) || normKey(a.title) != normKey(album)) continue;
       if (a.plaat != plaat) continue;
       if (a.correctedCover != null) continue;
+      // Op een toestel: de pc heeft er een die vaststaat ([pcKoosHoes]), en die ligt hier al. Zonder dit stond na een bezoek aan de
+      // albumpagina de hoes van Deezer op de tegel, tot de app herstartte (Khaled, 02-01-2027).
+      if ((_remoteAlbums[a]?.artTag ?? '').isNotEmpty) continue;
       // **Een persing die JIJ hebt vastgezet wint van elke andere.**
       //
       // Dit ontbrak, en het is de klacht: "waarom blijft hij mijn fronthoes veranderen? Dit had ik
@@ -3207,6 +3210,8 @@ class LibraryStore extends ChangeNotifier {
       // van KATSEYE — BEAUTIFUL CHAOS werd een scheve Discogs-foto van de fysieke hoes.
       final digitaal = isDigitaleHerkomst(from);
       if (!digitaal && isDigitaleHerkomst(a.resolvedFrom)) continue;
+      // Deze hoes is al een keer vervangen door dezelfde, groter: Deezer kent hem nooit op meer dan 1200.
+      if ((a.resolvedFrom ?? '').startsWith('ap:') && !from!.startsWith('ap:')) continue;
       final vastgezet = digitaal || _pinPastBij(a, from);
       if (from != null && vastgezet) {
         if (_zelfdeHoes(a.resolvedCover, bytes) && a.resolvedFrom == from) continue;
@@ -3227,6 +3232,90 @@ class LibraryStore extends ChangeNotifier {
     }
     if (changed) notifyListeners();
     return changed;
+  }
+
+  /// Dezelfde hoes als [van] nu heeft, groter (hoes_scherper.dart). Was het jouw keuze, dan blijft ze dat.
+  Future<void> neemScherpereHoes(Album van, Uint8List bytes, String bron, AppSettings settings) async {
+    final was = van.cover;
+    if (was == null) return;
+    final merk = CoverEnricher.hoesMerk(was), enricher = CoverEnricher(settings);
+    var veranderd = false;
+    // Intussen kan de bibliotheek opnieuw gebouwd zijn: dan is hetzelfde album een ander object.
+    for (final a in [...albums]) {
+      if (artistKey(a.artist) != artistKey(van.artist) || normKey(a.title) != normKey(van.title) || a.plaat != van.plaat) continue;
+      if (CoverEnricher.hoesMerk(a.cover) != merk) continue;
+      veranderd = true;
+      if (a.correctedCover != null) {
+        a.correctedCover = bytes;
+        await enricher.saveFixedCover(a, bytes);
+        continue;
+      }
+      a
+        ..resolvedCover = bytes
+        ..resolvedFrom = bron;
+      await enricher.saveResolvedCover(a, bytes, bron);
+      await enricher.zetDigitaal(a, was, bytes, bron);
+    }
+    if (veranderd) notifyListeners();
+  }
+
+  /// Zoveel punten krijgt een toestel voor de grote hoes in Nu speelt en op de albumpagina; een tegel heeft genoeg aan
+  /// [kHoesPlafond].
+  static const kGroteHoes = 2048;
+  static const _groteInGeheugen = 8;
+
+  /// De laatst getoonde grote hoezen: een nieuw object voor hetzelfde beeld laat het scherm flitsen.
+  final _grote = <String, ({Uint8List bytes, String merk})>{};
+
+  /// Wat deze sessie al aan de pc gevraagd is, op pad en merk.
+  final _groteGevraagd = <(String, String)>{};
+
+  /// Zoals [groteHoes], maar alleen als hij al getoond is: dan staat hij er in hetzelfde beeld.
+  Uint8List? groteHoesInGeheugen(String artist, String title, {String? plaat}) =>
+      _grote[_opToestel(artist, title, plaat)?.tracks.first.path]?.bytes;
+
+  Album? _opToestel(String artist, String title, String? plaat) {
+    if (!isRemote) return null;
+    for (final a in albums) {
+      if (a.title == title && a.artist == artist && a.plaat == plaat && a.tracks.isNotEmpty) return a;
+    }
+    return null;
+  }
+
+  /// Heeft de pc voor dit album een hoes die vaststaat: jouw keuze, of die van een herkende uitgave? Dan gaat die op een toestel
+  /// voor op wat het zelf vindt. Zonder dit lag in Nu speelt de hoes van Deezer over de hoes die Saber gekozen had
+  /// (MAYHEM, 02-01-2027).
+  bool pcKoosHoes(String artist, String title, {String? plaat}) =>
+      (_remoteAlbums[_opToestel(artist, title, plaat)]?.artTag ?? '').isNotEmpty;
+
+  /// De hoes van dit album zoals de pc hem toont, op volle grootte. Null op de pc zelf, voor een album dat niet in je bibliotheek
+  /// zit, of als hij er niet is. [net] uit (mobiele data): alleen wat hier al ligt.
+  Future<Uint8List?> groteHoes(String artist, String title, {String? plaat, bool net = true}) async {
+    final a = _opToestel(artist, title, plaat), settings = _hoesInstellingen;
+    final r = a == null ? null : _remoteAlbums[a];
+    if (a == null || r == null || settings == null) return null;
+    final pad = a.tracks.first.path, enricher = CoverEnricher(settings);
+    var ligt = _grote[pad] ?? await enricher.bewaardeGrote(a);
+    // De pc heeft intussen een andere: dan is wat hier ligt achterhaald.
+    if (ligt != null && r.artTag.isNotEmpty && hoesMerkZonderPlafond(ligt.merk) != r.artTag) ligt = null;
+    final client = _remote;
+    if (net && client != null && (ligt == null || _groteGevraagd.add((pad, r.artTag)))) {
+      final w = await client.artAls(r.artRef, ligt?.merk ?? '', maxZijde: kGroteHoes);
+      final b = w?.bytes;
+      if (b != null && b.isNotEmpty) {
+        ligt = (bytes: b, merk: w?.etag ?? r.artTag);
+        if (ligt.merk.isNotEmpty) await enricher.bewaarGrote(a, b, ligt.merk);
+        _groteGevraagd.add((pad, r.artTag));
+      }
+    }
+    if (ligt == null) return null;
+    _grote
+      ..remove(pad)
+      ..[pad] = ligt;
+    while (_grote.length > _groteInGeheugen) {
+      _grote.remove(_grote.keys.first);
+    }
+    return ligt.bytes;
   }
 
   /// Mag de hoes van [from] vóór de bestanden van dit album gaan?
@@ -5306,11 +5395,12 @@ class LibraryStore extends ChangeNotifier {
         final merk = _remoteAlbums[a]?.artTag ?? '';
         final bewaard = await enricher.bewaardMerk(a);
         final verouderd = merk.isNotEmpty && hoesMerkZonderPlafond(bewaard) != merk;
-        final ligt = !verouderd && await enricher.ligtOpSchijf(a);
+        final erIsIets = await enricher.ligtOpSchijf(a), ligt = !verouderd && erIsIets;
         if (ligt && !pcKentMerken) continue;
         gevraagd++;
+        // Ook bij een andere keuze het merk mee: werd de hoes alleen scherper, dan zegt de pc dat deze tegel nog goed is.
         Future<({bool ongewijzigd, Uint8List? bytes, String? etag})?> vraag() =>
-            client.artAls(ref, ligt ? bewaard : '', maxZijde: kHoesPlafond);
+            client.artAls(ref, erIsIets ? bewaard : '', maxZijde: kHoesPlafond);
         final antwoord = ligt ? await vraag() : await _haaltHoes(vraag);
         // Geen antwoord of geen hoes: de volgende ronde opnieuw.
         if (antwoord == null) continue;
@@ -5511,14 +5601,29 @@ class LibraryStore extends ChangeNotifier {
       if (ref != null) gevraagd++;
       // Dit is echt ophalen: hier lag niets (of iets achterhaalds). Alleen dit zet de melding aan — behalve bij een hoes
       // die de pc eerder niet had: die wordt stil opnieuw gevraagd ([hoezenOphalen]).
+      // Met het merk van wat hier ligt: werd de hoes alleen scherper, dan zegt de pc dat deze tegel nog goed is.
+      final ligt = verouderd ? await enricher.cached(album) : null;
       Future<({bool ongewijzigd, Uint8List? bytes, String? etag})?> vraag() =>
-          client.artAls(ref!, '', maxZijde: kHoesPlafond);
+          client.artAls(ref!, ligt == null ? '' : bewaard, maxZijde: kHoesPlafond);
       final antwoord = ref == null
           ? null
           : _hoesNogNiet.containsKey(_hoesSleutel(album))
               ? await vraag()
               : await _haaltHoes(vraag);
       if (antwoord != null && antwoord.etag == null) pcKentMerken = false;
+      if (ligt != null && antwoord != null && antwoord.ongewijzigd) {
+        gelukt++;
+        _hoesNogNiet.remove(_hoesSleutel(album));
+        if ((antwoord.etag ?? '').isNotEmpty) await enricher.schrijfMerk(album, antwoord.etag!);
+        if (album.cover == null) {
+          album.enriched = ligt;
+          if (meteen || ++since >= 24) {
+            since = 0;
+            notifyListeners();
+          }
+        }
+        return;
+      }
       final bytes = antwoord?.bytes;
       if (bytes == null || bytes.isEmpty) {
         if (ref != null) nogNiet.add(album);

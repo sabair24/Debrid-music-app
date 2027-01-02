@@ -1943,12 +1943,12 @@ String? hoesHerkomst({String? artBron, String? pinnedMbid, int? pinned}) {
   return (release: null, mbid: null);
 }
 
-/// Is deze herkomst een DIGITALE voorkant — Deezer (`dz:`) of TheAudioDB (`tadb`) — en geen scan van een
+/// Is deze herkomst een DIGITALE voorkant — Deezer (`dz:`), Apple (`ap:`) of TheAudioDB (`tadb`) — en geen scan van een
 /// persing (`rel:`, `mb:`, `dg:`)? Zie `CoverEnricher.digitaleVoorkant`. Saber, 21-10-2026: "digitaal wint
 /// altijd" — een scan neemt nooit de plaats van een digitale voorkant in.
 bool isDigitaleHerkomst(String? herkomst) {
   final h = (herkomst ?? '').trim();
-  return h.startsWith('dz:') || h == 'tadb' || h.startsWith('tadb:');
+  return h.startsWith('dz:') || h.startsWith('ap:') || h == 'tadb' || h.startsWith('tadb:');
 }
 
 /// Vanaf deze maat (lange kant, in pixels) vraagt de keten Discogs niet meer om een scherpere cd of

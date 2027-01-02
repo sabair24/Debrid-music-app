@@ -280,7 +280,7 @@ void main() {
 
     test('DE VAL: een tegel zonder hoes wordt een PlaatTegel, en de albums klappen niet in', () {
       final main = bron('lib/main.dart');
-      staatErin(main, 'zonder: PlaatTegel(titel: al.title, jaar: al.year, maat: c.maxWidth)',
+      staatErin(main, 'zonder: PlaatTegel(titel: al.title, jaar: al.year, maat: maat)',
           'dan blijft het grijze vak met een schijfje');
       staatErin(main, 'final altijdOpen = blok.soort == RecordKind.album;',
           'een studioplaat hoort niet achter een knop');
