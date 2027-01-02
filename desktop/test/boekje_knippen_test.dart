@@ -56,6 +56,15 @@ Uint8List kleinePdf() {
 }
 
 void main() {
+  test('hoe hoog een bewaarde bladzijde is', () async {
+    final m = Directory.systemTemp.createTempSync('hoogte');
+    addTearDown(() => m.deleteSync(recursive: true));
+    final f = File('${m.path}/00.jpg')..writeAsBytesSync(img.encodeJpg(img.Image(width: 148, height: 150)));
+    expect(await hoogteVan(f), 150);
+    expect(await hoogteVan(File('${m.path}/weg.jpg')), isNull);
+    expect(await hoogteVan(f..writeAsStringSync('geen plaatje')), isNull);
+  });
+
   group('een pdf lezen op Windows', skip: Platform.isWindows ? null : 'alleen daar', () {
     late Directory map;
     setUp(() => map = Directory.systemTemp.createTempSync("boekje_pdf d'é"));

@@ -27,6 +27,13 @@ Uint8List vlak(int n) => img.encodeJpg(img.fill(img.Image(width: n, height: n), 
 final jpg = vlak(1400);
 
 class NepMaker implements BoekjeMaker {
+  @override
+  Future<bool> opInscanLijst(BoekjeVraag v) async => false;
+
+  /// Er bestaat niets scherpers.
+  @override
+  Future<Boekje> kies(BoekjeVraag v) async => Boekje.geen(DateTime.now());
+
   final gemaakt = <BoekjeVraag>[];
   bool leeg = false, storing = false;
   int bladHoog = 1400, gekeurd = 0;
@@ -66,6 +73,13 @@ class NepMaker implements BoekjeMaker {
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// Wacht tot [klaar], hoe traag de machine ook is.
+Future<void> tot(FutureOr<bool> Function() klaar) async {
+  for (var i = 0; i < 400 && !await klaar(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
 }
 
 class _Instellingen extends AppSettings {
@@ -252,6 +266,7 @@ void main() {
       expect(maker.gekeurd, 0);
       expect((await client.boekje(id, openen: true))!['verscherpt'], isTrue, reason: 'zo blijft het toestel vragen');
       expect((await client.boekje(id, openen: true))!['bladen'], [3, 3, 0, 3], reason: 'intussen lees je het oude');
+      await tot(() => maker.gekeurd > 0);
       expect(maker.gekeurd, 1);
       wacht.complete();
       await BoekjeDienst.vast!.keur(v);
@@ -267,6 +282,7 @@ void main() {
       BoekjeDienst.vast = BoekjeDienst(map: () => Directory('${map.path}/pc'), maker: maker);
       maker.storing = true;
       await client.boekje(id, openen: true);
+      await tot(() async => !(await client.boekje(id, openen: false))!.containsKey('verscherpt') && maker.gekeurd > 0);
       await Future<void>.delayed(const Duration(milliseconds: 60));
       final j = (await client.boekje(id, openen: true))!;
       expect((j['klaar'], j.containsKey('verscherpt'), maker.gekeurd), (true, false, 1));

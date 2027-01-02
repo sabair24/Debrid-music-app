@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../beeldmaat.dart' show imageSize;
 import 'paren.dart';
 import 'schijf.dart';
 
@@ -198,6 +199,17 @@ typedef Kijk = ({int w, int h, List<int> heel, List<int> links, List<int> rechts
 Future<List<Kijk?>> bekijkScans(List<Uint8List?> kopieen) => Isolate.run(() => [for (final b in kopieen) b == null ? null : _bekijk(b)]);
 
 typedef BewaardBlad = ({File blad, Helft helft, String vol});
+
+/// Hoe hoog een bewaarde bladzijde is. Null als dat niet te lezen is.
+Future<int?> hoogteVan(File blad) async {
+  try {
+    final b = BytesBuilder(copy: false);
+    await blad.openRead(0, 64 * 1024).forEach(b.add);
+    return b.length < 30 ? null : imageSize(b.takeBytes())?.h;
+  } on FileSystemException {
+    return null;
+  }
+}
 
 /// Hoeveel bladzijden van een bewaard boekje er volgens de regels van nu niet in horen: cd's, een tweede reeks, een bladzijde
 /// die opnieuw gescand is, en een voorkant die er twee keer in staat.

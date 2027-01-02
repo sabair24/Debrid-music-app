@@ -13,6 +13,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Maakt op commando een boekje van vier bladzijden.
 class NepMaker implements BoekjeMaker {
+  @override
+  Future<bool> opInscanLijst(BoekjeVraag v) async => false;
+
   final gemaakt = <String>[];
   final haasten = <Haast?>[];
   Completer<void>? wacht;

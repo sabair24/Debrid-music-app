@@ -50,6 +50,7 @@ class BoekjeDienst {
     this.verscherp,
     bool Function()? scherpAan,
     this.kijkNa = knippen.kijkNa,
+    this.hoogteVan = knippen.hoogteVan,
     this.log,
   })  : zuinig = zuinig ?? (() => false),
         scherpAan = scherpAan ?? (() => true);
@@ -72,6 +73,7 @@ class BoekjeDienst {
   /// Wil je dat? Uit: dan zie je de scan, ook van wat er al scherper was.
   final bool Function() scherpAan;
   final Future<int> Function(List<knippen.BewaardBlad> bladen) kijkNa;
+  final Future<int?> Function(File blad) hoogteVan;
   final void Function(String)? log;
 
   @visibleForTesting
@@ -273,11 +275,26 @@ class BoekjeDienst {
     }
   }
 
-  /// Ligt hier een boekje van vóór de laatste regel dat niet bij je hoes past?
+  /// Moet dit als eerste nagekeken worden? Wat er van vóór de laatste regel ligt past niet bij je hoes of is niet te lezen, of iemand
+  /// scande de cd in en jij hebt er een klein boekje van, of geen.
   Future<bool> verdacht(BoekjeVraag v) async {
     final b = await kijk(v);
-    if (b == null || !_oud(b) || !b.bestaat || b.digitaal) return false;
-    return _pastNiet['${v.sleutel}|${b.versie}|${v.hoes?.length}'] ??= !await _jouwVoorkant(b, v, _plek(v));
+    if (b == null || !_oud(b) || b.digitaal) return false;
+    if (b.bestaat && (_pastNiet['${v.sleutel}|${b.versie}|${v.hoes?.length}'] ??= !await _jouwVoorkant(b, v, _plek(v)))) return true;
+    final hoogte = await _hoogte(b, _plek(v));
+    if (b.bestaat && hoogte < kTeKlein) return true;
+    try {
+      return hoogte < kKleineBladzijde && await maker.opInscanLijst(v);
+    } on BoekjeStoring {
+      return false;
+    }
+  }
+
+  /// Hoe hoog de bladzijden zijn die er liggen, afgelezen aan de middelste. 0 zonder boekje; wat niet te lezen is, geldt als scherp.
+  Future<int> _hoogte(Boekje b, Directory map) async {
+    if (!b.bestaat) return 0;
+    final er = b.er.toList()..sort();
+    return (er.isEmpty ? null : await hoogteVan(Boekje.blad(map, er[er.length ~/ 2]))) ?? kBesteHoogte;
   }
 
   final _pastNiet = <String, bool>{};
@@ -285,29 +302,63 @@ class BoekjeDienst {
   Future<void> _keur(BoekjeVraag v) async {
     final b = await kijk(v);
     if (b == null || !b.klaar || b.regel == kBoekjeRegel) return;
-    final map = _plek(v), er = b.er.toList()..sort(), digitaal = await maker.digitaal(v);
+    final map = _plek(v), er = b.er.toList()..sort();
+    final hoogte = b.digitaal ? kBesteHoogte : await _hoogte(b, map);
+    // Zwijgt er iemand die iets beters kan hebben, dan later nog eens.
+    var later = false, ingescand = false;
+    if (hoogte < kKleineBladzijde) {
+      try {
+        ingescand = await maker.opInscanLijst(v);
+      } on BoekjeStoring {
+        later = true;
+      }
+    }
+    Boekje? digitaal;
+    try {
+      digitaal = await maker.digitaal(v);
+    } on BoekjeStoring {
+      if (!ingescand) rethrow;
+    }
     final samen = b.bestaat && b.regel < kSamenRegel;
     final weg = digitaal != null || !b.bestaat
         ? 0
         : await kijkNa([for (final i in er) (blad: Boekje.blad(map, i), helft: b.bladen[i]!.helft, vol: b.bladen[i]!.vol)]);
     final vreemd = digitaal == null && b.bestaat && !b.digitaal && !await _jouwVoorkant(b, v, map);
+    // Het scherpste dat er bestaat. Had je er geen, dan is dertig dagen later weer zoeken genoeg, behalve als iemand hem inscande.
+    Boekje? beter;
+    if (digitaal == null && (b.bestaat ? hoogte < kHoogGenoeg : ingescand)) {
+      final k = await maker.kies(v);
+      final genoeg = k.bladen.nonNulls.length >= minstensBladzijden(er.length - weg, hoogte);
+      if (k.bestaat && k.hoog >= minstensHoog(b.bron, k.bron, hoogte) && genoeg) {
+        beter = k;
+      } else {
+        later |= k.regel != kBoekjeRegel;
+      }
+    }
     // Van vóór [kSamenRegel] en uit het archief altijd: of er toen een bladzijde te veel wegviel, zie je aan het boekje niet
     // meer. Bij Discogs is elke scan los, daar kon dat niet.
     Boekje? n;
-    if (digitaal != null || weg > 0 || vreemd || (samen && b.bron.startsWith('mb:'))) {
+    if (digitaal != null || beter != null || weg > 0 || vreemd || (samen && b.bron.startsWith('mb:'))) {
       final nieuw = Directory('${map.path}.nieuw');
       try {
-        n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map, met: digitaal);
+        n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map, met: digitaal ?? beter, vers: beter != null);
         final anders = !listEquals(n.bladen, b.bladen);
+        final hoogteNieuw = await _hoogte(n, nieuw);
+        final scherper = hoogteNieuw >= minstensHoog(b.bron, n.bron, hoogte) &&
+            n.er.length >= minstensBladzijden(er.length - weg, hoogte);
+        final evenGoed = hoogteNieuw >= hoogte * .9 && n.er.length >= er.length - weg;
         final ruil = n.bestaat
-            ? anders && (n.digitaal || vreemd && n.bron != b.bron || n.er.length >= b.er.length - weg)
+            ? scherper || anders && (n.digitaal || vreemd && n.bron != b.bron || (weg > 0 || samen) && evenGoed)
             : vreemd;
         if (ruil && !n.bestaat) await n.schrijf(nieuw);
         if (ruil) {
           // Lukt het wisselen niet omdat er net een bladzijde van gelezen wordt, dan blijft het op de lijst staan.
           if (!await _wissel(nieuw, map)) return;
           stand(v).value = BoekjeStand(boekje: n);
-          log?.call('${v.artiest} – ${v.album}: ${n.bestaat ? '${n.bron} in plaats van ${b.bron}' : 'het boekje van ${b.bron} hoort er niet bij'}');
+          final wat = !n.bestaat
+              ? 'het boekje van ${b.bron} hoort er niet bij'
+              : '${n.bron} in plaats van ${b.bestaat ? '${b.bron} ($hoogte punten)' : 'geen boekje'}';
+          log?.call('${v.artiest} – ${v.album}: $wat');
           return;
         }
       } finally {
@@ -318,7 +369,7 @@ class BoekjeDienst {
         }
       }
     }
-    final nagekeken = b.met(regel: n != null && n.bestaat ? n.regel : kBoekjeRegel);
+    final nagekeken = b.met(regel: n != null && n.bestaat ? n.regel : later ? kSamenRegel : kBoekjeRegel);
     await nagekeken.schrijf(map);
     stand(v).value = BoekjeStand(boekje: nagekeken);
   }

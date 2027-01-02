@@ -17,6 +17,13 @@ final klein = beeld(300), groot = beeld(1000);
 
 /// Maakt een boekje van [bladen]; null is een lege bladzijde.
 class NepMaker implements BoekjeMaker {
+  @override
+  Future<bool> opInscanLijst(BoekjeVraag v) async => false;
+
+  /// Er bestaat niets scherpers.
+  @override
+  Future<Boekje> kies(BoekjeVraag v) async => Boekje.geen(DateTime.now());
+
   List<Uint8List?> bladen = [klein, klein, klein, klein, klein, klein];
   final gemaakt = <String>[], opnieuwGemaakt = <String>[];
   bool stoort = false;
@@ -55,7 +62,8 @@ class NepMaker implements BoekjeMaker {
   }
 
   @override
-  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap, Boekje? met}) async {
+  Future<Boekje> opnieuw(BoekjeVraag v, Directory map,
+      {required Boekje oud, required Directory oudMap, Boekje? met, bool vers = false}) async {
     opnieuwGemaakt.add(v.album);
     if (met != null) uit = met.bron;
     if (stoort) throw const BoekjeStoring('nep');
@@ -266,6 +274,7 @@ void main() {
       return BoekjeDienst(
           map: () => map,
           maker: maker,
+          hoogteVan: (_) async => 600,
           kijkNa: (l) async {
             gekeken++;
             return [

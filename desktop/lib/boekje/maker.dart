@@ -1,12 +1,14 @@
 /// Zoekt het boekje bij een album en maakt er bladzijden van.
 ///
 /// Is er een officieel digitaal boekje, dan dat: daar blijft elke letter leesbaar (Saber, 01-01-2027). Anders de scans van de cd.
-/// Eerst je eigen persing. Heeft die geen heel boekje, dan de persing met de meeste bladzijden en dezelfde hoes. Pas als het
-/// archief niets heeft, Discogs, op dezelfde manier: daar is een scan hoogstens 600 punten breed.
+/// Eerst je eigen persing. Heeft die geen heel boekje, dan de persing met de meeste bladzijden en dezelfde hoes. Bestaat hetzelfde
+/// boekje ergens scherper, dan dat: van wie de cd helemaal inscande (ingescand.dart) of van een andere persing (Saber,
+/// 02-01-2027: "altijd de beste kwaliteit die er bestaat"). Als laatste Discogs: daar is een scan hoogstens 600 punten breed.
 library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../voorrang.dart';
@@ -23,8 +25,8 @@ typedef ScanAdres = ({String klein, String gewoon, String vol, ScanSoort soort})
 /// Een digitaal boekje bij uitgave [id]. [voor] is de hoes van die uitgave, leeg als die er niet bij staat.
 typedef DigitaalBoekje = ({String id, String pdf, String voor});
 
-/// Zo hoog worden de bladzijden van een digitaal boekje bewaard. Op 1400 zijn de kleinste letters van "Take Care" 9 punten, hier 15.
-const kDigitaalHoog = 2200;
+/// Een cd die iemand helemaal inscande. Niet [zeker]: de artiest heet er anders, en dan beslist de hoes.
+typedef Inscan = ({String id, bool zeker});
 
 /// En zo hoog om te zien wat het is.
 const _kijkHoog = 500;
@@ -45,7 +47,14 @@ abstract interface class BoekjeBron {
   /// De andere cd's van dezelfde plaat bij Discogs, zonder [niet].
   Future<List<String>> discogsAndere(BoekjeVraag v, String? niet);
   Future<List<ScanAdres>> discogsScans(String id);
+
+  /// Wie scande deze cd helemaal in?
+  Future<List<Inscan>> inscans(BoekjeVraag v);
+  Future<List<ScanAdres>> inscan(String id);
   Future<Uint8List?> haal(String url);
+
+  /// Hoe groot die scan is, zonder hem op te halen. Null als dat niet te zien is.
+  Future<({int w, int h})?> maat(String url);
 }
 
 /// Je eigen boekje is heel vanaf zoveel bladzijden: dan wordt er niet verder gekeken.
@@ -56,6 +65,12 @@ const _anderePersingen = 4;
 
 /// En bij Discogs: daar kost elke persing een vraag uit een budget van zestig per minuut.
 const _andereBijDiscogs = 3;
+
+/// En van de mappen met een ingescande cd.
+const _anderInscans = 3;
+
+/// Hoger is een scan bij Discogs nooit.
+const _hoogsteBijDiscogs = 600;
 
 /// Bij Discogs staat niet bij wat een scan is. Vanaf zoveel losse vierkante scans is het vrijwel zeker een boekje.
 const _minstensBijDiscogs = 6;
@@ -85,7 +100,7 @@ class Haast {
 }
 
 class BoekjeMaker {
-  BoekjeMaker({required this.bron, required this.knip, this.pdf, this.origineel = true, this.hoog = 1400, this.log});
+  BoekjeMaker({required this.bron, required this.knip, this.pdf, this.origineel = true, this.hoog = kBesteHoogte, this.log});
 
   final BoekjeBron bron;
   final Knipper knip;
@@ -99,7 +114,7 @@ class BoekjeMaker {
   /// Deze lukten op volle grootte niet. Tot de app opnieuw start is er dan geen digitaal boekje.
   final _kapot = <String>{};
 
-  /// Dubbele scans uit het origineel, dat al gauw 3 MB is. Een toestel neemt de kopie van 1200.
+  /// Uit het origineel, dat al gauw 3 MB is. Een toestel neemt de kopie van 1200, en neemt genoegen met wat te lezen is.
   final bool origineel;
   final int hoog;
 
@@ -113,7 +128,7 @@ class BoekjeMaker {
     var b = await Boekje.lees(map);
     if (b != null && b.klaar && !b.verlopen(DateTime.now())) return b;
     if (b == null || b.klaar) {
-      b = await _kies(v);
+      b = await _kies(v, snel: haast != null && (haast.kijkt || haast.nu));
       if (b.bestaat) await _ruim(map);
       await b.schrijf(map);
       log?.call(
@@ -126,8 +141,9 @@ class BoekjeMaker {
 
   /// Stelt het boekje opnieuw samen in [map], omdat [oud] van vóór een nieuwe regel is. Wat daar al van op schijf staat, wordt
   /// niet nog eens gehaald.
-  /// [met]: wat [digitaal] al vond.
-  Future<Boekje> opnieuw(BoekjeVraag v, Directory map, {required Boekje oud, required Directory oudMap, Boekje? met}) async {
+  /// [met]: wat [digitaal] of [kies] al vond. [vers]: wat er ligt is te klein, haal alles opnieuw.
+  Future<Boekje> opnieuw(BoekjeVraag v, Directory map,
+      {required Boekje oud, required Directory oudMap, Boekje? met, bool vers = false}) async {
     if (await map.exists()) await map.delete(recursive: true);
     var b = met ?? await _kies(v);
     if (!b.bestaat) return b;
@@ -135,7 +151,7 @@ class BoekjeMaker {
     final al = <int>{};
     for (final (i, h) in b.bladen.indexed) {
       final j = h == null ? -1 : oud.bladen.indexOf(h);
-      if (j < 0 || !oud.er.contains(j)) continue;
+      if (vers || j < 0 || !oud.er.contains(j)) continue;
       await Boekje.blad(oudMap, j).copy(Boekje.blad(map, i).path);
       al.add(i);
     }
@@ -145,13 +161,17 @@ class BoekjeMaker {
     return _haal(b, v, map, null, Haast());
   }
 
+  /// Het beste boekje dat er nu bestaat, nog zonder bladzijden op schijf. [Boekje.hoog] zegt hoe scherp het is.
+  Future<Boekje> kies(BoekjeVraag v) => _kies(v);
+
   /// Zoekt met wat er al bewaard is. Vindt dat geen heel boekje en leunde het op een oud antwoord, dan één keer vers.
-  Future<Boekje> _kies(BoekjeVraag v) async {
+  /// [snel]: er wacht iemand. Is het te lezen, dan is dat nu goed genoeg, en zoekt de pc later het scherpste.
+  Future<Boekje> _kies(BoekjeVraag v, {bool snel = false}) async {
     final eerst = Versheid(_oudeLijst);
-    final b = await eerst.run(() => _zoek(v));
+    final b = await eerst.run(() => _zoek(v, snel: snel));
     if (!eerst.oud || b.digitaal || b.bladen.length >= _heelBoekje) return b;
     try {
-      final vers = await Versheid(_oudeLijst, vers: true).run(() => _zoek(v));
+      final vers = await Versheid(_oudeLijst, vers: true).run(() => _zoek(v, snel: snel));
       return vers.bladen.length > b.bladen.length ? vers : b;
     } on BoekjeStoring {
       if (b.bestaat) return b;
@@ -202,6 +222,7 @@ class BoekjeMaker {
         klaar: false,
         gekeken: nu,
         versie: nu.millisecondsSinceEpoch,
+        hoog: kBesteHoogte,
       );
     });
   }
@@ -235,7 +256,7 @@ class BoekjeMaker {
     final url = b.bladen.nonNulls.map((h) => h.vol).firstWhere((u) => u.isNotEmpty).split('#').first;
     final klaar = pdf == null
         ? null
-        : await _uitPdf(url, kDigitaalHoog, (platen) async {
+        : await _uitPdf(url, kBesteHoogte, (platen) async {
             if (platen == null) return null;
             final perPlaat = <String, List<int>>{};
             for (final (i, h) in b.bladen.indexed) {
@@ -246,7 +267,7 @@ class BoekjeMaker {
               final nr = vol.isEmpty ? -1 : int.parse(vol.split('#').last);
               final data = nr < 0 ? v.hoes : await platen.elementAtOrNull(nr)?.readAsBytes();
               final naar = {for (final i in nrs) b.bladen[i]!.helft: Boekje.blad(map, i)};
-              if (data == null || await knip(data, naar, kDigitaalHoog) == null) return null;
+              if (data == null || await knip(data, naar, kBesteHoogte) == null) return null;
               nu = nu.met(er: {...nu.er, ...nrs}, scherp: {...nu.scherp, ...nrs});
               opStand?.call(nu);
             }
@@ -263,7 +284,77 @@ class BoekjeMaker {
     return klaar;
   }
 
-  Future<Boekje> _zoek(BoekjeVraag v) async {
+  /// Scande iemand deze cd helemaal in? Kost niets: het staat op een lijst die de app een maand bewaart.
+  Future<bool> opInscanLijst(BoekjeVraag v) async => (await _mappen(v)).isNotEmpty;
+
+  /// Zonder hoes om te vergelijken telt alleen precies dezelfde artiest.
+  Future<List<String>> _mappen(BoekjeVraag v) async =>
+      [for (final i in await bron.inscans(v)) if (i.zeker || v.hoes != null) i.id].take(_anderInscans).toList();
+
+  /// Het boekje van wie de cd inscande. Null als er geen is met jouw hoes en minstens [minstens] bladzijden.
+  Future<_Keuze?> _vanInscan(BoekjeVraag v, Kijk? hoes, int minstens, void Function(BoekjeStoring) stoort) async {
+    _Keuze? beste;
+    try {
+      final mijn = v.hoes == null ? const <List<int>>[] : await hoesStukken(v.hoes!);
+      for (final id in await _mappen(v)) {
+        try {
+          final k = await _weeg('ia:$id', await bron.inscan(id), hoes, hoesBeeld: v.hoes);
+          if (k == null || k.s.echt < minstens || mijn.isNotEmpty && lijktHoes(k.voor, mijn) < kZelfdeHoes) continue;
+          if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
+        } on BoekjeStoring catch (e) {
+          stoort(e);
+        }
+      }
+    } on BoekjeStoring catch (e) {
+      stoort(e);
+    }
+    return beste;
+  }
+
+  String _adresVan(List<ScanAdres> scans, Bladzijde p) => origineel ? scans[p.scan].vol : scans[p.scan].gewoon;
+
+  /// Hoe hoog de bladzijden worden, afgelezen aan de middelste. Null als dat niet te zien is. Wat je hebt geldt dan als scherp;
+  /// wat ervoor in de plaats wil, moet het bewijzen.
+  Future<int?> _hoogte(_Keuze k) async {
+    final l = [for (final p in k.s.bladzijden) if (p != null && p.scan != kHoesScan) p];
+    final m = await bron.maat(_adresVan(k.scans, l[l.length ~/ 2]));
+    return m == null ? null : math.min(m.h, kBesteHoogte);
+  }
+
+  /// [nu] is heel, maar maar [hoogte] punten hoog. Is er een persing met hetzelfde boekje, maar scherper?
+  Future<(_Keuze, int)> _scherper(
+      BoekjeVraag v, _Keuze nu, int hoogte, List<Persing> persingen, Kijk? hoes, int genoeg, void Function(BoekjeStoring) stoort) async {
+    final maten = [nu.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
+    final minstens = minstensBladzijden(nu.s.echt, hoogte);
+    var beste = nu, hoogst = hoogte;
+    Future<void> weeg(_Keuze? k) async {
+      if (k == null || k.s.echt < minstens || maten.every((m) => lijktHoes(k.voor, m) < kZelfdeHoes)) return;
+      final h = await _hoogte(k);
+      if (h == null) stoort(const BoekjeStoring('maat'));
+      if (h != null && h >= hoogst * kScheeltEcht) (beste, hoogst) = (k, h);
+    }
+
+    for (final p in persingen.where((p) => 'mb:${p.id}' != nu.naam && p.aantal >= 3).take(_anderePersingen)) {
+      try {
+        await weeg(await _weeg('mb:${p.id}', await bron.scans(p.id), hoes, hoesBeeld: v.hoes));
+      } on BoekjeStoring catch (e) {
+        stoort(e);
+      }
+      if (hoogst >= genoeg) return (beste, hoogst);
+    }
+    if (hoogst * kScheeltEcht > _hoogsteBijDiscogs) return (beste, hoogst);
+    try {
+      final d = await _bijDiscogs(v, hoes, stoort);
+      if (d != null && d.s.echt >= _minstensBijDiscogs) await weeg(d);
+    } on BoekjeStoring catch (e) {
+      stoort(e);
+    }
+    return (beste, hoogst);
+  }
+
+  int get _streef => origineel ? kHoogGenoeg : kKleineBladzijde;
+
+  Future<Boekje> _zoek(BoekjeVraag v, {bool snel = false}) async {
     final nu = DateTime.now();
     // Eén bron die niet antwoordt houdt de andere niet tegen. Is er dan toch niets, dan is het geen "geen boekje".
     BoekjeStoring? storing;
@@ -272,10 +363,23 @@ class BoekjeMaker {
     } on BoekjeStoring catch (e) {
       storing = e;
     }
-    // Zweeg het archief over het digitale boekje, dan kijkt de pc dit later nog eens na.
-    final regel = storing == null ? kBoekjeRegel : kSamenRegel;
+    // Zweeg er iemand die een beter boekje kan hebben, dan kijkt de pc dit later nog eens na.
+    var regel = storing == null ? kBoekjeRegel : kSamenRegel;
+    void stoort(BoekjeStoring e) {
+      storing = e;
+      regel = kSamenRegel;
+    }
+
     final hoes = v.hoes == null ? null : (await bekijkScans([v.hoes])).single;
-    final persingen = await bron.persingen(v);
+    // Zwijgt MusicBrainz, dan alleen wat iemand inscande: dat is hoe dan ook scherp en heel. De rest wacht.
+    var persingen = const <Persing>[];
+    BoekjeStoring? stil;
+    try {
+      persingen = await bron.persingen(v);
+    } on BoekjeStoring catch (e) {
+      stil = e;
+      stoort(e);
+    }
     _Keuze? beste;
     Future<_Keuze?> weeg(Persing p) async {
       try {
@@ -302,9 +406,27 @@ class BoekjeMaker {
         if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
       }
     }
-    if (beste == null || beste.s.echt < kMinsteBladzijden) {
+    if (beste != null && beste.s.echt < kMinsteBladzijden) beste = null;
+    var hoogte = beste == null ? 0 : await _hoogte(beste) ?? kBesteHoogte;
+    final genoeg = snel ? kKleineBladzijde : _streef;
+    if (hoogte < genoeg) {
+      final minstens = math.max(kMinsteBladzijden, minstensBladzijden(beste?.s.echt ?? 0, hoogte));
+      final k = await _vanInscan(v, hoes, minstens, stoort);
+      if (k != null) {
+        final h = await _hoogte(k);
+        if (h == null) stoort(const BoekjeStoring('maat'));
+        if (beste == null || (h ?? 0) >= hoogte * kScheeltEcht) (beste, hoogte) = (k, h ?? kBesteHoogte);
+      }
+      if (beste != null && hoogte < genoeg) {
+        (beste, hoogte) = await _scherper(v, beste, hoogte, persingen, hoes, genoeg, stoort);
+      }
+    }
+    if (snel && beste != null && hoogte < _streef) regel = kSamenRegel;
+    if (beste == null && stil != null) throw stil;
+    if (beste == null) {
       final k = await _bijDiscogs(v, hoes, (e) => storing = e);
       beste = k != null && k.s.echt >= _minstensBijDiscogs ? k : null;
+      if (beste != null) hoogte = await _hoogte(beste) ?? kBesteHoogte;
     }
     if (beste == null && storing != null) throw storing!;
     if (beste == null) return Boekje.geen(nu);
@@ -318,7 +440,7 @@ class BoekjeMaker {
             (vol: '', gewoon: '', helft: Helft.heel)
           else
             (
-              vol: origineel && p.helft != Helft.heel ? scans[p.scan].vol : scans[p.scan].gewoon,
+              vol: _adresVan(scans, p),
               gewoon: scans[p.scan].gewoon,
               helft: p.helft,
             ),
@@ -329,6 +451,7 @@ class BoekjeMaker {
       gekeken: nu,
       versie: nu.millisecondsSinceEpoch,
       regel: regel,
+      hoog: hoogte,
     );
   }
 

@@ -14,9 +14,6 @@ import 'dart:io';
 
 import '../beeldmaat.dart' show imageSize;
 
-/// Lager dan dit is een bladzijde klein.
-const kKleineBladzijde = 900;
-
 /// Hoger wordt een bladzijde nergens bewaard.
 const kHoogsteBlad = 1400;
 
