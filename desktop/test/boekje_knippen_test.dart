@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:debridmusic/boekje/boekje.dart' show kBesteHoogte;
 import 'package:debridmusic/boekje/knippen.dart';
 import 'package:debridmusic/boekje/paren.dart';
 import 'package:debridmusic/boekje/pdf.dart';
@@ -154,6 +155,21 @@ void main() {
         expect(li.getPixel(li.width * 3 ~/ 4, li.height * 3 ~/ 4).r, closeTo(128, 12));
         expect(re.getPixel(re.width * 3 ~/ 4, re.height * 3 ~/ 4).b, greaterThan(200));
         expect(re.getPixel(re.width ~/ 4, re.height ~/ 4).b, closeTo(128, 12));
+      });
+
+      // MAYHEM, 02-01-2027: de scan is 2824 punten hoog en werd bewaard op 2200, hard samengeperst.
+      test('een scan van een hele cd blijft op volle grootte, met zijn kleur en zijn fijne lijnen', () async {
+        final im = img.Image(width: 2850, height: 2824);
+        for (final p in im) {
+          // Om de punt een andere kleur: dat is het eerste wat samenpersen uitveegt.
+          p.x.isEven ? p.setRgb(200, 60, 60) : p.setRgb(60, 60, 200);
+        }
+        final f = File('${map.path}/vol.jpg');
+        final maat = await knip(img.encodePng(im), {Helft.heel: f}, kBesteHoogte);
+        expect(maat![Helft.heel], (w: 2850, h: 2824));
+        final li = img.decodeJpg(f.readAsBytesSync())!;
+        expect(li.getPixel(1000, 1000).r - li.getPixel(1001, 1000).r, greaterThan(90));
+        expect(li.getPixel(1001, 1000).b - li.getPixel(1000, 1000).b, greaterThan(90));
       });
 
       test('nooit groter dan de scan zelf', () async {

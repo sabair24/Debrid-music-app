@@ -380,20 +380,15 @@ void main() {
       expect(d.stand(w).value.boekje!.er.length, 6);
     });
 
-    test('had een album geen boekje, dan kijkt hij enkel of er een digitaal is', () async {
+    test('had een album geen boekje van vóór de zoekregel, dan zoekt hij één keer helemaal opnieuw', () async {
       for (final x in [v, w]) {
         await Boekje.geen(DateTime.now()).met(regel: kSamenRegel).schrijf(Directory('${map.path}/${x.sleutel}'));
       }
-      maker
-        ..digitale.add('Twee')
-        ..daarna = List.filled(8, groot);
       final d = dienst();
       await veeg(d).ronde();
-      expect(maker.gemaakt, isEmpty, reason: 'niet helemaal opnieuw zoeken');
-      expect(maker.digitaalGevraagd, ['Een', 'Twee']);
-      expect((d.stand(v).value.bestaat, d.stand(w).value.bestaat), (false, true));
+      expect(maker.gemaakt, ['Een', 'Twee']);
       await veeg(d).ronde();
-      expect(maker.digitaalGevraagd, ['Een', 'Twee']);
+      expect(maker.gemaakt, ['Een', 'Twee']);
     });
 
     test('zwijgt het archief daarover, dan volgende keer weer', () async {

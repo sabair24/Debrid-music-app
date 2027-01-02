@@ -47,7 +47,7 @@ class ArchiefBron implements BoekjeBron {
     Future<List<Persing>> uit(String groep, {required bool zeker}) async => [
       for (final r in zonderJapansePersingen(await _of('persingen', () => mb.editionsOf(groep), (l) => l.isEmpty), (r) => r.country))
         if (isCd(r.format) && (zeker || v.hoes != null && (r.scanStand?.voor ?? false)))
-          (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0),
+          (id: r.mbid, eigen: isEigen(r), aantal: r.scanStand?.aantal ?? 0, groep: groep),
     ];
 
     final groep = eigen?.releaseGroupId ?? '';

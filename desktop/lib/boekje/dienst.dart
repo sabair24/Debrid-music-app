@@ -303,7 +303,7 @@ class BoekjeDienst {
     final b = await kijk(v);
     if (b == null || !b.klaar || b.regel == kBoekjeRegel) return;
     final map = _plek(v), er = b.er.toList()..sort();
-    final hoogte = b.digitaal ? kBesteHoogte : await _hoogte(b, map);
+    final hoogte = await _hoogte(b, map);
     // Zwijgt er iemand die iets beters kan hebben, dan later nog eens.
     var later = false, ingescand = false;
     if (hoogte < kKleineBladzijde) {
@@ -341,7 +341,7 @@ class BoekjeDienst {
     if (digitaal != null || beter != null || weg > 0 || vreemd || (samen && b.bron.startsWith('mb:'))) {
       final nieuw = Directory('${map.path}.nieuw');
       try {
-        n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map, met: digitaal ?? beter, vers: beter != null);
+        n = await maker.opnieuw(v, nieuw, oud: b, oudMap: map, met: digitaal ?? beter, vers: beter != null || hoogte * kScheeltEcht < kBesteHoogte);
         final anders = !listEquals(n.bladen, b.bladen);
         final hoogteNieuw = await _hoogte(n, nieuw);
         final scherper = hoogteNieuw >= minstensHoog(b.bron, n.bron, hoogte) &&

@@ -23,20 +23,23 @@ const kGeenBoekjeBlijft = Duration(days: 30);
 /// 5: het digitale boekje gaat voor, en een bladzijde die twee keer gescand is staat er één keer in.
 /// 6: een boekje van een andere plaat gaat weg.
 /// 7: altijd het scherpste dat er bestaat, ook van wie de cd helemaal inscande, en bewaard op [kBesteHoogte].
-const kBoekjeRegel = 7;
+/// 8: op volle grootte, en heeft jouw hoes geen boekje, dan dat van een andere hoes van hetzelfde album.
+const kBoekjeRegel = 8;
 
 /// Vanaf deze regel is er geen bladzijde meer verloren gegaan. Dan hoeft een boekje alleen nog opnieuw als er een digitaal is, of
 /// als `kijkNa` er iets in vindt dat er niet hoort.
 const kSamenRegel = 4;
 
 /// Gaat omhoog als er boekjes gevonden worden die eerder gemist werden: een ouder "geen boekje" telt dan niet meer.
-const kZoekRegel = 3;
+const kZoekRegel = 8;
 
-/// Zo hoog wordt een bladzijde hoogstens bewaard. Op 1400 zijn de kleinste letters van "Take Care" 9 punten, hier 15.
-const kBesteHoogte = 2200;
+/// Zo hoog wordt een bladzijde hoogstens bewaard: de volle grootte van een scan op 600 punten per duim (MAYHEM: 2824). Van 70
+/// boekjes was er één op de dertig groter, tot 6938; op 3000 zie je daarvan elk drukpuntje nog, en groter past op een gsm niet in het
+/// geheugen (02-01-2027).
+const kBesteHoogte = 3000;
 
 /// Vanaf hier valt er niets meer te winnen.
-const kHoogGenoeg = 1850;
+const kHoogGenoeg = 2600;
 
 /// Lager dan dit is een bladzijde klein: je leest hem niet vlot.
 const kKleineBladzijde = 900;
