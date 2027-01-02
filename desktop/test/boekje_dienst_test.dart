@@ -456,7 +456,7 @@ void main() {
       }
     });
     test('jouw persing eerst, dan de meeste scans', () {
-      final l = ArchiefBron.rangschik([(id: 'a', eigen: false, aantal: 3), (id: 'b', eigen: false, aantal: 9), (id: 'c', eigen: true, aantal: 1)]);
+      final l = ArchiefBron.rangschik([(id: 'a', eigen: false, aantal: 3, groep: 'g'), (id: 'b', eigen: false, aantal: 9, groep: 'g'), (id: 'c', eigen: true, aantal: 1, groep: 'g')]);
       expect([for (final p in l) p.id], ['c', 'b', 'a']);
     });
   });

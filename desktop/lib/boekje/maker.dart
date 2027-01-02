@@ -17,7 +17,8 @@ import 'knippen.dart';
 import 'paren.dart';
 import 'pdf.dart';
 
-typedef Persing = ({String id, bool eigen, int aantal});
+/// [groep]: het album waar ze een uitgave van is.
+typedef Persing = ({String id, bool eigen, int aantal, String groep});
 
 /// Eén scan op drie maten: een kleine om te kijken, 1200 punten, en zoals hij opgestuurd is.
 typedef ScanAdres = ({String klein, String gewoon, String vol, ScanSoort soort});
@@ -62,6 +63,9 @@ const _heelBoekje = 8;
 
 /// Hoeveel andere persingen er hoogstens bekeken worden.
 const _anderePersingen = 4;
+
+/// En hoeveel om te zien of jouw hoes bij dat album hoort.
+const _voorkantenNakijken = 8;
 
 /// En bij Discogs: daar kost elke persing een vraag uit een budget van zestig per minuut.
 const _andereBijDiscogs = 3;
@@ -322,13 +326,18 @@ class BoekjeMaker {
   }
 
   /// [nu] is heel, maar maar [hoogte] punten hoog. Is er een persing met hetzelfde boekje, maar scherper?
-  Future<(_Keuze, int)> _scherper(
-      BoekjeVraag v, _Keuze nu, int hoogte, List<Persing> persingen, Kijk? hoes, int genoeg, void Function(BoekjeStoring) stoort) async {
+  /// Wat een andere voorkant heeft, komt in [andereHoes].
+  Future<(_Keuze, int)> _scherper(BoekjeVraag v, _Keuze nu, int hoogte, List<Persing> persingen, Kijk? hoes, int genoeg,
+      List<({_Keuze k, String groep})> andereHoes, void Function(BoekjeStoring) stoort) async {
     final maten = [nu.voor, if (v.hoes != null) await hoesStukken(v.hoes!)].where((m) => m.isNotEmpty).toList();
     final minstens = minstensBladzijden(nu.s.echt, hoogte);
     var beste = nu, hoogst = hoogte;
-    Future<void> weeg(_Keuze? k) async {
-      if (k == null || k.s.echt < minstens || maten.every((m) => lijktHoes(k.voor, m) < kZelfdeHoes)) return;
+    Future<void> weeg(_Keuze? k, [String groep = '']) async {
+      if (k == null || k.s.echt < minstens) return;
+      if (maten.every((m) => lijktHoes(k.voor, m) < kZelfdeHoes)) {
+        if (groep.isNotEmpty && k.voor.isNotEmpty && andereHoes.every((x) => x.k.naam != k.naam)) andereHoes.add((k: k, groep: groep));
+        return;
+      }
       final h = await _hoogte(k);
       if (h == null) stoort(const BoekjeStoring('maat'));
       if (h != null && h >= hoogst * kScheeltEcht) (beste, hoogst) = (k, h);
@@ -336,7 +345,7 @@ class BoekjeMaker {
 
     for (final p in persingen.where((p) => 'mb:${p.id}' != nu.naam && p.aantal >= 3).take(_anderePersingen)) {
       try {
-        await weeg(await _weeg('mb:${p.id}', await bron.scans(p.id), hoes, hoesBeeld: v.hoes));
+        await weeg(await _weeg('mb:${p.id}', await bron.scans(p.id), hoes, hoesBeeld: v.hoes), p.groep);
       } on BoekjeStoring catch (e) {
         stoort(e);
       }
@@ -381,6 +390,7 @@ class BoekjeMaker {
       stoort(e);
     }
     _Keuze? beste;
+    final andereHoes = <({_Keuze k, String groep})>[];
     Future<_Keuze?> weeg(Persing p) async {
       try {
         return await _weeg('mb:${p.id}', await bron.scans(p.id), hoes, hoesBeeld: v.hoes);
@@ -402,7 +412,10 @@ class BoekjeMaker {
         if (k == null) continue;
         // Zonder voorkant bij de scans is er niets te vergelijken.
         final anders = k.voor.isNotEmpty && maten.isNotEmpty && maten.every((m) => lijktHoes(k.voor, m) < kZelfdeHoes);
-        if (anders) continue;
+        if (anders) {
+          if (p.groep.isNotEmpty && k.s.echt >= _heelBoekje) andereHoes.add((k: k, groep: p.groep));
+          continue;
+        }
         if (k.s.echt > (beste?.s.echt ?? 0)) beste = k;
       }
     }
@@ -418,7 +431,7 @@ class BoekjeMaker {
         if (beste == null || (h ?? 0) >= hoogte * kScheeltEcht) (beste, hoogte) = (k, h ?? kBesteHoogte);
       }
       if (beste != null && hoogte < genoeg) {
-        (beste, hoogte) = await _scherper(v, beste, hoogte, persingen, hoes, genoeg, stoort);
+        (beste, hoogte) = await _scherper(v, beste, hoogte, persingen, hoes, genoeg, andereHoes, stoort);
       }
     }
     if (snel && beste != null && hoogte < _streef) regel = kSamenRegel;
@@ -427,6 +440,10 @@ class BoekjeMaker {
       final k = await _bijDiscogs(v, hoes, (e) => storing = e);
       beste = k != null && k.s.echt >= _minstensBijDiscogs ? k : null;
       if (beste != null) hoogte = await _hoogte(beste) ?? kBesteHoogte;
+    }
+    if (beste == null || hoogte < kKleineBladzijde) {
+      final k = await _metAndereHoes(v, andereHoes, persingen, beste?.s.echt ?? 0, hoogte, stoort);
+      if (k != null) (beste, hoogte) = k;
     }
     if (beste == null && storing != null) throw storing!;
     if (beste == null) return Boekje.geen(nu);
@@ -453,6 +470,38 @@ class BoekjeMaker {
       regel: regel,
       hoog: hoogte,
     );
+  }
+
+  /// Het boekje van een andere uitgave van hetzelfde album, met jouw hoes voorop.
+  ///
+  /// MAYHEM van Lady Gaga (02-01-2027): van de gekleurde hoes is één bladzijde gescand, van de gewone het hele boekje. Dat het
+  /// hetzelfde album is, moet je hoes bewijzen: ze staat bij een uitgave ervan.
+  Future<(_Keuze, int)?> _metAndereHoes(BoekjeVraag v, List<({_Keuze k, String groep})> kans, List<Persing> persingen, int nu,
+      int hoogte, void Function(BoekjeStoring) stoort) async {
+    if (kans.isEmpty || v.hoes == null) return null;
+    final mijn = await hoesStukken(v.hoes!), bewezen = <String, bool>{};
+    for (final (:k, :groep) in kans..sort((a, b) => b.k.s.echt.compareTo(a.k.s.echt))) {
+      if (k.s.echt < minstensBladzijden(nu, hoogte)) return null;
+      if (!(bewezen[groep] ??= await _jouwHoesErbij(mijn, persingen.where((p) => p.groep == groep), stoort))) continue;
+      final h = await _hoogte(k) ?? (nu == 0 ? kBesteHoogte : 0);
+      if (nu > 0 && (h < kKleineBladzijde || h < hoogte * kScheeltEcht)) continue;
+      final s = Samenstelling([(scan: kHoesScan, helft: Helft.heel), ...k.s.bladzijden.skip(1)], k.s.weg, k.s.gaten);
+      return ((naam: k.naam, scans: k.scans, s: s, voor: k.voor, breed: k.breed), h);
+    }
+    return null;
+  }
+
+  Future<bool> _jouwHoesErbij(List<List<int>> mijn, Iterable<Persing> persingen, void Function(BoekjeStoring) stoort) async {
+    for (final p in persingen.where((p) => p.aantal > 0).take(_voorkantenNakijken)) {
+      try {
+        final voor = (await bron.scans(p.id)).where((s) => s.soort == ScanSoort.voor).firstOrNull;
+        final beeld = voor == null ? null : await bron.haal(voor.klein);
+        if (beeld != null && lijktHoes(await hoesStukken(beeld), mijn) >= kZelfdeHoes) return true;
+      } on BoekjeStoring catch (e) {
+        stoort(e);
+      }
+    }
+    return false;
   }
 
   /// Discogs: eerst de uitgave bij je album, en heeft die geen heel boekje, dan de andere cd's van dezelfde plaat.

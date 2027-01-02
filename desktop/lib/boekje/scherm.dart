@@ -63,7 +63,9 @@ class BoekjeScherm extends StatefulWidget {
 class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderStateMixin {
   /// Van elke bladzijde een kleine versie, zodat snel bladeren nooit een lege bladzijde toont.
   static const _kleinHoog = 240;
-  static const _vol = 1400;
+
+  /// Hoogstens zo scherp als het boek op je scherm groot is: een Mac toont een bladzijde op 2000 punten. De Shield tekent op 1080.
+  static final _vol = isTv ? 1400 : 2200;
 
   /// En ingezoomd: een digitaal boekje heeft meer te geven dan een scan.
   static const _ingezoomd = kBesteHoogte;
@@ -297,7 +299,7 @@ class BoekjeSchermState extends State<BoekjeScherm> with SingleTickerProviderSta
     setState(() {
       // Grote bladzijden kosten elk een paar MB: alleen die in de buurt blijven.
       for (var i = 0; i < _groot.length; i++) {
-        if (_ver(i) <= (isTv ? 2 : 3) || _klein[i] == null || _groot[i] == null) continue;
+        if (_ver(i) <= (isTv || _pixels > 1400 ? 2 : 3) || _klein[i] == null || _groot[i] == null) continue;
         _weg([_groot[i]]);
         _groot[i] = null;
         _hoe[i] = (hoog: 0, scherp: false, helder: false);

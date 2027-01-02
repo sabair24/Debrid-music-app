@@ -8,7 +8,7 @@ import 'dart:ui' show ImageFilter;
 // Flutter 3.36+ exports a RepeatMode of its own (for RepeatingAnimationBuilder), which collides
 // with the player's. Ours is the one this app means everywhere.
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kBackMouseButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kBackMouseButton, kDoubleTapTimeout;
 import 'package:flutter/foundation.dart' show compute, mapEquals, setEquals, visibleForTesting;
 // AppExitResponse hoort bij de haak die Windows gebruikt als het de app wil beëindigen — zie
 // _saveOnLeaving. Hij woont in dart:ui; material.dart exporteert hem niet.
@@ -38269,15 +38269,22 @@ const double kTvPaneelHoes = 180;
 /// aanwijzen is — de cd komt bij elke regel uit de hoes, OK opent de plaat. Daarvoor stond de lijst
 /// daar recht, met een duimnagel voor elke titel en een grijze glasbalk als selectie. Omlaag loopt
 /// ook getrapt gewoon naar de volgende regel: ze staan onder elkaar, alleen niet even ver.
+///
+/// **Op een aanraakscherm: één tik haalt de cd uit de hoes, de tweede opent de plaat** (Saber, 02-01-2027). Een vinger
+/// wijst niets aan; een tik op de gsm en de iPad opende de plaat daarom meteen. Waar het paneel niet past (gsm, iPad
+/// rechtop) klapt de hoes open onder zijn eigen titel. Zie [_GetrapteLijstState._tik].
 class GetrapteLijst extends StatefulWidget {
-  const GetrapteLijst({super.key, required this.albums});
+  const GetrapteLijst({super.key, required this.albums, this.openen});
   final List<Album> albums;
+
+  /// Hoe een plaat opengaat; klaar als je er weer van terug bent. Null = de albumpagina.
+  final Future<void> Function(BuildContext context, Album a)? openen;
 
   @override
   State<GetrapteLijst> createState() => _GetrapteLijstState();
 }
 
-class _GetrapteLijstState extends State<GetrapteLijst> {
+class _GetrapteLijstState extends State<GetrapteLijst> with SingleTickerProviderStateMixin {
   /// Welke plaat het paneel ernaast toont. Begint bij de nieuwste — de lijst staat op jaar.
   int _aan = 0;
 
@@ -38309,13 +38316,74 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
   /// blijft terwijl de lijst ernaast met de pagina meeschuift.
   final _paneelDy = ValueNotifier<double>(0);
 
-  /// De lijst van de pagina waar dit blok in staat; op een tv gevolgd door [_kleef].
+  /// De lijst van de pagina waar dit blok in staat; gevolgd door [_kleef] waar het paneel kleeft.
   ScrollPosition? _pagina;
+
+  /// Blijft het paneel in beeld terwijl de lijst schuift? Op een tv, en op een iPad: daar haalt een tik de cd eruit, en
+  /// bij een lange lijst was het paneel dan al weggeschoven. Op de pc en de Mac staat het waar het altijd stond.
+  bool get _kleeft => isTv || !isBureaublad;
+
+  /// Kwam de laatste druk van een vinger of een pen? Alleen dan geldt [_tik]; een muis, een toets en een schermlezer
+  /// openen meteen.
+  bool _vinger = false;
+
+  /// De hoes onder een titel, waar geen paneel past: open- en dichtklappen samen, op één klok.
+  late final AnimationController _klap = AnimationController(vsync: this, duration: const Duration(milliseconds: 280))
+    ..addListener(_schuifMee)
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed && mounted) setState(() => _klapVan = const {});
+    });
+  static const _klapVerloop = Curves.easeOutCubic;
+
+  /// Van waar naar waar de pagina op de klok van [_klap] meeschuift. Null = de pagina blijft staan.
+  ({ScrollPosition pos, double van, double naar})? _mee;
+
+  /// **Waarom geen `animateTo`.** Zolang een pagina zichzelf schuift, negeert Flutter elke tik erop, en de tweede van
+  /// twee snelle tikken valt precies dan. En los van de klok van de hoezen sprong de titel onder je vinger weg.
+  void _schuifMee() {
+    final m = _mee;
+    if (m == null) return;
+    // Je schuift zelf: dan is de pagina van jou.
+    if (!m.pos.hasPixels || m.pos.isScrollingNotifier.value) {
+      _mee = null;
+      return;
+    }
+    final plek = m.van + (m.naar - m.van) * _klapVerloop.transform(_klap.value);
+    m.pos.jumpTo(plek.clamp(m.pos.minScrollExtent, m.pos.maxScrollExtent).toDouble());
+    if (_klap.value >= 1) _mee = null;
+  }
+
+  /// Welke plaat openklapt of open is, en hoe ver elke hoes open stond toen de klok begon.
+  String? _klapOpen;
+  Map<String, double> _klapVan = const {};
+
+  double _klapDeel(String plaat) {
+    final t = _klapVerloop.transform(_klap.value);
+    return (_klapVan[plaat] ?? 0) * (1 - t) + (plaat == _klapOpen ? t : 0);
+  }
+
+  /// Waaraan een plaat hier te herkennen is. Niet aan haar uid: die is leeg zolang de pc haar nog niet kent, en dan
+  /// klapten zulke platen allemaal tegelijk open.
+  static String _klapSleutel(Album a) => a.tracks.isEmpty ? '${a.artist}|${a.title}' : a.tracks.first.path;
+
+  /// De scans van een plaat, van schijf gehaald zodra een vinger haar raakt: één keer per plaat.
+  final _klaargelegd = <String, Future<void>>{};
+  Future<void> _legKlaar(Album a) => _klaargelegd[_klapSleutel(a)] ??=
+      voorladenVan(context, a).then<void>((_) {}, onError: (_) {/* dan zoekt de hoes hem zelf */});
+
+  /// De cd wacht in de hoes op zijn scan, hooguit [_scanWacht]. Anders schoof er een getekende zilveren schijf uit, en
+  /// kwam jouw cd er pas daarna overheen (Saber, 18-10-2026: "niet direct laden").
+  bool _wacht = false;
+  int _beurt = 0;
+  static const _scanWacht = Duration(milliseconds: 250);
+
+  /// Pas als er geen tweede tik meer komt, schuift een pagina met een paneel: anders ligt er iets anders onder je vinger.
+  Timer? _naDeTik;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final p = isTv ? Scrollable.maybeOf(context)?.position : null;
+    final p = _kleeft ? Scrollable.maybeOf(context)?.position : null;
     if (!identical(p, _pagina)) {
       _pagina?.removeListener(_kleef);
       _pagina = p?..addListener(_kleef);
@@ -38326,8 +38394,18 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
   void dispose() {
     _pagina?.removeListener(_kleef);
     _paneelDy.dispose();
+    _naDeTik?.cancel();
+    _klap.dispose();
     super.dispose();
   }
+
+  /// Waar een regel of het paneel bovenaan hoort te blijven: onder wat er bovenaan over de pagina ligt.
+  double _bovenIn(BuildContext context) =>
+      isTv ? tvBovenruimteIn(context) : math.max(BalkRuimte.van(context), MediaQuery.paddingOf(context).top) + 12;
+
+  /// Tot waar je de pagina ziet: erna komt de spelerbalk.
+  double _onderIn(BuildContext context, ScrollPosition pos) =>
+      pos.viewportDimension - MediaQuery.paddingOf(context).bottom;
 
   /// De hoes blijft staan, de lijst schuift (Saber, 16-10-2026) — op een tv.
   ///
@@ -38350,7 +38428,7 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
     final vp = RenderAbstractViewport.maybeOf(blok);
     if (vp == null) return;
     final bovenkant = vp.getOffsetToReveal(blok, 0).offset;
-    final dy = (pos.pixels + tvBovenruimteIn(context) - bovenkant)
+    final dy = (pos.pixels + _bovenIn(context) - bovenkant)
         .clamp(0.0, math.max(0.0, blok.size.height - paneel))
         .toDouble();
     if ((dy - _paneelDy.value).abs() > .25) _paneelDy.value = dy;
@@ -38414,7 +38492,7 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
   /// worden; op een toestel zonder muis is er geen hover geweest en schuift hij eerst nog uit.
   Future<void> _open(Album a, int i, {required bool metPaneel}) async {
     if (!metPaneel || _schuift) {
-      openPagina(context, (_) => AlbumDetailPage(album: a));
+      unawaited(_ga(a));
       return;
     }
     if (_bezig) return;
@@ -38422,8 +38500,137 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
     _wijsAan(i);
     await Future<void>.delayed(_schuifDuur);
     if (!mounted) return;
-    openPagina(context, (_) => AlbumDetailPage(album: a));
+    unawaited(_ga(a));
     _bezig = false;
+  }
+
+  Future<void> _ga(Album a) =>
+      widget.openen?.call(context, a) ?? openPagina<void>(context, (_) => AlbumDetailPage(album: a));
+
+  /// Een vinger op plaat [i] (Saber, 02-01-2027: "1 maal tab de cd er uit komt en dubble tab de album opent").
+  ///
+  /// Is de cd van díe plaat er al uit, dan opent de tik hem; anders komt hij eruit. Twee snelle tikken doen zo allebei,
+  /// zonder dat de eerste op een tweede hoeft te wachten, en een rustige tweede tik werkt ook.
+  Future<void> _tik(BuildContext rij, int i, {required bool metPaneel}) async {
+    // Een derde tik terwijl de plaat al opengaat: die pagina ligt er al bovenop.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    if (_schuift && _aan == i) {
+      _naDeTik?.cancel();
+      await _ga(widget.albums[i]);
+      // Terug van de plaat zit de cd weer in de hoes, anders opende de eerste tik hem meteen opnieuw.
+      if (mounted) setState(() => _schuift = false);
+      return;
+    }
+    if (!metPaneel) _klapUit(rij, i);
+    // In het paneel met een andere cd er al uit: die wissel speelt [AlbumArt] zelf af, zoals bij het aanwijzen.
+    final beurt = ++_beurt;
+    _wacht = !metPaneel || !_schuift;
+    if (_wacht) {
+      unawaited(_legKlaar(widget.albums[i]).timeout(_scanWacht, onTimeout: () {}).then((_) {
+        if (mounted && beurt == _beurt) setState(() => _wacht = false);
+      }));
+    }
+    _wijsAan(i);
+    if (metPaneel) {
+      _naDeTik?.cancel();
+      _naDeTik = Timer(kDoubleTapTimeout, _paneelInBeeld);
+    }
+  }
+
+  /// De hoes onder plaat [i] openklappen, en die van de vorige dicht.
+  ///
+  /// De pagina schuift op dezelfde klok mee: gaat er erboven een hoes dicht, dan blijft de titel onder je vinger staan,
+  /// en past de hoes niet meer boven de spelerbalk, dan komt hij zover omhoog. Liepen die twee los van elkaar, dan sprong
+  /// de regel weg en kwam de tweede tik op een andere plaat terecht.
+  void _klapUit(BuildContext rij, int i) {
+    final platen = [for (final a in widget.albums) _klapSleutel(a)];
+    final nu = {for (final p in {..._klapVan.keys, if (_klapOpen != null) _klapOpen!}) p: _klapDeel(p)};
+    final hoogte = _klapHoogte(context);
+    _mee = null;
+    final pos = Scrollable.maybeOf(context)?.position;
+    final r = rij.findRenderObject();
+    final vp = r == null ? null : RenderAbstractViewport.maybeOf(r);
+    if (pos != null && pos.hasContentDimensions && r is RenderBox && vp != null) {
+      final y = r.localToGlobal(Offset.zero, ancestor: vp).dy;
+      var erboven = 0.0;
+      for (var k = 0; k < i; k++) {
+        erboven += (nu[platen[k]] ?? 0) * hoogte;
+      }
+      final alles = nu.values.fold(0.0, (s, d) => s + d * hoogte);
+      final plek = math.max(_bovenIn(context), math.min(y, _onderIn(context, pos) - r.size.height - hoogte));
+      final doel = (pos.pixels + y - erboven - plek)
+          .clamp(pos.minScrollExtent, math.max(pos.minScrollExtent, pos.maxScrollExtent - alles + hoogte))
+          .toDouble();
+      if ((doel - pos.pixels).abs() > .5) _mee = (pos: pos, van: pos.pixels, naar: doel);
+    }
+    _klapVan = nu;
+    _klapOpen = platen[i];
+    unawaited(_klap.forward(from: 0));
+  }
+
+  /// Steekt het paneel nog onder de spelerbalk, dan schuift de pagina tot je de cd helemaal ziet.
+  void _paneelInBeeld() {
+    final p = _paneelSleutel.currentContext?.findRenderObject();
+    final pos = mounted ? Scrollable.maybeOf(context)?.position : null;
+    if (p is! RenderBox || !p.hasSize || pos == null || ModalRoute.of(context)?.isCurrent == false) return;
+    final vp = RenderAbstractViewport.maybeOf(p);
+    if (vp == null) return;
+    final y = p.localToGlobal(Offset.zero, ancestor: vp).dy;
+    final meer = math.min(y + p.size.height + 12 - _onderIn(context, pos), y - _bovenIn(context));
+    if (meer < 1) return;
+    _mee = (pos: pos, van: pos.pixels, naar: pos.pixels + meer);
+    unawaited(_klap.forward(from: 0));
+  }
+
+  /// De hoes onder een titel: zo groot dat de cd er helemaal naast past, en niet hoger dan een derde van het scherm.
+  double _klapHoes(BuildContext context) {
+    final s = MediaQuery.sizeOf(context);
+    return math.min((s.width - 2 * _margeIn(context) - 12) / (1 + _reis), (s.height * .36).clamp(120.0, 260.0));
+  }
+
+  double _klapTekst(BuildContext context) =>
+      (MediaQuery.textScalerOf(context).scale(kOpschrift.fontSize!) * 1.5).ceilToDouble();
+
+  double _klapHoogte(BuildContext context) => 8 + _klapHoes(context) + 10 + _klapTekst(context) + 16;
+
+  double _margeIn(BuildContext context) => isCompact(context) ? 18.0 : (isTablet(context) ? 28.0 : 56.0);
+
+  /// Vingers op de hoes of de cd zelf tellen als een tik op de titel. De muis niet: daar deed een klik hier nooit iets.
+  Widget _tikbaar(int i, {required bool metPaneel, required Widget child}) => Builder(
+        builder: (c) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          supportedDevices: _vingers,
+          onTap: () => unawaited(_tik(c, i, metPaneel: metPaneel)),
+          child: child,
+        ),
+      );
+
+  static const _vingers = {PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus};
+
+  /// Wat er onder een titel openklapt: de hoes met de cd, en hoeveel nummers je ervan hebt.
+  Widget _strook(Album a, int i, double inspring) {
+    final hoes = _klapHoes(context);
+    final breed = MediaQuery.sizeOf(context).width - 2 * _margeIn(context);
+    return SizedBox(
+      height: _klapHoogte(context),
+      width: double.infinity,
+      child: _tikbaar(i,
+          metPaneel: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+                top: 8, left: math.max(0.0, math.min(inspring, breed - 12 - hoes * (1 + _reis)))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _hoesMetCd(a, hoes, uit: _schuift && !_wacht && i == _aan),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: _klapTekst(context),
+                child: Text([telNummers(a.tracks.length), if (a.edition != null) a.edition!].join(' · '),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: kOpschrift),
+              ),
+            ]),
+          )),
+    );
   }
 
   @override
@@ -38432,7 +38639,7 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
     // Op een tv altijd met het paneel: 960 punten is genoeg voor lijst én hoes, als de hoes de maat
     // krijgt die tussen de balk en de spelerbalk past ([kTvPaneelHoes]).
     final breed = isTv || (!smal && MediaQuery.sizeOf(context).width >= 1000);
-    final marge = smal ? 18.0 : (isTablet(context) ? 28.0 : 56.0);
+    final marge = _margeIn(context);
     final aan = _aan.clamp(0, widget.albums.length - 1);
 
     final lijst = Column(
@@ -38446,7 +38653,7 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
 
     // Op een tv na elk beeld het paneel op zijn plek: na een nieuwe plaat of een andere hoogte staat
     // het blok anders, ook zonder dat de pagina schuift.
-    if (isTv) WidgetsBinding.instance.addPostFrameCallback((_) => _kleef());
+    if (_kleeft && breed) WidgetsBinding.instance.addPostFrameCallback((_) => _kleef());
 
     return Padding(
       padding: EdgeInsets.fromLTRB(marge, 8, marge, 24),
@@ -38468,18 +38675,23 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
                         ),
                 ),
                 SizedBox(width: isTv ? 32 : 56),
-                if (isTv)
+                if (_kleeft)
                   // Verschoven bij het tekenen, niet in de opmaak: per schuifstap verandert er dan
                   // niets aan de maat van het blok, en wordt alleen dit stuk opnieuw getekend.
                   ValueListenableBuilder<double>(
                     valueListenable: _paneelDy,
                     builder: (_, dy, kind) => Transform.translate(offset: Offset(0, dy), child: kind),
                     child: RepaintBoundary(
-                      child: KeyedSubtree(key: _paneelSleutel, child: _paneel(widget.albums[aan])),
+                      child: KeyedSubtree(
+                        key: _paneelSleutel,
+                        child: isTv
+                            ? _paneel(widget.albums[aan])
+                            : _tikbaar(aan, metPaneel: true, child: _paneel(widget.albums[aan])),
+                      ),
                     ),
                   )
                 else
-                  _paneel(widget.albums[aan]),
+                  _tikbaar(aan, metPaneel: true, child: _paneel(widget.albums[aan])),
               ],
             )
           : lijst,
@@ -38559,52 +38771,104 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
 
     // MouseRegion buiten de Pressable: aanwijzen is kijken, aantikken is openen. Op een toestel
     // zonder muis gebeurt het eerste nooit en blijft de nieuwste plaat in het paneel staan.
-    return MouseRegion(
+    final rij = MouseRegion(
       onEnter: (_) => metPaneel ? _wijsAan(i) : setState(() => _aan = i),
       child: Builder(
-        builder: (rij) => Pressable(
-          onPressed: () => unawaited(_open(a, i, metPaneel: metPaneel)),
-          // Lang OK op een tv: hetzelfde menu als lang drukken op een hoes elders — afspelen,
-          // shuffle, wachtrij (Saber, 16-10-2026).
-          onLongPress: isTv ? () => _toonItemMenu(context, _albumMenu(context, a)) : null,
-          borderRadius: BorderRadius.circular(6),
-          // Geen ring, en op een tv ook geen glas: de witte, onderstreepte titel is de selectie,
-          // zoals op de pc (Saber, 16-10-2026: "witte titel, onderstreept"). Het grijze glas dat hier
-          // op een tv stond, met "01" erbuiten, vond hij niet goed.
-          ringOnFocus: false,
-          // En niet groeien: een regel over de halve breedte die 14 % groeit, schoof met zijn nummer
-          // de marge in.
-          scaleOnFocus: !isTv,
-          // Op een tv schuift deze lijst zelf naar zijn plek, zodat het paneel ernaast kan blijven
-          // staan: zie [_naarRij].
-          schuifInBeeld: !isTv,
-          onFocusChange: (heeft) {
-            if (!heeft || !mounted) return;
-            if (isTv) {
-              // De selectie is op een tv wat op de pc het aanwijzen is: de cd komt uit de hoes, bij
-              // elke regel opnieuw (Saber: "meteen bij elke selectie").
-              _focus = i;
-              _wijsAan(i);
-              // Na het beeld: de selectie komt vaak binnen tijdens een opbouw, en een lijst laten
-              // schuiven midden in de opmaak gooit een fout.
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && rij.mounted && _focus == i) _naarRij(rij);
-              });
-            } else {
-              setState(() => _aan = i);
-            }
+        builder: (rij) => Listener(
+          onPointerDown: (e) {
+            _vinger = _vingers.contains(e.kind);
+            if (_vinger && !isTv) unawaited(_legKlaar(a));
           },
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: smal ? 5 : (isTv ? 7 : 9)),
-            child: regel,
+          child: Pressable(
+            onPressed: () {
+              final vinger = _vinger && !isTv;
+              _vinger = false;
+              unawaited(vinger ? _tik(rij, i, metPaneel: metPaneel) : _open(a, i, metPaneel: metPaneel));
+            },
+            // Lang OK op een tv: hetzelfde menu als lang drukken op een hoes elders — afspelen,
+            // shuffle, wachtrij (Saber, 16-10-2026).
+            onLongPress: isTv ? () => _toonItemMenu(context, _albumMenu(context, a)) : null,
+            borderRadius: BorderRadius.circular(6),
+            // Geen ring, en op een tv ook geen glas: de witte, onderstreepte titel is de selectie,
+            // zoals op de pc (Saber, 16-10-2026: "witte titel, onderstreept"). Het grijze glas dat hier
+            // op een tv stond, met "01" erbuiten, vond hij niet goed.
+            ringOnFocus: false,
+            // En niet groeien: een regel over de halve breedte die 14 % groeit, schoof met zijn nummer
+            // de marge in.
+            scaleOnFocus: !isTv,
+            // Op een tv schuift deze lijst zelf naar zijn plek, zodat het paneel ernaast kan blijven
+            // staan: zie [_naarRij].
+            schuifInBeeld: !isTv,
+            onFocusChange: (heeft) {
+              if (!heeft || !mounted) return;
+              if (isTv) {
+                // De selectie is op een tv wat op de pc het aanwijzen is: de cd komt uit de hoes, bij
+                // elke regel opnieuw (Saber: "meteen bij elke selectie").
+                _focus = i;
+                _wijsAan(i);
+                // Na het beeld: de selectie komt vaak binnen tijdens een opbouw, en een lijst laten
+                // schuiven midden in de opmaak gooit een fout.
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && rij.mounted && _focus == i) _naarRij(rij);
+                });
+              } else {
+                setState(() => _aan = i);
+              }
+            },
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: smal ? 5 : (isTv ? 7 : 9)),
+              child: regel,
+            ),
           ),
         ),
       ),
     );
+    if (isTv || metPaneel) return rij;
+    final plaat = _klapSleutel(a);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        rij,
+        AnimatedBuilder(
+          animation: _klap,
+          // Alleen voor de plaat die open is en die nog dichtgaat; de rest van de lijst kost niets.
+          child: plaat == _klapOpen || _klapVan.containsKey(plaat) ? _strook(a, i, inspring + 26) : null,
+          builder: (_, kind) {
+            final deel = kind == null ? 0.0 : _klapDeel(plaat);
+            return deel <= 0
+                ? const SizedBox.shrink()
+                : ClipRect(child: Align(alignment: Alignment.topLeft, heightFactor: deel, child: kind));
+          },
+        ),
+      ],
+    );
+  }
+
+  /// De echte scans, gezocht bij de persing die voor deze plaat is vastgezet — precies dezelfde weg als de albumpagina
+  /// en het speelscherm. Zo is de cd die hier uit de hoes komt jouw cd, en niet een tekening die erop lijkt.
+  Widget _hoesMetCd(Album a, double maat, {required bool uit}) {
+    final bib = context.watch<LibraryStore>();
+    return AlbumArt(
+      artist: a.artist,
+      album: a.title,
+      titels: [for (final t in a.tracks) t.title],
+      identity: bib.uidOf(a),
+      plaat: a.plaat,
+      jaar: a.plaat == null ? null : a.year,
+      size: maat,
+      fallback: bib.hoesVan(a),
+      chosen: a.correctedCover,
+      trackCount: a.tracks.length,
+      pinned: bib.pinnedRelease(a) ?? persingUitHerkomst(a.resolvedFrom).release,
+      pinnedMbid: bib.pinnedMbid(a) ?? persingUitHerkomst(a.resolvedFrom).mbid,
+      roles: bib.albumArtRoles(a.artist, a.title, plaat: a.plaat),
+      uitgeschoven: uit,
+      reisFactor: _reis,
+    );
   }
 
   Widget _paneel(Album a) {
-    final bib = context.watch<LibraryStore>();
     // Breder waar het kan, want de plaat komt nu bijna helemaal vrij en moet ergens heen. Op een
     // scherm van 1240 punten en meer past 520 zonder dat de titels ernaast in de knel komen; daar
     // staan namen als "BLOOD ON THE DANCE FLOOR (HISTORY IN THE MIX)" en die zijn lang.
@@ -38622,26 +38886,7 @@ class _GetrapteLijstState extends State<GetrapteLijst> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // De echte scans, gezocht bij de persing die voor deze plaat is vastgezet — precies
-            // dezelfde weg als de albumpagina en het speelscherm. Zo is de cd die hier uit de hoes
-            // komt jouw cd, en niet een tekening die erop lijkt.
-            AlbumArt(
-              artist: a.artist,
-              album: a.title,
-              titels: [for (final t in a.tracks) t.title],
-              identity: bib.uidOf(a),
-              plaat: a.plaat,
-              jaar: a.plaat == null ? null : a.year,
-              size: hoes,
-              fallback: bib.hoesVan(a),
-              chosen: a.correctedCover,
-              trackCount: a.tracks.length,
-              pinned: bib.pinnedRelease(a) ?? persingUitHerkomst(a.resolvedFrom).release,
-              pinnedMbid: bib.pinnedMbid(a) ?? persingUitHerkomst(a.resolvedFrom).mbid,
-              roles: bib.albumArtRoles(a.artist, a.title, plaat: a.plaat),
-              uitgeschoven: _schuift,
-              reisFactor: _reis,
-            ),
+            _hoesMetCd(a, hoes, uit: _schuift && !_wacht),
             SizedBox(height: isTv ? 12 : 18),
             // Op een tv 18 (24 punten na de vergroting): het paneel is daar 333 punten breed, en in
             // 22 brak "NO STRINGS ATTACHED" al in twee regels die het jaartal tegen de spelerbalk

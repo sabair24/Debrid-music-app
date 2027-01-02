@@ -142,7 +142,7 @@ void main() {
       zet('d$i', plaat(10 + i, w: 240, rechts: 40 + i));
     }
     return NepBron([
-      (id: 'eigen', eigen: true, aantal: dubbel + 2),
+      (id: 'eigen', eigen: true, aantal: dubbel + 2, groep: 'g'),
     ], {
       'eigen': [
         scan('voor', ScanSoort.voor),
@@ -171,7 +171,7 @@ void main() {
       zet('b$i', plaat(i == 0 ? 1 : 60 + i));
     }
     final bron = NepBron([
-      (id: 'eigen', eigen: true, aantal: 7),
+      (id: 'eigen', eigen: true, aantal: 7, groep: 'g'),
     ], {
       'eigen': [scan('voor', ScanSoort.voor), for (var i = 0; i < 6; i++) scan('b$i', ScanSoort.boekje)],
     }, data);
@@ -513,10 +513,10 @@ void main() {
       bron.data['los$i.k'] = plaat(200 + i);
     }
     bron.lijst = [
-      (id: 'eigen', eigen: true, aantal: 2),
-      (id: 'anders', eigen: false, aantal: 14),
-      (id: 'klein', eigen: false, aantal: 4),
-      (id: 'groot', eigen: false, aantal: 7),
+      (id: 'eigen', eigen: true, aantal: 2, groep: 'g'),
+      (id: 'anders', eigen: false, aantal: 14, groep: 'g'),
+      (id: 'klein', eigen: false, aantal: 4, groep: 'g'),
+      (id: 'groot', eigen: false, aantal: 7, groep: 'g'),
     ];
     final b = await maker(bron).maak(vraag, map);
     expect(b.bron, 'mb:groot');
@@ -530,7 +530,7 @@ void main() {
     bron.data['raar.k'] = plaat(5);
     bron.perPersing['b'] = bron.perPersing['eigen']!;
     bron.perPersing['eigen'] = [scan('raar', ScanSoort.voor)];
-    bron.lijst = [(id: 'eigen', eigen: true, aantal: 7), (id: 'b', eigen: false, aantal: 8)];
+    bron.lijst = [(id: 'eigen', eigen: true, aantal: 7, groep: 'g'), (id: 'b', eigen: false, aantal: 8, groep: 'g')];
     expect((await maker(bron).maak(vraag, map)).bron, 'mb:b');
   });
 
@@ -542,7 +542,7 @@ void main() {
       final bron = metBoekje();
       bron.data['ander.k'] = bron.data['ander.g'] = bron.data['ander.v'] = voorkant;
       bron.perPersing['b'] = [scan('ander', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2)];
-      bron.lijst = [(id: 'b', eigen: false, aantal: 9)];
+      bron.lijst = [(id: 'b', eigen: false, aantal: 9, groep: 'g')];
       final b = await maker(bron).maak(vraag, Directory('${map.path}/$bladen')..createSync());
       expect(b.bladen.length, bladen);
     }
@@ -553,7 +553,7 @@ void main() {
       final bron = metBoekje();
       bron.data['open.k'] = bron.data['open.g'] = bron.data['open.v'] = plaat(2, w: 240, rechts: rechts);
       bron.perPersing['b'] = [scan('open', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2)];
-      bron.lijst = [(id: 'b', eigen: false, aantal: 8)];
+      bron.lijst = [(id: 'b', eigen: false, aantal: 8, groep: 'g')];
       final b = await maker(bron).maak(vraag, Directory('${map.path}/$bladen')..createSync());
       expect(b.bladen.length, bladen);
     }
@@ -577,26 +577,26 @@ void main() {
     await Boekje.geen(DateTime.now()).schrijf(map);
     final f = File('${map.path}${Platform.pathSeparator}boekje.json');
     expect(await Boekje.lees(map), isNotNull);
-    // 2: toen keek de app bij Discogs naar één uitgave.
-    for (final oud in [null, 2]) {
+    // 2: toen keek de app bij Discogs naar één uitgave. 7: toen telde het boekje bij een andere hoes niet (02-01-2027).
+    for (final oud in [null, 2, 7]) {
       f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = oud));
       expect(await Boekje.lees(map), isNull);
     }
-    // 4 haalt enkel bladzijden weg; daar komt geen boekje van bij. Anders zoekt de pc voor honderden albums opnieuw.
-    f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = 3));
+    // Van na die regel wel: anders zoekt de pc voor honderden albums telkens opnieuw.
+    f.writeAsStringSync(jsonEncode((jsonDecode(f.readAsStringSync()) as Map)..['regel'] = kZoekRegel));
     expect((await Boekje.lees(map))!.bestaat, isFalse);
   });
 
   test('een klein eigen boekje wint van een even groot van een ander', () async {
     final bron = metBoekje(dubbel: 2);
     bron.perPersing['b'] = bron.perPersing['eigen']!;
-    bron.lijst = [(id: 'eigen', eigen: true, aantal: 4), (id: 'b', eigen: false, aantal: 9)];
+    bron.lijst = [(id: 'eigen', eigen: true, aantal: 4, groep: 'g'), (id: 'b', eigen: false, aantal: 9, groep: 'g')];
     expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
   });
 
   test('je eigen persing is heel: naar de andere wordt niet gekeken', () async {
     final bron = metBoekje();
-    bron.lijst = [...bron.lijst, (id: 'b', eigen: false, aantal: 30)];
+    bron.lijst = [...bron.lijst, (id: 'b', eigen: false, aantal: 30, groep: 'g')];
     await maker(bron).maak(vraag, map);
     expect(bron.bekeken, ['eigen']);
   });
@@ -604,12 +604,12 @@ void main() {
   test('twee eigen persingen: de volste, ook als die eerst kwam', () async {
     final bron = metBoekje(dubbel: 2);
     bron.perPersing['b'] = bron.perPersing['eigen']!.take(3).toList();
-    bron.lijst = [(id: 'eigen', eigen: true, aantal: 4), (id: 'b', eigen: true, aantal: 3)];
+    bron.lijst = [(id: 'eigen', eigen: true, aantal: 4, groep: 'g'), (id: 'b', eigen: true, aantal: 3, groep: 'g')];
     expect((await maker(bron).maak(vraag, map)).bron, 'mb:eigen');
   });
 
   test('geen boekje: onthouden, en een maand niet opnieuw zoeken', () async {
-    final bron = NepBron([(id: 'eigen', eigen: true, aantal: 1)], {
+    final bron = NepBron([(id: 'eigen', eigen: true, aantal: 1, groep: 'g')], {
       'eigen': [scan('voor', ScanSoort.voor)]
     }, {'voor.k': plaat(1)});
     final b = await maker(bron).maak(vraag, map);
@@ -630,7 +630,7 @@ void main() {
 
   test('één persing die niet antwoordt houdt de andere niet tegen', () async {
     final bron = metBoekje();
-    bron.lijst = [(id: 'zwijgt', eigen: true, aantal: 9), (id: 'eigen', eigen: false, aantal: 9)];
+    bron.lijst = [(id: 'zwijgt', eigen: true, aantal: 9, groep: 'g'), (id: 'eigen', eigen: false, aantal: 9, groep: 'g')];
     bron.stuk.add('zwijgt');
     final b = await maker(bron).maak(vraag, map);
     expect((b.bestaat, b.bron), (true, 'mb:eigen'));
@@ -889,6 +889,77 @@ void main() {
       expect((b.bron, b.bladen.length, bron.nietGevraagd.length), ('ia:Pink', 10, 0));
     });
 
+    // Saber, 02-01-2027: MAYHEM van Lady Gaga met de gekleurde hoes. Daarvan is maar één bladzijde gescand; bij de gewone hoes
+    // staat het hele boekje, in 2800 punten. De app zei "geen boekje".
+    group('jouw hoes heeft geen boekje, een andere hoes van hetzelfde album wel:', () {
+      /// Bij jouw hoes alleen de voorkant en [mijn] bladzijden; 'gewoon' heeft een andere voorkant en het hele boekje.
+      NepBron mayhem({int mijn = 1, int gewoon = 11, String groep = 'g', int hoogMijn = 2800}) {
+        final bron = klein(hoog: hoogMijn);
+        bron.perPersing['eigen'] = elders(bron, 'mijn', mijn, hoog: hoogMijn);
+        bron.perPersing['gewoon'] = elders(bron, 'gewoon', gewoon, voor: 9);
+        bron.lijst = [
+          (id: 'eigen', eigen: true, aantal: mijn + 1, groep: 'g'),
+          (id: 'gewoon', eigen: false, aantal: gewoon + 1, groep: groep),
+        ];
+        return bron;
+      }
+
+      test('DE KERN: dan krijg je dat boekje, met jouw hoes voorop', () async {
+        final b = await maker(mayhem()).maak(vraag, map);
+        expect((b.bron, b.bladen.length, b.er.length, b.regel), ('mb:gewoon', 12, 12, kBoekjeRegel));
+        expect((b.bladen[0]!.vol, b.bladen[1]!.vol), ('', 'gewoon-0.v'));
+        expect(img.decodeJpg(Boekje.blad(map, 0).readAsBytesSync())!.getPixel(10, 10).r,
+            closeTo(img.decodeJpg(plaat(1))!.getPixel(10, 10).r, 12));
+      });
+
+      test('ook als jouw hoes alleen bij een derde uitgave staat, zonder boekje', () async {
+        final bron = mayhem();
+        bron.perPersing['kaal'] = elders(bron, 'kaal', 0);
+        bron.lijst = [
+          (id: 'gewoon', eigen: false, aantal: 12, groep: 'g'),
+          (id: 'kaal', eigen: false, aantal: 1, groep: 'g'),
+        ];
+        expect((await maker(bron).kies(vraag)).bron, 'mb:gewoon');
+      });
+
+      test('staat jouw hoes bij geen enkele uitgave, dan is niet bewezen dat het jouw album is', () async {
+        final bron = mayhem();
+        bron.perPersing['eigen'] = elders(bron, 'vreemd', 1, voor: 8);
+        expect((await maker(bron).kies(vraag)).bestaat, isFalse);
+      });
+
+      test('een ander album met dezelfde naam telt niet', () async {
+        expect((await maker(mayhem(groep: 'ander')).kies(vraag)).bestaat, isFalse);
+        expect((await maker(mayhem(groep: '')).kies(vraag)).bestaat, isFalse);
+      });
+
+      test('een boekje bij jouw eigen hoes gaat voor zolang je het kunt lezen', () async {
+        expect((await maker(mayhem(mijn: 9, gewoon: 15, hoogMijn: 1000)).kies(vraag)).bron, 'mb:eigen');
+        expect((await maker(mayhem(mijn: 9, gewoon: 15, hoogMijn: 600)).kies(vraag)).bron, 'mb:gewoon');
+      });
+
+      test('een half boekje bij een andere hoes is geen ruil waard', () async {
+        expect((await maker(mayhem(gewoon: 5)).kies(vraag)).bestaat, isFalse);
+        expect((await maker(mayhem(mijn: 15, gewoon: 9, hoogMijn: 600)).kies(vraag)).bron, 'mb:eigen');
+      });
+
+      test('ook in plaats van kleine foto\'s bij Discogs', () async {
+        final bron = mayhem();
+        bron.bijDiscogs = elders(bron, 'cogs', 11, hoog: 600);
+        expect((await maker(bron).kies(vraag)).bron, 'mb:gewoon');
+      });
+
+      test('zwijgt het archief bij het nakijken van je hoes, dan is het geen "geen boekje"', () async {
+        final bron = mayhem()..stuk.add('mijn-voor.k');
+        await expectLater(maker(bron).kies(vraag), throwsA(isA<BoekjeStoring>()));
+      });
+
+      test('de pc kijkt elk oud "geen boekje" opnieuw na', () async {
+        await Boekje.geen(DateTime.now()).met(regel: 7).schrijf(map);
+        expect(await Boekje.lees(map), isNull);
+      });
+    });
+
     test('zonder eigen hoes telt alleen precies dezelfde artiest', () async {
       const zonder = BoekjeVraag(artiest: 'Iemand', album: 'Iets', mbid: 'eigen');
       final bron = klein()..inscanZeker = false;
@@ -919,7 +990,7 @@ void main() {
     test('scande niemand hem in, dan de scherpste andere persing', () async {
       final bron = klein();
       bron.perPersing['groter'] = elders(bron, 'groter', 15, hoog: 600);
-      bron.lijst = [...bron.lijst, (id: 'groter', eigen: false, aantal: 16)];
+      bron.lijst = [...bron.lijst, (id: 'groter', eigen: false, aantal: 16, groep: 'g')];
       expect((await maker(bron).maak(vraag, map)).bron, 'mb:groter');
     });
 
@@ -943,7 +1014,7 @@ void main() {
       for (final (naam, n, hoog) in [('amper', 15, 1600), ('half', 7, 2800), ('bladMinder', 13, 2800)]) {
         final bron = klein(hoog: 1400);
         bron.perPersing[naam] = elders(bron, naam, n, hoog: hoog);
-        bron.lijst = [...bron.lijst, (id: naam, eigen: false, aantal: 16)];
+        bron.lijst = [...bron.lijst, (id: naam, eigen: false, aantal: 16, groep: 'g')];
         expect((await maker(bron).kies(vraag)).bron, 'mb:eigen', reason: naam);
       }
     });
@@ -956,7 +1027,7 @@ void main() {
       expect((b.bron, b.regel), ('ia:Pink', kBoekjeRegel));
       bron.ingescand = {};
       bron.perPersing['groter'] = elders(bron, 'groter', 15);
-      bron.lijst = [...bron.lijst, (id: 'groter', eigen: false, aantal: 16)];
+      bron.lijst = [...bron.lijst, (id: 'groter', eigen: false, aantal: 16, groep: 'g')];
       expect((await maker(bron).kies(vraag)).bron, 'mb:groter');
     });
 
@@ -992,7 +1063,7 @@ void main() {
       final bron = klein(hoog: 1400);
       bron.ingescand = {'Pink': elders(bron, 'ia', 15, hoog: 0)};
       bron.perPersing['ander'] = elders(bron, 'ander', 15, hoog: 0);
-      bron.lijst = [...bron.lijst, (id: 'ander', eigen: false, aantal: 16)];
+      bron.lijst = [...bron.lijst, (id: 'ander', eigen: false, aantal: 16, groep: 'g')];
       final b = await maker(bron).kies(vraag);
       expect((b.bron, b.regel), ('mb:eigen', kSamenRegel), reason: 'en later kijkt de pc nog eens');
       bron.lijst = [];
@@ -1039,7 +1110,7 @@ void main() {
       });
 
       test('een scherp boekje blijft, zonder iets te vragen', () async {
-        hoog = 2000;
+        hoog = 2800;
         await eerst(vraag);
         bron.ingescand = {'Pink': elders(bron, 'ia', 15)};
         expect(await dienst().verdacht(vraag), isFalse);
@@ -1069,6 +1140,17 @@ void main() {
         expect({for (final h in b.bladen.nonNulls) h.vol}.difference({...bron.gevraagd, ''}), isEmpty);
       });
 
+      // Saber, 02-01-2027: bewaar de boekjes op volle grootte. MAYHEM lag er op 2200, de scan is 2824 hoog.
+      test('ook een boekje dat op 2200 bewaard werd, komt opnieuw als de scan groter is', () async {
+        (hoog, hoogNieuw) = (2200, 2824);
+        final was = await eerst(vraag);
+        for (final s in ['voor', 'omslag', 'd']) {
+          bron.hoog[s] = 2824;
+        }
+        final b = await na(vraag);
+        expect((b.bron, b.regel, b.versie == was.versie), ('mb:eigen', kBoekjeRegel, false));
+      });
+
       test('een goed boekje gaat er geen bladzijde op achteruit voor wat scherpte', () async {
         hoog = 1400;
         await eerst(vraag);
@@ -1087,14 +1169,13 @@ void main() {
       test('had je er geen, dan krijg je het nu', () async {
         final leeg = metBoekje()..lijst = [];
         await eerst(vraag, met: leeg);
-        bron.lijst = [];
-        expect(await dienst().verdacht(vraag), isFalse);
-        expect(((await na(vraag)).bestaat, bron.rondes), (false, 0), reason: 'zonder scan wordt er niet gezocht');
-        await eerst(vraag, met: leeg..ingescand = {});
-        await Boekje.geen(DateTime.now()).met(regel: kBoekjeRegel - 1).schrijf(plek(vraag));
-        bron.ingescand = {'Pink': elders(bron, 'ia', 9)};
-        expect(await dienst().verdacht(vraag), isTrue);
-        final b = await na(vraag);
+        bron
+          ..lijst = []
+          ..ingescand = {'Pink': elders(bron, 'ia', 9)};
+        final d = dienst();
+        expect(await d.kijk(vraag), isNull, reason: 'dus de ronde zoekt het alsof het er nooit was');
+        await d.zorg(vraag, '');
+        final b = (await Boekje.lees(plek(vraag)))!;
         expect((b.bron, b.er.length), ('ia:Pink', 10));
       });
 
@@ -1149,8 +1230,8 @@ void main() {
 
   group('nakijken: is dit wel het boekje van jouw plaat?', () {
     /// Zo hoog zijn de bladzijden die er liggen.
-    var hoog = 2200, hoogNieuw = 2200;
-    tearDown(() => hoog = hoogNieuw = 2200);
+    var hoog = 2800, hoogNieuw = 2800;
+    tearDown(() => hoog = hoogNieuw = 2800);
 
     late NepBron bron;
     late BoekjeDienst dienst;
@@ -1186,7 +1267,7 @@ void main() {
 
     test('DE KERN: het boekje van een andere plaat gaat weg', () async {
       await eerst(anders);
-      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9)];
+      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9, groep: 'g')];
       final b = await na(anders);
       expect((b.bestaat, b.regel), (false, kBoekjeRegel));
       expect(Directory('${map.path}${Platform.pathSeparator}${anders.sleutel}').listSync().length, 1, reason: 'de bladzijden ook');
@@ -1199,7 +1280,7 @@ void main() {
         bron.data['echt.$s'] = plaat(9);
       }
       bron.perPersing['echt'] = [scan('echt', ScanSoort.voor), ...bron.perPersing['eigen']!.skip(2).take(3)];
-      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9), (id: 'echt', eigen: false, aantal: 4)];
+      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9, groep: 'g'), (id: 'echt', eigen: false, aantal: 4, groep: 'g')];
       final b = await na(anders);
       expect((b.bron, b.klaar), ('mb:echt', true));
     });
@@ -1219,7 +1300,7 @@ void main() {
 
     test('open je het, dan wordt het meteen nagekeken, en niet twee keer tegelijk', () async {
       await eerst(anders);
-      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9)];
+      bron.lijst = [(id: 'eigen', eigen: false, aantal: 9, groep: 'g')];
       await dienst.zorg(anders, '');
       expect(dienst.stand(anders).value.bestaat, isTrue, reason: 'een knop is geen openen');
       bron.rondes = 0;

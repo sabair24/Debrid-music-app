@@ -139,7 +139,7 @@ void main() {
     ]);
     expect(l.first.klein, 'https://iiif.archive.org/image/iiif/3/Pink%2F1-booklet%2001.jpg/full/!500,500/0/default.jpg');
     expect(l.first.gewoon, contains('/full/!1400,1400/'));
-    expect(l.first.vol, contains('/full/!4400,2200/'), reason: 'twee bladzijden naast elkaar, allebei even scherp');
+    expect(l.first.vol, contains('/full/!6000,3000/'), reason: 'twee bladzijden naast elkaar, allebei even scherp');
     expect(l[4].klein, contains('5-booklet%2002.jpg'));
   });
 

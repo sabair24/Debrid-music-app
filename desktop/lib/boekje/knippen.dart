@@ -107,7 +107,8 @@ Knipper knipMetFfmpeg(String ffmpeg) => (scan, naar, hoog) async {
               final d = _deel(e.key, r);
               return "crop=iw*${f(d.w)}:ih*${f(d.h)}:iw*${f(d.x)}:ih*${f(d.y)}:exact=1,scale=-2:'min($hoog,ih)':flags=lanczos";
             }(),
-            '-q:v', '4', '-pix_fmt', 'yuvj420p', '-c:v', 'mjpeg', '-f', 'image2', '-update', '1', e.value.path,
+            // Zo blijft 99 % van de scan over. Met 4 en halve kleur was dat 84 tot 92 % (MAYHEM, 02-01-2027).
+            '-q:v', '2', '-pix_fmt', 'yuvj444p', '-c:v', 'mjpeg', '-f', 'image2', '-update', '1', e.value.path,
           ],
         ]);
         if (uit.exitCode != 0) return null;
@@ -175,7 +176,7 @@ Future<List<({Helft helft, Uint8List jpg, Maat maat})>?> _apart(Uint8List scan, 
                   width: (im.width * d.w).floor(),
                   height: (im.height * d.h).floor());
               if (p.height > hoog) p = img.copyResize(p, height: hoog, interpolation: img.Interpolation.average);
-              return (helft: helft, jpg: img.encodeJpg(p, quality: 85, chroma: img.JpegChroma.yuv420), maat: (w: p.width, h: p.height));
+              return (helft: helft, jpg: img.encodeJpg(p, quality: 93, chroma: img.JpegChroma.yuv444), maat: (w: p.width, h: p.height));
             }(),
         ];
       } catch (_) {
